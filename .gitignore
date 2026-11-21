@@ -1,0 +1,11 @@
+# Credentials, never commit
+auth.json
+
+# Generated/refreshed model catalog
+models-store.json
+
+# Session transcripts and agent state
+sessions/
+logs/
+tmp/
+*.log
