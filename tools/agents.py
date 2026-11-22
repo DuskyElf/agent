@@ -17,9 +17,9 @@ An id is a thread id prefix on its own, a prefix with its machine as
 machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
 the default machine first, then the others; 8 characters are enough.
 
-Every verb takes --json for the raw tool payloads. Exit status is 0 when the
-work finished, 1 when a call failed or the followed run did not finish, 2 for a
-usage mistake, and 3 when a followed thread is still running.
+Every verb takes --json for its tool payloads. Exit status is 0 when the work
+finished, 1 when a call failed or the followed run did not finish, 2 for a usage
+mistake, and 3 when a followed thread is still running.
 
 custom-workflow.md in the repo root explains when to delegate and how the loop
 goes; t3mcp.py carries the tools this script does not wrap.
@@ -173,10 +173,19 @@ def model_of(thread: dict) -> str:
     return provider or "-"
 
 
+# The run statuses that mean work is still open. The list carries no flag for
+# a pending approval or question, including a child's, so a run waiting on the
+# user reads working here until it ends.
+WORKING_STATUSES = {"preparing", "queued", "starting", "running", "waiting"}
+
+
 def state_of(thread: dict) -> str:
+    """The status printed for a thread: working, inbox, or settled."""
     if thread.get("settled"):
         return "settled"
-    return thread.get("status") or "unknown"
+    if thread.get("status") in WORKING_STATUSES:
+        return "working"
+    return "inbox"
 
 
 def projects_of(payload: dict) -> list[dict]:
@@ -303,19 +312,68 @@ def ambiguous(machine: str, prefix: str, matches: list[dict], verb: str) -> str:
     return "\n".join(lines)
 
 
+async def threads_of(session, arguments: dict, limit: int | None = None) -> dict:
+    """Every page of a thread list, merged into the first page's payload.
+
+    An offset cursor can repeat or skip a thread when another moves between
+    pages; ids already seen are dropped, a skip cannot be recovered. With a
+    limit, stop once it is met.
+    """
+    threads = []
+    seen = set()
+    cursor = None
+    merged = None
+    while True:
+        query = dict(arguments)
+        if cursor is not None:
+            query["cursor"] = cursor
+        page = await t3mcp.call_tool(session, "t3_thread_list", query)
+        if merged is None:
+            # Keep the server's own fields, currentThreadId included.
+            merged = dict(page)
+        for thread in page.get("threads") or []:
+            if thread["threadId"] in seen:
+                continue
+            seen.add(thread["threadId"])
+            threads.append(thread)
+        if limit is not None and len(threads) >= limit:
+            break
+        cursor = page.get("nextCursor")
+        if cursor is None:
+            break
+    merged["threads"] = threads[:limit] if limit is not None else threads
+    merged["nextCursor"] = None
+    # The payload is whole pages merged; say how many threads it carries.
+    merged["total"] = len(merged["threads"])
+    return merged
+
+
 async def all_threads(session) -> list[dict]:
     """Every thread on a server, across projects, pages and subagents."""
-    threads = []
+    payload = await threads_of(
+        session, {"allProjects": True, "includeSubagents": True, "limit": 100}
+    )
+    return payload["threads"]
+
+
+async def projects_on(session) -> list[dict]:
+    """Every project the server lists, archived ones included."""
+    projects = []
+    seen = set()
     cursor = None
     while True:
-        arguments = {"allProjects": True, "includeSubagents": True, "limit": 100}
+        query = {"limit": 100}
         if cursor is not None:
-            arguments["cursor"] = cursor
-        payload = await t3mcp.call_tool(session, "t3_thread_list", arguments)
-        threads.extend(payload.get("threads") or [])
-        cursor = payload.get("nextCursor")
+            query["cursor"] = cursor
+        page = await t3mcp.call_tool(session, "t3_project_list", query)
+        for project in page.get("projects") or []:
+            if project["id"] in seen:
+                continue
+            seen.add(project["id"])
+            projects.append(project)
+        cursor = page.get("nextCursor")
         if cursor is None:
-            return threads
+            return projects
 
 
 async def resolve(session, machine: str, prefix: str, verb: str):
@@ -492,26 +550,50 @@ def command_machines(args) -> int:
 
 
 def fetch_threads(entry: dict, args):
-    """One machine's threads, filtered. A project miss comes back as a Problem."""
-    arguments = {"limit": min(args.limit, 100)}
+    """One machine's threads on every page, and its project titles.
+
+    A project miss comes back as a Problem. Subagents stay out, because the
+    inbox lists only top-level threads and their parent carries their work.
+    """
+    # One page holds 100; a limit only needs that many rows from each machine,
+    # and no limit pages through every unsettled thread.
+    page_size = min(args.limit, 100) if args.limit else 100
+    arguments = {"limit": page_size, "includeSubagents": False}
     if not args.all:
         arguments["settled"] = False
     if args.search:
         arguments["titleContains"] = args.search
-    if args.project is None:
-        arguments["allProjects"] = True
-        return t3mcp.one(entry, "t3_thread_list", **arguments)
 
-    async def with_project(session):
-        # allProjects would override projectId on the server.
-        projects = projects_of(await t3mcp.call_tool(session, "t3_project_list", {}))
-        project, problem = pick_project(projects, args.project, entry["name"])
-        if problem is not None:
-            return Problem(problem)
-        arguments["projectId"] = project["id"]
-        return await t3mcp.call_tool(session, "t3_thread_list", arguments)
+    async def load(session):
+        title_error = None
+        try:
+            projects = await projects_on(session)
+        except t3mcp.Failure as error:
+            # Without a title a thread still lists; only --project needs the list.
+            if args.project is not None:
+                raise
+            projects = []
+            title_error = str(error)
+        titles = {
+            project["id"]: project.get("title") or ""
+            for project in projects
+            if not project.get("deletedAt")
+        }
+        if args.project is None:
+            arguments["allProjects"] = True
+        else:
+            live = projects_of({"projects": projects})
+            # allProjects would override projectId on the server.
+            project, problem = pick_project(live, args.project, entry["name"])
+            if problem is not None:
+                return Problem(problem)
+            arguments["projectId"] = project["id"]
+        page = await threads_of(session, arguments, args.limit)
+        if title_error is not None:
+            page["projectError"] = title_error
+        return page, titles
 
-    return t3mcp.run_mcp(entry, with_project)
+    return t3mcp.run_mcp(entry, load)
 
 
 def command_list(args) -> int:
@@ -527,28 +609,35 @@ def command_list(args) -> int:
             payload[name] = {"error": answer.message}
             misses.append(answer.message)
             problems.append(
-                (name, "no project", f"(nothing matches {args.project!r})", "")
+                (name, "no project", "", "", f"(nothing matches {args.project!r})")
             )
             continue
         if isinstance(answer, t3mcp.Failure):
             payload[name] = {"error": str(answer)}
             problems.append(
-                (name, "no answer", f"(pairing {ending(known[name])})", "")
+                (name, "no answer", "", "", f"pairing {ending(known[name])}")
             )
             continue
-        payload[name] = answer
+        page, titles = answer
+        payload[name] = page
+        if page.get("projectError"):
+            print(
+                f"agents: {name}: project titles unavailable: {page['projectError']}",
+                file=sys.stderr,
+            )
         answered = True
-        for thread in answer.get("threads") or []:
-            found.append((thread.get("updatedAt") or "", name, thread))
+        for thread in page.get("threads") or []:
+            found.append((thread.get("updatedAt") or "", name, thread, titles))
     found.sort(key=lambda row: row[0], reverse=True)
     rows = [
         (
             label(name, thread["threadId"]),
             state_of(thread),
+            titles.get(thread.get("projectId")) or "-",
             model_of(thread),
             thread.get("title") or "(untitled)",
         )
-        for _, name, thread in found[: args.limit]
+        for _, name, thread, titles in (found[: args.limit] if args.limit else found)
     ]
     rows += problems
     if misses and not answered:
@@ -860,13 +949,13 @@ def build_parser() -> argparse.ArgumentParser:
         "or the followed run did not finish, 2 for a usage mistake, and 3 when "
         "a followed thread is still running.",
     )
-    parser.add_argument("--json", action="store_true", help="print the raw tool payloads")
+    parser.add_argument("--json", action="store_true", help="print the tool payloads")
     # The same flag again, so it works after the verb too; SUPPRESS keeps the
     # top-level True when only --json before the verb is given.
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--json", action="store_true", default=argparse.SUPPRESS,
-        help="print the raw tool payloads",
+        help="print the tool payloads",
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -876,12 +965,17 @@ def build_parser() -> argparse.ArgumentParser:
     machines_parser.set_defaults(handler=command_machines)
 
     list_parser = commands.add_parser(
-        "list", parents=[common], help="agents on every machine, newest update first"
+        "list",
+        parents=[common],
+        help="unsettled agents on every machine, newest update first",
+        description="Unsettled top-level agents on every machine, newest update "
+        "first, with the project each one is in. A row reads working while its "
+        "run is live and inbox otherwise. --all also shows settled.",
     )
     list_parser.add_argument("--server", help="only this machine")
     list_parser.add_argument("--project", help="only this project, by name or path")
     list_parser.add_argument(
-        "--limit", type=positive, default=20, help="agents to show, 100 at most"
+        "--limit", type=positive, help="show only this many agents; all by default"
     )
     list_parser.add_argument("--search", help="only titles containing this text")
     list_parser.add_argument("--all", action="store_true", help="include settled agents")

@@ -14,7 +14,7 @@ You create custom tools for yourself over time to abstract out work intuitively 
 All custom tools are under `~/.pi/agent/tools/`:
 * search.py QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
 * agents.py machines | projects [--server S] | models [--server S]
-* agents.py list [--server S] [--project P] [--limit N] [--search Q]
+* agents.py list [--server S] [--project P] [--limit N] [--search Q] [--all]
 * agents.py start TITLE [--task T|-] [--project P|--scratch] [--server S] [--model M] [--mode LEVEL] [--follow]
 * agents.py follow ID [--timeout S] [--all] [--activity]
 * agents.py read ID [--limit N] [--activity] [--full]
