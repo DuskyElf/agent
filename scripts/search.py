@@ -16,7 +16,7 @@ are spent evenly, and moves to the next when the chosen one refuses (401, 402,
 one. The run gets 20 seconds to answer; a provider that has not answered by
 then is a refusal.
 
-Keys live in ~/.config/search/keys.env, one `NAME=value` per line, and are read
+Keys live in ~/.pi/user/search/keys.env, one `NAME=value` per line, and are read
 on every run:
 
     TAVILY_API_KEY=tvly-...
@@ -43,7 +43,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 KEYS_FILE = os.environ.get("SEARCH_KEYS") or os.path.expanduser(
-    "~/.config/search/keys.env"
+    "~/.pi/user/search/keys.env"
 )
 # Per socket operation, and the budget every attempt shares: the caller waits
 # for the whole run, not for each provider.

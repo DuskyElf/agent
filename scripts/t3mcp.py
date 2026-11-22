@@ -15,13 +15,12 @@ Labs; without it the pairing is refused, and an existing link's calls fail with
 `pair --access` picks what the paired agent may do on that server: read-only,
 approval-required (the default), auto-accept-edits, auto, or full-access.
 
-Config lives in $XDG_CONFIG_HOME/t3mcp/config.json (~/.config when that is
-unset) with one entry per paired server, so a tool call can target this machine
-or another one by name. `servers` lists them with a *
-on the default, `tools --server NAME` prints each tool's name, description and
-input schema, `call TOOL ARGS` runs one, and `default NAME` chooses what a call
-without --server uses. That argument falls back to $T3MCP_SERVER, then the
-default, then the only paired server.
+Config lives in ~/.pi/user/t3mcp/config.json with one entry per paired server,
+so a tool call can target this machine or another one by name. `servers` lists
+them with a * on the default, `tools --server NAME` prints each tool's name,
+description and input schema, `call TOOL ARGS` runs one, and `default NAME`
+chooses what a call without --server uses. That argument falls back to
+$T3MCP_SERVER, then the default, then the only paired server.
 
 Arguments are a JSON object, or - for stdin. Most thread tools need a threadId,
 and this client runs outside a thread, so list threads first and pass one.
@@ -71,8 +70,7 @@ class Failure(Exception):
 
 
 def config_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "t3mcp" / "config.json"
+    return Path.home() / ".pi" / "user" / "t3mcp" / "config.json"
 
 
 def load_config() -> dict:
@@ -101,6 +99,8 @@ def load_config() -> dict:
 
 def save_config(config: dict) -> None:
     path = config_path()
+    # mkdir's mode applies to the leaf only, so make the secrets home explicit.
+    path.parent.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     descriptor, temporary = tempfile.mkstemp(dir=path.parent, suffix=".json.tmp")
     try:
