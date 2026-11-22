@@ -15,3 +15,7 @@ tools/.venv/
 
 # Bytecode from importing t3mcp
 __pycache__/
+
+# fetch's nix-build output and generated runs
+tools/fetch
+.tmp/
