@@ -12,3 +12,6 @@ tmp/
 
 # t3mcp's interpreter
 tools/.venv/
+
+# Bytecode from importing t3mcp
+__pycache__/
