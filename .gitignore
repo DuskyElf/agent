@@ -9,3 +9,6 @@ sessions/
 logs/
 tmp/
 *.log
+
+# t3mcp's interpreter
+scripts/.venv/

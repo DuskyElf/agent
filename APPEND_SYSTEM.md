@@ -9,6 +9,7 @@ I wanted to share some of my preferences here such that we can be more aligned a
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.
+Web search: `~/.pi/agent/scripts/search.py "query"` prints JSON results; `--help` lists `--limit`, `--freshness` and `--provider`. Use it for anything current.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

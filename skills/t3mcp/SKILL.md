@@ -1,32 +1,127 @@
 ---
 name: t3mcp
-description: t3mcp drives T3 Code on a paired server from this machine. Use when the user names t3mcp or a paired server, asks to read or drive T3 threads, projects, pull requests, issues, or scheduled tasks on another machine, or wants this agent to work in T3 over there.
+description: t3mcp calls one MCP tool on a paired T3 Code server, local or remote. Use when the user names t3mcp, wants an agent to work in T3, or wants to read, start, message, stop, or settle a T3 thread.
 ---
 
 # t3mcp
 
-t3mcp calls one MCP tool on one paired T3 Code server and prints the result. Use it for T3 work on another machine.
+`t3mcp` calls one tool on a T3 Code server and prints its text. The script is
+`~/.pi/agent/scripts/t3mcp.py`, and there is no `t3mcp` on `PATH`, so every
+command block below spells out that path. Its shebang runs the venv beside it;
+if that fails with 127, rebuild the venv:
 
-## Run a tool
+    cd ~/.pi/agent/scripts && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
-1. Pick the server. `t3mcp servers` lists the paired servers and marks the default with `*`. Pass `--server NAME` on every call so the default never sends work to the wrong machine. Done when the name and URL match the machine the user named.
+The server owns the work: threads, projects, delegations, schedules, and the commands they run. This shell is not a T3 thread, so thread tools need an id from `t3_thread_list`, `t3_thread_launch`, or the user.
 
-2. Find the tool. `t3mcp tools --server NAME` prints every tool with its description and JSON input schema. Match the request to one tool. Done when you can name the tool and every argument its schema requires.
+## Commands
 
-3. Get the thread when the tool works on one. A thread-scoped tool needs a `threadId`, and this shell is not a T3 thread, so a call without one answers `target_required`. List threads on that server with its thread-list tool, then pass the id of the thread the user means. Done when the tool needs no thread or you hold a thread id from that server.
+`t3mcp` has six subcommands. `threads`, `list`, `read`, and `send` are not subcommands; thread operations are tools passed to `call`.
 
-4. Call the tool. `t3mcp call TOOL '<json>' --server NAME`. Done when exit status is 0 and the printed body answers the request. A nonzero status has its own section below.
+```
+~/.pi/agent/scripts/t3mcp.py servers
+~/.pi/agent/scripts/t3mcp.py default NAME
+~/.pi/agent/scripts/t3mcp.py pair NAME --url URL [--code CODE] [--access LEVEL]
+~/.pi/agent/scripts/t3mcp.py unpair NAME
+~/.pi/agent/scripts/t3mcp.py tools [--server NAME]
+~/.pi/agent/scripts/t3mcp.py call TOOL ['<json>' | -] [--server NAME]
+```
 
-## Access
+`servers` marks the default with `*`. A call without `--server` uses `$T3MCP_SERVER`, then the default, then the only pairing. Pass `--server NAME` only to target another machine; `t3mcp default NAME` changes the default.
 
-`t3mcp servers` shows each pairing's access level. `read-only` can read projects and threads, and cannot start, message, or change anything. `approval-required`, the default, is T3's Supervised mode: the thread asks before commands and file changes, so unattended work waits for the user to approve in T3. `auto-accept-edits` approves edits and asks before other actions. `auto` lets supported providers approve routine actions. `full-access` allows commands and edits without prompts. A pairing caps the runtime mode of every thread it starts or messages, so a target thread set to a broader mode cannot raise that cap.
+`call` takes one JSON object, or `-` for stdin. Use stdin when a message contains an apostrophe or newline:
 
-## Sessions
+```
+~/.pi/agent/scripts/t3mcp.py call t3_thread_send - <<'JSON'
+{"threadId":"mcp:...","message":"don't stop"}
+JSON
+```
 
-A pairing lasts 30 days. When a call says the session was refused, it expired or was revoked: mint a code on that server with `t3 auth pairing create --json --ttl 15m`, then run the `t3mcp pair` command the refusal printed. Add `--access LEVEL` when the pairing needs a level other than the default. Ask the user to mint the code when the server is another machine. Done when `t3mcp servers` shows a fresh expiry.
+## Output
 
-`t3mcp unpair NAME` forgets the token on this machine only. To revoke it on the server, run `t3 auth session list --json` there, then `t3 auth session revoke ID`. Done when the server no longer lists `t3mcp:NAME`.
+`call` prints the tool's text, not a JSON envelope. Thread tools return one JSON object, `t3mcp tools` returns an array, and some tools return prose. `python3` is available; `jq` was not installed on homelab.
 
-## Exit status
+```
+~/.pi/agent/scripts/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["total"]); [print(t["threadId"], t["status"], t["title"]) for t in d["threads"]]'
+```
 
-0 means the call succeeded. 1 means the CLI or the tool failed, and a tool error body still goes to stdout, so read it before retrying. 2 means a usage mistake, and `t3mcp call --help` shows the shape.
+Do not run bare `t3mcp tools` to learn one schema. It prints 62 tools and about 65 KB on homelab, and T3 truncates a single tool result at 20,000 characters, cutting the start. Filter by name when the table below is not enough:
+
+```
+~/.pi/agent/scripts/t3mcp.py tools | python3 -c 'import json,sys; print(json.dumps(next(t for t in json.load(sys.stdin) if t["name"]=="t3_thread_wait"), indent=2))'
+```
+
+Exit 0 means the call returned. Exit 1 means the CLI or the tool failed; the body still prints to stdout, often `{"_tag":"OrchestratorMcpFailure","code":"...","message":"..."}`. Exit 2 is a `t3mcp` usage mistake. The `t3` CLI is separate: an unknown flag prints help to stdout, the error to stderr, and exits 1.
+
+## Tool shapes
+
+| Tool | Required | Useful fields |
+| --- | --- | --- |
+| `t3_thread_list` | none, but outside a thread pass `allProjects:true` or `projectId` | `limit`, `cursor`, `titleContains`, `statuses`, `includeSubagents` |
+| `t3_thread_launch` | `title` | `scratch`, `projectId`, `message`, `modelSelection`, `runtimeMode`, `clientRequestId` |
+| `t3_thread_wait` | `threadId` | `runId`, `timeoutMs`, `untilDelegatedWorkSettled` |
+| `t3_thread_read` | `threadId` | `view`, `limit`, `maxCharsPerItem`, `afterPosition`, `beforePosition`, `itemId`, `textOffset` |
+| `t3_thread_send` | `threadId`, `message` | `mode`, `freshContext`, `clientRequestId` |
+| `t3_thread_configure` | none | `threadId` (omit for this thread), `modelSelection` (needs `model`) |
+| `t3_thread_organize` | `action` | `threadId` (omit for this thread), `snoozedUntil`; actions: `pin`, `unpin`, `snooze`, `unsnooze`, `settle`, `unsettle`, `archive`, `unarchive`, `mark_unread` |
+| `t3_thread_interrupt` | `threadId` | `runId`, `reason`, `stop` |
+
+Launch outside a thread needs `scratch:true` or `projectId`. Do not combine `scratch` with `projectId` or `workspaceStrategy`. Inside a thread, omit `projectId`, `modelSelection`, and `runtimeMode` to inherit them. Outside, pass your provider with `model:"default"`, for example `{"provider":"pi","model":"default"}`. Do not guess a concrete model unless the user names one. `runtimeMode` cannot exceed the pairing's access.
+
+`t3_thread_wait` returns at once when the thread is idle. On `timedOut:true` with no `next`, call it again; with `next`, do what it says and end your turn. A long `timeoutMs` can still return early, so treat a timeout as progress.
+
+`t3_thread_read` defaults to `view:"messages"`, newest first. Use `view:"activity"` for commands and tool calls. `limit` caps at 100 and `maxCharsPerItem` at 20000. If an item is truncated, read it again with `itemId` and `textOffset:nextTextOffset`. Reading a child's final result marks it delivered; name its `link` in your reply.
+
+`t3_thread_send` defaults to `mode:"auto"`: it starts an idle thread, steers a running turn, or queues. Sending to a finished child starts a fresh task. Reuse `clientRequestId` to retry a lost launch or send; a new value duplicates the work.
+
+To clear finished work, settle it: `t3mcp call t3_thread_organize '{"threadId":"mcp:...","action":"settle"}'`. `t3_thread_list` takes `settled:false` to find threads still open. Settling a running thread applies at turn end.
+
+## Default loop
+
+```
+~/.pi/agent/scripts/t3mcp.py servers
+~/.pi/agent/scripts/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}'
+
+# New work. Keep the returned threadId and link.
+~/.pi/agent/scripts/t3mcp.py call t3_thread_launch '{"scratch":true,"title":"...","message":"...","modelSelection":{"provider":"pi","model":"default"},"runtimeMode":"full-access","clientRequestId":"unique-id"}'
+
+# Wait, then read.
+~/.pi/agent/scripts/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
+~/.pi/agent/scripts/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
+
+# More work in the same thread.
+~/.pi/agent/scripts/t3mcp.py call t3_thread_send '{"threadId":"mcp:...","message":"...","clientRequestId":"unique-id-2"}'
+~/.pi/agent/scripts/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
+~/.pi/agent/scripts/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
+```
+
+That is the 8-call path. Do not add discovery calls when the shapes above cover the job.
+
+## Access and pairing
+
+Levels: `read-only`, `approval-required` (default), `auto-accept-edits`, `auto`, `full-access`. A pairing caps the runtime mode of every thread it starts or messages.
+
+Mint a code on the server that will be paired:
+
+```
+t3 auth pairing create --json --label t3mcp --ttl 15m
+```
+
+`pairing create` has no `--access`; it exits 1 with `Unrecognized flag: --access`. Choose the level here instead:
+
+```
+~/.pi/agent/scripts/t3mcp.py pair NAME --url URL --code CODE --access full-access
+```
+
+Only `full-access` renews. A full-access pairing registers as a peer link: the server renews it to 30 days on use, at most once a day, and about 30 idle days end it. Lower levels get a fixed 30-day session. A peer link needs Linked environments on in the server's Settings, under Labs. Without it the pairing is refused and an existing link's calls fail with 403.
+
+When the server is another machine, ask the user to run the mint there and pass the code. Use `--code -` to read it from stdin. `t3mcp servers` shows `renews while used` for a peer link and `ends DATE` for a fixed session. A refused call means the session expired or was revoked; pair again with a fresh code.
+
+`t3mcp unpair NAME` only forgets the token here. On the server, `t3 auth session list --json` lists the client as `subject: mcp-client`, label `t3mcp:NAME`, so `t3 auth session revoke ID` works. If a build hides those from the list, revoke it in Settings > Sharing & access.
+
+## Failures
+
+- `target_required`: a thread tool needs a `threadId`, or `t3_thread_list` needs `allProjects:true` or `projectId`.
+- `401` or "expired or was revoked": mint and pair again.
+- `403`: for a peer link, check Linked environments; otherwise the session lacks a scope.
+- Exit 2: the command shape is wrong; `~/.pi/agent/scripts/t3mcp.py call --help` shows it. Exit 1 with a tool body is the tool's own error; read the body.
