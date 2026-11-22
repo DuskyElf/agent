@@ -359,6 +359,18 @@ def status_of(error: BaseException) -> int | None:
     return getattr(getattr(error, "response", None), "status_code", None)
 
 
+def failure_in(error: BaseException) -> Failure | None:
+    """The Failure an action raised, inside the groups the SDK re-raises it in."""
+    if isinstance(error, Failure):
+        return error
+    if isinstance(error, BaseExceptionGroup):
+        for child in error.exceptions:
+            found = failure_in(child)
+            if found is not None:
+                return found
+    return None
+
+
 def run_mcp(entry: dict, action):
     async def main():
         try:
@@ -372,6 +384,11 @@ def run_mcp(entry: dict, action):
                     await asyncio.wait_for(session.initialize(), CONNECT_TIMEOUT)
                     return await action(session)
         except Exception as error:  # noqa: BLE001 - the SDK wraps transport errors
+            # call_tool already turned the tool's own error into one line, but
+            # the session's task group hands it back inside an ExceptionGroup.
+            found = failure_in(error)
+            if found is not None:
+                raise found
             status = status_of(error)
             text = describe_error(error)
             if status == 401 or text.startswith("401") or "unauthorized" in text.lower():
@@ -413,6 +430,37 @@ def render(result) -> str:
     if result.structuredContent is not None and not parts:
         parts.append(json.dumps(result.structuredContent, indent=2, ensure_ascii=False))
     return "\n".join(parts)
+
+
+def message_of(text: str) -> str:
+    """One readable line from a tool's failure body."""
+    try:
+        body = json.loads(text)
+    except ValueError:
+        return " ".join(text.split()) or "no message"
+    if isinstance(body, dict):
+        message = body.get("message") or body.get("error")
+        if message:
+            code = body.get("code")
+            return f"{code}: {message}" if code else str(message)
+    return " ".join(text.split()) or "no message"
+
+
+async def call_tool(session, name: str, arguments: dict):
+    """Run one tool and return its payload, or raise Failure with its message."""
+    result = await session.call_tool(name, arguments, read_timeout_seconds=CALL_TIMEOUT)
+    if result.isError:
+        raise Failure(f"{name}: {message_of(render(result))}")
+    text = render(result)
+    try:
+        return json.loads(text)
+    except ValueError:
+        return result.structuredContent if result.structuredContent is not None else text
+
+
+def one(entry: dict, tool: str, **arguments):
+    """Call one tool on a server entry, in a session of its own."""
+    return run_mcp(entry, lambda session: call_tool(session, tool, arguments))
 
 
 def read_arguments(raw: str | None) -> dict:
