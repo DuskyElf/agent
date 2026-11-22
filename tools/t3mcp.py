@@ -1,6 +1,8 @@
 #!/home/duskyelf/.pi/agent/tools/.venv/bin/python
 """Call a T3 Code server's MCP tools from a shell.
 
+    t3mcp.py {pair NAME --url URL [--code CODE] [--access read-only|approval-required|auto-accept-edits|auto|full-access] | servers | default NAME | unpair NAME | tools [--server NAME] | call TOOL ['<json>' | -] [--server NAME]}
+
 Every tool the server advertises is reachable through `call`; this script only
 hardcodes the pairing handshake. Pairing is T3's own MCP OAuth flow without a
 browser: register a client, pass a one-time pairing code to the approval
