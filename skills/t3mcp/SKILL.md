@@ -6,11 +6,11 @@ description: t3mcp calls one MCP tool on a paired T3 Code server, local or remot
 # t3mcp
 
 `t3mcp` calls one tool on a T3 Code server and prints its text. The script is
-`~/.pi/agent/scripts/t3mcp.py`, and there is no `t3mcp` on `PATH`, so every
+`~/.pi/agent/tools/t3mcp.py`, and there is no `t3mcp` on `PATH`, so every
 command block below spells out that path. Its shebang runs the venv beside it;
 if that fails with 127, rebuild the venv:
 
-    cd ~/.pi/agent/scripts && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+    cd ~/.pi/agent/tools && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 The server owns the work: threads, projects, delegations, schedules, and the commands they run. This shell is not a T3 thread, so thread tools need an id from `t3_thread_list`, `t3_thread_launch`, or the user.
 
@@ -19,12 +19,12 @@ The server owns the work: threads, projects, delegations, schedules, and the com
 `t3mcp` has six subcommands. `threads`, `list`, `read`, and `send` are not subcommands; thread operations are tools passed to `call`.
 
 ```
-~/.pi/agent/scripts/t3mcp.py servers
-~/.pi/agent/scripts/t3mcp.py default NAME
-~/.pi/agent/scripts/t3mcp.py pair NAME --url URL [--code CODE] [--access LEVEL]
-~/.pi/agent/scripts/t3mcp.py unpair NAME
-~/.pi/agent/scripts/t3mcp.py tools [--server NAME]
-~/.pi/agent/scripts/t3mcp.py call TOOL ['<json>' | -] [--server NAME]
+~/.pi/agent/tools/t3mcp.py servers
+~/.pi/agent/tools/t3mcp.py default NAME
+~/.pi/agent/tools/t3mcp.py pair NAME --url URL [--code CODE] [--access LEVEL]
+~/.pi/agent/tools/t3mcp.py unpair NAME
+~/.pi/agent/tools/t3mcp.py tools [--server NAME]
+~/.pi/agent/tools/t3mcp.py call TOOL ['<json>' | -] [--server NAME]
 ```
 
 `servers` marks the default with `*`. A call without `--server` uses `$T3MCP_SERVER`, then the default, then the only pairing. Pass `--server NAME` only to target another machine; `t3mcp default NAME` changes the default.
@@ -32,7 +32,7 @@ The server owns the work: threads, projects, delegations, schedules, and the com
 `call` takes one JSON object, or `-` for stdin. Use stdin when a message contains an apostrophe or newline:
 
 ```
-~/.pi/agent/scripts/t3mcp.py call t3_thread_send - <<'JSON'
+~/.pi/agent/tools/t3mcp.py call t3_thread_send - <<'JSON'
 {"threadId":"mcp:...","message":"don't stop"}
 JSON
 ```
@@ -42,13 +42,13 @@ JSON
 `call` prints the tool's text, not a JSON envelope. Thread tools return one JSON object, `t3mcp tools` returns an array, and some tools return prose. `python3` is available; `jq` was not installed on homelab.
 
 ```
-~/.pi/agent/scripts/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["total"]); [print(t["threadId"], t["status"], t["title"]) for t in d["threads"]]'
+~/.pi/agent/tools/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}' | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["total"]); [print(t["threadId"], t["status"], t["title"]) for t in d["threads"]]'
 ```
 
 Do not run bare `t3mcp tools` to learn one schema. It prints 62 tools and about 65 KB on homelab, and T3 truncates a single tool result at 20,000 characters, cutting the start. Filter by name when the table below is not enough:
 
 ```
-~/.pi/agent/scripts/t3mcp.py tools | python3 -c 'import json,sys; print(json.dumps(next(t for t in json.load(sys.stdin) if t["name"]=="t3_thread_wait"), indent=2))'
+~/.pi/agent/tools/t3mcp.py tools | python3 -c 'import json,sys; print(json.dumps(next(t for t in json.load(sys.stdin) if t["name"]=="t3_thread_wait"), indent=2))'
 ```
 
 Exit 0 means the call returned. Exit 1 means the CLI or the tool failed; the body still prints to stdout, often `{"_tag":"OrchestratorMcpFailure","code":"...","message":"..."}`. Exit 2 is a `t3mcp` usage mistake. The `t3` CLI is separate: an unknown flag prints help to stdout, the error to stderr, and exits 1.
@@ -79,20 +79,20 @@ To clear finished work, settle it: `t3mcp call t3_thread_organize '{"threadId":"
 ## Default loop
 
 ```
-~/.pi/agent/scripts/t3mcp.py servers
-~/.pi/agent/scripts/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}'
+~/.pi/agent/tools/t3mcp.py servers
+~/.pi/agent/tools/t3mcp.py call t3_thread_list '{"allProjects":true,"limit":5}'
 
 # New work. Keep the returned threadId and link.
-~/.pi/agent/scripts/t3mcp.py call t3_thread_launch '{"scratch":true,"title":"...","message":"...","modelSelection":{"provider":"pi","model":"default"},"runtimeMode":"full-access","clientRequestId":"unique-id"}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_launch '{"scratch":true,"title":"...","message":"...","modelSelection":{"provider":"pi","model":"default"},"runtimeMode":"full-access","clientRequestId":"unique-id"}'
 
 # Wait, then read.
-~/.pi/agent/scripts/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
-~/.pi/agent/scripts/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
 
 # More work in the same thread.
-~/.pi/agent/scripts/t3mcp.py call t3_thread_send '{"threadId":"mcp:...","message":"...","clientRequestId":"unique-id-2"}'
-~/.pi/agent/scripts/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
-~/.pi/agent/scripts/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_send '{"threadId":"mcp:...","message":"...","clientRequestId":"unique-id-2"}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_wait '{"threadId":"mcp:...","timeoutMs":120000}'
+~/.pi/agent/tools/t3mcp.py call t3_thread_read '{"threadId":"mcp:...","view":"messages","limit":10}'
 ```
 
 That is the 8-call path. Do not add discovery calls when the shapes above cover the job.
@@ -110,7 +110,7 @@ t3 auth pairing create --json --label t3mcp --ttl 15m
 `pairing create` has no `--access`; it exits 1 with `Unrecognized flag: --access`. Choose the level here instead:
 
 ```
-~/.pi/agent/scripts/t3mcp.py pair NAME --url URL --code CODE --access full-access
+~/.pi/agent/tools/t3mcp.py pair NAME --url URL --code CODE --access full-access
 ```
 
 Only `full-access` renews. A full-access pairing registers as a peer link: the server renews it to 30 days on use, at most once a day, and about 30 idle days end it. Lower levels get a fixed 30-day session. A peer link needs Linked environments on in the server's Settings, under Labs. Without it the pairing is refused and an existing link's calls fail with 403.
@@ -124,4 +124,4 @@ When the server is another machine, ask the user to run the mint there and pass 
 - `target_required`: a thread tool needs a `threadId`, or `t3_thread_list` needs `allProjects:true` or `projectId`.
 - `401` or "expired or was revoked": mint and pair again.
 - `403`: for a peer link, check Linked environments; otherwise the session lacks a scope.
-- Exit 2: the command shape is wrong; `~/.pi/agent/scripts/t3mcp.py call --help` shows it. Exit 1 with a tool body is the tool's own error; read the body.
+- Exit 2: the command shape is wrong; `~/.pi/agent/tools/t3mcp.py call --help` shows it. Exit 1 with a tool body is the tool's own error; read the body.

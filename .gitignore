@@ -11,4 +11,4 @@ tmp/
 *.log
 
 # t3mcp's interpreter
-scripts/.venv/
+tools/.venv/

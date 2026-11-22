@@ -9,7 +9,7 @@ I wanted to share some of my preferences here such that we can be more aligned a
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.
-Web search: `~/.pi/agent/scripts/search.py "query"` prints JSON results; `--help` lists `--limit`, `--freshness` and `--provider`. Use it for anything current.
+Web search: `~/.pi/agent/tools/search.py "query"` prints JSON results; `--help` lists `--limit`, `--freshness` and `--provider`. Use it for anything current.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.
@@ -43,3 +43,14 @@ Example of things you should do:
 **Mannered prose.** Metaphor or flourish where a literal phrase exists: aphorisms ("wire it or delete it"), rhetorical fragments for effect, personified code ("the plan holds it"), figurative verbs ("rides along", "stands on"), stock framing phrases. "A dial worth turning" becomes "a parameter worth varying". Say what you mean. The metaphor-nouns rule above lists the nouns to avoid.
 **Over-compression.** Dropped articles, verbless fragments, symbol-speak, and abbreviations that make the reader decode instead of read. "Parser rejects bad date → exit 2, no write" becomes "The parser rejects a bad date, exits with code 2, and writes nothing." Write whole sentences with their articles and verbs, and spell out arrows and abbreviations.
 
+
+## Pi documentation
+
+Read these only when I ask about the harness itself, its SDK, extensions, themes, skills, or TUI.
+
+- Main documentation: /nix/store/r48jpk6iz81nlhm70rdfkibj8gphfjmj-pi-coding-agent-1.5.2/lib/node_modules/pi-monorepo/README.md
+- Additional docs: /nix/store/r48jpk6iz81nlhm70rdfkibj8gphfjmj-pi-coding-agent-1.5.2/lib/node_modules/pi-monorepo/docs
+- Examples: /nix/store/r48jpk6iz81nlhm70rdfkibj8gphfjmj-pi-coding-agent-1.5.2/lib/node_modules/pi-monorepo/examples (extensions, custom tools, SDK)
+- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory.
+- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
+- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.

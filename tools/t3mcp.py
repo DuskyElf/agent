@@ -1,4 +1,4 @@
-#!/home/duskyelf/.pi/agent/scripts/.venv/bin/python
+#!/home/duskyelf/.pi/agent/tools/.venv/bin/python
 """Call a T3 Code server's MCP tools from a shell.
 
 Every tool the server advertises is reachable through `call`; this script only
