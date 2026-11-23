@@ -13,18 +13,20 @@ Tools: read, write, edit, bash (pi defaults)
 You create custom tools for yourself over time to abstract out work intuitively with less tokens.
 All custom tools are under `~/.pi/agent/tools/`:
 * search.py QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-* agents.py machines | projects [--server S] | models [--server S]
-* agents.py list [--server S] [--project P] [--limit N] [--search Q] [--all]
-* agents.py start TITLE [--task T|-] [--project P|--scratch] [--server S] [--model M] [--mode LEVEL] [--follow]
-* agents.py follow ID [--timeout S] [--all] [--activity]
+* agents.py ps [--project P] [--limit N] [--search Q] [--include-settled]
+* agents.py projects
+* agents.py start TITLE [--task T|-] [--project P|--scratch] [--server homelab*|asus] [--heavy] [--mode LEVEL] [--wait]
+* agents.py wait ID [--timeout S] [--all] [--activity]
 * agents.py read ID [--limit N] [--activity] [--full]
-* agents.py send ID [MSG|-] [--fresh] [--follow]
+* agents.py send ID [MSG|-] [--fresh] [--wait]
 * agents.py stop ID [--reason R] | settle ID [--reopen]
 * t3mcp.py {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents.py does not wrap
 * fetch URL [--crawl4ai] [--json] [--images] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
 * custom-workflow.md explains when and how to use agents.py and t3mcp.py
 
 fetch is built with `nix-build ~/.pi/agent/tools/fetch.nix -o ~/.pi/agent/tools/fetch`, and needs that rebuild after `fetch.py` changes. The default uses trafilatura and starts no browser, about three seconds against about ten for `--crawl4ai`; a page that builds its body with JavaScript, or answers a plain client with 401, 403, 406, 429 or 5xx, needs `--crawl4ai`. The tool names that flag in the error when trafilatura reads nothing, and sets `note` when the text is under 200 characters and looks like a shell, which is a body over 4 KB with that little text or text that asks for JavaScript. `--images` needs `--crawl4ai`. It reads `~/.pi/user/fetch/keys.env` (`OPENAI_API_KEY=...`, mode 0600) and `models` (one `opencode-go/<model>` per line). A `query` is filtered by a free OpenCode Go model when the key is set, by keyword otherwise.
+
+`agents.py start` launches on a model from a user config file, `~/.pi/user/agents/models.env`, read on every start, so a new model is only an edit. Each line is `NAME=provider/model`, one light and one heavy model per machine: `HOMELAB_LIGHT`, `HOMELAB_HEAVY`, `ASUS_LIGHT`, `ASUS_HEAVY`. Light is the default and `--heavy` picks the heavy line. The provider differs per machine because the pi provider is disabled on asus, so homelab lines are `pi/opencode-go/...` and asus lines are `opencode/opencode-go/...`. The committed template is `tools/models.example` beside the scripts. `$AGENTS_MODELS` points the script at another file. To find a model id, run `~/.pi/agent/tools/t3mcp.py call orchestrator_capabilities '{"search":"NAME"}' --server homelab`, or the same with `--server asus`.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

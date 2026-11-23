@@ -1,0 +1,14 @@
+# Two models per machine: the light one a launch uses, and the heavy one that
+# --heavy asks for. Each value is provider/model, split at the first slash.
+# The provider differs by machine, pi on homelab and opencode on asus, because
+# the pi provider is disabled on asus. agents.py reads this file on every
+# start, so a new model only needs an edit here.
+#
+# Copy this to ~/.pi/user/agents/models.env and keep it out of a repository.
+# Set AGENTS_MODELS to read another file. A model id comes from
+# `t3mcp.py call orchestrator_capabilities '{"search":"NAME"}'` with
+# `--server homelab` or `--server asus`.
+HOMELAB_LIGHT=pi/opencode-go/deepseek-v4.1-flash
+HOMELAB_HEAVY=pi/opencode-go/deepseek-v4-pro
+ASUS_LIGHT=opencode/opencode-go/deepseek-v4.1-flash
+ASUS_HEAVY=opencode/opencode-go/deepseek-v4-pro

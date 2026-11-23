@@ -1,25 +1,27 @@
 #!/home/duskyelf/.pi/agent/tools/.venv/bin/python
-"""Orchestrate T3 Code agents across the paired machines.
+"""Orchestrate T3 Code agents on homelab and asus.
 
-    agents.py machines
-    agents.py list [--server S] [--project P] [--limit N] [--search Q] [--all]
-    agents.py projects [--server S]
-    agents.py models [--server S]
-    agents.py start TITLE [--task T|-] [--project P|--scratch] [--server S]
-                             [--model M] [--mode LEVEL] [--follow]
-    agents.py follow ID [--timeout S] [--all] [--activity]
+    agents.py ps [--project P] [--limit N] [--search Q] [--include-settled]
+    agents.py projects
+    agents.py start TITLE [--task T|-] [--project P|--scratch] [--server homelab|asus]
+                             [--heavy] [--mode LEVEL] [--wait]
+    agents.py wait ID [--timeout S] [--all] [--activity]
     agents.py read ID [--limit N] [--activity] [--full]
-    agents.py send ID [MSG|-] [--fresh] [--follow]
+    agents.py send ID [MSG|-] [--fresh] [--wait]
     agents.py stop ID [--reason R]
     agents.py settle ID [--reopen]
 
 An id is a thread id prefix on its own, a prefix with its machine as
 machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
-the default machine first, then the others; 8 characters are enough.
+homelab first, then asus; 8 characters are enough.
+
+A launch asks for one of the two models each machine lists in
+~/.pi/user/agents/models.env: the light one unless --heavy is given.
+models.example beside this script explains the file.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
-finished, 1 when a call failed or the followed run did not finish, 2 for a usage
-mistake, and 3 when a followed thread is still running.
+finished, 1 when no machine answered or a waited run did not finish, 2 for a
+usage mistake, and 3 when a waited thread is still running.
 
 custom-workflow.md in the repo root explains when to delegate and how the loop
 goes; t3mcp.py carries the tools this script does not wrap.
@@ -42,7 +44,9 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 EXIT_RUNNING = 3
 
-FOLLOW_SECONDS = 120
+MACHINES = ("homelab", "asus")
+DEFAULT_MACHINE = "homelab"
+WAIT_SECONDS = 120
 TAIL_CHARS = 2000
 # The read schema's maximum, the size T3 cuts a tool result at.
 FULL_CHARS = 20000
@@ -52,6 +56,8 @@ SHORT = 8
 # Neither script is on PATH; messages and rerun hints spell out both.
 SELF = str(Path(__file__).resolve()).replace(str(Path.home()), "~", 1)
 T3MCP = SELF.replace("agents.py", "t3mcp.py")
+MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
+MODELS_EXAMPLE = SELF.replace("agents.py", "models.example")
 
 
 class Usage(Exception):
@@ -76,35 +82,44 @@ class Problem:
         self.message = message
 
 
-def pairings() -> tuple[list[tuple[str, dict]], str | None]:
-    """Every paired machine, the default first, and that default's name."""
-    config = t3mcp.load_config()
-    servers = config.get("servers", {})
-    if not servers:
-        raise t3mcp.Failure(
-            f"no machines are paired yet; run `{T3MCP} pair NAME --url URL` first"
-        )
-    default = config.get("default")
-    names = ([default] if default in servers else []) + sorted(
-        name for name in servers if name != default
+def machine_states() -> list[tuple[str, dict | None]]:
+    """Both fixed machines in order, each with its pairing entry or None.
+
+    Names in the t3mcp config that are neither homelab nor asus are ignored,
+    because those two are the only machines this script drives.
+    """
+    servers = t3mcp.load_config().get("servers", {})
+    return [
+        (name, dict(servers[name], name=name) if name in servers else None)
+        for name in MACHINES
+    ]
+
+
+def unpaired() -> t3mcp.Failure:
+    """The failure when neither fixed machine is paired."""
+    return t3mcp.Failure(
+        f"no machines are paired yet; run `{T3MCP} pair NAME --url URL` first"
     )
-    return [(name, dict(servers[name], name=name)) for name in names], default
+
+
+def pairings() -> list[tuple[str, dict]]:
+    """The paired machines among the two fixed names, homelab first."""
+    entries = [(name, entry) for name, entry in machine_states() if entry is not None]
+    if not entries:
+        raise unpaired()
+    return entries
 
 
 def picked(server: str | None) -> tuple[str, dict]:
-    """The one machine a verb works on: --server, $T3MCP_SERVER, or the default."""
-    entries, default = pairings()
-    known = dict(entries)
-    name = server or os.environ.get("T3MCP_SERVER") or default
-    if name is None:
-        if len(entries) == 1:
-            return entries[0]
-        raise Usage(
-            "several machines are paired and none is the default; pick one with "
-            f"--server or set one with `{T3MCP} default NAME`"
-        )
+    """The one machine a verb works on: --server, or homelab."""
+    known = dict(pairings())
+    name = server or DEFAULT_MACHINE
     if name not in known:
-        raise Usage(f"{name} is not paired; known machines: " + ", ".join(known))
+        other = next((paired for paired in known if paired != name), None)
+        hint = f", or pass --server {other} to work on {other}" if other else ""
+        raise t3mcp.Failure(
+            f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first{hint}"
+        )
     return name, known[name]
 
 
@@ -251,6 +266,50 @@ def access_mode(requested: str | None, entry: dict) -> str:
     return mode
 
 
+def read_models(path: Path) -> dict[str, str]:
+    """Every NAME=value in the models file, read at every launch.
+
+    The rules match search.py's keys file: skip blank lines and # comments,
+    accept an export prefix and quotes around a value. An empty value is kept,
+    so model_for can tell a missing key from one that names nothing.
+    """
+    models = {}
+    try:
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                name, _, value = line.partition("=")
+                models[name.strip().removeprefix("export ")] = value.strip().strip("'\"")
+    except FileNotFoundError:
+        create = "" if path.parent.exists() else f"create {path.parent} and "
+        raise t3mcp.Failure(
+            f"no models file at {path}; {create}copy {MODELS_EXAMPLE} to {path}"
+        )
+    except (OSError, UnicodeDecodeError) as error:
+        raise t3mcp.Failure(f"could not read {path}: {error}")
+    return models
+
+
+def model_for(machine: str, heavy: bool) -> dict:
+    """The provider and model a launch asks for on this machine."""
+    path = Path(os.environ.get("AGENTS_MODELS") or MODELS_FILE).expanduser()
+    key = f"{machine.upper()}_{'HEAVY' if heavy else 'LIGHT'}"
+    value = read_models(path).get(key)
+    if value is None:
+        raise t3mcp.Failure(f"{path} has no {key}; {MODELS_EXAMPLE} lists the four keys")
+    if not value:
+        raise t3mcp.Failure(f"{path}: {key} is empty; {MODELS_EXAMPLE} shows the shape")
+    provider, slash, model = value.partition("/")
+    if not slash or not provider or not model:
+        raise t3mcp.Failure(
+            f"{path}: {key}={value!r} is not provider/model; "
+            f"{MODELS_EXAMPLE} shows the shape"
+        )
+    return {"provider": provider, "model": model}
+
+
 def text_of(value: str | None) -> str | None:
     """A flag's text, or stdin for -."""
     return sys.stdin.read() if value == "-" else value
@@ -280,13 +339,17 @@ def route(target: str) -> tuple[list[tuple[str, dict, str]], bool]:
     if "t3-thread://" in target:
         # The printed link is markdown, so drop the closing paren too.
         target = target.split("t3-thread://", 1)[1].rstrip("/)").rsplit("/", 1)[-1]
-    entries, _ = pairings()
+    entries = pairings()
     machine, separator, prefix = target.partition("/")
     known = dict(entries)
-    if separator and machine in known:
-        return [(machine, known[machine], prefix)], True
     if separator:
-        raise Usage(f"{machine} is not paired; known machines: " + ", ".join(known))
+        if machine in known:
+            return [(machine, known[machine], prefix)], True
+        if machine in MACHINES:
+            raise t3mcp.Failure(
+                f"{machine} is not paired; run `{T3MCP} pair {machine} --url URL` first"
+            )
+        raise Usage(f"{machine} is not a machine agents.py drives; use homelab or asus")
     return [(name, entry, target) for name, entry in entries], False
 
 
@@ -442,7 +505,7 @@ def on_agent(target: str, verb: str, action) -> tuple[str, dict, object]:
     raise Usage("\n".join(problems))
 
 
-async def followed(session, thread_id: str, seconds: float, limit: int, view: str):
+async def wait_run(session, thread_id: str, seconds: float, limit: int, view: str):
     """Wait for the run within the deadline, then read the tail.
 
     The server ends one wait at 45 seconds, so a longer deadline takes more
@@ -476,7 +539,7 @@ async def followed(session, thread_id: str, seconds: float, limit: int, view: st
 
 
 def exit_of(waited: dict | None, error=None) -> int:
-    """The exit status a followed run deserves."""
+    """The exit status a waited run deserves."""
     if error is not None:
         return EXIT_FAILED
     if waited is None:
@@ -487,7 +550,7 @@ def exit_of(waited: dict | None, error=None) -> int:
     return EXIT_OK if waited.get("status") in finished else EXIT_FAILED
 
 
-def report_follow(
+def report_wait(
     machine: str,
     thread_id: str,
     waited: dict,
@@ -495,7 +558,7 @@ def report_follow(
     show_all: bool,
     view: str = "messages",
 ) -> int:
-    """Print a followed run and return its exit status."""
+    """Print a run that was waited for and return its exit status."""
     running = bool(waited.get("timedOut"))
     status = waited.get("status") or "done"
     print(f"{label(machine, thread_id)}  {'still running' if running else status}")
@@ -509,46 +572,6 @@ def report_follow(
     return exit_of(waited)
 
 
-def command_machines(args) -> int:
-    entries, default = pairings()
-    answers = spread(
-        lambda entry: t3mcp.one(entry, "t3_thread_list", allProjects=True, limit=1),
-        entries,
-    )
-    known = dict(entries)
-    rows, payload = [], {}
-    for name, answer in answers:
-        entry = known[name]
-        alive = not isinstance(answer, t3mcp.Failure)
-        payload[name] = {
-            "url": entry["url"],
-            "access": entry["access"],
-            "expiresAt": entry["expiresAt"],
-            "answers": alive,
-            "default": name == default,
-        }
-        if not alive:
-            payload[name]["error"] = str(answer)
-        rows.append(
-            (
-                name + ("*" if name == default else ""),
-                entry["url"],
-                entry["access"],
-                "answers" if alive else "no answer",
-                ending(entry),
-            )
-        )
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK
-    for name, answer in answers:
-        if isinstance(answer, t3mcp.Failure):
-            print(f"agents: {answer}", file=sys.stderr)
-    for line in table(rows):
-        print(line)
-    return EXIT_OK
-
-
 def fetch_threads(entry: dict, args):
     """One machine's threads on every page, and its project titles.
 
@@ -559,7 +582,7 @@ def fetch_threads(entry: dict, args):
     # and no limit pages through every unsettled thread.
     page_size = min(args.limit, 100) if args.limit else 100
     arguments = {"limit": page_size, "includeSubagents": False}
-    if not args.all:
+    if not args.include_settled:
         arguments["settled"] = False
     if args.search:
         arguments["titleContains"] = args.search
@@ -596,10 +619,13 @@ def fetch_threads(entry: dict, args):
     return t3mcp.run_mcp(entry, load)
 
 
-def command_list(args) -> int:
+def command_ps(args) -> int:
     if args.project is not None and not args.project.strip():
         raise Usage("--project needs a name or path")
-    entries = pairings()[0] if args.server is None else [picked(args.server)]
+    states = machine_states()
+    entries = [(name, entry) for name, entry in states if entry is not None]
+    if not entries:
+        raise unpaired()
     answers = spread(lambda entry: fetch_threads(entry, args), entries)
     known = dict(entries)
     found, problems, payload, misses = [], [], {}, []
@@ -608,9 +634,7 @@ def command_list(args) -> int:
         if isinstance(answer, Problem):
             payload[name] = {"error": answer.message}
             misses.append(answer.message)
-            problems.append(
-                (name, "no project", "", "", f"(nothing matches {args.project!r})")
-            )
+            problems.append((name, "no project", "", "", "no match"))
             continue
         if isinstance(answer, t3mcp.Failure):
             payload[name] = {"error": str(answer)}
@@ -628,6 +652,12 @@ def command_list(args) -> int:
         answered = True
         for thread in page.get("threads") or []:
             found.append((thread.get("updatedAt") or "", name, thread, titles))
+    for name, entry in states:
+        if entry is None:
+            payload[name] = {"error": f"{name} is not paired"}
+            problems.append(
+                (name, "not paired", "", "", f"run `{T3MCP} pair {name} --url URL`")
+            )
     found.sort(key=lambda row: row[0], reverse=True)
     rows = [
         (
@@ -640,15 +670,16 @@ def command_list(args) -> int:
         for _, name, thread, titles in (found[: args.limit] if args.limit else found)
     ]
     rows += problems
-    if misses and not answered:
-        # No queried machine has that project, so no row can answer.
+    failed = any(isinstance(answer, t3mcp.Failure) for _, answer in answers)
+    if misses and not answered and not failed:
+        # Every machine that answered had no such project, so no row can help.
         if args.json:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
             return EXIT_USAGE
         raise Usage("\n\n".join(misses))
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK
+        return EXIT_OK if answered else EXIT_FAILED
     for name, answer in answers:
         if isinstance(answer, Problem):
             print(f"agents: {answer.message}", file=sys.stderr)
@@ -657,70 +688,48 @@ def command_list(args) -> int:
     for line in table(rows):
         print(line)
     if not found and answered:
-        empty = "no agents" if args.all else "no unsettled agents"
+        empty = "no agents" if args.include_settled else "no unsettled agents"
         print(f"{empty} in {args.project}" if args.project else empty)
-    return EXIT_OK
+    return EXIT_OK if answered else EXIT_FAILED
 
 
 def command_projects(args) -> int:
-    machine, entry = picked(args.server)
-    payload = t3mcp.one(entry, "t3_project_list")
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK
-    projects = projects_of(payload)
-    if not projects:
-        print(f"{machine} has no projects")
-        return EXIT_OK
-    for line in table(
-        [
-            (machine, project.get("title") or "", project.get("workspaceRoot") or "")
+    states = machine_states()
+    entries = [(name, entry) for name, entry in states if entry is not None]
+    if not entries:
+        raise unpaired()
+    answers = spread(lambda entry: t3mcp.one(entry, "t3_project_list"), entries)
+    payload, rows, empty, notes = {}, [], [], []
+    answered = False
+    for name, answer in answers:
+        if isinstance(answer, t3mcp.Failure):
+            payload[name] = {"error": str(answer)}
+            print(f"agents: {answer}", file=sys.stderr)
+            continue
+        payload[name] = answer
+        answered = True
+        projects = projects_of(answer)
+        if not projects:
+            empty.append(name)
+            continue
+        rows += [
+            (name, project.get("title") or "", project.get("workspaceRoot") or "")
             for project in projects
         ]
-    ):
-        print(line)
-    return EXIT_OK
-
-
-def command_models(args) -> int:
-    machine, entry = picked(args.server)
-    payload = t3mcp.one(entry, "orchestrator_capabilities")
+    for name, entry in states:
+        if entry is None:
+            payload[name] = {"error": f"{name} is not paired"}
+            notes.append(f"{name} is not paired")
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK
-    offered = [
-        provider
-        for provider in payload.get("providers") or []
-        if provider.get("providerInstanceId") == "pi"
-    ]
-    usable = [
-        provider
-        for provider in offered
-        if "disabled" not in " ".join(provider.get("constraints") or []).lower()
-    ]
-    if not usable:
-        if offered:
-            raise t3mcp.Failure(
-                f"{machine} has the pi provider disabled; launch there through "
-                f"{T3MCP} with another provider"
-            )
-        raise t3mcp.Failure(f"{machine} does not offer the pi provider")
-    models = usable[0].get("models") or []
-    for line in table(
-        [
-            (machine, model["id"], model.get("label") or "")
-            for model in models
-        ]
-    ):
+        return EXIT_OK if answered else EXIT_FAILED
+    for note in notes:
+        print(f"agents: {note}", file=sys.stderr)
+    for line in table(rows):
         print(line)
-    omitted = usable[0].get("omittedModels")
-    if omitted:
-        print(
-            f"({omitted} more models are not listed; "
-            f"{T3MCP} call orchestrator_capabilities "
-            "'{\"search\":\"NAME\"}' finds them)"
-        )
-    return EXIT_OK
+    for name in empty:
+        print(f"{name} has no projects")
+    return EXIT_OK if answered else EXIT_FAILED
 
 
 def started_line(machine: str, started: dict) -> str:
@@ -734,7 +743,7 @@ def command_start(args) -> int:
     mode = access_mode(args.mode, entry)
     arguments = {
         "title": args.title,
-        "modelSelection": {"provider": "pi", "model": args.model.removeprefix("pi/")},
+        "modelSelection": model_for(machine, args.heavy),
         "clientRequestId": str(uuid.uuid4()),
     }
     arguments["runtimeMode"] = mode
@@ -756,14 +765,14 @@ def command_start(args) -> int:
         else:
             arguments["scratch"] = True
         started = await t3mcp.call_tool(session, "t3_thread_launch", arguments)
-        if not args.follow:
+        if not args.wait:
             return started, None, [], None
         if not args.json:
-            # The id must reach stdout even if the follow never comes back.
+            # The id must reach stdout even if the wait never comes back.
             print(started_line(machine, started), flush=True)
         try:
-            waited, items = await followed(
-                session, started["threadId"], FOLLOW_SECONDS, 10, "messages"
+            waited, items = await wait_run(
+                session, started["threadId"], WAIT_SECONDS, 10, "messages"
             )
         except t3mcp.Failure as error:
             return started, None, [], error
@@ -782,22 +791,22 @@ def command_start(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
     if error is not None:
-        print(f"agents: follow failed: {error}", file=sys.stderr)
+        print(f"agents: wait failed: {error}", file=sys.stderr)
         return EXIT_FAILED
-    if not args.follow:
+    if not args.wait:
         print(started_line(machine, started))
         return EXIT_OK
-    return report_follow(machine, started["threadId"], waited, items, False)
+    return report_wait(machine, started["threadId"], waited, items, False)
 
 
-def command_follow(args) -> int:
+def command_wait(args) -> int:
     view = "activity" if args.activity else "messages"
     limit = 100 if args.all else 10
 
     async def action(session, machine, thread):
-        return await followed(session, thread["threadId"], args.timeout, limit, view)
+        return await wait_run(session, thread["threadId"], args.timeout, limit, view)
 
-    machine, thread, (waited, items) = on_agent(args.id, "follow", action)
+    machine, thread, (waited, items) = on_agent(args.id, "wait", action)
     if args.json:
         print(
             json.dumps(
@@ -805,7 +814,7 @@ def command_follow(args) -> int:
             )
         )
         return exit_of(waited)
-    return report_follow(machine, thread["threadId"], waited, items, args.all, view)
+    return report_wait(machine, thread["threadId"], waited, items, args.all, view)
 
 
 def command_read(args) -> int:
@@ -847,14 +856,14 @@ def command_send(args) -> int:
         if args.fresh:
             arguments["freshContext"] = True
         sent = await t3mcp.call_tool(session, "t3_thread_send", arguments)
-        if not args.follow:
+        if not args.wait:
             return sent, None, [], None
         if not args.json:
-            # The id must reach stdout even if the follow never comes back.
+            # The id must reach stdout even if the wait never comes back.
             print(f"sent {label(machine, thread['threadId'])}", flush=True)
         try:
-            waited, items = await followed(
-                session, thread["threadId"], FOLLOW_SECONDS, 10, "messages"
+            waited, items = await wait_run(
+                session, thread["threadId"], WAIT_SECONDS, 10, "messages"
             )
         except t3mcp.Failure as error:
             return sent, None, [], error
@@ -870,12 +879,12 @@ def command_send(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
     if error is not None:
-        print(f"agents: follow failed: {error}", file=sys.stderr)
+        print(f"agents: wait failed: {error}", file=sys.stderr)
         return EXIT_FAILED
-    if not args.follow:
+    if not args.wait:
         print(f"sent {label(machine, thread['threadId'])}")
         return EXIT_OK
-    return report_follow(machine, thread["threadId"], waited, items, False)
+    return report_wait(machine, thread["threadId"], waited, items, False)
 
 
 def command_stop(args) -> int:
@@ -944,10 +953,10 @@ def parse(argv: list[str]):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agents",
-        description="Orchestrate T3 Code agents on the paired machines.",
-        epilog="Exit status is 0 when the work finished, 1 when a call failed "
-        "or the followed run did not finish, 2 for a usage mistake, and 3 when "
-        "a followed thread is still running.",
+        description="Orchestrate T3 Code agents on homelab and asus.",
+        epilog="Exit status is 0 when the work finished, 1 when no machine "
+        "answered or a waited run did not finish, 2 for a usage mistake, and 3 "
+        "when a waited thread is still running.",
     )
     parser.add_argument("--json", action="store_true", help="print the tool payloads")
     # The same flag again, so it works after the verb too; SUPPRESS keeps the
@@ -959,39 +968,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
-    machines_parser = commands.add_parser(
-        "machines", parents=[common], help="list the paired machines and who answers"
-    )
-    machines_parser.set_defaults(handler=command_machines)
-
-    list_parser = commands.add_parser(
-        "list",
+    ps_parser = commands.add_parser(
+        "ps",
         parents=[common],
-        help="unsettled agents on every machine, newest update first",
-        description="Unsettled top-level agents on every machine, newest update "
+        help="unsettled agents on both machines, newest update first",
+        description="Unsettled top-level agents on homelab and asus, newest update "
         "first, with the project each one is in. A row reads working while its "
-        "run is live and inbox otherwise. --all also shows settled.",
+        "run is live and inbox otherwise. --include-settled also shows settled.",
     )
-    list_parser.add_argument("--server", help="only this machine")
-    list_parser.add_argument("--project", help="only this project, by name or path")
-    list_parser.add_argument(
+    ps_parser.add_argument("--project", help="only this project, by name or path")
+    ps_parser.add_argument(
         "--limit", type=positive, help="show only this many agents; all by default"
     )
-    list_parser.add_argument("--search", help="only titles containing this text")
-    list_parser.add_argument("--all", action="store_true", help="include settled agents")
-    list_parser.set_defaults(handler=command_list)
+    ps_parser.add_argument("--search", help="only titles containing this text")
+    ps_parser.add_argument(
+        "--include-settled", action="store_true", help="include settled agents"
+    )
+    ps_parser.set_defaults(handler=command_ps)
 
     projects_parser = commands.add_parser(
-        "projects", parents=[common], help="projects on one machine"
+        "projects", parents=[common], help="projects on both machines"
     )
-    projects_parser.add_argument("--server", help="machine to ask; defaults to the default")
     projects_parser.set_defaults(handler=command_projects)
-
-    models_parser = commands.add_parser(
-        "models", parents=[common], help="pi models one machine offers"
-    )
-    models_parser.add_argument("--server", help="machine to ask; defaults to the default")
-    models_parser.set_defaults(handler=command_models)
 
     start_parser = commands.add_parser(
         "start", parents=[common], help="start an agent and print its id"
@@ -1001,11 +999,14 @@ def build_parser() -> argparse.ArgumentParser:
     where = start_parser.add_mutually_exclusive_group()
     where.add_argument("--project", help="project to work in, by name or path")
     where.add_argument("--scratch", action="store_true", help="no project; the default")
-    start_parser.add_argument("--server", help="machine to start it on")
     start_parser.add_argument(
-        "--model",
-        default="default",
-        help="pi model id, without the pi/ prefix; defaults to the harness default",
+        "--server",
+        choices=MACHINES,
+        default=DEFAULT_MACHINE,
+        help="machine to start it on; homelab is the default",
+    )
+    start_parser.add_argument(
+        "--heavy", action="store_true", help="use this machine's heavy model"
     )
     start_parser.add_argument(
         "--mode",
@@ -1013,23 +1014,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="runtime mode; T3 has no read-only launch, so approval-required is "
         "the lowest, and the pairing's access is the default",
     )
-    start_parser.add_argument("--follow", action="store_true", help="wait for the first run")
+    start_parser.add_argument("--wait", action="store_true", help="wait for the first run")
     start_parser.set_defaults(handler=command_start)
 
-    follow_parser = commands.add_parser(
-        "follow", parents=[common], help="wait for an agent and print its answer"
+    wait_parser = commands.add_parser(
+        "wait", parents=[common], help="wait for an agent and print its answer"
     )
-    follow_parser.add_argument("id")
-    follow_parser.add_argument(
-        "--timeout", type=seconds, default=FOLLOW_SECONDS, help="seconds to wait"
+    wait_parser.add_argument("id")
+    wait_parser.add_argument(
+        "--timeout", type=seconds, default=WAIT_SECONDS, help="seconds to wait"
     )
-    follow_parser.add_argument(
+    wait_parser.add_argument(
         "--all", action="store_true", help="print every recent item, 100 at most"
     )
-    follow_parser.add_argument(
+    wait_parser.add_argument(
         "--activity", action="store_true", help="the latest item, commands included"
     )
-    follow_parser.set_defaults(handler=command_follow)
+    wait_parser.set_defaults(handler=command_wait)
 
     read_parser = commands.add_parser(
         "read", parents=[common], help="print an agent's recent items, oldest first"
@@ -1050,7 +1051,7 @@ def build_parser() -> argparse.ArgumentParser:
     send_parser.add_argument("id")
     send_parser.add_argument("message", nargs="?", help="text, or - for stdin")
     send_parser.add_argument("--fresh", action="store_true", help="drop the earlier context")
-    send_parser.add_argument("--follow", action="store_true", help="wait for the run")
+    send_parser.add_argument("--wait", action="store_true", help="wait for the run")
     send_parser.set_defaults(handler=command_send)
 
     stop_parser = commands.add_parser(
