@@ -18,12 +18,15 @@ ID, and keep the link verbatim for your final reply, because that is how the
 user opens the thread.
 
 `--wait` waits two minutes and prints the last answer. A timeout exits 3 and
-leaves the agent running, so wait again rather than starting over. `wait ID`
-does the same for a thread started earlier. A run that failed or was
-interrupted exits 1, and `read` still shows its last item. `read` prints the
-recent trail when the answer is not enough. `send` adds a turn in the same
-context, and `send --wait` holds for its answer. `settle` marks the thread
-settled once its work is done.
+prints the last activity item. The agent is still running, so wait again rather
+than starting over. `wait ID` does the same for a thread started earlier. A run
+that failed or was interrupted exits 1, and `read` still shows the stop reason
+or error in its trail.
+`read` prints the activity trail when the answer is not enough.
+`--no-toolcalls` drops commands and other tool calls but keeps the reasoning,
+any approval prompt, and a delegate's answer.
+`send` adds a turn in the same context, and `send --wait` holds for its answer.
+`settle` marks the thread settled once its work is done.
 
 `stop` interrupts a running turn and keeps the thread. `send --fresh` starts a
 new session inside the same thread, like `/clear`.

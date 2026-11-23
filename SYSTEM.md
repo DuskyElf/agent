@@ -16,8 +16,8 @@ All custom tools are under `~/.pi/agent/tools/`:
 * agents.py ps [--project P] [--limit N] [--search Q] [--include-settled]
 * agents.py projects
 * agents.py start TITLE [--task T|-] [--project P|--scratch] [--server homelab*|asus] [--heavy] [--mode LEVEL] [--wait]
-* agents.py wait ID [--timeout S] [--all] [--activity]
-* agents.py read ID [--limit N] [--activity] [--full]
+* agents.py wait ID [--timeout S]
+* agents.py read ID [--limit N] [--no-toolcalls] [--full]
 * agents.py send ID [MSG|-] [--fresh] [--wait]
 * agents.py stop ID [--reason R] | settle ID [--reopen]
 * t3mcp.py {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents.py does not wrap

@@ -5,8 +5,8 @@
     agents.py projects
     agents.py start TITLE [--task T|-] [--project P|--scratch] [--server homelab|asus]
                              [--heavy] [--mode LEVEL] [--wait]
-    agents.py wait ID [--timeout S] [--all] [--activity]
-    agents.py read ID [--limit N] [--activity] [--full]
+    agents.py wait ID [--timeout S]
+    agents.py read ID [--limit N] [--no-toolcalls] [--full]
     agents.py send ID [MSG|-] [--fresh] [--wait]
     agents.py stop ID [--reason R]
     agents.py settle ID [--reopen]
@@ -50,6 +50,17 @@ WAIT_SECONDS = 120
 TAIL_CHARS = 2000
 # The read schema's maximum, the size T3 cuts a tool result at.
 FULL_CHARS = 20000
+# The activity item types that T3's work log treats as hideable tool calls.
+# A subagent stays out: its item carries the delegate's answer.
+TOOL_TYPES = {
+    "command_execution",
+    "file_change",
+    "file_search",
+    "web_search",
+    "dynamic_tool",
+}
+# A run in one of these states has ended; a missing status counts as ended too.
+FINISHED_STATUSES = (None, "completed", "idle")
 # beforePosition reads the tail of a thread when it is past the newest item.
 END = 2**31 - 1
 SHORT = 8
@@ -505,12 +516,39 @@ def on_agent(target: str, verb: str, action) -> tuple[str, dict, object]:
     raise Usage("\n".join(problems))
 
 
-async def wait_run(session, thread_id: str, seconds: float, limit: int, view: str):
-    """Wait for the run within the deadline, then read the tail.
+async def last_activity(session, thread_id: str) -> list[dict]:
+    """The newest activity item worth printing, skipping a run's final checkpoint.
+
+    T3 appends a checkpoint whose text is the changed-file summary, which says
+    nothing on its own, so the item before it is the one that explains a stop.
+    """
+    payload = await t3mcp.call_tool(
+        session,
+        "t3_thread_read",
+        {
+            "threadId": thread_id,
+            "view": "activity",
+            "limit": 5,
+            "maxCharsPerItem": TAIL_CHARS,
+            "beforePosition": END,
+        },
+    )
+    items = [
+        item for item in payload.get("items") or [] if item.get("type") != "checkpoint"
+    ]
+    return items[-1:]
+
+
+async def wait_run(session, thread_id: str, seconds: float):
+    """Wait for the run within the deadline, then read what to print.
 
     The server ends one wait at 45 seconds, so a longer deadline takes more
     than one call. A wait that hands back `next` is asking to end the turn,
     not for another wait.
+
+    A run still open shows its last activity item, so a timeout says what the
+    agent is doing. A finished run shows its last answer, or its last activity
+    item when it gave none, so a failed or stopped run still shows why.
     """
     deadline = time.monotonic() + seconds
     while True:
@@ -524,18 +562,27 @@ async def wait_run(session, thread_id: str, seconds: float, limit: int, view: st
             break
         if time.monotonic() >= deadline:
             break
+    if waited.get("timedOut") or waited.get("status") not in FINISHED_STATUSES:
+        return waited, await last_activity(session, thread_id)
     payload = await t3mcp.call_tool(
         session,
         "t3_thread_read",
         {
             "threadId": thread_id,
-            "view": view,
-            "limit": min(limit, 100),
+            "view": "messages",
+            "limit": 10,
             "maxCharsPerItem": TAIL_CHARS,
             "beforePosition": END,
         },
     )
-    return waited, payload.get("items") or []
+    items = payload.get("items") or []
+    assistant = [item for item in items if item.get("type") == "assistant_message"]
+    run_id = waited.get("runId")
+    if run_id:
+        assistant = [item for item in assistant if item.get("runId") == run_id]
+    if assistant:
+        return waited, assistant[-1:]
+    return waited, await last_activity(session, thread_id)
 
 
 def exit_of(waited: dict | None, error=None) -> int:
@@ -546,8 +593,7 @@ def exit_of(waited: dict | None, error=None) -> int:
         return EXIT_OK
     if waited.get("timedOut"):
         return EXIT_RUNNING
-    finished = (None, "completed", "idle")
-    return EXIT_OK if waited.get("status") in finished else EXIT_FAILED
+    return EXIT_OK if waited.get("status") in FINISHED_STATUSES else EXIT_FAILED
 
 
 def report_wait(
@@ -555,20 +601,12 @@ def report_wait(
     thread_id: str,
     waited: dict,
     items: list[dict],
-    show_all: bool,
-    view: str = "messages",
 ) -> int:
     """Print a run that was waited for and return its exit status."""
     running = bool(waited.get("timedOut"))
     status = waited.get("status") or "done"
     print(f"{label(machine, thread_id)}  {'still running' if running else status}")
-    if show_all:
-        print_items(items)
-    elif running or view == "activity" or status != "completed":
-        print_items(items[-1:])
-    else:
-        assistant = [item for item in items if item.get("type") == "assistant_message"]
-        print_items(assistant[-1:])
+    print_items(items)
     return exit_of(waited)
 
 
@@ -772,7 +810,7 @@ def command_start(args) -> int:
             print(started_line(machine, started), flush=True)
         try:
             waited, items = await wait_run(
-                session, started["threadId"], WAIT_SECONDS, 10, "messages"
+                session, started["threadId"], WAIT_SECONDS
             )
         except t3mcp.Failure as error:
             return started, None, [], error
@@ -796,15 +834,12 @@ def command_start(args) -> int:
     if not args.wait:
         print(started_line(machine, started))
         return EXIT_OK
-    return report_wait(machine, started["threadId"], waited, items, False)
+    return report_wait(machine, started["threadId"], waited, items)
 
 
 def command_wait(args) -> int:
-    view = "activity" if args.activity else "messages"
-    limit = 100 if args.all else 10
-
     async def action(session, machine, thread):
-        return await wait_run(session, thread["threadId"], args.timeout, limit, view)
+        return await wait_run(session, thread["threadId"], args.timeout)
 
     machine, thread, (waited, items) = on_agent(args.id, "wait", action)
     if args.json:
@@ -814,12 +849,14 @@ def command_wait(args) -> int:
             )
         )
         return exit_of(waited)
-    return report_wait(machine, thread["threadId"], waited, items, args.all, view)
+    return report_wait(machine, thread["threadId"], waited, items)
 
 
 def command_read(args) -> int:
-    view = "activity" if args.activity else "messages"
     cap = FULL_CHARS if args.full else TAIL_CHARS
+    # Reading the server's maximum gives a filtered read the best chance of
+    # filling --limit; a single page is all it looks at.
+    fetch = 100 if args.no_toolcalls else min(args.limit, 100)
 
     async def action(session, machine, thread):
         return await t3mcp.call_tool(
@@ -827,14 +864,21 @@ def command_read(args) -> int:
             "t3_thread_read",
             {
                 "threadId": thread["threadId"],
-                "view": view,
-                "limit": min(args.limit, 100),
+                "view": "activity",
+                "limit": fetch,
                 "maxCharsPerItem": cap,
                 "beforePosition": END,
             },
         )
 
     _, _, payload = on_agent(args.id, "read", action)
+    if args.no_toolcalls:
+        kept = [
+            item
+            for item in payload.get("items") or []
+            if item.get("type") not in TOOL_TYPES
+        ]
+        payload["items"] = kept[-args.limit :]
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK
@@ -863,7 +907,7 @@ def command_send(args) -> int:
             print(f"sent {label(machine, thread['threadId'])}", flush=True)
         try:
             waited, items = await wait_run(
-                session, thread["threadId"], WAIT_SECONDS, 10, "messages"
+                session, thread["threadId"], WAIT_SECONDS
             )
         except t3mcp.Failure as error:
             return sent, None, [], error
@@ -884,7 +928,7 @@ def command_send(args) -> int:
     if not args.wait:
         print(f"sent {label(machine, thread['threadId'])}")
         return EXIT_OK
-    return report_wait(machine, thread["threadId"], waited, items, False)
+    return report_wait(machine, thread["threadId"], waited, items)
 
 
 def command_stop(args) -> int:
@@ -1018,29 +1062,34 @@ def build_parser() -> argparse.ArgumentParser:
     start_parser.set_defaults(handler=command_start)
 
     wait_parser = commands.add_parser(
-        "wait", parents=[common], help="wait for an agent and print its answer"
+        "wait",
+        parents=[common],
+        help="wait for an agent and print its answer",
+        description="Wait for an agent's run to finish, then print its last "
+        "answer. A timeout prints the last activity item instead and exits 3.",
     )
     wait_parser.add_argument("id")
     wait_parser.add_argument(
         "--timeout", type=seconds, default=WAIT_SECONDS, help="seconds to wait"
     )
-    wait_parser.add_argument(
-        "--all", action="store_true", help="print every recent item, 100 at most"
-    )
-    wait_parser.add_argument(
-        "--activity", action="store_true", help="the latest item, commands included"
-    )
     wait_parser.set_defaults(handler=command_wait)
 
     read_parser = commands.add_parser(
-        "read", parents=[common], help="print an agent's recent items, oldest first"
+        "read",
+        parents=[common],
+        help="print an agent's activity, oldest first",
+        description="Print a thread's activity trail, oldest first, with its "
+        "messages, reasoning, commands and the rest. --no-toolcalls leaves out "
+        "commands and other tool calls.",
     )
     read_parser.add_argument("id")
     read_parser.add_argument(
         "--limit", type=positive, default=10, help="items to print, 100 at most"
     )
     read_parser.add_argument(
-        "--activity", action="store_true", help="every item, not only messages"
+        "--no-toolcalls",
+        action="store_true",
+        help="leave out tool calls; keep reasoning and approvals",
     )
     read_parser.add_argument("--full", action="store_true", help="do not cut long items")
     read_parser.set_defaults(handler=command_read)
