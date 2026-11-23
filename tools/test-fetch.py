@@ -3,9 +3,15 @@
 
     python3 test-fetch.py
 
-Covers the address rule, the request guard (redirects, WebSockets), the keyword
-and LLM filters, screenshot decoding, image refusal, run pruning, error shape
-and exit codes. A rendered page is tested by running fetch against a real page.
+Covers the address rule, the plain fetch and its trafilatura extraction, the
+request guard (redirects, WebSockets), the keyword and LLM filters, screenshot
+decoding, image refusal, run pruning, error shape and exit codes. A rendered
+page is tested by running fetch against a real page.
+
+The plain-fetch tests import trafilatura, so the script re-executes itself under
+the built wrapper's interpreter when the one it started with cannot. Build the
+wrapper first (`nix-build fetch.nix -o fetch`); without it those tests are
+skipped.
 """
 
 import asyncio
@@ -15,6 +21,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +33,48 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+WRAPPER = os.path.join(HERE, "fetch")
+
+
+def wrapper_python():
+    """The interpreter the built wrapper runs, which has trafilatura."""
+    try:
+        with open(WRAPPER, encoding="utf-8") as handle:
+            text = handle.read()
+    except OSError:
+        return None
+    match = re.search(r"^exec (\S+python\S*) ", text, re.MULTILINE)
+    return match.group(1) if match else None
+
+
+def reexec_as_wrapper_python():
+    """Re-run under the built wrapper's interpreter when trafilatura is missing.
+
+    The marker stops the loop a stale wrapper (built before trafilatura was a
+    dependency) would otherwise cause: that interpreter cannot import it either.
+    """
+    if os.environ.get("FETCH_TEST_REEXEC"):
+        return
+    try:
+        import trafilatura  # noqa: F401
+
+        return
+    except ImportError:
+        pass
+    python = wrapper_python()
+    if python:
+        os.environ["FETCH_TEST_REEXEC"] = "1"
+        os.execv(python, [python, os.path.abspath(__file__), *sys.argv[1:]])
+
+
+reexec_as_wrapper_python()
+try:
+    import trafilatura  # noqa: F401
+
+    HAS_TRAFILATURA = True
+except ImportError:
+    HAS_TRAFILATURA = False
+
 SPEC = importlib.util.spec_from_file_location("fetch_tool", os.path.join(HERE, "fetch.py"))
 fetch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fetch)
@@ -55,6 +104,54 @@ class AddressRule(unittest.TestCase):
     def test_fails_closed_on_a_name_that_does_not_resolve(self):
         self.assertFalse(fetch.is_public("https://nothing.invalid/"))
 
+    def test_the_plain_path_refuses_a_private_url_before_connecting(self):
+        # No stub here: download() checks the URL itself, so a caller that
+        # bypasses main() still gets the rule.
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.plain_document("http://127.0.0.1/")
+        self.assertIn("not at a public", str(caught.exception))
+
+
+class Encoding(unittest.TestCase):
+    def test_percent_encodes_a_path_and_a_query(self):
+        self.assertEqual(
+            fetch.encoded_url("https://example.com/köln?q=a b"),
+            "https://example.com/k%C3%B6ln?q=a%20b",
+        )
+
+    def test_leaves_an_encoded_url_alone(self):
+        self.assertEqual(
+            fetch.encoded_url("https://example.com/k%C3%B6ln?q=a%20b"),
+            "https://example.com/k%C3%B6ln?q=a%20b",
+        )
+        self.assertEqual(
+            fetch.encoded_url("https://xn--mnchen-3ya.de/"), "https://xn--mnchen-3ya.de/"
+        )
+
+    def test_encodes_a_non_ascii_host(self):
+        self.assertEqual(
+            fetch.encoded_url("https://münchen.de/"), "https://xn--mnchen-3ya.de/"
+        )
+
+    def test_keeps_the_port_and_case_folds_an_idn_host(self):
+        self.assertEqual(
+            fetch.encoded_url("https://MÜNCHEN.de:8443/x"),
+            "https://xn--mnchen-3ya.de:8443/x",
+        )
+
+    def test_leaves_an_ipv6_literal_alone(self):
+        self.assertEqual(
+            fetch.encoded_url("http://[::1]:8080/a b"), "http://[::1]:8080/a%20b"
+        )
+
+    def test_encodes_non_ascii_userinfo(self):
+        self.assertEqual(
+            fetch.encoded_url("http://ü:pw@example.com/x"), "http://%C3%BC:pw@example.com/x"
+        )
+        self.assertEqual(
+            fetch.encoded_url("http://ü:pw@[::1]:80/x"), "http://%C3%BC:pw@[::1]:80/x"
+        )
+
 
 class Filters(unittest.TestCase):
     def test_keyword_keeps_matching_paragraphs(self):
@@ -70,6 +167,249 @@ class Filters(unittest.TestCase):
     def test_keyword_ignores_short_words(self):
         text = "a b c"
         self.assertEqual(fetch.keyword_filter(text, "a b"), (text, False))
+
+
+ARTICLE = """<!doctype html><html><head><title>Kernel notes</title></head><body>
+<nav><a href="/">Home</a> <a href="/blog">Blog</a></nav>
+<article>
+<h1>Kernel notes</h1>
+<p>The kernel keeps its configuration in a file that the build reads once, and a
+change to that file rebuilds the whole image from the same sources.</p>
+<h2>Build</h2>
+<p>Building the image takes one pass over the configuration and does not touch
+the network when every source is already in the store.</p>
+<ul><li>alpha</li><li>beta</li></ul>
+</article>
+<footer>copyright footer junk</footer>
+</body></html>"""
+
+# A body big enough to hold a page, holding one line of it: what a page that
+# builds itself with JavaScript looks like to the extractor. Kept near the
+# crates.io shell (5.5 KB) so the body-size threshold stays pinned.
+SHELL = (
+    '<html><head><title>App</title></head><body><div id="app"></div>'
+    "<p>Loading.</p>" + "<script>var a = 1;</script>" * 220 + "</body></html>"
+)
+
+# The small version of the same page: under SHORT_BODY_BYTES, but it says why.
+JS_SHELL = (
+    '<html><head><title>void</title></head><body><div id="app"></div>'
+    "<p>For full functionality of this site it is necessary to enable JavaScript.</p>"
+    "</body></html>"
+)
+
+
+class _Page(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/hop"):
+            self.send_response(302)
+            self.send_header("Location", "/sub/article")
+            self.end_headers()
+        elif self.path.startswith("/bounce"):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.9/private")
+            self.end_headers()
+        elif self.path.startswith("/json"):
+            self.answer(b'{"answer": 42}', content_type="application/json")
+        elif self.path.startswith("/text"):
+            self.answer(b"plain text page", content_type="text/plain; charset=utf-8")
+        elif self.path.startswith("/pdf"):
+            self.answer(b"%PDF-1.4\n", content_type="application/pdf")
+        elif self.path.startswith("/short"):
+            self.answer(b"<html><body><article><p>Hi there.</p></article></body></html>")
+        elif self.path.startswith("/shell"):
+            self.answer(SHELL.encode())
+        elif self.path.startswith("/jsshell"):
+            self.answer(JS_SHELL.encode())
+        elif self.path.startswith("/k%C3%B6ln"):
+            self.answer(ARTICLE.encode())
+        elif self.path.startswith("/a%20b"):
+            self.answer(ARTICLE.encode())
+        elif self.path.startswith("/blocked"):
+            self.answer(b"<html><body>go away</body></html>", status=403)
+        elif self.path.startswith("/bad"):
+            self.answer(b"nope", status=400)
+        elif self.path.startswith("/noisy"):
+            self.send_response(400, "x" * 400 + " y")
+            self.end_headers()
+        elif self.path.startswith("/empty"):
+            self.answer(
+                b'<html><body><div id="app"></div><script>render()</script></body></html>'
+            )
+        elif self.path.startswith("/big"):
+            self.answer(b"x" * 5000)
+        elif self.path.startswith(("/article", "/sub/article")):
+            self.answer(ARTICLE.encode())
+        else:
+            self.answer(b"<html><body>no such page</body></html>", status=404)
+
+    def answer(self, body, status=200, content_type="text/html; charset=utf-8"):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+@unittest.skipUnless(HAS_TRAFILATURA, "build the wrapper first: nix-build fetch.nix -o fetch")
+class PlainFetch(unittest.TestCase):
+    """The default path, against a local server, with the address rule stubbed
+    to allow loopback."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.server = HTTPServer(("127.0.0.1", 0), _Page)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.server.server_port}"
+        self.real_peer_is_public = fetch.peer_is_public
+        self.saved = (fetch.is_public, fetch.peer_is_public, fetch.MAX_DOCUMENT_BYTES)
+        fetch.is_public = lambda url: url.startswith(self.base)
+        fetch.peer_is_public = lambda response: True
+
+    def tearDown(self):
+        fetch.is_public, fetch.peer_is_public, fetch.MAX_DOCUMENT_BYTES = self.saved
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def test_extracts_the_article_and_drops_the_chrome(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            answer = fetch.fetch(self.base + "/article", False, None, self.tmp.name)
+        self.assertEqual(answer["extractor"], "trafilatura")
+        self.assertEqual(answer["status"], 200)
+        self.assertIsNone(answer["note"])
+        self.assertEqual(errors.getvalue(), "")
+        self.assertIn("# Kernel notes", answer["text"])
+        self.assertIn("Building the image takes one pass", answer["text"])
+        self.assertNotIn("copyright", answer["text"])
+        with open(answer["text_file"], encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), answer["text"])
+
+    def test_follows_a_redirect(self):
+        answer = fetch.fetch(self.base + "/hop", False, None, self.tmp.name)
+        self.assertEqual(answer["status"], 200)
+        self.assertIn("# Kernel notes", answer["text"])
+        self.assertEqual(answer["url"], self.base + "/hop")
+
+    def test_a_loopback_peer_is_not_public(self):
+        # The real accessor, not the stub setUp installs: it reaches into the
+        # socket, and a future Python could change that path without failing
+        # anything else.
+        with fetch.OPENER.open(self.base + "/article", timeout=5) as response:
+            self.assertFalse(self.real_peer_is_public(response))
+
+    def test_redirect_to_a_non_public_address_fails_without_a_browser_hint(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/bounce", False, None, self.tmp.name)
+        self.assertIn("non-public", str(caught.exception))
+        self.assertNotIn("--crawl4ai", str(caught.exception))
+
+    def test_a_non_public_peer_is_dropped(self):
+        fetch.peer_is_public = lambda response: False
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/article", False, None, self.tmp.name)
+        self.assertIn("did not reach a public address", str(caught.exception))
+
+    def test_a_non_ascii_path_is_percent_encoded(self):
+        # The unencoded form worked through Chromium before this default.
+        answer = fetch.fetch(self.base + "/köln", False, None, self.tmp.name)
+        self.assertEqual(answer["status"], 200)
+        self.assertIn("# Kernel notes", answer["text"])
+
+    def test_a_space_in_the_path_is_percent_encoded(self):
+        answer = fetch.fetch(self.base + "/a b", False, None, self.tmp.name)
+        self.assertEqual(answer["status"], 200)
+        self.assertIn("# Kernel notes", answer["text"])
+
+    def test_a_long_reason_is_capped_to_one_line(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/noisy", False, None, self.tmp.name)
+        message = str(caught.exception)
+        self.assertNotIn("\n", message)
+        self.assertLessEqual(len(message), 320)
+        self.assertIn("HTTP 400", message)
+
+    def test_status_error_names_the_browser(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/blocked", False, None, self.tmp.name)
+        self.assertIn("HTTP 403", str(caught.exception))
+        self.assertIn("--crawl4ai", str(caught.exception))
+
+    def test_a_bad_request_does_not_name_the_browser(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/bad", False, None, self.tmp.name)
+        self.assertIn("HTTP 400", str(caught.exception))
+        self.assertNotIn("--crawl4ai", str(caught.exception))
+
+    def test_a_missing_page_does_not_name_the_browser(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/missing", False, None, self.tmp.name)
+        self.assertIn("HTTP 404", str(caught.exception))
+        self.assertNotIn("--crawl4ai", str(caught.exception))
+
+    def test_page_without_text_names_the_browser(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/empty", False, None, self.tmp.name)
+        self.assertIn("no text", str(caught.exception))
+        self.assertIn("--crawl4ai", str(caught.exception))
+
+    def test_a_long_url_does_not_crowd_out_the_browser_hint(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/empty?" + "a" * 400, False, None, self.tmp.name)
+        self.assertIn("--crawl4ai", str(caught.exception))
+        self.assertLessEqual(len(str(caught.exception)), 280)
+
+    def test_a_json_body_comes_back_as_it_is(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            answer = fetch.fetch(self.base + "/json", False, None, self.tmp.name)
+        self.assertEqual(answer["extractor"], "raw")
+        self.assertEqual(answer["text"], '{"answer": 42}')
+        # Under SHORT_TEXT_CHARS, but a JSON answer is complete, not thin.
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_a_text_body_comes_back_as_it_is(self):
+        answer = fetch.fetch(self.base + "/text", False, None, self.tmp.name)
+        self.assertEqual(answer["extractor"], "raw")
+        self.assertEqual(answer["text"], "plain text page")
+
+    def test_a_binary_body_is_refused(self):
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/pdf", False, None, self.tmp.name)
+        self.assertIn("application/pdf", str(caught.exception))
+
+    def test_oversized_document_is_refused(self):
+        fetch.MAX_DOCUMENT_BYTES = 1000
+        with self.assertRaises(fetch.FetchFailed) as caught:
+            fetch.fetch(self.base + "/big", False, None, self.tmp.name)
+        self.assertIn("larger than", str(caught.exception))
+
+    def test_a_short_page_does_not_carry_a_note(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            answer = fetch.fetch(self.base + "/short", False, None, self.tmp.name)
+        self.assertEqual(answer["text"], "Hi there.")
+        self.assertIsNone(answer["note"])
+        self.assertEqual(errors.getvalue(), "")
+
+    def test_a_large_body_with_little_text_carries_a_note(self):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            answer = fetch.fetch(self.base + "/shell", False, None, self.tmp.name)
+        self.assertEqual(answer["text"], "Loading.")
+        self.assertIn("--crawl4ai", answer["note"])
+        self.assertIn("characters", answer["note"])
+        self.assertIn(answer["note"], errors.getvalue())
+
+    def test_a_small_page_that_names_javascript_carries_a_note(self):
+        answer = fetch.fetch(self.base + "/jsshell", False, None, self.tmp.name)
+        self.assertIn("enable JavaScript", answer["text"])
+        self.assertIsNotNone(answer["note"])
+        self.assertIn("--crawl4ai", answer["note"])
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -533,8 +873,9 @@ class FetchObject(unittest.TestCase):
         result.status_code = 301
         result.redirected_status_code = 200
         self.fake_crawl(result)
-        answer = fetch.fetch("https://example.com", False, None, self.tmp.name)
+        answer = fetch.fetch("https://example.com", False, None, self.tmp.name, True)
         self.assertEqual(answer["status"], 200)
+        self.assertEqual(answer["extractor"], "crawl4ai")
         self.assertTrue(os.path.exists(answer["text_file"]))
         self.assertEqual(answer["text"], "# Hello\n\nBody.")
 
@@ -543,7 +884,7 @@ class FetchObject(unittest.TestCase):
         result.redirected_url = "http://127.0.0.1/"
         self.fake_crawl(result)
         with self.assertRaises(fetch.FetchFailed):
-            fetch.fetch("https://example.com", False, None, self.tmp.name)
+            fetch.fetch("https://example.com", False, None, self.tmp.name, True)
 
     def test_text_survives_an_image_write_failure(self):
         result = self.Result()
@@ -556,7 +897,7 @@ class FetchObject(unittest.TestCase):
 
         fetch.save_image = broken
         try:
-            answer = fetch.fetch("https://example.com", True, None, self.tmp.name)
+            answer = fetch.fetch("https://example.com", True, None, self.tmp.name, True)
         finally:
             fetch.save_image = saved
         self.assertTrue(os.path.exists(answer["text_file"]))
@@ -571,8 +912,12 @@ class FetchObject(unittest.TestCase):
             return result
 
         fetch.crawl = crawl
-        answer = fetch.fetch("https://example.com/start", False, None, self.tmp.name)
+        answer = fetch.fetch("https://example.com/start", False, None, self.tmp.name, True)
         self.assertEqual(answer["status"], 404)
+
+    def test_images_without_the_browser_is_an_error(self):
+        with self.assertRaises(ValueError):
+            fetch.fetch("https://example.com", True, None, self.tmp.name)
 
     def test_error_text_is_one_line(self):
         message = "Unexpected error in _crawl_web at line 799:\nnet::ERR_NAME_NOT_RESOLVED"
@@ -634,6 +979,14 @@ class ExitCodes(unittest.TestCase):
             capture_output=True,
         )
         self.assertEqual(result.returncode, 2)
+
+    def test_images_without_crawl4ai_is_usage_error(self):
+        result = subprocess.run(
+            [sys.executable, os.path.join(HERE, "fetch.py"), "https://1.1.1.1/", "--images"],
+            capture_output=True,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b"--crawl4ai", result.stderr)
 
     def test_json_failure_prints_an_object_and_exits_1(self):
         saved_fetch, saved_argv = fetch.fetch, sys.argv

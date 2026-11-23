@@ -159,7 +159,7 @@ def main():
     import tempfile
 
     with tempfile.TemporaryDirectory() as directory:
-        answer = tool.fetch(PUBLIC + "/hop", False, None, directory)
+        answer = tool.fetch(PUBLIC + "/hop", False, None, directory, True)
         if "path /sub/final" not in answer["text"]:
             failures.append(f"redirected text was {answer['text']!r}")
         if "/sub/next" not in answer["text"]:
@@ -172,15 +172,15 @@ def main():
             failures.append(f"final URL fetched {counts['final']} times, expected 1")
 
         counts.update({"login": 0, "account": 0})
-        cookie = tool.fetch(PUBLIC + "/login", False, None, directory)
+        cookie = tool.fetch(PUBLIC + "/login", False, None, directory, True)
         if "sid=ok" not in cookie["text"]:
             failures.append(f"hop cookie was lost: {cookie['text']!r}")
 
-        gone = tool.fetch(PUBLIC + "/gone", False, None, directory)
+        gone = tool.fetch(PUBLIC + "/gone", False, None, directory, True)
         if gone["status"] != 404:
             failures.append(f"redirected 404 reported status {gone['status']}")
 
-        framed = tool.fetch(PUBLIC + "/withframe", False, None, directory)
+        framed = tool.fetch(PUBLIC + "/withframe", False, None, directory, True)
         if framed["status"] != 200:
             failures.append(f"a 404 iframe changed the page status to {framed['status']}")
 

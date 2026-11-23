@@ -21,10 +21,10 @@ All custom tools are under `~/.pi/agent/tools/`:
 * agents.py send ID [MSG|-] [--fresh] [--follow]
 * agents.py stop ID [--reason R] | settle ID [--reopen]
 * t3mcp.py {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents.py does not wrap
-* fetch URL [--json] [--images] [--query Q] [--out DIR]  # one page through a Nix-built browser: text, or the JSON the old fetch API returned
+* fetch URL [--crawl4ai] [--json] [--images] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
 * custom-workflow.md explains when and how to use agents.py and t3mcp.py
 
-fetch is built with `nix-build ~/.pi/agent/tools/fetch.nix -o ~/.pi/agent/tools/fetch`, and needs that rebuild after `fetch.py` changes. It reads `~/.pi/user/fetch/keys.env` (`OPENAI_API_KEY=...`, mode 0600) and `models` (one `opencode-go/<model>` per line). A `query` is filtered by a free OpenCode Go model when the key is set, by keyword otherwise.
+fetch is built with `nix-build ~/.pi/agent/tools/fetch.nix -o ~/.pi/agent/tools/fetch`, and needs that rebuild after `fetch.py` changes. The default uses trafilatura and starts no browser, about three seconds against about ten for `--crawl4ai`; a page that builds its body with JavaScript, or answers a plain client with 401, 403, 406, 429 or 5xx, needs `--crawl4ai`. The tool names that flag in the error when trafilatura reads nothing, and sets `note` when the text is under 200 characters and looks like a shell, which is a body over 4 KB with that little text or text that asks for JavaScript. `--images` needs `--crawl4ai`. It reads `~/.pi/user/fetch/keys.env` (`OPENAI_API_KEY=...`, mode 0600) and `models` (one `opencode-go/<model>` per line). A `query` is filtered by a free OpenCode Go model when the key is set, by keyword otherwise.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

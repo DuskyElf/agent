@@ -1,12 +1,16 @@
-# fetch: Crawl4AI 0.9.6 as a library, one process per page.
+# fetch: trafilatura reads the page, Crawl4AI renders it when asked.
 #
 #   nix-build fetch.nix -o fetch      # build the wrapper (already ignored by git)
 #   ./fetch https://example.com
-#   python3 test-fetch.py             # 39 tests, no browser, loopback only
+#   python3 test-fetch.py             # 68 tests, no browser, local servers
 #   python3 test-fetch-guard.py       # browser-level redirect guard check
 #
 # Requires `<nixpkgs>` on NIX_PATH: this is built against the channel the host
 # already pins, not a flake input, so the evaluated nixpkgs is the system's.
+#
+# The default run imports trafilatura alone and starts no browser. Crawl4AI is
+# there for `--crawl4ai`, and both sit in one environment because the wrapper is
+# one interpreter and the browser path needs that one.
 #
 # Crawl4AI is not packaged in nixpkgs and its PyPI metadata asks for three
 # things this box does not need: the unclecode fork of litellm, patchright and
@@ -99,7 +103,7 @@ let
     pythonImportsCheck = [ "crawl4ai" ];
   };
 
-  env = python.withPackages (_: [ crawl4ai ]);
+  env = python.withPackages (_: [ crawl4ai ps.trafilatura ]);
 in
 pkgs.writeShellScript "fetch" ''
   export CRAWL4AI_NO_CLOUD_NOTICE="1"

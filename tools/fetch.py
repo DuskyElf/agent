@@ -1,17 +1,34 @@
 #!/usr/bin/env python3
-"""Read one page with a real browser and print its text.
+"""Read one page and print its text.
 
-    fetch URL                          the page as markdown
+    fetch URL                          the article as markdown, no browser
+    fetch URL --crawl4ai               render the page in Chromium first
     fetch URL --json                   the object below
     fetch URL --images                 also save a screenshot and page images
     fetch URL --query "what changed"   keep only the part that answers it
     fetch URL --out DIR                write the artifacts to DIR
 
-The JSON object keeps the shape the HTTP fetch API answered with, so callers
-written against that keep working:
+The default reads the response with urllib and gives the HTML to trafilatura,
+which starts no browser. About two of the three seconds it takes go to importing
+trafilatura; the request and the extraction are the rest. A JSON API answer or a
+plain text file comes back as its own text instead of through the extractor; a
+PDF or an image is refused, because it is not text. `--crawl4ai` renders the
+page in Chromium instead, which takes about ten seconds, for a page whose body
+is built by JavaScript, whose content is gated behind a real client, or that has
+to be seen. A page trafilatura reads as empty fails with a message that names
+`--crawl4ai`, and a result that looks like a shell carries a `note` pointing at
+it, on stderr and in the object. `--images` needs `--crawl4ai`, because only the
+browser takes a screenshot.
+
+The JSON object keeps the shape the HTTP fetch API answered with, plus
+`extractor` and `note`, so callers written against that keep working:
 
     {url, status, text, text_file, images, screenshot, fetched_at,
-     filter, llm, llm_error}
+     filter, llm, llm_error, extractor, note}
+
+`extractor` names what produced the text: `trafilatura`, `crawl4ai`, or `raw`
+for a non-HTML body passed through. `note` is null unless the run has something
+to say about a result it still answered.
 
 `status` is the page's final HTTP status. Paths are absolute. Without `--images`
 the screenshot and image list stay empty. Runs land under
@@ -26,11 +43,14 @@ read per run, so the model list is not baked into the build. With no key, or no
 model that answers, the query falls back to keeping the paragraphs that mention
 its words. Point the two files elsewhere with FETCH_KEYS and FETCH_MODELS.
 
-Crawl4AI runs as a library here: no server, no stored profile. The page URL is
-checked before the crawl, and HTTP(S) requests the browser routes are checked
-against the same public-address rule; navigation redirects are followed one hop
-at a time and WebSockets to a non-public host are refused. The guard's docstring
-names what it cannot see. The browser is the Nix one named by
+The plain path checks the page URL before the request, every redirect hop, and
+the peer of the response whose body it reads. Crawl4AI needs more than that,
+because Chromium reaches addresses the check never sees. It runs as a library
+here: no server, no stored profile. Every HTTP(S) request the browser routes is
+checked against the same public-address rule, navigation redirects are followed
+one hop at a time and WebSockets to a non-public host are refused. The guard's
+docstring names what it cannot see, including the gap between this process's DNS
+answer and Chromium's connect. The browser is the Nix one named by
 PLAYWRIGHT_BROWSERS_PATH in the wrapper, with Chromium's sandbox on.
 """
 
@@ -69,12 +89,38 @@ MAX_LLM_CHARS = 60_000
 KEEP_RUNS_SECONDS = 24 * 3600
 RUNS_MAX_BYTES = 256 * 1024 * 1024
 PAGE_TIMEOUT_MS = 60_000
+HTTP_TIMEOUT_SECONDS = 30
 IMAGE_TIMEOUT_SECONDS = 10
 LLM_BUDGET_SECONDS = 120
 SESSION_ID = str(uuid.uuid4())
 MAX_REDIRECTS = 20
 MAX_DOCUMENT_BYTES = 32 * 1024 * 1024
 REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+# Below this, and from a body large enough to hold a page, the answer is more
+# likely a cookie wall or an empty shell than the page's text, so the run says
+# out loud that the browser may do better. Text that names JavaScript itself is
+# the same signal at any body size, because a shell can be a kilobyte.
+SHORT_TEXT_CHARS = 200
+SHORT_BODY_BYTES = 4_000
+JS_ONLY = (
+    "enable javascript",
+    "javascript is required",
+    "requires javascript",
+    "javascript is disabled",
+    "javascript must be enabled",
+    "javascript is not enabled",
+)
+RETRY_HINT = "retry with --crawl4ai for a rendered page"
+# These statuses answer the client rather than the page, so a browser can
+# change them. A 404 does not, and sending a caller to a ten-second retry for a
+# dead link wastes the run.
+RETRY_STATUSES = {401, 403, 406, 429}
+# Sites answer a client that looks like a script with a stub or a block more
+# often than they answer a browser, and the plain path is the fast path.
+USER_AGENT = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+)
 
 IMAGE_EXTENSIONS = {
     "image/png": ".png",
@@ -91,6 +137,16 @@ class FetchFailed(Exception):
 
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def one_line(text, limit=300):
+    """Collapse text to one line of at most `limit` characters.
+
+    Every failure this tool raises is a single line, and some of them carry a
+    server's reason phrase, a content type or a URL, none of which the caller
+    controls.
+    """
+    return " ".join(str(text).split())[:limit]
 
 
 def directory_size(path):
@@ -183,11 +239,19 @@ def is_public(source):
 class _PublicRedirects(urllib.request.HTTPRedirectHandler):
     """Re-check every hop: a public host may answer 302 to loopback."""
 
+    # urllib's own cap is 10; the browser path allows MAX_REDIRECTS, so both
+    # paths stop at the same hop count.
+    max_redirections = MAX_REDIRECTS
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if not is_public(newurl):
-            raise urllib.error.HTTPError(
+            error = urllib.error.HTTPError(
                 newurl, code, "redirect to a non-public address", headers, fp
             )
+            # Marked, so a caller can tell this refusal from the target's own
+            # 3xx without reading the message.
+            error.non_public = True
+            raise error
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -293,6 +357,16 @@ def clean_error(message):
     if "):" in text:
         text = text.split("):", 1)[1].strip() or text
     return text[:300]
+
+
+def clean_download_error(exc):
+    """One line for a failed plain GET, without urllib's wrapper around it."""
+    text = str(exc)
+    for prefix in ("<urlopen error ", "urlopen error "):
+        if text.startswith(prefix):
+            text = text[len(prefix) :].rstrip(">")
+            break
+    return text[:300] or "the page could not be loaded"
 
 
 def _well_formed(url):
@@ -488,6 +562,181 @@ async def _guard_context(page, context=None, config=None, state=None):
         await context.route_web_socket("**/*", guard_socket)
 
 
+def encoded_url(url):
+    """The URL as an ASCII request target.
+
+    http.client refuses a non-ASCII target, and Chromium encodes one itself, so
+    an unencoded link pasted from a chat or a Wikipedia title worked on the
+    browser path and failed here. Percent signs are safe, so a URL that is
+    already encoded is left alone.
+    """
+    parts = urllib.parse.urlsplit(url)
+    netloc = parts.netloc
+    if not netloc.isascii():
+        host = parts.hostname or ""
+        if not host.isascii():
+            try:
+                host = host.encode("idna").decode("ascii")
+            except UnicodeError:
+                raise FetchFailed("the page address is not encodable") from None
+        if ":" in host:
+            host = f"[{host}]"
+        try:
+            port = parts.port
+        except ValueError:
+            raise FetchFailed("the page address has an invalid port") from None
+        userinfo = netloc.rpartition("@")[0]
+        userinfo = urllib.parse.quote(userinfo, safe=":%")
+        netloc = (userinfo + "@" if userinfo else "") + host
+        if port:
+            netloc += f":{port}"
+    path = urllib.parse.quote(parts.path, safe="/%:@!$&'()*+,;=-~")
+    query = urllib.parse.quote(parts.query, safe="/?:%:@!$&'()*+,;=-~")
+    return urllib.parse.urlunsplit((parts.scheme, netloc, path, query, parts.fragment))
+
+
+def download(url):
+    """GET one document with no browser, following only public redirects.
+
+    Returns (body, status, final_url, headers). Raises FetchFailed with one
+    line. The URL is checked here too, so the rule holds for a caller that
+    reaches this function without going through the CLI.
+    """
+    if not is_public(url):
+        raise FetchFailed("the page is not at a public http or https address")
+    request = urllib.request.Request(
+        encoded_url(url),
+        headers={
+            "User-Agent": USER_AGENT,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+    )
+    try:
+        with OPENER.open(request, timeout=HTTP_TIMEOUT_SECONDS) as response:
+            status = response.status
+            final_url = response.geturl()
+            if not peer_is_public(response):
+                raise FetchFailed("the connection did not reach a public address")
+            body = response.read(MAX_DOCUMENT_BYTES + 1)
+            headers = response.headers
+    except FetchFailed:
+        raise
+    except urllib.error.HTTPError as exc:
+        if getattr(exc, "non_public", False):
+            raise FetchFailed(
+                one_line(f"the page redirected to a non-public address: {exc.url}")
+            ) from exc
+        # urllib's redirect-loop message spans several lines, so the reason is
+        # flattened and capped like every other error.
+        reason = one_line(exc.reason)
+        hint = f"; {RETRY_HINT}" if exc.code in RETRY_STATUSES or exc.code >= 500 else ""
+        raise FetchFailed(f"HTTP {exc.code} {reason}{hint}") from exc
+    except (OSError, http.client.HTTPException, ValueError) as exc:
+        raise FetchFailed(clean_download_error(exc)) from exc
+    if len(body) > MAX_DOCUMENT_BYTES:
+        raise FetchFailed(f"the page is larger than {MAX_DOCUMENT_BYTES} bytes")
+    if not is_public(final_url):
+        raise FetchFailed("the page redirected to a non-public address")
+    return body, status, final_url, headers
+
+
+def trafilatura_text(body, url):
+    """The article in `body` as markdown, or "".
+
+    `body` is bytes: trafilatura reads the encoding from the response and the
+    meta tags itself.
+    """
+    from trafilatura import extract
+
+    text = extract(
+        body,
+        url=url,
+        output_format="markdown",
+        include_formatting=True,
+        include_links=True,
+    )
+    return (text or "").strip()
+
+
+def decode_text(body, charset):
+    """Decode a body, never raising on a bad byte or an unknown charset."""
+    try:
+        return body.decode(charset or "utf-8", "replace")
+    except LookupError:
+        return body.decode("utf-8", "replace")
+
+
+def is_textual(content_type):
+    """Whether a body of this type is worth returning as it is."""
+    return (
+        content_type.startswith("text/")
+        or content_type.endswith(("+json", "+xml"))
+        or content_type in ("application/json", "application/xml")
+    )
+
+
+def body_text(body, headers, url):
+    """(text, extractor) for a response body.
+
+    HTML, and a response with no type at all, goes through trafilatura. A text
+    or JSON body is returned as it is, because the extractor would throw it away
+    and the browser path would only add a viewer's chrome. Anything else is
+    refused: a PDF or an image is not a page to read.
+    """
+    # get_content_type() answers text/plain for a missing header, and most such
+    # responses are pages, so the header is read as it came.
+    content_type = (headers.get_content_type() if headers.get("Content-Type") else "").lower()
+    if content_type and content_type not in ("text/html", "application/xhtml+xml"):
+        if not is_textual(content_type):
+            raise FetchFailed(one_line(f"the response is {content_type}, not text"))
+        return decode_text(body, headers.get_content_charset()).strip(), "raw"
+    return trafilatura_text(body, url), "trafilatura"
+
+
+def thin_note(text, body):
+    """A note when the extracted text looks like a shell rather than a page.
+
+    Two signals: a body big enough to hold a page that yields a line of text,
+    and text that asks for JavaScript at any body size. Either way the caller
+    can retry with the browser, and a short page with neither stays quiet.
+    """
+    if len(text) >= SHORT_TEXT_CHARS:
+        return None
+    lowered = text.lower()
+    if len(body) > SHORT_BODY_BYTES or any(marker in lowered for marker in JS_ONLY):
+        return (
+            f"trafilatura read {len(text)} characters from {len(body)} bytes; "
+            f"{RETRY_HINT} if the page builds its text with JavaScript"
+        )
+    return None
+
+
+def plain_document(url):
+    """Read a page over HTTP and extract its article, no browser.
+
+    A response with no text in it is what a page that builds itself with
+    JavaScript looks like from here, so it fails with the browser hint rather
+    than answering empty.
+    """
+    body, status, final_url, headers = download(url)
+    text, extractor = body_text(body, headers, final_url)
+    if not text:
+        hint = f"; {RETRY_HINT}" if extractor == "trafilatura" else ""
+        # The URL is capped, not the sentence, so a long path cannot eat the
+        # hint that tells the caller what to do next.
+        raise FetchFailed(f"no text at {one_line(final_url, 200)}{hint}")
+    note = thin_note(text, body) if extractor == "trafilatura" else None
+    return {
+        "text": text,
+        "status": status,
+        "url": final_url,
+        "media": {},
+        "screenshot": None,
+        "extractor": extractor,
+        "note": note,
+    }
+
+
 async def crawl(url, want_images, cache, state):
     """One page through Crawl4AI. The browser dies with this process.
 
@@ -528,6 +777,53 @@ async def crawl(url, want_images, cache, state):
     strategy.logger = silent
     async with AsyncWebCrawler(crawler_strategy=strategy, logger=silent) as crawler:
         return await crawler.arun(url=url, config=run)
+
+
+def browser_document(url, want_images):
+    """Render one page in Crawl4AI's Chromium and return its text and media.
+
+    The imports and the cache directory live for this call only, and the
+    browser it starts dies with the process.
+    """
+    cache = tempfile.mkdtemp(prefix="fetch-cache-")
+    # Shared with the request guard: "final_url" and "final_status" describe the
+    # document it settled on, "pending" holds the response for the keeper
+    # navigation, "keeper" counts those hops and "route_error" is the reason a
+    # guard-side abort happened.
+    state = {}
+    try:
+        result = asyncio.run(crawl(url, want_images, cache, state))
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
+
+    text = result_text(result)
+    if not getattr(result, "success", False) and not text:
+        raw = state.get("route_error") or getattr(result, "error_message", None)
+        if os.environ.get("FETCH_DEBUG"):
+            sys.stderr.write(f"fetch: raw error: {raw}\n")
+        raise FetchFailed(clean_error(raw))
+
+    final_url = state.get("final_url") or getattr(result, "redirected_url", None) or url
+    if not is_public(final_url):
+        raise FetchFailed("the page redirected to a non-public address")
+
+    status = state.get("final_status")
+    if status is None:
+        status = getattr(result, "redirected_status_code", None)
+    if status is None:
+        status = getattr(result, "status_code", None)
+    if status is None:
+        status = 200 if getattr(result, "success", False) else 502
+
+    return {
+        "text": text,
+        "status": status,
+        "url": final_url,
+        "media": getattr(result, "media", None) or {},
+        "screenshot": getattr(result, "screenshot", None),
+        "extractor": "crawl4ai",
+        "note": None,
+    }
 
 
 def llm_config():
@@ -643,7 +939,10 @@ def keyword_filter(text, query):
     return "\n\n".join(kept), True
 
 
-def fetch(url, want_images, query, directory):
+def fetch(url, want_images, query, directory, crawl4ai=False):
+    """One page to an answer dict. `want_images` needs `crawl4ai`."""
+    if want_images and not crawl4ai:
+        raise ValueError("images need the browser path")
     answer = {
         "url": url,
         "status": None,
@@ -655,39 +954,23 @@ def fetch(url, want_images, query, directory):
         "filter": "none",
         "llm": None,
         "llm_error": None,
+        "extractor": None,
+        "note": None,
     }
 
-    cache = tempfile.mkdtemp(prefix="fetch-cache-")
-    # Shared with the request guard: "final_url" and "final_status" describe the
-    # document it settled on, "pending" holds the response for the keeper
-    # navigation, "keeper" counts those hops and "route_error" is the reason a
-    # guard-side abort happened.
-    state = {}
-    try:
-        result = asyncio.run(crawl(url, want_images, cache, state))
-    finally:
-        shutil.rmtree(cache, ignore_errors=True)
+    if crawl4ai:
+        document = browser_document(url, want_images)
+    else:
+        document = plain_document(url)
 
-    text = result_text(result)
-    if not getattr(result, "success", False) and not text:
-        raw = state.get("route_error") or getattr(result, "error_message", None)
-        if os.environ.get("FETCH_DEBUG"):
-            sys.stderr.write(f"fetch: raw error: {raw}\n")
-        raise FetchFailed(clean_error(raw))
-
-    final_url = state.get("final_url") or getattr(result, "redirected_url", None) or url
-    if not is_public(final_url):
-        raise FetchFailed("the page redirected to a non-public address")
-
-    status = state.get("final_status")
-    if status is None:
-        status = getattr(result, "redirected_status_code", None)
-    if status is None:
-        status = getattr(result, "status_code", None)
-    if status is None:
-        status = 200 if getattr(result, "success", False) else 502
-    answer["status"] = status
+    text = document["text"]
+    final_url = document["url"]
+    answer["status"] = document["status"]
+    answer["extractor"] = document["extractor"]
     answer["fetched_at"] = now()
+    answer["note"] = document["note"]
+    if answer["note"]:
+        sys.stderr.write(f"fetch: {answer['note']}\n")
 
     if query:
         models, key = llm_config()
@@ -713,7 +996,7 @@ def fetch(url, want_images, query, directory):
 
     if want_images:
         try:
-            media = getattr(result, "media", None) or {}
+            media = document["media"]
             for index, item in enumerate((media.get("images") or [])[:MAX_IMAGE_ATTEMPTS]):
                 if len(answer["images"]) >= MAX_IMAGES:
                     break
@@ -721,7 +1004,7 @@ def fetch(url, want_images, query, directory):
                 path = save_image(source, final_url, directory, index + 1)
                 if path:
                     answer["images"].append(path)
-            body = decode_image(getattr(result, "screenshot", None))
+            body = decode_image(document["screenshot"])
             if body:
                 path = os.path.join(directory, "screenshot.png")
                 with open(path, "wb") as handle:
@@ -736,16 +1019,24 @@ def fetch(url, want_images, query, directory):
 def main():
     parser = argparse.ArgumentParser(
         prog="fetch",
-        description="Read one page with a real browser and print its text.",
+        description="Read one page and print its text.",
     )
     parser.add_argument("url")
     parser.add_argument("--json", action="store_true", help="print the fetch object")
+    parser.add_argument(
+        "--crawl4ai",
+        action="store_true",
+        help="render the page in Chromium instead of reading the HTML",
+    )
     parser.add_argument("--images", action="store_true", help="save a screenshot and images")
     parser.add_argument("--query", help="keep only the part that answers this")
     parser.add_argument(
         "--out", help="write artifacts here instead of a run directory, reused as-is"
     )
     args = parser.parse_args()
+
+    if args.images and not args.crawl4ai:
+        parser.error("--images needs --crawl4ai, because only the browser takes a screenshot")
 
     url = args.url
     if not url.startswith(("http://", "https://")):
@@ -766,7 +1057,7 @@ def main():
     directory = None
     try:
         directory = new_run(args.out)
-        answer = fetch(url, args.images, query, directory)
+        answer = fetch(url, args.images, query, directory, args.crawl4ai)
     except FetchFailed as exc:
         if directory and not args.out:
             shutil.rmtree(directory, ignore_errors=True)
