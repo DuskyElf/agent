@@ -1,0 +1,19 @@
+#!/bin/sh
+# Rebuild every tool from default.nix and point tools/<name> at its store path.
+# Run after editing anything in src/. A rebuild that changes nothing takes a
+# few seconds.
+#
+# The out-link is a GC root, and it has to be one: nix-collect-garbage runs
+# daily on this host and would delete wrappers that only an ordinary symlink
+# points at. A single root holds the linkFarm, which holds all four wrappers,
+# the interpreter env and the browser.
+set -eu
+cd -- "$(dirname -- "$(readlink -f -- "$0")")/.."
+
+root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
+mkdir -p "$(dirname "$root")"
+nix-build default.nix -A all -o "$root" >/dev/null
+built=$(readlink -f "$root")
+for binary in "$built"/*; do
+  ln -sfn "$(readlink -f "$binary")" "$(basename "$binary")"
+done

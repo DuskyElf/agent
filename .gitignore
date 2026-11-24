@@ -10,12 +10,14 @@ logs/
 tmp/
 *.log
 
-# t3mcp's interpreter
-tools/.venv/
-
-# Bytecode from importing t3mcp
+# Bytecode from importing a tool
 __pycache__/
 
-# fetch's nix-build output and generated runs
-tools/fetch
+# The built tools. src/build writes these symlinks; default.nix and src/ hold
+# the sources.
+/tools/*
+!/tools/default.nix
+!/tools/src/
+
+# Generated fetch runs
 .tmp/

@@ -1,5 +1,5 @@
 # One line per provider; a provider is only used when its line has a value.
-# search.py reads this file on every run, so an edit is live immediately. Free
+# search reads this file on every run, so an edit is live immediately. Free
 # allowances as of November 2026, none of them needing a card:
 #
 #   TAVILY_API_KEY    https://app.tavily.com                1000 credits/month
@@ -8,7 +8,7 @@
 #   TINYFISH_API_KEY  https://agent.tinyfish.ai/api-keys    12,000 requests/day
 #
 # Copy this to ~/.pi/user/search/keys.env and fill in what you have. Keep it out
-# of a repository: it is a credential, and search.py reads it at run time.
+# of a repository: it is a credential, and search reads it at run time.
 TAVILY_API_KEY=
 EXA_API_KEY=
 TINYFISH_API_KEY=

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Browser-level test for the request guard.
 
-    python3 test-fetch-guard.py
+    python3 src/test-fetch-guard.py
 
-Needs the built wrapper (nix-build fetch.nix -o fetch); the test re-executes
+Needs the built wrapper (src/build); the test re-executes
 itself under that environment's Python. Two local servers stand in for the web.
 The first pretends to be public: /hop redirects to /final, and /final answers
 200 once and a redirect to the private server afterwards. The guard must fetch
@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(HERE, "fetch")
+WRAPPER = os.path.join(os.path.dirname(HERE), "fetch")
 counts = {"hop": 0, "final": 0, "private": 0, "login": 0, "account": 0}
 PUBLIC = ""
 PRIVATE = ""
@@ -41,9 +41,9 @@ def wrapper_python():
 
 
 def reexec_if_needed():
-    match = re.search(r'PLAYWRIGHT_BROWSERS_PATH="([^"]+)"', wrapper_text())
+    match = re.search(r"PLAYWRIGHT_BROWSERS_PATH=(\S+)", wrapper_text())
     if match:
-        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", match.group(1))
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", match.group(1).strip("'\""))
     os.environ.setdefault("CRAWL4AI_NO_CLOUD_NOTICE", "1")
     os.environ.setdefault("CRAWL4AI_CHROMIUM_SANDBOX", "true")
     try:
@@ -51,7 +51,7 @@ def reexec_if_needed():
     except ImportError:
         python = wrapper_python()
         if not python:
-            sys.exit("build the wrapper first: nix-build fetch.nix -o fetch")
+            sys.exit("build the wrapper first: src/build")
         os.execv(python, [python, os.path.abspath(__file__)] + sys.argv[1:])
 
 
@@ -121,7 +121,7 @@ class Private(BaseHTTPRequestHandler):
 def assert_wrapper_matches():
     match = re.search(r"^exec \S+ (\S+fetch\.py)", wrapper_text(), re.MULTILINE)
     if not match:
-        sys.exit("build the wrapper first: nix-build fetch.nix -o fetch")
+        sys.exit("build the wrapper first: src/build")
     with open(match.group(1), "rb") as built, open(os.path.join(HERE, "fetch.py"), "rb") as source:
         if built.read() != source.read():
             sys.exit("the wrapper was built from a different fetch.py; rebuild it")

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Read one page and print its text.
 
     fetch URL                          the article as markdown, no browser

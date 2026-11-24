@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
 """Search the web through Tavily, Exa and TinyFish.
 
-    search.py QUERY... [--limit 10] [--freshness day|week|month|year]
-              [--provider tavily|exa|tinyfish]
+    search QUERY... [--limit 10] [--freshness day|week|month|year]
+           [--provider tavily|exa|tinyfish]
 
 Prints one JSON object:
 
@@ -24,7 +23,7 @@ on every run:
     TINYFISH_API_KEY=...
 
 A provider with no key is never chosen. Set SEARCH_KEYS to read another file,
-and see keys.example beside this script for where each key comes from.
+and see src/keys.example for where each key comes from.
 
 Exit status is 0 when a provider answered and 1 when none did; a failure prints
 {"error": "..."} and, when every provider refused, the reason for each.
@@ -262,7 +261,7 @@ def limit_of(value):
 
 def main(argv):
     parser = argparse.ArgumentParser(
-        prog="search.py", description="Search the web through Tavily, Exa and TinyFish."
+        prog="search", description="Search the web through Tavily, Exa and TinyFish."
     )
     parser.add_argument("query", nargs="+", metavar="QUERY", help="words to search for")
     parser.add_argument(

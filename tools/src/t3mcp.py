@@ -1,7 +1,6 @@
-#!/home/duskyelf/.pi/agent/tools/.venv/bin/python
 """Call a T3 Code server's MCP tools from a shell.
 
-    t3mcp.py {pair NAME --url URL [--code CODE] [--access read-only|approval-required|auto-accept-edits|auto|full-access] | servers | default NAME | unpair NAME | tools [--server NAME] | call TOOL ['<json>' | -] [--server NAME]}
+    t3mcp {pair NAME --url URL [--code CODE] [--access read-only|approval-required|auto-accept-edits|auto|full-access] | servers | default NAME | unpair NAME | tools [--server NAME] | call TOOL ['<json>' | -] [--server NAME]}
 
 Every tool the server advertises is reachable through `call`; this script only
 hardcodes the pairing handshake. Pairing is T3's own MCP OAuth flow without a
@@ -47,8 +46,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 
 ACCESS_LEVELS = [
     "read-only",
@@ -374,15 +374,19 @@ def failure_in(error: BaseException) -> Failure | None:
 def run_mcp(entry: dict, action):
     async def main():
         try:
-            async with streamablehttp_client(
-                entry["url"] + "/mcp",
+            # The client carries the token and both timeouts; the transport
+            # leaves it open, so the `async with` here is what closes it.
+            http = create_mcp_http_client(
                 headers={"Authorization": "Bearer " + entry["token"]},
-                timeout=CONNECT_TIMEOUT,
-                sse_read_timeout=CALL_TIMEOUT.total_seconds(),
-            ) as (read, write, _):
-                async with ClientSession(read, write) as session:
-                    await asyncio.wait_for(session.initialize(), CONNECT_TIMEOUT)
-                    return await action(session)
+                timeout=httpx.Timeout(CONNECT_TIMEOUT, read=CALL_TIMEOUT.total_seconds()),
+            )
+            async with http:
+                async with streamable_http_client(
+                    entry["url"] + "/mcp", http_client=http
+                ) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await asyncio.wait_for(session.initialize(), CONNECT_TIMEOUT)
+                        return await action(session)
         except Exception as error:  # noqa: BLE001 - the SDK wraps transport errors
             # call_tool already turned the tool's own error into one line, but
             # the session's task group hands it back inside an ExceptionGroup.

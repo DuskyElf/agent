@@ -1,4 +1,0 @@
-# t3mcp.py's interpreter. Create the venv with:
-#   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-# 1.30 is the last release with the streamablehttp_client API the script uses.
-mcp==1.30.0

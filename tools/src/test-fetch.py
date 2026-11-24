@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for fetch.py that need no browser and no outbound network.
 
-    python3 test-fetch.py
+    python3 src/test-fetch.py
 
 Covers the address rule, the plain fetch and its trafilatura extraction, the
 request guard (redirects, WebSockets), the keyword and LLM filters, screenshot
@@ -10,8 +10,7 @@ page is tested by running fetch against a real page.
 
 The plain-fetch tests import trafilatura, so the script re-executes itself under
 the built wrapper's interpreter when the one it started with cannot. Build the
-wrapper first (`nix-build fetch.nix -o fetch`); without it those tests are
-skipped.
+wrapper first (`src/build`); without it those tests are skipped.
 """
 
 import asyncio
@@ -33,7 +32,7 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(HERE, "fetch")
+WRAPPER = os.path.join(os.path.dirname(HERE), "fetch")
 
 
 def wrapper_python():
@@ -254,7 +253,7 @@ class _Page(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@unittest.skipUnless(HAS_TRAFILATURA, "build the wrapper first: nix-build fetch.nix -o fetch")
+@unittest.skipUnless(HAS_TRAFILATURA, "build the wrapper first: src/build")
 class PlainFetch(unittest.TestCase):
     """The default path, against a local server, with the address rule stubbed
     to allow loopback."""

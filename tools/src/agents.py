@@ -1,15 +1,14 @@
-#!/home/duskyelf/.pi/agent/tools/.venv/bin/python
 """Orchestrate T3 Code agents on homelab and asus.
 
-    agents.py ps [--project P] [--limit N] [--search Q] [--include-settled]
-    agents.py projects
-    agents.py start TITLE [--task T|-] [--project P|--scratch] [--server homelab|asus]
-                             [--heavy] [--mode LEVEL] [--wait]
-    agents.py wait ID [--timeout S]
-    agents.py read ID [--limit N] [--no-toolcalls] [--full]
-    agents.py send ID [MSG|-] [--fresh] [--wait]
-    agents.py stop ID [--reason R]
-    agents.py settle ID [--reopen]
+    agents ps [--project P] [--limit N] [--search Q] [--include-settled]
+    agents projects
+    agents start TITLE [--task T|-] [--project P|--scratch] [--server homelab|asus]
+                          [--heavy] [--mode LEVEL] [--wait]
+    agents wait ID [--timeout S]
+    agents read ID [--limit N] [--no-toolcalls] [--full]
+    agents send ID [MSG|-] [--fresh] [--wait]
+    agents stop ID [--reason R]
+    agents settle ID [--reopen]
 
 An id is a thread id prefix on its own, a prefix with its machine as
 machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
@@ -17,14 +16,14 @@ homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the two models each machine lists in
 ~/.pi/user/agents/models.env: the light one unless --heavy is given.
-models.example beside this script explains the file.
+src/models.example explains the file.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
 finished, 1 when no machine answered or a waited run did not finish, 2 for a
 usage mistake, and 3 when a waited thread is still running.
 
 custom-workflow.md in the repo root explains when to delegate and how the loop
-goes; t3mcp.py carries the tools this script does not wrap.
+goes; t3mcp carries the tools this script does not wrap.
 """
 
 import argparse
@@ -64,11 +63,14 @@ FINISHED_STATUSES = (None, "completed", "idle")
 # beforePosition reads the tail of a thread when it is past the newest item.
 END = 2**31 - 1
 SHORT = 8
-# Neither script is on PATH; messages and rerun hints spell out both.
-SELF = str(Path(__file__).resolve()).replace(str(Path.home()), "~", 1)
-T3MCP = SELF.replace("agents.py", "t3mcp.py")
+# Neither binary is on PATH; messages and rerun hints spell out both. The
+# prefix is literal, not derived from __file__, because this file runs from a
+# store path and the path a person can type is the symlink in tools/.
+TOOLS = "~/.pi/agent/tools"
+SELF = TOOLS + "/agents"
+T3MCP = TOOLS + "/t3mcp"
 MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
-MODELS_EXAMPLE = SELF.replace("agents.py", "models.example")
+MODELS_EXAMPLE = TOOLS + "/src/models.example"
 
 
 class Usage(Exception):
@@ -280,7 +282,7 @@ def access_mode(requested: str | None, entry: dict) -> str:
 def read_models(path: Path) -> dict[str, str]:
     """Every NAME=value in the models file, read at every launch.
 
-    The rules match search.py's keys file: skip blank lines and # comments,
+    The rules match search's keys file: skip blank lines and # comments,
     accept an export prefix and quotes around a value. An empty value is kept,
     so model_for can tell a missing key from one that names nothing.
     """
@@ -360,7 +362,7 @@ def route(target: str) -> tuple[list[tuple[str, dict, str]], bool]:
             raise t3mcp.Failure(
                 f"{machine} is not paired; run `{T3MCP} pair {machine} --url URL` first"
             )
-        raise Usage(f"{machine} is not a machine agents.py drives; use homelab or asus")
+        raise Usage(f"{machine} is not a machine agents drives; use homelab or asus")
     return [(name, entry, target) for name, entry in entries], False
 
 
