@@ -22,8 +22,7 @@ Every verb takes --json for its tool payloads. Exit status is 0 when the work
 finished, 1 when no machine answered or a waited run did not finish, 2 for a
 usage mistake, and 3 when a waited thread is still running.
 
-custom-workflow.md in the repo root explains when to delegate and how the loop
-goes; t3mcp carries the tools this script does not wrap.
+t3mcp carries the tools this script does not wrap.
 """
 
 import argparse
