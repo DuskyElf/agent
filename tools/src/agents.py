@@ -1,14 +1,19 @@
 """Orchestrate T3 Code agents on homelab and asus.
 
-    agents ps [--project P] [--limit N] [--search Q] [--include-settled]
+    agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
     agents projects
-    agents start TITLE [--task T|-] [--project P|--scratch] [--server homelab|asus]
+    agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
-    agents wait ID [--timeout S]
-    agents read ID [--limit N] [--no-toolcalls] [--full]
+    agents wait ID [--timeout S=120{>0}]
+    agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     agents send ID [MSG|-] [--fresh] [--wait]
     agents stop ID [--reason R]
     agents settle ID [--reopen]
+
+A value reads N=10 for its default, {1..100} for the range the tool accepts,
+{1..} for no upper bound, {>0} for above zero, * for the default choice of a
+set, and [=C] for a value the flag takes only if you write it. read cuts each
+item at 2000 characters, 20000 with --full, and --full=C anywhere between.
 
 An id is a thread id prefix on its own, a prefix with its machine as
 machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
@@ -48,6 +53,8 @@ WAIT_SECONDS = 120
 TAIL_CHARS = 2000
 # The read schema's maximum, the size T3 cuts a tool result at.
 FULL_CHARS = 20000
+# One activity page, the most items a read can print.
+READ_ITEMS = 100
 # The activity item types that T3's work log treats as hideable tool calls.
 # A subagent stays out: its item carries the delegate's answer.
 TOOL_TYPES = {
@@ -854,10 +861,10 @@ def command_wait(args) -> int:
 
 
 def command_read(args) -> int:
-    cap = FULL_CHARS if args.full else TAIL_CHARS
+    cap = args.full if args.full is not None else TAIL_CHARS
     # Reading the server's maximum gives a filtered read the best chance of
     # filling --limit; a single page is all it looks at.
-    fetch = 100 if args.no_toolcalls else min(args.limit, 100)
+    fetch = READ_ITEMS if args.no_toolcalls else args.limit
 
     async def action(session, machine, thread):
         return await t3mcp.call_tool(
@@ -976,6 +983,22 @@ def positive(text: str) -> int:
     return value
 
 
+def activity_items(text: str) -> int:
+    """An argparse count of activity items, up to one page."""
+    value = positive(text)
+    if value > READ_ITEMS:
+        raise argparse.ArgumentTypeError(f"{READ_ITEMS} at most")
+    return value
+
+
+def chars(text: str) -> int:
+    """An argparse count of characters, up to the tool result cap."""
+    value = positive(text)
+    if value > FULL_CHARS:
+        raise argparse.ArgumentTypeError(f"{FULL_CHARS} at most")
+    return value
+
+
 def seconds(text: str) -> float:
     """An argparse duration that has to be above zero."""
     value = float(text)
@@ -1071,7 +1094,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wait_parser.add_argument("id")
     wait_parser.add_argument(
-        "--timeout", type=seconds, default=WAIT_SECONDS, help="seconds to wait"
+        "--timeout",
+        type=seconds,
+        default=WAIT_SECONDS,
+        help=f"seconds to wait (default {WAIT_SECONDS:g})",
     )
     wait_parser.set_defaults(handler=command_wait)
 
@@ -1085,14 +1111,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     read_parser.add_argument("id")
     read_parser.add_argument(
-        "--limit", type=positive, default=10, help="items to print, 100 at most"
+        "--limit",
+        type=activity_items,
+        default=10,
+        help=f"items to print, {READ_ITEMS} at most (default 10)",
     )
     read_parser.add_argument(
         "--no-toolcalls",
         action="store_true",
         help="leave out tool calls; keep reasoning and approvals",
     )
-    read_parser.add_argument("--full", action="store_true", help="do not cut long items")
+    read_parser.add_argument(
+        "--full",
+        type=chars,
+        nargs="?",
+        const=FULL_CHARS,
+        default=None,
+        metavar="C",
+        help=f"do not cut long items: each carries {TAIL_CHARS} characters "
+        f"without this, {FULL_CHARS} with it bare, or --full=C up to "
+        f"{FULL_CHARS}",
+    )
     read_parser.set_defaults(handler=command_read)
 
     send_parser = commands.add_parser(

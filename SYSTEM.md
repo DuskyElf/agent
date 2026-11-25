@@ -10,22 +10,22 @@ You have bash, python, awk, node, etc. use em for your benefit. Don't pollute yo
 Grep is your greatest tool, grep and find the place to give attention to.
 
 Tools: read, write, edit, bash (pi defaults)
-You create custom tools for yourself over time to abstract out work intuitively with less tokens.
+We create custom tools for yourself over time to abstract out work intuitively for less token usage.
 All custom tools are under `~/.pi/agent/tools/`, which is not on PATH:
-* search QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-* agents ps [--project P] [--limit N] [--search Q] [--include-settled]
+* search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
+* agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
 * agents projects
-* agents start TITLE [--task T|-] [--project P|--scratch] [--server homelab*|asus] [--heavy] [--mode LEVEL] [--wait]
-* agents wait ID [--timeout S]
-* agents read ID [--limit N] [--no-toolcalls] [--full]
-* agents send ID [MSG|-] [--fresh] [--wait]
+* agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
+* agents wait ID [--timeout S=120{>0}]
+* agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
+* agents send ID [MSG|-] [--wait]
 * agents stop ID [--reason R] | settle ID [--reopen]
 * t3mcp {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents does not wrap
-* fetch URL [--crawl4ai] [--json] [--images] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
+* fetch URL [--crawl4ai] [--json] [--images (needs --crawl4ai, 8 at most)] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
 
-All four tools are built from `tools/default.nix`; run `~/.pi/agent/tools/src/build` after editing anything in `tools/src/` and it relinks `tools/fetch`, `tools/search`, `tools/agents` and `tools/t3mcp`. Sources are in `tools/src/`. `fetch` without a flag uses trafilatura and starts no browser, about three seconds against about ten for `--crawl4ai`; a page that builds its body with JavaScript, or answers a plain client with 401, 403, 406, 429 or 5xx, needs `--crawl4ai`. The tool names that flag in the error when trafilatura reads nothing, and sets `note` when the text is under 200 characters and looks like a shell, which is a body over 4 KB with that little text or text that asks for JavaScript. `--images` needs `--crawl4ai`. It reads `~/.pi/user/fetch/keys.env` (`OPENAI_API_KEY=...`, mode 0600) and `models` (one `opencode-go/<model>` per line). A `query` is filtered by a free OpenCode Go model when the key is set, by keyword otherwise.
+A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `agents read` cuts each item at 2000 characters, 20000 with `--full`.
 
-`agents start` launches on a model from a user config file, `~/.pi/user/agents/models.env`, read on every start, so a new model is only an edit. Each line is `NAME=provider/model`, one light and one heavy model per machine: `HOMELAB_LIGHT`, `HOMELAB_HEAVY`, `ASUS_LIGHT`, `ASUS_HEAVY`. Light is the default and `--heavy` picks the heavy line. The provider differs per machine because the pi provider is disabled on asus, so homelab lines are `pi/opencode-go/...` and asus lines are `opencode/opencode-go/...`. The committed template is `tools/src/models.example`. `$AGENTS_MODELS` points the script at another file. To find a model id, run `~/.pi/agent/tools/t3mcp call orchestrator_capabilities '{"search":"NAME"}' --server homelab`, or the same with `--server asus`.
+All four tools are built from `tools/default.nix`; run `~/.pi/agent/tools/src/build` after editing anything in `tools/src/`.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

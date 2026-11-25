@@ -67,6 +67,18 @@ CONNECT_TIMEOUT = 30
 PROTOCOL_VERSION = "2025-06-18"
 
 
+# Library interface. agents.py imports this module and uses these names, so a
+# change to one may mean editing agents.py too:
+#   ACCESS_LEVELS  access levels, weakest first
+#   Failure        a problem printed as-is, exit status 1
+#   call_tool      one tool's payload, or Failure with the tool's message
+#   describe_error an exception group flattened into text
+#   load_config    the parsed ~/.pi/user/t3mcp/config.json
+#   one            one tool call on a server entry, in a new session
+#   run_mcp        an action run in a session for a server entry
+# Everything else in this file, including command_* and main, is internal.
+
+
 class Failure(Exception):
     """A problem worth printing as-is, with exit status 1."""
 
