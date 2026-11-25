@@ -21,7 +21,7 @@ All custom tools are under `~/.pi/agent/tools/`, which is not on PATH:
 * agents send ID [MSG|-] [--wait]
 * agents stop ID [--reason R] | settle ID [--reopen]
 * t3mcp {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents does not wrap
-* zk {init DIR --no-input | new -t TITLE [-i] -p | list [-f jsonl] [-m QUERY] [-t TAG]}  # notes in a directory with .zk/; ZK_NOTEBOOK_DIR=DIR is the notebook used when cwd is not already in one, since a notebook at or above cwd wins. new writes at the cwd path inside it, or at its root from outside, so pass -W DIR to pin the root. new -i reads stdin, -p prints the path; edit opens an editor, so write note files yourself.
+* zk {new -t TITLE -p | list [-m QUERY] [-t TAG] [-l PATH] [-L PATH]}  # notes are plain markdown in ~/.pi/agent/notes, so edit the files yourself; -l is backlinks, -L outlinks; links are [[filename]], not title.
 * fetch URL [--crawl4ai] [--json] [--images (needs --crawl4ai, 8 at most)] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
 
 A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `agents read` cuts each item at 2000 characters, 20000 with `--full`.

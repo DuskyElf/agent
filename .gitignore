@@ -21,3 +21,8 @@ __pycache__/
 
 # Generated fetch runs
 .tmp/
+
+# zk's index and notes are local; the notebook config is tracked
+notes/*
+!notes/.zk/
+notes/.zk/notebook.db*

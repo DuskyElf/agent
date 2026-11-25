@@ -7,7 +7,7 @@
 #
 # Besides this file and `src/`, the top of `tools/` holds only the built
 # symlinks. To add a Python tool, drop `src/<name>.py` in place and add one
-# line to `tools` below. A nixpkgs binary goes in the same attrset by path.
+# line to `tools` below. A nixpkgs binary is wrapped in the same attrset.
 # Run `src/build` either way.
 #
 # Built against `<nixpkgs>` from NIX_PATH, the channel this host already pins,
@@ -163,9 +163,12 @@ let
     search = mkTool { name = "search"; };
     agents = mkTool { name = "agents"; };
     t3mcp = mkTool { name = "t3mcp"; };
-    # zk is the nixpkgs binary, not one of our scripts. It joins the same
-    # linkFarm so src/build links it beside the rest.
-    zk = "${pkgs.zk}/bin/zk";
+    # zk is the nixpkgs binary behind the agent's notebook. The variable is
+    # a default, not an override: a notebook at or above cwd still wins.
+    zk = pkgs.writeShellScript "zk" ''
+      export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
+      exec ${pkgs.zk}/bin/zk "$@"
+    '';
   };
 in
 tools
