@@ -1,17 +1,19 @@
 # Every tool the pi agent runs, in one build.
 #
 #   ~/.pi/agent/tools/src/build        rebuild all of them and relink tools/*
-#   nix-build . -A fetch --no-out-link build one without touching the links
+#   nix-build . -A fetch --no-out-link builds one Python tool without touching links
+#   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 src/test-fetch.py          the fetch tests, against local servers
 #
-# Besides this file, the top of `tools/` holds only the built symlinks. To add
-# a tool, drop `src/<name>.py` in place, add one line to
-# `tools` below, and run `src/build`.
+# Besides this file and `src/`, the top of `tools/` holds only the built
+# symlinks. To add a Python tool, drop `src/<name>.py` in place and add one
+# line to `tools` below. A nixpkgs binary goes in the same attrset by path.
+# Run `src/build` either way.
 #
 # Built against `<nixpkgs>` from NIX_PATH, the channel this host already pins,
 # not a flake input, so the interpreter and the browser are the system's.
 #
-# One interpreter serves all four tools. Splitting it would only shorten the
+# One interpreter serves every Python tool. Splitting it would only shorten the
 # dependency list of the stdlib-only ones, at the price of a second closure,
 # and every tool runs on this one machine.
 #
@@ -119,7 +121,7 @@ let
 
   # Everything a tool needs, minus what running it leaves behind. Nix does not
   # read .gitignore, so a stray __pycache__ would otherwise land in the store
-  # and give all four wrappers a new source path on the next build.
+  # and give every Python wrapper a new source path on the next build.
   src = lib.cleanSourceWith {
     src = ./src;
     filter =
@@ -130,8 +132,8 @@ let
       !(type == "directory" && name == "__pycache__") && !(lib.hasSuffix ".pyc" name);
   };
 
-  # A tool is `src/<name>.py` run by the shared interpreter. `variables` are
-  # exported first; fetch uses them to keep Crawl4AI off its cloud notice, to
+  # A Python tool is `src/<name>.py` run by the shared interpreter. `variables`
+  # are exported first; fetch uses them to keep Crawl4AI off its cloud notice, to
   # keep Chromium's renderer sandbox (Crawl4AI strips --no-sandbox), and to
   # name the browser that ships with playwright-driver instead of downloading
   # one. The wrapper stays a plain file with an `exec` line, because
@@ -161,6 +163,9 @@ let
     search = mkTool { name = "search"; };
     agents = mkTool { name = "agents"; };
     t3mcp = mkTool { name = "t3mcp"; };
+    # zk is the nixpkgs binary, not one of our scripts. It joins the same
+    # linkFarm so src/build links it beside the rest.
+    zk = "${pkgs.zk}/bin/zk";
   };
 in
 tools
