@@ -4,6 +4,7 @@
 #   nix-build . -A fetch --no-out-link builds one Python tool without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 test-fetch.py              the fetch tests, against local servers
+#   python3 test-agents.py             the agents flag and models-key tests, no server
 #
 # This directory holds this file, `build`, and one `<name>.py` per Python tool.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
@@ -154,7 +155,8 @@ let
   # keep Chromium's renderer sandbox (Crawl4AI strips --no-sandbox), and to
   # name the browser that ships with playwright-driver instead of downloading
   # one. The wrapper stays a plain file with an `exec` line, because
-  # test-fetch*.py read this line to find the interpreter and the sources.
+  # test-fetch*.py read this line to find the interpreter and the sources;
+  # test-agents.py reads it for the interpreter.
   mkTool =
     {
       name,

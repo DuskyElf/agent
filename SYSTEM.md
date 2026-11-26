@@ -15,7 +15,8 @@ These custom tools are on PATH:
 * search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
 * agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
 * agents projects
-* agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
+* agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--mode LEVEL] [--wait]
+* agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--mode LEVEL] [--wait]  # same launch, on the opencode provider
 * agents wait ID [--timeout S=120{>0}]
 * agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
 * agents send ID [MSG|-] [--wait]

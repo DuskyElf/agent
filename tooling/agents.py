@@ -4,6 +4,8 @@
     agents projects
     agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
+    agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
+                          [--heavy] [--mode LEVEL] [--wait]
     agents wait ID [--timeout S=120{>0}]
     agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     agents send ID [MSG|-] [--fresh] [--wait]
@@ -19,8 +21,11 @@ An id is a thread id prefix on its own, a prefix with its machine as
 machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
 homelab first, then asus; 8 characters are enough.
 
-A launch asks for one of the two models each machine lists in
+A launch asks for one of the models each machine lists in
 ~/.pi/user/agents/models.env: the light one unless --heavy is given.
+`start` reads MACHINE_LIGHT and MACHINE_HEAVY, launching the machine's default
+provider. `code` reads MACHINE_CODE_LIGHT and MACHINE_CODE_HEAVY and launches
+the OpenCode provider, the harness that runs the checkout's opencodeBTW config.
 models.example explains the file.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
@@ -313,13 +318,19 @@ def read_models(path: Path) -> dict[str, str]:
     return models
 
 
-def model_for(machine: str, heavy: bool) -> dict:
-    """The provider and model a launch asks for on this machine."""
+def model_for(machine: str, heavy: bool, code: bool = False) -> dict:
+    """The provider and model a launch asks for on this machine.
+
+    start reads MACHINE_LIGHT or MACHINE_HEAVY, code reads the CODE pair.
+    """
     path = Path(os.environ.get("AGENTS_MODELS") or MODELS_FILE).expanduser()
-    key = f"{machine.upper()}_{'HEAVY' if heavy else 'LIGHT'}"
+    key = f"{machine.upper()}_{'CODE_' if code else ''}{'HEAVY' if heavy else 'LIGHT'}"
     value = read_models(path).get(key)
     if value is None:
-        raise t3mcp.Failure(f"{path} has no {key}; {MODELS_EXAMPLE} lists the four keys")
+        raise t3mcp.Failure(
+            f"{path} has no {key}; {MODELS_EXAMPLE} lists the "
+            f"{'code' if code else 'start'} keys"
+        )
     if not value:
         raise t3mcp.Failure(f"{path}: {key} is empty; {MODELS_EXAMPLE} shows the shape")
     provider, slash, model = value.partition("/")
@@ -327,6 +338,11 @@ def model_for(machine: str, heavy: bool) -> dict:
         raise t3mcp.Failure(
             f"{path}: {key}={value!r} is not provider/model; "
             f"{MODELS_EXAMPLE} shows the shape"
+        )
+    if code and provider != "opencode":
+        raise t3mcp.Failure(
+            f"{path}: {key}={value!r} names the {provider} provider; "
+            "agents code launches opencode"
         )
     return {"provider": provider, "model": model}
 
@@ -791,7 +807,7 @@ def command_start(args) -> int:
     mode = access_mode(args.mode, entry)
     arguments = {
         "title": args.title,
-        "modelSelection": model_for(machine, args.heavy),
+        "modelSelection": model_for(machine, args.heavy, args.code),
         "clientRequestId": str(uuid.uuid4()),
     }
     arguments["runtimeMode"] = mode
@@ -1020,6 +1036,31 @@ def parse(argv: list[str]):
     return args
 
 
+def add_launch_options(parser: argparse.ArgumentParser) -> None:
+    """The flags start and code share; only the model keys differ."""
+    parser.add_argument("title")
+    parser.add_argument("--task", help="first prompt, or - for stdin")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--project", help="project to work in, by name or path")
+    where.add_argument("--scratch", action="store_true", help="no project; the default")
+    parser.add_argument(
+        "--server",
+        choices=MACHINES,
+        default=DEFAULT_MACHINE,
+        help="machine to start it on; homelab is the default",
+    )
+    parser.add_argument(
+        "--heavy", action="store_true", help="use this machine's heavy model"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=t3mcp.ACCESS_LEVELS,
+        help="runtime mode; T3 has no read-only launch, so approval-required is "
+        "the lowest, and the pairing's access is the default",
+    )
+    parser.add_argument("--wait", action="store_true", help="wait for the first run")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agents",
@@ -1064,28 +1105,18 @@ def build_parser() -> argparse.ArgumentParser:
     start_parser = commands.add_parser(
         "start", parents=[common], help="start an agent and print its id"
     )
-    start_parser.add_argument("title")
-    start_parser.add_argument("--task", help="first prompt, or - for stdin")
-    where = start_parser.add_mutually_exclusive_group()
-    where.add_argument("--project", help="project to work in, by name or path")
-    where.add_argument("--scratch", action="store_true", help="no project; the default")
-    start_parser.add_argument(
-        "--server",
-        choices=MACHINES,
-        default=DEFAULT_MACHINE,
-        help="machine to start it on; homelab is the default",
+    add_launch_options(start_parser)
+    start_parser.set_defaults(handler=command_start, code=False)
+
+    code_parser = commands.add_parser(
+        "code",
+        parents=[common],
+        help="start an agent on the OpenCode provider and print its id",
+        description="Like start, but asks for this machine's OpenCode provider "
+        "and reads the CODE model keys in models.env.",
     )
-    start_parser.add_argument(
-        "--heavy", action="store_true", help="use this machine's heavy model"
-    )
-    start_parser.add_argument(
-        "--mode",
-        choices=t3mcp.ACCESS_LEVELS,
-        help="runtime mode; T3 has no read-only launch, so approval-required is "
-        "the lowest, and the pairing's access is the default",
-    )
-    start_parser.add_argument("--wait", action="store_true", help="wait for the first run")
-    start_parser.set_defaults(handler=command_start)
+    add_launch_options(code_parser)
+    code_parser.set_defaults(handler=command_start, code=True)
 
     wait_parser = commands.add_parser(
         "wait",
