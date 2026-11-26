@@ -11,7 +11,7 @@ Grep is your greatest tool, grep and find the place to give attention to.
 
 Tools: read, write, edit, bash (pi defaults)
 We create custom tools for yourself over time to abstract out work intuitively for less token usage.
-All custom tools are under `~/.pi/agent/tools/`, which is not on PATH:
+These custom tools are on PATH:
 * search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
 * agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
 * agents projects
@@ -26,7 +26,7 @@ All custom tools are under `~/.pi/agent/tools/`, which is not on PATH:
 
 A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `agents read` cuts each item at 2000 characters, 20000 with `--full`.
 
-Every tool is packaged by `tools/default.nix`; run `~/.pi/agent/tools/src/build` after editing anything in `tools/src/`.
+Every tool is one `<name>.py` in `~/.pi/agent/tooling/`, packaged by its `default.nix`; `~/.pi/agent/tooling/build` rebuilds them into `~/.pi/agent/bin`.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

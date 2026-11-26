@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Browser-level test for the request guard.
 
-    python3 src/test-fetch-guard.py
+    python3 test-fetch-guard.py
 
-Needs the built wrapper (src/build); the test re-executes
+Needs the built wrapper (build); the test re-executes
 itself under that environment's Python. Two local servers stand in for the web.
 The first pretends to be public: /hop redirects to /final, and /final answers
 200 once and a redirect to the private server afterwards. The guard must fetch
@@ -21,7 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "fetch")
+WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "fetch")
 counts = {"hop": 0, "final": 0, "private": 0, "login": 0, "account": 0}
 PUBLIC = ""
 PRIVATE = ""
@@ -51,7 +51,7 @@ def reexec_if_needed():
     except ImportError:
         python = wrapper_python()
         if not python:
-            sys.exit("build the wrapper first: src/build")
+            sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
         os.execv(python, [python, os.path.abspath(__file__)] + sys.argv[1:])
 
 
@@ -121,7 +121,7 @@ class Private(BaseHTTPRequestHandler):
 def assert_wrapper_matches():
     match = re.search(r"^exec \S+ (\S+fetch\.py)", wrapper_text(), re.MULTILINE)
     if not match:
-        sys.exit("build the wrapper first: src/build")
+        sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
     with open(match.group(1), "rb") as built, open(os.path.join(HERE, "fetch.py"), "rb") as source:
         if built.read() != source.read():
             sys.exit("the wrapper was built from a different fetch.py; rebuild it")

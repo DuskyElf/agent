@@ -1,0 +1,36 @@
+#!/bin/sh
+# Rebuild every tool from default.nix and point ~/.pi/agent/bin/<name> at its
+# store path. Pi adds that directory to the PATH of every command it runs, so a
+# rebuilt tool is callable by name with no other setup. Run after editing
+# anything here. A rebuild that changes nothing takes a few seconds.
+#
+# The out-link is a GC root, and it has to be one: nix-collect-garbage runs
+# daily on this host and would delete wrappers that only an ordinary symlink
+# points at. A single root holds the linkFarm, which holds every tool,
+# the interpreter env and the browser.
+set -eu
+here=$(dirname -- "$(readlink -f -- "$0")")
+cd -- "$here"
+
+bin="$here/../bin"
+manifest="$bin/.pi-tools"
+root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
+mkdir -p "$(dirname "$root")" "$bin"
+nix-build default.nix -A all -o "$root" >/dev/null
+built=$(readlink -f "$root")
+
+# Drop the links the last build made and this one did not, so a renamed or
+# removed tool leaves no dangling command behind. Pi keeps its own fd and rg in
+# this directory, and the manifest is what keeps them out of reach.
+if [ -f "$manifest" ]; then
+  while read -r name; do
+    if [ -n "$name" ] && [ ! -e "$built/$name" ]; then
+      rm -f "$bin/$name"
+    fi
+  done <"$manifest"
+fi
+
+for binary in "$built"/*; do
+  ln -sfn "$(readlink -f "$binary")" "$bin/$(basename "$binary")"
+done
+ls "$built" >"$manifest"

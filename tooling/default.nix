@@ -1,14 +1,17 @@
 # Every tool the pi agent runs, in one build.
 #
-#   ~/.pi/agent/tools/src/build        rebuild all of them and relink tools/*
+#   ~/.pi/agent/tooling/build          rebuild all of them and relink ~/.pi/agent/bin/*
 #   nix-build . -A fetch --no-out-link builds one Python tool without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
-#   python3 src/test-fetch.py          the fetch tests, against local servers
+#   python3 test-fetch.py              the fetch tests, against local servers
 #
-# Besides this file and `src/`, the top of `tools/` holds only the built
-# symlinks. To add a Python tool, drop `src/<name>.py` in place and add one
-# line to `tools` below. A nixpkgs binary is wrapped in the same attrset.
-# Run `src/build` either way.
+# This directory holds this file, `build`, and one `<name>.py` per Python tool.
+# It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
+# directory and warns about anything in it but fd and rg. The built wrappers do
+# not live here either, build links them into `~/.pi/agent/bin`, which Pi adds
+# to the PATH of every command it runs. To add a Python tool, drop `<name>.py`
+# in place and add one line to `tools` below. A nixpkgs binary is wrapped in
+# the same attrset. Run `build` either way.
 #
 # Built against `<nixpkgs>` from NIX_PATH, the channel this host already pins,
 # not a flake input, so the interpreter and the browser are the system's.
@@ -119,37 +122,54 @@ let
     ps.httpx
   ]);
 
-  # Everything a tool needs, minus what running it leaves behind. Nix does not
-  # read .gitignore, so a stray __pycache__ would otherwise land in the store
-  # and give every Python wrapper a new source path on the next build.
+  # Only the sources reach the store. `default.nix`, `build`, the tests and the
+  # `.example` files stay in the working tree, so editing one of them does not
+  # change the hash and force every wrapper to rebuild. Nix does not read
+  # .gitignore either, so bytecode directories are left out by the same filter.
+  #
+  # This keeps whole directories, so a helper module or a package added later
+  # still reaches the store. mkTool throws when a declared tool has no source,
+  # which turns a filter mistake into a build error instead of a wrapper that
+  # fails at run time.
   src = lib.cleanSourceWith {
-    src = ./src;
+    src = ./.;
     filter =
       path: type:
       let
         name = baseNameOf (toString path);
       in
-      !(type == "directory" && name == "__pycache__") && !(lib.hasSuffix ".pyc" name);
+      if type == "directory" then
+        name != "__pycache__"
+      else
+        !(
+          name == "default.nix"
+          || name == "build"
+          || lib.hasPrefix "test-" name
+          || lib.hasSuffix ".example" name
+        );
   };
 
-  # A Python tool is `src/<name>.py` run by the shared interpreter. `variables`
+  # A Python tool is `<name>.py` run by the shared interpreter. `variables`
   # are exported first; fetch uses them to keep Crawl4AI off its cloud notice, to
   # keep Chromium's renderer sandbox (Crawl4AI strips --no-sandbox), and to
   # name the browser that ships with playwright-driver instead of downloading
   # one. The wrapper stays a plain file with an `exec` line, because
-  # src/test-fetch*.py read this line to find the interpreter and the sources.
+  # test-fetch*.py read this line to find the interpreter and the sources.
   mkTool =
     {
       name,
       variables ? { },
     }:
-    pkgs.writeShellScript name ''
-      ${lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (key: value: "export ${key}=${lib.escapeShellArg value}") variables
-      )}
-      umask 077
-      exec ${pythonEnv}/bin/python ${src}/${name}.py "$@"
-    '';
+    if !(builtins.pathExists "${src}/${name}.py") then
+      throw "${name}.py is missing from the sources of the ${name} tool"
+    else
+      pkgs.writeShellScript name ''
+        ${lib.concatStringsSep "\n" (
+          lib.mapAttrsToList (key: value: "export ${key}=${lib.escapeShellArg value}") variables
+        )}
+        umask 077
+        exec ${pythonEnv}/bin/python ${src}/${name}.py "$@"
+      '';
 
   tools = {
     fetch = mkTool {
@@ -173,7 +193,7 @@ let
 in
 tools
 // {
-  # One store path holding every binary under its own name, so src/build can
+  # One store path holding every binary under its own name, so tools/build can
   # link them all after a single nix-build.
   all = pkgs.linkFarm "pi-tools" (lib.mapAttrsToList (name: path: { inherit name path; }) tools);
 }

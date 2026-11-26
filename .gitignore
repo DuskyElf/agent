@@ -13,11 +13,9 @@ tmp/
 # Bytecode from importing a tool
 __pycache__/
 
-# The built tools. src/build writes these symlinks; default.nix and src/ hold
-# the sources.
-/tools/*
-!/tools/default.nix
-!/tools/src/
+# The built tools. tooling/build writes these symlinks into Pi's own bin
+# directory; tooling/ holds only the sources and build's manifest.
+/bin/
 
 # Generated fetch runs
 .tmp/

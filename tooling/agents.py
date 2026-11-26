@@ -21,7 +21,7 @@ homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the two models each machine lists in
 ~/.pi/user/agents/models.env: the light one unless --heavy is given.
-src/models.example explains the file.
+models.example explains the file.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
 finished, 1 when no machine answered or a waited run did not finish, 2 for a
@@ -69,14 +69,16 @@ FINISHED_STATUSES = (None, "completed", "idle")
 # beforePosition reads the tail of a thread when it is past the newest item.
 END = 2**31 - 1
 SHORT = 8
-# Neither binary is on PATH; messages and rerun hints spell out both. The
-# prefix is literal, not derived from __file__, because this file runs from a
-# store path and the path a person can type is the symlink in tools/.
-TOOLS = "~/.pi/agent/tools"
-SELF = TOOLS + "/agents"
-T3MCP = TOOLS + "/t3mcp"
+# Messages and rerun hints spell out the full path of both binaries, so they
+# work in a shell that never ran through Pi. The prefix is literal, not derived
+# from __file__, because this file runs from a store path and the path a person
+# can type is the symlink in ~/.pi/agent/bin.
+BIN = "~/.pi/agent/bin"
+SELF = BIN + "/agents"
+T3MCP = BIN + "/t3mcp"
 MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
-MODELS_EXAMPLE = TOOLS + "/src/models.example"
+# Sources, not binaries: the example files stay in the working tree.
+MODELS_EXAMPLE = "~/.pi/agent/tooling/models.example"
 
 
 class Usage(Exception):
