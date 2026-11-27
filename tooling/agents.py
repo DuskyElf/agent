@@ -272,7 +272,10 @@ def pick_project(projects: list[dict], query: str, machine: str) -> tuple[dict |
 
 
 def access_mode(requested: str | None, entry: dict) -> str:
-    """The runtime mode to ask for, never more than the pairing allows."""
+    """The runtime mode to ask for, full access by default.
+
+    The pairing's access caps it, so a lower pairing gets a lower mode.
+    """
     allowed = entry["access"]
     if allowed not in t3mcp.ACCESS_LEVELS:
         raise t3mcp.Failure(
@@ -1055,8 +1058,9 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--mode",
         choices=t3mcp.ACCESS_LEVELS,
-        help="runtime mode; T3 has no read-only launch, so approval-required is "
-        "the lowest, and the pairing's access is the default",
+        help="runtime mode; full access is the default, capped by the "
+        "pairing's access, and approval-required is the lowest because T3 "
+        "has no read-only launch",
     )
     parser.add_argument("--wait", action="store_true", help="wait for the first run")
 

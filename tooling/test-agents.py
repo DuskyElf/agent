@@ -95,10 +95,41 @@ class LaunchFlags(unittest.TestCase):
             self.assertEqual(args.task, "go")
             self.assertTrue(args.json)
 
+    def test_no_mode_flag_leaves_the_default(self):
+        for verb in ("start", "code"):
+            self.assertIsNone(agents.parse([verb, "T"]).mode)
+
     def test_json_works_before_and_after_the_verb(self):
         for verb in ("start", "code"):
             self.assertTrue(agents.parse([verb, "T", "--json"]).json)
             self.assertTrue(agents.parse(["--json", verb, "T"]).json)
+
+
+class AccessMode(unittest.TestCase):
+    def pairing(self, access):
+        return {"name": "homelab", "access": access}
+
+    def test_default_is_full_access(self):
+        self.assertEqual(
+            agents.access_mode(None, self.pairing("full-access")), "full-access"
+        )
+
+    def test_default_stops_at_the_pairing(self):
+        self.assertEqual(agents.access_mode(None, self.pairing("auto")), "auto")
+
+    def test_explicit_mode_may_go_lower(self):
+        self.assertEqual(
+            agents.access_mode("approval-required", self.pairing("full-access")),
+            "approval-required",
+        )
+
+    def test_explicit_mode_above_the_pairing_is_refused(self):
+        with self.assertRaises(agents.Usage):
+            agents.access_mode("full-access", self.pairing("auto"))
+
+    def test_read_only_is_not_launchable(self):
+        with self.assertRaises(agents.Usage):
+            agents.access_mode("read-only", self.pairing("full-access"))
 
 
 class ModelsFile(unittest.TestCase):
