@@ -4,7 +4,7 @@
 #   nix-build . -A fetch --no-out-link builds one Python tool without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 test-fetch.py              the fetch tests, against local servers
-#   python3 test-agents.py             the agents flag and models-key tests, no server
+#   python3 test-agents.py             the agents state, launch and flag tests, no server
 #
 # This directory holds this file, `build`, and one `<name>.py` per Python tool.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension

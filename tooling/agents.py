@@ -11,6 +11,7 @@
     agents send ID [MSG|-] [--fresh] [--wait]
     agents stop ID [--reason R]
     agents settle ID [--reopen]
+    agents inbox ID
 
 A value reads N=10 for its default, {1..100} for the range the tool accepts,
 {1..} for no upper bound, {>0} for above zero, * for the default choice of a
@@ -28,9 +29,15 @@ provider. `code` reads MACHINE_CODE_LIGHT and MACHINE_CODE_HEAVY and launches
 the OpenCode provider, the harness that runs the checkout's opencodeBTW config.
 models.example explains the file.
 
+Every launch asks T3 to snooze the thread, so it stays out of the user's inbox
+until `agents inbox` wakes it. T3 still surfaces a pending approval. ps reads a
+live run as working even while snoozed, and send restores a launch's own snooze
+after the run is dispatched when T3 permits it.
+
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
-finished, 1 when no machine answered or a waited run did not finish, 2 for a
-usage mistake, and 3 when a waited thread is still running.
+finished, 1 when the command failed or a waited run did not finish, 2 for a
+usage mistake, and 3 when a waited thread is still running. A delivered start
+or send whose follow-up snooze fails warns and keeps that status.
 
 t3mcp carries the tools this script does not wrap.
 """
@@ -56,6 +63,11 @@ MACHINES = ("homelab", "asus")
 DEFAULT_MACHINE = "homelab"
 WAIT_SECONDS = 120
 TAIL_CHARS = 2000
+# T3 has no snooze without a wake time, so a launched agent asks for a date no
+# run will outlast. `agents inbox` wakes it early. The date also blocks T3's
+# usage-limit auto-resume: a launched agent that hits a limit waits for an
+# inbox call, not for the reset.
+SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z"
 # The read schema's maximum, the size T3 cuts a tool result at.
 FULL_CHARS = 20000
 # One activity page, the most items a read can print.
@@ -221,11 +233,17 @@ WORKING_STATUSES = {"preparing", "queued", "starting", "running", "waiting"}
 
 
 def state_of(thread: dict) -> str:
-    """The status printed for a thread: working, inbox, or settled."""
+    """The status printed for a thread: working, snoozed, inbox, or settled.
+
+    A live run reads working even when the thread is snoozed. Snoozing hides
+    a thread from the user, it does not stop the run.
+    """
     if thread.get("settled"):
         return "settled"
     if thread.get("status") in WORKING_STATUSES:
         return "working"
+    if thread.get("snoozed"):
+        return "snoozed"
     return "inbox"
 
 
@@ -805,6 +823,19 @@ def started_line(machine: str, started: dict) -> str:
     ).rstrip()
 
 
+async def snooze(session, thread_id: str) -> dict:
+    """Hide a thread from the user until `agents inbox` wakes it."""
+    return await t3mcp.call_tool(
+        session,
+        "t3_thread_organize",
+        {
+            "threadId": thread_id,
+            "action": "snooze",
+            "snoozedUntil": SNOOZE_UNTIL,
+        },
+    )
+
+
 def command_start(args) -> int:
     machine, entry = picked(args.server)
     mode = access_mode(args.mode, entry)
@@ -832,36 +863,52 @@ def command_start(args) -> int:
         else:
             arguments["scratch"] = True
         started = await t3mcp.call_tool(session, "t3_thread_launch", arguments)
-        if not args.wait:
-            return started, None, [], None
         if not args.json:
-            # The id must reach stdout even if the wait never comes back.
+            # The id must reach stdout before anything that can hang.
             print(started_line(machine, started), flush=True)
+        warning = None
+        try:
+            await snooze(session, started["threadId"])
+        except t3mcp.Failure as error:
+            warning = t3mcp.Failure(
+                f"could not snooze {label(machine, started['threadId'])}: {error}"
+            )
+        if not args.wait:
+            return started, None, [], None, warning
         try:
             waited, items = await wait_run(
                 session, started["threadId"], WAIT_SECONDS
             )
         except t3mcp.Failure as error:
-            return started, None, [], error
-        return started, waited, items, None
+            return (
+                started,
+                None,
+                [],
+                t3mcp.Failure(f"wait failed: {error}"),
+                warning,
+            )
+        return started, waited, items, None, warning
 
     answer = t3mcp.run_mcp(entry, launch)
     if isinstance(answer, Problem):
         raise Usage(answer.message)
-    started, waited, items, error = answer
+    started, waited, items, error, warning = answer
     if args.json:
         payload = {"launch": started}
         if waited is not None:
             payload.update({"wait": waited, "items": items})
+        if warning is not None:
+            payload["snoozeError"] = str(warning)
         if error is not None:
             payload["error"] = str(error)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
+    if warning is not None:
+        print(f"agents: {warning}", file=sys.stderr)
     if error is not None:
-        print(f"agents: wait failed: {error}", file=sys.stderr)
+        print(f"agents: {error}", file=sys.stderr)
         return EXIT_FAILED
     if not args.wait:
-        print(started_line(machine, started))
         return EXIT_OK
     return report_wait(machine, started["threadId"], waited, items)
 
@@ -928,34 +975,58 @@ def command_send(args) -> int:
         arguments = {"threadId": thread["threadId"], "message": message}
         if args.fresh:
             arguments["freshContext"] = True
+        # A send dispatches a run, and dispatch wakes the thread. Restore only
+        # the launch's own indefinite snooze: a real wake time belongs to the
+        # user or to T3's limit recovery, and re-snoozing would clobber it.
+        mine = thread.get("snoozedUntil") == SNOOZE_UNTIL
         sent = await t3mcp.call_tool(session, "t3_thread_send", arguments)
-        if not args.wait:
-            return sent, None, [], None
         if not args.json:
-            # The id must reach stdout even if the wait never comes back.
+            # The id must reach stdout before anything that can hang.
             print(f"sent {label(machine, thread['threadId'])}", flush=True)
+        warning = None
+        if mine:
+            try:
+                await snooze(session, thread["threadId"])
+            except t3mcp.Failure as error:
+                warning = t3mcp.Failure(
+                    f"sent {label(machine, thread['threadId'])} but could not "
+                    f"snooze it: {error}"
+                )
+        if not args.wait:
+            return sent, None, [], None, warning
         try:
             waited, items = await wait_run(
                 session, thread["threadId"], WAIT_SECONDS
             )
         except t3mcp.Failure as error:
-            return sent, None, [], error
-        return sent, waited, items, None
+            return (
+                sent,
+                None,
+                [],
+                t3mcp.Failure(f"wait failed: {error}"),
+                warning,
+            )
+        return sent, waited, items, None, warning
 
-    machine, thread, (sent, waited, items, error) = on_agent(args.id, "send", action)
+    machine, thread, (sent, waited, items, error, warning) = on_agent(
+        args.id, "send", action
+    )
     if args.json:
         payload = {"send": sent}
         if waited is not None:
             payload.update({"wait": waited, "items": items})
+        if warning is not None:
+            payload["snoozeError"] = str(warning)
         if error is not None:
             payload["error"] = str(error)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
+    if warning is not None:
+        print(f"agents: {warning}", file=sys.stderr)
     if error is not None:
-        print(f"agents: wait failed: {error}", file=sys.stderr)
+        print(f"agents: {error}", file=sys.stderr)
         return EXIT_FAILED
     if not args.wait:
-        print(f"sent {label(machine, thread['threadId'])}")
         return EXIT_OK
     return report_wait(machine, thread["threadId"], waited, items)
 
@@ -993,6 +1064,29 @@ def command_settle(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK
     print(f"{'reopened' if args.reopen else 'settled'} {label(machine, thread['threadId'])}")
+    return EXIT_OK
+
+
+def command_inbox(args) -> int:
+    async def action(session, machine, thread):
+        if thread.get("settled"):
+            # A settled thread stays out of the inbox, so reopen it first.
+            await t3mcp.call_tool(
+                session,
+                "t3_thread_organize",
+                {"threadId": thread["threadId"], "action": "unsettle"},
+            )
+        return await t3mcp.call_tool(
+            session,
+            "t3_thread_organize",
+            {"threadId": thread["threadId"], "action": "unsnooze"},
+        )
+
+    machine, thread, payload = on_agent(args.id, "inbox", action)
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(f"in the inbox {label(machine, thread['threadId'])}")
     return EXIT_OK
 
 
@@ -1069,9 +1163,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agents",
         description="Orchestrate T3 Code agents on homelab and asus.",
-        epilog="Exit status is 0 when the work finished, 1 when no machine "
-        "answered or a waited run did not finish, 2 for a usage mistake, and 3 "
-        "when a waited thread is still running.",
+        epilog="Exit status is 0 when the work finished, 1 when the command "
+        "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
+        "when a waited thread is still running. A snooze warning after a "
+        "delivered start or send does not change that status.",
     )
     parser.add_argument("--json", action="store_true", help="print the tool payloads")
     # The same flag again, so it works after the verb too; SUPPRESS keeps the
@@ -1089,7 +1184,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="unsettled agents on both machines, newest update first",
         description="Unsettled top-level agents on homelab and asus, newest update "
         "first, with the project each one is in. A row reads working while its "
-        "run is live and inbox otherwise. --include-settled also shows settled.",
+        "run is live, snoozed when the thread is snoozed, and inbox otherwise. "
+        "--include-settled also shows settled.",
     )
     ps_parser.add_argument("--project", help="only this project, by name or path")
     ps_parser.add_argument(
@@ -1107,7 +1203,12 @@ def build_parser() -> argparse.ArgumentParser:
     projects_parser.set_defaults(handler=command_projects)
 
     start_parser = commands.add_parser(
-        "start", parents=[common], help="start an agent and print its id"
+        "start",
+        parents=[common],
+        help="start an agent that asks to be snoozed and print its id",
+        description="Start an agent and print its id. It asks T3 to snooze it, "
+        "out of the user's inbox, until `agents inbox` wakes it. T3 still "
+        "surfaces a pending approval.",
     )
     add_launch_options(start_parser)
     start_parser.set_defaults(handler=command_start, code=False)
@@ -1115,7 +1216,7 @@ def build_parser() -> argparse.ArgumentParser:
     code_parser = commands.add_parser(
         "code",
         parents=[common],
-        help="start an agent on the OpenCode provider and print its id",
+        help="start an OpenCode agent that asks to be snoozed, and print its id",
         description="Like start, but asks for this machine's OpenCode provider "
         "and reads the CODE model keys in models.env.",
     )
@@ -1193,6 +1294,17 @@ def build_parser() -> argparse.ArgumentParser:
     settle_parser.add_argument("id")
     settle_parser.add_argument("--reopen", action="store_true", help="put it back")
     settle_parser.set_defaults(handler=command_settle)
+
+    inbox_parser = commands.add_parser(
+        "inbox",
+        parents=[common],
+        help="wake an agent into the user's inbox",
+        description="Unsnooze an agent, reopening it if settled, so it shows in "
+        "the user's inbox. Launches start snoozed; this is how an agent asks for "
+        "the user's attention.",
+    )
+    inbox_parser.add_argument("id")
+    inbox_parser.set_defaults(handler=command_inbox)
 
     return parser
 

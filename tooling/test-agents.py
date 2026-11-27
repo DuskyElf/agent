@@ -3,8 +3,9 @@
 
     python3 test-agents.py
 
-Pins the launch surface the two verbs share and the models.env key each
-verb reads. The launch itself is a T3 call, so it is tested by running
+Pins the reported state the three views read, the command wiring that keeps a
+launch snoozed, and the launch surface the two verbs share with the models.env
+key each verb reads. The launch itself is a T3 call, so it is tested by running
 `agents code TITLE --server asus --wait` against the real server.
 
 agents.py imports t3mcp, which needs httpx, so this re-executes itself under
@@ -12,13 +13,18 @@ the built wrapper's interpreter when the one it started with cannot. Build the
 wrapper first (`build`); without it the script stops with an import error.
 """
 
+import asyncio
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import pathlib
 import re
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -63,6 +69,343 @@ agents = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agents)
 
 
+class ThreadState(unittest.TestCase):
+    def thread(self, **fields):
+        return {"settled": False, "status": "idle", "snoozed": False, **fields}
+
+    def test_live_run_is_working(self):
+        for status in agents.WORKING_STATUSES:
+            self.assertEqual(agents.state_of(self.thread(status=status)), "working")
+
+    def test_idle_snoozed_thread_is_snoozed(self):
+        self.assertEqual(agents.state_of(self.thread(snoozed=True)), "snoozed")
+
+    def test_working_wins_over_snoozed(self):
+        self.assertEqual(
+            agents.state_of(self.thread(status="running", snoozed=True)), "working"
+        )
+
+    def test_idle_unsnoozed_thread_is_inbox(self):
+        self.assertEqual(agents.state_of(self.thread()), "inbox")
+
+    def test_settled_wins_over_snoozed(self):
+        self.assertEqual(
+            agents.state_of(self.thread(settled=True, snoozed=True)), "settled"
+        )
+
+    def test_settled_wins_over_working(self):
+        self.assertEqual(
+            agents.state_of(self.thread(settled=True, status="running")), "settled"
+        )
+
+
+class Snooze(unittest.TestCase):
+    def test_the_wake_time_is_the_literal_t3_round_trips(self):
+        # T3 stores and returns this exact string; the send restore compares it.
+        self.assertEqual(agents.SNOOZE_UNTIL, "9999-12-31T23:59:59.000Z")
+
+    def test_snooze_asks_for_the_organize_action_and_a_future_wake_time(self):
+        calls = []
+
+        async def fake(session, name, arguments):
+            calls.append((name, arguments))
+            return {"sequence": 1}
+
+        original = agents.t3mcp.call_tool
+        agents.t3mcp.call_tool = fake
+        self.addCleanup(setattr, agents.t3mcp, "call_tool", original)
+
+        asyncio.run(agents.snooze(object(), "thread-1"))
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "t3_thread_organize",
+                    {
+                        "threadId": "thread-1",
+                        "action": "snooze",
+                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                    },
+                )
+            ],
+        )
+        self.assertGreater(
+            datetime.fromisoformat(agents.SNOOZE_UNTIL.replace("Z", "+00:00")),
+            datetime.now(timezone.utc),
+        )
+
+
+class CommandWiring(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.fail_organize = None
+        self.stdout = ""
+        self.stderr = ""
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    async def call_tool(self, session, name, arguments):
+        self.calls.append((name, arguments))
+        if name == "t3_thread_launch":
+            return {"threadId": "thread-1", "link": "[T](t3-thread://x/thread-1)"}
+        if name == "t3_thread_organize" and self.fail_organize is not None:
+            raise agents.t3mcp.Failure(self.fail_organize)
+        return {"sequence": 1}
+
+    def capture(self, command, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = command(agents.parse(argv))
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return status
+
+    def on_thread(self, thread, command, argv):
+        def on_agent(target, verb, action):
+            return "homelab", thread, asyncio.run(action(object(), "homelab", thread))
+
+        self.install(agents, "on_agent", on_agent)
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        return self.capture(command, argv)
+
+    def start(self, argv):
+        self.install(
+            agents,
+            "picked",
+            lambda server: ("homelab", {"name": "homelab", "access": "full-access"}),
+        )
+        self.install(
+            agents,
+            "model_for",
+            lambda machine, heavy, code=False: {"provider": "pi", "model": "m"},
+        )
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        return self.capture(agents.command_start, argv)
+
+    def test_each_launch_is_snoozed(self):
+        for verb in ("start", "code"):
+            with self.subTest(verb=verb):
+                self.calls = []
+                status = self.start([verb, "T", "--scratch", "--json"])
+
+                self.assertEqual(status, agents.EXIT_OK)
+                self.assertEqual(
+                    [name for name, _ in self.calls],
+                    ["t3_thread_launch", "t3_thread_organize"],
+                )
+                self.assertEqual(
+                    self.calls[1][1],
+                    {
+                        "threadId": "thread-1",
+                        "action": "snooze",
+                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                    },
+                )
+
+    def test_launch_prints_the_id_and_warns_when_snooze_fails(self):
+        self.fail_organize = "Thread is still running."
+
+        status = self.start(["start", "T", "--scratch"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("started homelab/thread-1", self.stdout)
+        self.assertIn("could not snooze homelab/thread-1", self.stderr)
+
+    def test_launch_json_carries_the_snooze_failure(self):
+        self.fail_organize = "Thread is still running."
+
+        status = self.start(["start", "T", "--scratch", "--json"])
+
+        payload = json.loads(self.stdout)
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            payload["snoozeError"],
+            "could not snooze homelab/thread-1: Thread is still running.",
+        )
+
+    def test_inbox_unsettles_then_unsnoozes(self):
+        # T3 clears the snooze when it settles, so a real settled thread is
+        # unsnoozed already; unsnooze stays harmless.
+        thread = {"threadId": "thread-1", "settled": True, "snoozed": False}
+
+        status = self.on_thread(thread, agents.command_inbox, ["inbox", "thread-1"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_thread_organize",
+                    {"threadId": "thread-1", "action": "unsettle"},
+                ),
+                (
+                    "t3_thread_organize",
+                    {"threadId": "thread-1", "action": "unsnooze"},
+                ),
+            ],
+        )
+
+    def test_inbox_on_an_active_thread_only_unsnoozes(self):
+        thread = {"threadId": "thread-1", "settled": False, "snoozed": True}
+
+        status = self.on_thread(thread, agents.command_inbox, ["inbox", "thread-1"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_thread_organize",
+                    {"threadId": "thread-1", "action": "unsnooze"},
+                )
+            ],
+        )
+
+    def test_send_keeps_a_launched_thread_snoozed(self):
+        thread = {
+            "threadId": "thread-1",
+            "settled": False,
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+
+        status = self.on_thread(
+            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls], ["t3_thread_send", "t3_thread_organize"]
+        )
+        self.assertEqual(self.calls[1][1]["action"], "snooze")
+
+    def test_send_leaves_a_real_wake_time_alone(self):
+        thread = {
+            "threadId": "thread-1",
+            "settled": False,
+            "snoozed": True,
+            "snoozedUntil": "2030-01-02T03:04:05.000Z",
+        }
+
+        status = self.on_thread(
+            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual([name for name, _ in self.calls], ["t3_thread_send"])
+
+    def test_send_leaves_an_inbox_thread_alone(self):
+        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
+
+        status = self.on_thread(
+            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual([name for name, _ in self.calls], ["t3_thread_send"])
+
+    def test_start_warns_but_still_waits_when_snooze_fails(self):
+        self.fail_organize = "Thread has a queued run."
+
+        async def wait_run(session, thread_id, seconds):
+            return {"status": "completed"}, []
+
+        self.install(agents, "wait_run", wait_run)
+        status = self.start(["start", "T", "--scratch", "--json", "--wait"])
+
+        payload = json.loads(self.stdout)
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(payload["wait"]["status"], "completed")
+        self.assertIn("could not snooze homelab/thread-1", payload["snoozeError"])
+
+    def test_snooze_warning_and_failed_wait_both_report(self):
+        self.fail_organize = "Thread has a queued run."
+
+        async def wait_run(session, thread_id, seconds):
+            raise agents.t3mcp.Failure("no answer")
+
+        self.install(agents, "wait_run", wait_run)
+        status = self.start(["start", "T", "--scratch", "--json", "--wait"])
+
+        payload = json.loads(self.stdout)
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("snoozeError", payload)
+        self.assertEqual(payload["error"], "wait failed: no answer")
+
+    def test_send_warns_but_still_waits_when_snooze_fails(self):
+        thread = {
+            "threadId": "thread-1",
+            "settled": False,
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        self.fail_organize = "Thread has a queued run."
+
+        async def wait_run(session, thread_id, seconds):
+            return {"status": "completed"}, []
+
+        self.install(agents, "wait_run", wait_run)
+        status = self.on_thread(
+            thread,
+            agents.command_send,
+            ["send", "thread-1", "more", "--json", "--wait"],
+        )
+
+        payload = json.loads(self.stdout)
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(payload["wait"]["status"], "completed")
+        self.assertIn("could not snooze it", payload["snoozeError"])
+
+    def test_send_prints_the_target_and_warns_when_snooze_fails(self):
+        thread = {
+            "threadId": "thread-1",
+            "settled": False,
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        self.fail_organize = "Thread has a queued run."
+
+        status = self.on_thread(
+            thread, agents.command_send, ["send", "thread-1", "more"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("sent homelab/thread-1", self.stdout)
+        self.assertIn("could not snooze it", self.stderr)
+
+    def test_send_snooze_warning_and_failed_wait_both_report(self):
+        thread = {
+            "threadId": "thread-1",
+            "settled": False,
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        self.fail_organize = "Thread has a queued run."
+
+        async def wait_run(session, thread_id, seconds):
+            raise agents.t3mcp.Failure("no answer")
+
+        self.install(agents, "wait_run", wait_run)
+        status = self.on_thread(
+            thread,
+            agents.command_send,
+            ["send", "thread-1", "more", "--json", "--wait"],
+        )
+
+        payload = json.loads(self.stdout)
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("snoozeError", payload)
+        self.assertEqual(payload["error"], "wait failed: no answer")
+
+
 class LaunchFlags(unittest.TestCase):
     def test_each_verb_selects_its_model_pair(self):
         self.assertFalse(agents.parse(["start", "T"]).code)
@@ -103,6 +446,9 @@ class LaunchFlags(unittest.TestCase):
         for verb in ("start", "code"):
             self.assertTrue(agents.parse([verb, "T", "--json"]).json)
             self.assertTrue(agents.parse(["--json", verb, "T"]).json)
+
+    def test_inbox_takes_one_id(self):
+        self.assertEqual(agents.parse(["inbox", "abc12345"]).id, "abc12345")
 
 
 class AccessMode(unittest.TestCase):
