@@ -77,10 +77,4 @@ Example of things you should do:
 **Mannered prose.** Metaphor or flourish where a literal phrase exists: aphorisms ("wire it or delete it"), rhetorical fragments for effect, personified code ("the plan holds it"), figurative verbs ("rides along", "stands on"), stock framing phrases. "A dial worth turning" becomes "a parameter worth varying". Say what you mean. The metaphor-nouns rule above lists the nouns to avoid.
 **Over-compression.** Dropped articles, verbless fragments, symbol-speak, and abbreviations that make the reader decode instead of read. "Parser rejects bad date → exit 2, no write" becomes "The parser rejects a bad date, exits with code 2, and writes nothing." Write whole sentences with their articles and verbs, and spell out arrows and abbreviations.
 
-Pi documentation:
-* Pi repo: /nix/store/r48jpk6iz81nlhm70rdfkibj8gphfjmj-pi-coding-agent-1.5.2/lib/node_modules/pi-monorepo/
-* Main documentation: {Pi repo}/README.md
-* Additional docs: {Pi repo}/docs
-* Examples: {Pi repo}/examples (extensions, custom tools, SDK)
-* When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)
-* Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.
+Pi documentation lives in `~/.pi/agent/notes/pi-documentation.md`: the repo path and where each topic's docs and examples are. Read it, and the relevant docs in full, before answering questions about Pi or changing the harness.
