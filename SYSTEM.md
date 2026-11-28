@@ -17,7 +17,7 @@ These custom tools are on PATH:
 * agents projects
 * agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
 * agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]  # same launch, on the opencode provider
-* agents schedule PROMPT SCHEDULE [--project P] [--server homelab*|asus] | schedule --list [--project P] [--server homelab|asus] | schedule --cancel TASK [--server homelab|asus]  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (the machine's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread; later runs snooze it again unless the agent needs the user; a once task waits for its time and its thread appears unsnoozed; T3 runs the task in a worktree from the default branch
+* agents schedule PROMPT SCHEDULE [--project P] | schedule --list [--project P] | schedule --cancel TASK  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (homelab's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread; later runs snooze it again unless the agent needs the user; a once task waits for its time and its thread appears unsnoozed; T3 runs the task in a worktree from the default branch
 * agents wait ID [--timeout S=120{>0}]
 * agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
 * agents send ID [MSG|-] [--wait]

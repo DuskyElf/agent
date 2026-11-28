@@ -6,9 +6,9 @@
                           [--heavy] [--mode LEVEL] [--wait]
     agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
-    agents schedule PROMPT SCHEDULE [--project P] [--server homelab*|asus]
-    agents schedule --list [--project P] [--server homelab|asus]
-    agents schedule --cancel TASK [--server homelab|asus]
+    agents schedule PROMPT SCHEDULE [--project P]
+    agents schedule --list [--project P]
+    agents schedule --cancel TASK
     agents wait ID [--timeout S=120{>0}]
     agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     agents send ID [MSG|-] [--fresh] [--wait]
@@ -33,20 +33,19 @@ provider. `code` reads MACHINE_CODE_LIGHT and MACHINE_CODE_HEAVY and launches
 the OpenCode provider, the harness that runs the checkout's opencodeBTW config.
 models.example explains the file.
 
-`schedule` turns the file at PROMPT into a T3 scheduled task on the chosen
-machine, titled by the file stem. SCHEDULE is one token: 30m or 1h30m for an
-interval, 09:00 for every day at the schedule machine's local time,
-mon-fri@09:00 or mon,wed,fri@18:00 for chosen weekdays, and
-2026-12-01T09:00:00+05:30 for a single run. The task stores an absolute pointer
-to PROMPT, so editing the file changes the next run, and freshSession makes
-every run start a new provider session. T3 runs an unbound task in a worktree
-from the default branch, not the project checkout. A new recurring task runs
-once immediately so its thread exists; the command snoozes it, and the pointer
-tells later runs to snooze themselves again unless they need the user. A once
-task waits for its time. Re-running the same title on the same machine in the
-same project updates the task without resuming a paused one. --list shows every
-task with its short id, and --cancel TITLE, a short id, or a full id deletes one
-and settles its thread.
+`schedule` turns the file at PROMPT into a T3 scheduled task on homelab, titled
+by the file stem. SCHEDULE is one token: 30m or 1h30m for an interval, 09:00
+for every day at homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for
+chosen weekdays, and 2026-12-01T09:00:00+05:30 for a single run. The task
+stores an absolute pointer to PROMPT, so editing the file changes the next run,
+and freshSession makes every run start a new provider session. T3 runs an
+unbound task in a worktree from the default branch, not the project checkout. A
+new recurring task runs once immediately so its thread exists; the command
+snoozes it, and the pointer tells later runs to snooze themselves again unless
+they need the user. A once task waits for its time. Re-running the same title in
+the same project updates the task without resuming a paused one. --list shows
+every task with its short id, and --cancel TITLE, a short id, or a full id
+deletes one and settles its thread.
 
 Every launch asks T3 to snooze the thread, so it stays out of the user's inbox
 until `agents inbox` wakes it. T3 still surfaces a pending approval. ps reads a
@@ -135,8 +134,8 @@ RUN_AT = re.compile(
 # T3 runs an unbound schedule in a worktree from the default branch, so the
 # pointer names both the project root and the run's own checkout.
 SCHEDULE_HELP = (
-    "SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at the "
-    "schedule machine's local time, mon-fri@09:00 or mon,wed,fri@18:00 for "
+    "SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at "
+    "homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for "
     "weekdays, or 2026-12-01T09:00:00+05:30 for one run"
 )
 # A task that is created disabled while its first run binds a thread carries
@@ -206,6 +205,17 @@ def picked(server: str | None) -> tuple[str, dict]:
             f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first{hint}"
         )
     return name, known[name]
+
+
+def homelab() -> tuple[str, dict]:
+    """The homelab pairing; the schedule verbs run only there."""
+    entry = dict(pairings()).get(DEFAULT_MACHINE)
+    if entry is None:
+        raise t3mcp.Failure(
+            f"{DEFAULT_MACHINE} is not paired; run "
+            f"`{T3MCP} pair {DEFAULT_MACHINE} --url URL` first"
+        )
+    return DEFAULT_MACHINE, entry
 
 
 def spread(action, entries: list[tuple[str, dict]]) -> list:
@@ -1516,27 +1526,6 @@ def command_inbox(args) -> int:
     return EXIT_OK
 
 
-def schedule_entries(args) -> list[tuple[str, dict]]:
-    """The one machine --server names, or both for a list or a cancel."""
-    return [picked(args.server)] if args.server else pairings()
-
-
-def unpaired_states(args) -> list[tuple[str, str]]:
-    """The machines a list or cancel could not query, with their note."""
-    if args.server:
-        return []
-    return [
-        (name, f"{name} is not paired")
-        for name, entry in machine_states()
-        if entry is None
-    ]
-
-
-def unpaired_notes(args) -> list[str]:
-    """The machines a list or cancel could not query, as one line each."""
-    return [message for _, message in unpaired_states(args)]
-
-
 def command_schedule(args) -> int:
     """Create or update a scheduled task from a prompt file, or list or cancel."""
     if args.list and args.cancel is not None:
@@ -1554,12 +1543,7 @@ def command_schedule(args) -> int:
         when = moment(schedule["runAt"])
         if when is not None and when <= datetime.now(timezone.utc):
             raise Usage(f"{schedule['runAt']} is not in the future")
-    machine, entry = picked(args.server)
-    if machine != DEFAULT_MACHINE and args.project is None:
-        raise Usage(
-            f"--server {machine} needs --project; "
-            "the current directory is on this machine"
-        )
+    machine, entry = homelab()
 
     async def setup(session):
         warnings = []
@@ -1575,13 +1559,8 @@ def command_schedule(args) -> int:
         root = Path(project["workspaceRoot"]).expanduser().resolve()
         path = prompt_path(args.prompt, root)
         if not path.is_file():
-            if machine == DEFAULT_MACHINE:
-                return Problem(
-                    f"no prompt file at {path}; write it, or pass a path relative to {root}"
-                )
-            warnings.append(
-                f"{path} is not on this machine, so this machine could not check it; "
-                f"{machine} reads it at run time"
+            return Problem(
+                f"no prompt file at {path}; write it, or pass a path relative to {root}"
             )
         title = Path(args.prompt).stem
         tasks = (
@@ -1816,127 +1795,93 @@ def command_schedule(args) -> int:
 
 
 def command_schedule_list(args) -> int:
-    """Every task on one or both machines, grouped by machine, soonest first."""
+    """Every task on homelab, soonest first."""
     if args.prompt is not None or args.schedule is not None:
         raise Usage("--list takes no PROMPT or SCHEDULE")
     if args.project is not None and not args.project.strip():
         raise Usage("--project needs a name or path")
-    entries = schedule_entries(args)
+    machine, entry = homelab()
 
-    def fetch(entry):
-        async def load(session):
-            title_error = None
-            try:
-                all_projects = await projects_on(session)
-            except t3mcp.Failure as error:
-                # Without a title a task still lists; only --project needs the list.
-                if args.project is not None:
-                    raise
-                all_projects = []
-                title_error = str(error)
-            titles = {
-                project["id"]: project.get("title") or ""
-                for project in all_projects
-                if not project.get("deletedAt")
-            }
-            arguments = {}
+    async def load(session):
+        title_error = None
+        try:
+            all_projects = await projects_on(session)
+        except t3mcp.Failure as error:
+            # Without a title a task still lists; only --project needs the list.
             if args.project is not None:
-                project, problem = pick_project(
-                    projects_of({"projects": all_projects}),
-                    args.project,
-                    entry["name"],
-                )
-                if problem is not None:
-                    return Problem(problem)
-                arguments["projectId"] = project["id"]
-            tasks = (
-                await t3mcp.call_tool(session, "list_scheduled_tasks", arguments)
-            ).get("tasks") or []
-            return tasks, titles, title_error
-
-        return t3mcp.run_mcp(entry, load)
-
-    answers = spread(fetch, entries)
-    unpaired = unpaired_states(args)
-    payload = {name: {"error": message} for name, message in unpaired}
-    rows, misses, answered = [], [], False
-    notes = [message for _, message in unpaired]
-    for name, answer in answers:
-        if isinstance(answer, Problem):
-            payload[name] = {"error": answer.message}
-            notes.append(f"{name}: {answer.message}")
-            misses.append(answer.message)
-            continue
-        if isinstance(answer, t3mcp.Failure):
-            payload[name] = {"error": str(answer)}
-            notes.append(f"{name}: {answer}")
-            continue
-        tasks, titles, title_error = answer
-        if title_error:
-            notes.append(f"{name}: project titles unavailable: {title_error}")
-        payload[name] = {"tasks": tasks}
-        answered = True
-        for task in sorted(
-            tasks,
-            key=lambda task: (task.get("nextRunAt") or "9999", task.get("title") or ""),
-        ):
-            if SETUP_MARKER in (task.get("prompt") or ""):
-                state = "setup failed"
-            elif task.get("blockedByPolicy"):
-                state = "blocked"
-            elif not task.get("enabled", True):
-                state = "paused"
-            elif task.get("lastRunStatus") == "failed":
-                state = "failed"
-            elif task.get("lastRunStatus") == "running":
-                state = "running"
-            else:
-                state = "ready"
-            rows.append(
-                (
-                    name,
-                    task_short(task.get("scheduledTaskId") or ""),
-                    task.get("title") or "(untitled)",
-                    schedule_text(task.get("schedule") or {}),
-                    next_text(task.get("nextRunAt")),
-                    state,
-                    label(name, task["boundThreadId"])
-                    if task.get("boundThreadId")
-                    else "-",
-                    titles.get(task.get("projectId")) or "-",
-                )
+                raise
+            all_projects = []
+            title_error = str(error)
+        titles = {
+            project["id"]: project.get("title") or ""
+            for project in all_projects
+            if not project.get("deletedAt")
+        }
+        arguments = {}
+        if args.project is not None:
+            project, problem = pick_project(
+                projects_of({"projects": all_projects}), args.project, machine
             )
-    failed = any(isinstance(answer, t3mcp.Failure) for _, answer in answers)
-    if misses and not answered and not failed:
-        # Every machine that answered had no such project, so no row can help.
-        if args.json:
-            for note in notes:
-                print(f"agents: {note}", file=sys.stderr)
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-            return EXIT_USAGE
-        raise Usage("\n\n".join(misses))
+            if problem is not None:
+                return Problem(problem)
+            arguments["projectId"] = project["id"]
+        tasks = (
+            await t3mcp.call_tool(session, "list_scheduled_tasks", arguments)
+        ).get("tasks") or []
+        return tasks, titles, title_error
+
+    answer = t3mcp.run_mcp(entry, load)
+    if isinstance(answer, Problem):
+        raise Usage(answer.message)
+    tasks, titles, title_error = answer
+    if title_error:
+        print(
+            f"agents: project titles unavailable: {title_error}", file=sys.stderr
+        )
+    rows = []
+    for task in sorted(
+        tasks,
+        key=lambda task: (task.get("nextRunAt") or "9999", task.get("title") or ""),
+    ):
+        if SETUP_MARKER in (task.get("prompt") or ""):
+            state = "setup failed"
+        elif task.get("blockedByPolicy"):
+            state = "blocked"
+        elif not task.get("enabled", True):
+            state = "paused"
+        elif task.get("lastRunStatus") == "failed":
+            state = "failed"
+        elif task.get("lastRunStatus") == "running":
+            state = "running"
+        else:
+            state = "ready"
+        rows.append(
+            (
+                task_short(task.get("scheduledTaskId") or ""),
+                task.get("title") or "(untitled)",
+                schedule_text(task.get("schedule") or {}),
+                next_text(task.get("nextRunAt")),
+                state,
+                short(task["boundThreadId"]) if task.get("boundThreadId") else "-",
+                titles.get(task.get("projectId")) or "-",
+            )
+        )
     if args.json:
-        for note in notes:
-            print(f"agents: {note}", file=sys.stderr)
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK if answered else EXIT_FAILED
-    for note in notes:
-        print(f"agents: {note}", file=sys.stderr)
-    if not rows and answered:
+        print(json.dumps({"tasks": tasks}, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    if not rows:
         print("no scheduled tasks")
         return EXIT_OK
-    if rows:
-        rows.insert(
-            0,
-            ("machine", "task", "title", "schedule", "next", "state", "thread", "project"),
-        )
+    rows.insert(
+        0, ("task", "title", "schedule", "next", "state", "thread", "project")
+    )
     for line in table(rows):
         print(line)
-    return EXIT_OK if answered else EXIT_FAILED
+    return EXIT_OK
 
 
 def command_schedule_cancel(args) -> int:
-    """Delete a schedule by title or id and settle the thread it bound."""
+    """Delete a homelab schedule by title or id and settle the thread it bound."""
     if args.prompt is not None or args.schedule is not None:
         raise Usage("--cancel takes a task title or id, not PROMPT or SCHEDULE")
     if args.project is not None and args.project.strip():
@@ -1944,44 +1889,20 @@ def command_schedule_cancel(args) -> int:
     wanted = args.cancel.strip()
     if not wanted:
         raise Usage("--cancel needs a title or task id")
-    entries = schedule_entries(args)
-    failures = unpaired_notes(args)
-    found = spread(
-        lambda entry: t3mcp.one(entry, "list_scheduled_tasks"), entries
-    )
-    matches = []
-    for machine, answer in found:
-        if isinstance(answer, t3mcp.Failure):
-            failures.append(f"{machine}: {answer}")
-            continue
-        for task in task_matches(answer.get("tasks") or [], wanted):
-            matches.append((machine, task))
+    machine, entry = homelab()
+    tasks = t3mcp.one(entry, "list_scheduled_tasks").get("tasks") or []
+    matches = task_matches(tasks, wanted)
     if not matches:
-        if failures:
-            raise t3mcp.Failure(
-                f"could not check every machine for {wanted!r}:\n"
-                + "\n".join(failures)
-            )
         raise Usage(f"no scheduled task matches {wanted!r}")
     if len(matches) > 1:
         lines = [f"{len(matches)} scheduled tasks match {wanted!r}:"]
         lines += [
-            f"  {machine}  {task.get('scheduledTaskId')}  {task.get('title')}"
-            for machine, task in matches
+            f"  {task.get('scheduledTaskId')}  {task.get('title')}"
+            for task in matches
         ]
-        lines.append(
-            "pass --server for another machine, or a short id to choose a task "
-            "on one machine"
-        )
+        lines.append("pass a short id to choose one")
         raise Usage("\n".join(lines))
-    if failures and not wanted.startswith("scheduled-task:"):
-        raise t3mcp.Failure(
-            f"refusing to cancel {wanted!r} by title or short id because "
-            + ", ".join(failures)
-            + "; pass --server, or the full task id from --list --json"
-        )
-    machine, task = matches[0]
-    entry = next(entry for name, entry in pairings() if name == machine)
+    task = matches[0]
 
     async def remove(session):
         deleted = await t3mcp.call_tool(
@@ -2005,7 +1926,6 @@ def command_schedule_cancel(args) -> int:
         return deleted, warnings
 
     deleted, warnings = t3mcp.run_mcp(entry, remove)
-    warnings = failures + warnings
     if args.json:
         print(
             json.dumps(
@@ -2163,14 +2083,14 @@ def build_parser() -> argparse.ArgumentParser:
         "schedule",
         parents=[common],
         help="run a prompt file on a schedule as a snoozed agent",
-        description="Turn the file at PROMPT into a T3 scheduled task titled "
-        "by the file stem. T3 runs the task in a worktree from the default "
+        description="Turn the file at PROMPT into a T3 scheduled task on homelab, "
+        "titled by the file stem. T3 runs the task in a worktree from the default "
         "branch, not the project checkout. A new recurring task runs once now so its "
         "thread exists, then the command snoozes it and later runs read the pointer "
         "to the file in a fresh session, snoozing the thread again unless it needs "
         "the user. A once task waits for its time; its thread is not snoozed. "
-        "Re-running the same title on the "
-        "same machine in the same project updates the task and keeps a paused task "
+        "Re-running the same title in the "
+        "same project updates the task and keeps a paused task "
         "paused. --list shows tasks with their short ids, and --cancel deletes one "
         "by title or id.",
         epilog=f"{SCHEDULE_HELP}.",
@@ -2188,14 +2108,7 @@ def build_parser() -> argparse.ArgumentParser:
     schedule_parser.add_argument(
         "--project",
         help="project for the prompt file and task; the project containing "
-        "the current directory by default, and required with a non-default "
-        "--server",
-    )
-    schedule_parser.add_argument(
-        "--server",
-        choices=MACHINES,
-        help="machine to schedule on; homelab by default, and both machines "
-        "for --list or --cancel",
+        "the current directory by default",
     )
     schedule_parser.add_argument(
         "--list", action="store_true", help="list scheduled tasks"
