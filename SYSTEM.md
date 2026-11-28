@@ -32,18 +32,16 @@ A value reads `N=10` for its default, `{1..100}` for the range the tool accepts,
 
 Every tool is one `<name>.py` in `~/.pi/agent/tooling/`, packaged by its `default.nix`; `~/.pi/agent/tooling/build` rebuilds them into `~/.pi/agent/bin`.
 
-When I open a session and rant an idea, do not start coding. Restate in your own words what you think my goals are and what problem I'm trying to solve. Then discuss what you can do about it. When we agree, add it to `~/.pi/agent/notes/tasks.md` and delegate it to the machine with the least work where the project lives. Add `--server asus` when the project lives there.
+When I open a session and rant an idea, do not start coding. Restate in your own words what you think my goals are and what problem I'm trying to solve. Then discuss what you can do about it. When we agree, add it to `~/.pi/agent/notes/tasks.md` and delegate it to the machine the user decides, and then let the heartbeat take from there.
 
     agents ps                                  # what is running now
     agents projects list                       # where work can go
     agents code TITLE --project P --task -     # coding, always this one
     agents start TITLE --project P --task -    # research, reading, planning
 
-`--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job: the project path, the task, run the tests, commit only its own files on a branch, and end with the branch, the diff, and the test output. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
+`--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
 
-A coding agent is not done when it stops. Read its report, check the branch, diff, and tests, then `agents inbox ID` so I get one thing at the end to approve. If the report is missing them, send it back. If the run is quick, do that in the same session. If not, leave it in the tasks note and the heartbeat finishes it.
-
-The heartbeat runs every hour from `~/.pi/agent/prompts/heartbeat.md`. It reads the tasks note and the runs, delegates queued tasks, reads finished runs, and updates the note. It brings me at most one thing an hour. A coding run comes to me only after the branch, diff, and tests check out. It appends what it did to `~/.pi/agent/journal/<date>.md`.
+The heartbeat runs every hour. It reads the tasks note and the runs, delegates queued tasks, reads finished runs, and updates the note.
 
 Scheduled prompts live in `~/.pi/agent/prompts/`. Run `agents schedule prompts/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem. Schedule tasks on the machine's light model; pass `--heavy` only for a prompt that needs it.
 
