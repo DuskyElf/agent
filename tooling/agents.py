@@ -1,11 +1,13 @@
 """Orchestrate T3 Code agents on homelab and asus.
 
     agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
-    agents projects
+    agents projects [list]
+    agents projects add PATH [--title T] [--create] [--server homelab*|asus]
+    agents projects remove PROJECT [--force] [--server homelab*|asus]
     agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
     agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
-                          [--heavy] [--mode LEVEL] [--wait]
+                          [--mode LEVEL] [--wait]
     agents schedule PROMPT SCHEDULE [--project P]
     agents schedule --list [--project P]
     agents schedule --cancel TASK
@@ -27,11 +29,17 @@ machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
 homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the models each machine lists in
-~/.pi/user/agents/models.env: the light one unless --heavy is given.
-`start` reads MACHINE_LIGHT and MACHINE_HEAVY, launching the machine's default
-provider. `code` reads MACHINE_CODE_LIGHT and MACHINE_CODE_HEAVY and launches
-the OpenCode provider, the harness that runs the checkout's opencodeBTW config.
-models.example explains the file.
+~/.pi/user/agents/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
+with --heavy, and launches the machine's default provider. `code` always reads
+MACHINE_CODE_HEAVY and launches the OpenCode provider, the harness that runs
+the checkout's opencodeBTW config. models.example explains the file.
+
+`projects` lists every project on both machines. `projects add PATH` registers
+a directory, defaults the title to its name, and creates it with --create when
+it is missing; otherwise PATH must exist on the target machine, and a path for
+another machine must be absolute. `projects remove PROJECT` deletes the
+registration and leaves the folder on disk; a project that still has threads
+needs --force to delete it.
 
 `schedule` turns the file at PROMPT into a T3 scheduled task on homelab, titled
 by the file stem. SCHEDULE is one token: 30m or 1h30m for an interval, 09:00
@@ -70,6 +78,7 @@ import concurrent.futures
 import json
 import os
 import re
+import socket
 import sys
 import time
 import urllib.parse
@@ -314,18 +323,25 @@ def projects_of(payload: dict) -> list[dict]:
 
 def pick_project(projects: list[dict], query: str, machine: str) -> tuple[dict | None, str | None]:
     """The project a name or path substring names, or a message with the choices."""
-    needle = query.lower()
+    needle = query.strip().lower()
+    if needle.endswith("/") and needle != "/":
+        needle = needle[:-1]
+
+    def exact(project: dict) -> bool:
+        if (project.get("title") or "").strip().lower() == needle:
+            return True
+        root = (project.get("workspaceRoot") or "").rstrip("/").lower()
+        return bool(root) and root == needle.rstrip("/")
+
     matches = [
         project
         for project in projects
         if needle in (project.get("title") or "").lower()
         or needle in (project.get("workspaceRoot") or "").lower()
     ]
-    exact = [
-        project for project in matches if (project.get("title") or "").lower() == needle
-    ]
-    if len(exact) == 1:
-        return exact[0], None
+    exact_matches = [project for project in matches if exact(project)]
+    if len(exact_matches) == 1:
+        return exact_matches[0], None
     if len(matches) == 1:
         return matches[0], None
     if not matches:
@@ -741,7 +757,8 @@ def read_models(path: Path) -> dict[str, str]:
 def model_for(machine: str, heavy: bool, code: bool = False) -> dict:
     """The provider and model a launch asks for on this machine.
 
-    start reads MACHINE_LIGHT or MACHINE_HEAVY, code reads the CODE pair.
+    start reads MACHINE_LIGHT, or MACHINE_HEAVY with --heavy. code always
+    passes heavy, so it reads MACHINE_CODE_HEAVY.
     """
     path = Path(os.environ.get("AGENTS_MODELS") or MODELS_FILE).expanduser()
     key = f"{machine.upper()}_{'CODE_' if code else ''}{'HEAVY' if heavy else 'LIGHT'}"
@@ -1207,7 +1224,7 @@ def command_projects(args) -> int:
     entries = [(name, entry) for name, entry in states if entry is not None]
     if not entries:
         raise unpaired()
-    answers = spread(lambda entry: t3mcp.one(entry, "t3_project_list"), entries)
+    answers = spread(lambda entry: t3mcp.run_mcp(entry, projects_on), entries)
     payload, rows, empty, notes = {}, [], [], []
     answered = False
     for name, answer in answers:
@@ -1215,9 +1232,9 @@ def command_projects(args) -> int:
             payload[name] = {"error": str(answer)}
             print(f"agents: {answer}", file=sys.stderr)
             continue
-        payload[name] = answer
+        projects = projects_of({"projects": answer})
+        payload[name] = {"projects": projects}
         answered = True
-        projects = projects_of(answer)
         if not projects:
             empty.append(name)
             continue
@@ -1239,6 +1256,99 @@ def command_projects(args) -> int:
     for name in empty:
         print(f"{name} has no projects")
     return EXIT_OK if answered else EXIT_FAILED
+
+
+def local_machine() -> str | None:
+    """The fixed machine this CLI runs on, or None when the hostname says nothing."""
+    name = socket.gethostname().split(".")[0].lower()
+    return name if name in MACHINES else None
+
+
+def project_root(machine: str, path: str, create: bool) -> Path:
+    """The workspace root to register, checked only on this CLI's machine.
+
+    A path for another machine, or for one this hostname does not name, is used
+    as given, so it has to be absolute; only T3 there can say whether it exists.
+    """
+    here = local_machine()
+    if machine != here:
+        root = Path(path)
+        if not root.is_absolute():
+            note = "" if here else "; this host is not homelab or asus"
+            raise Usage(f"PATH must be absolute for {machine}{note}")
+        return root
+    root = Path(path).expanduser()
+    if not root.is_absolute():
+        root = Path.cwd() / root
+    root = root.resolve()
+    if root.exists() and not root.is_dir():
+        raise Usage(f"{root} is not a directory")
+    if not root.exists() and not create:
+        raise Usage(f"no directory at {root}; pass --create to make it")
+    return root
+
+
+def command_project_add(args) -> int:
+    """Register a directory on one machine as a project."""
+    machine, entry = picked(args.server)
+    if not args.path.strip():
+        raise Usage("PATH is empty")
+    root = project_root(machine, args.path, args.create)
+    if args.title is None:
+        title = root.name
+        if not title:
+            raise Usage(f"{root} has no name; pass --title")
+    else:
+        title = args.title.strip()
+        if not title:
+            raise Usage("--title is empty")
+    arguments = {"title": title, "workspaceRoot": str(root)}
+    if args.create:
+        arguments["createWorkspaceRootIfMissing"] = True
+    project = t3mcp.one(entry, "t3_project_create", **arguments)
+    if args.json:
+        print(json.dumps(project, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(
+        f"added {machine} project {project.get('title') or title}  "
+        f"{project.get('workspaceRoot') or root}"
+    )
+    return EXIT_OK
+
+
+def command_project_remove(args) -> int:
+    """Delete one machine's project registration; the folder stays."""
+    machine, entry = picked(args.server)
+    if not args.project.strip():
+        raise Usage("PROJECT is empty")
+
+    async def remove(session):
+        projects = [
+            project
+            for project in await projects_on(session)
+            if not project.get("deletedAt")
+        ]
+        project, problem = pick_project(projects, args.project, machine)
+        if problem is not None:
+            return Problem(problem)
+        arguments = {"projectId": project["id"]}
+        if args.force:
+            arguments["force"] = True
+        deleted = await t3mcp.call_tool(session, "t3_project_delete", arguments)
+        return deleted, project
+
+    answer = t3mcp.run_mcp(entry, remove)
+    if isinstance(answer, Problem):
+        raise Usage(answer.message)
+    deleted, project = answer
+    if args.json:
+        print(json.dumps(deleted, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(
+        f"removed {machine} project {project.get('title') or project['id']}  "
+        f"{project.get('workspaceRoot') or ''}".rstrip()
+    )
+    return EXIT_OK
 
 
 def started_line(machine: str, started: dict) -> str:
@@ -1279,7 +1389,7 @@ def command_start(args) -> int:
 
     async def launch(session):
         if args.project:
-            projects = projects_of(await t3mcp.call_tool(session, "t3_project_list", {}))
+            projects = projects_of({"projects": await projects_on(session)})
             project, problem = pick_project(projects, args.project, machine)
             if problem is not None:
                 return Problem(problem)
@@ -1986,8 +2096,8 @@ def parse(argv: list[str]):
     return args
 
 
-def add_launch_options(parser: argparse.ArgumentParser) -> None:
-    """The flags start and code share; only the model keys differ."""
+def add_launch_options(parser: argparse.ArgumentParser, code: bool = False) -> None:
+    """The flags start and code share; code always uses the heavy model."""
     parser.add_argument("title")
     parser.add_argument("--task", help="first prompt, or - for stdin")
     where = parser.add_mutually_exclusive_group()
@@ -1999,9 +2109,10 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
         default=DEFAULT_MACHINE,
         help="machine to start it on; homelab is the default",
     )
-    parser.add_argument(
-        "--heavy", action="store_true", help="use this machine's heavy model"
-    )
+    if not code:
+        parser.add_argument(
+            "--heavy", action="store_true", help="use this machine's heavy model"
+        )
     parser.add_argument(
         "--mode",
         choices=t3mcp.ACCESS_LEVELS,
@@ -2054,9 +2165,62 @@ def build_parser() -> argparse.ArgumentParser:
     ps_parser.set_defaults(handler=command_ps)
 
     projects_parser = commands.add_parser(
-        "projects", parents=[common], help="projects on both machines"
+        "projects",
+        parents=[common],
+        help="list, add, or remove projects",
+        description="List every project on both machines, or register a directory "
+        "as a project with `projects add PATH`. `projects remove PROJECT` deletes "
+        "the registration and leaves the folder on disk.",
+    )
+    project_commands = projects_parser.add_subparsers(dest="project_command")
+    project_commands.add_parser(
+        "list", parents=[common], help="every project on both machines"
     )
     projects_parser.set_defaults(handler=command_projects)
+
+    project_add_parser = project_commands.add_parser(
+        "add",
+        parents=[common],
+        help="register a directory as a project",
+        description="Register a directory on one machine, titled by its name "
+        "unless --title is given. PATH must exist on the target machine unless "
+        "--create makes it, and must be absolute for another machine.",
+    )
+    project_add_parser.add_argument("path")
+    project_add_parser.add_argument(
+        "--title", help="project title; the folder name by default"
+    )
+    project_add_parser.add_argument(
+        "--create", action="store_true", help="make PATH when it is missing"
+    )
+    project_add_parser.add_argument(
+        "--server",
+        choices=MACHINES,
+        default=DEFAULT_MACHINE,
+        help="machine to register it on; homelab is the default",
+    )
+    project_add_parser.set_defaults(handler=command_project_add)
+
+    project_remove_parser = project_commands.add_parser(
+        "remove",
+        parents=[common],
+        help="delete a project registration; the folder stays",
+        description="Delete a project registration on one machine. The folder on "
+        "disk stays. A project that still has threads needs --force to delete it.",
+    )
+    project_remove_parser.add_argument(
+        "project", help="project to remove, by name or path"
+    )
+    project_remove_parser.add_argument(
+        "--force", action="store_true", help="remove even when the project has threads"
+    )
+    project_remove_parser.add_argument(
+        "--server",
+        choices=MACHINES,
+        default=DEFAULT_MACHINE,
+        help="machine to remove it from; homelab is the default",
+    )
+    project_remove_parser.set_defaults(handler=command_project_remove)
 
     start_parser = commands.add_parser(
         "start",
@@ -2064,7 +2228,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="start an agent that asks to be snoozed and print its id",
         description="Start an agent and print its id. It asks T3 to snooze it, "
         "out of the user's inbox, until `agents inbox` wakes it. T3 still "
-        "surfaces a pending approval.",
+        "surfaces a pending approval. It uses the light model unless --heavy.",
     )
     add_launch_options(start_parser)
     start_parser.set_defaults(handler=command_start, code=False)
@@ -2073,11 +2237,12 @@ def build_parser() -> argparse.ArgumentParser:
         "code",
         parents=[common],
         help="start an OpenCode agent that asks to be snoozed, and print its id",
-        description="Like start, but asks for this machine's OpenCode provider "
-        "and reads the CODE model keys in models.env.",
+        description="Like start, but asks for this machine's heavy OpenCode model "
+        "from the CODE_HEAVY key in models.env and always runs the OpenCode "
+        "provider.",
     )
-    add_launch_options(code_parser)
-    code_parser.set_defaults(handler=command_start, code=True)
+    add_launch_options(code_parser, code=True)
+    code_parser.set_defaults(handler=command_start, code=True, heavy=True)
 
     schedule_parser = commands.add_parser(
         "schedule",

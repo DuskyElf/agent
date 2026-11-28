@@ -140,6 +140,8 @@ class Snooze(unittest.TestCase):
 class CommandWiring(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.models = []
+        self.project_pages = None
         self.fail_organize = None
         self.stdout = ""
         self.stderr = ""
@@ -153,6 +155,14 @@ class CommandWiring(unittest.TestCase):
         self.calls.append((name, arguments))
         if name == "t3_thread_launch":
             return {"threadId": "thread-1", "link": "[T](t3-thread://x/thread-1)"}
+        if name == "t3_project_list":
+            if self.project_pages is not None:
+                return self.project_pages.pop(0)
+            return {
+                "projects": [
+                    {"id": "p1", "title": "P", "workspaceRoot": "/x"}
+                ]
+            }
         if name == "t3_thread_organize" and self.fail_organize is not None:
             raise agents.t3mcp.Failure(self.fail_organize)
         return {"sequence": 1}
@@ -178,11 +188,11 @@ class CommandWiring(unittest.TestCase):
             "picked",
             lambda server: ("homelab", {"name": "homelab", "access": "full-access"}),
         )
-        self.install(
-            agents,
-            "model_for",
-            lambda machine, heavy, code=False: {"provider": "pi", "model": "m"},
-        )
+        def model_for(machine, heavy, code=False):
+            self.models.append((machine, heavy, code))
+            return {"provider": "pi", "model": "m"}
+
+        self.install(agents, "model_for", model_for)
         self.install(
             agents.t3mcp,
             "run_mcp",
@@ -190,6 +200,30 @@ class CommandWiring(unittest.TestCase):
         )
         self.install(agents.t3mcp, "call_tool", self.call_tool)
         return self.capture(agents.command_start, argv)
+
+    def test_code_uses_the_heavy_model(self):
+        self.start(["code", "T", "--scratch", "--json"])
+        self.assertEqual(self.models, [("homelab", True, True)])
+
+    def test_start_uses_the_light_model_without_heavy(self):
+        self.start(["start", "T", "--scratch", "--json"])
+        self.assertEqual(self.models, [("homelab", False, False)])
+
+    def test_start_finds_a_project_past_the_first_page(self):
+        self.project_pages = [
+            {"projects": [], "nextCursor": 2},
+            {
+                "projects": [{"id": "p2", "title": "P2", "workspaceRoot": "/p2"}],
+                "nextCursor": None,
+            },
+        ]
+
+        status = self.start(["start", "T", "--project", "P2", "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.project_pages, [])
+        launch = next(args for name, args in self.calls if name == "t3_thread_launch")
+        self.assertEqual(launch["projectId"], "p2")
 
     def test_each_launch_is_snoozed(self):
         for verb in ("start", "code"):
@@ -432,7 +466,17 @@ class LaunchFlags(unittest.TestCase):
         self.assertFalse(agents.parse(["start", "T"]).code)
         self.assertTrue(agents.parse(["code", "T"]).code)
 
-    def test_both_verbs_take_the_same_flags(self):
+    def test_code_uses_the_heavy_model_and_takes_no_heavy_flag(self):
+        self.assertTrue(agents.parse(["code", "T"]).heavy)
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                agents.parse(["code", "T", "--heavy"])
+
+    def test_start_defaults_to_the_light_model_and_takes_heavy(self):
+        self.assertFalse(agents.parse(["start", "T"]).heavy)
+        self.assertTrue(agents.parse(["start", "T", "--heavy"]).heavy)
+
+    def test_both_verbs_take_the_shared_flags(self):
         for verb in ("start", "code"):
             args = agents.parse(
                 [
@@ -440,7 +484,6 @@ class LaunchFlags(unittest.TestCase):
                     "T",
                     "--server",
                     "asus",
-                    "--heavy",
                     "--mode",
                     "auto",
                     "--scratch",
@@ -452,7 +495,6 @@ class LaunchFlags(unittest.TestCase):
             )
             self.assertEqual(args.title, "T")
             self.assertEqual(args.server, "asus")
-            self.assertTrue(args.heavy)
             self.assertEqual(args.mode, "auto")
             self.assertTrue(args.scratch)
             self.assertTrue(args.wait)
@@ -521,7 +563,6 @@ class ModelsFile(unittest.TestCase):
         self.write(
             "HOMELAB_LIGHT=pi/light\n"
             "HOMELAB_HEAVY=pi/heavy\n"
-            "HOMELAB_CODE_LIGHT=opencode/code-light\n"
             "HOMELAB_CODE_HEAVY=opencode/code-heavy\n"
         )
         self.assertEqual(
@@ -531,10 +572,6 @@ class ModelsFile(unittest.TestCase):
             agents.model_for("homelab", True), {"provider": "pi", "model": "heavy"}
         )
         self.assertEqual(
-            agents.model_for("homelab", False, True),
-            {"provider": "opencode", "model": "code-light"},
-        )
-        self.assertEqual(
             agents.model_for("homelab", True, True),
             {"provider": "opencode", "model": "code-heavy"},
         )
@@ -542,19 +579,19 @@ class ModelsFile(unittest.TestCase):
     def test_missing_code_key_is_named(self):
         self.write("HOMELAB_LIGHT=pi/light\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", False, True)
-        self.assertIn("HOMELAB_CODE_LIGHT", str(caught.exception))
+            agents.model_for("homelab", True, True)
+        self.assertIn("HOMELAB_CODE_HEAVY", str(caught.exception))
 
     def test_empty_code_key_is_refused(self):
-        self.write("HOMELAB_CODE_LIGHT=\n")
+        self.write("HOMELAB_CODE_HEAVY=\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", False, True)
+            agents.model_for("homelab", True, True)
         self.assertIn("is empty", str(caught.exception))
 
     def test_code_refuses_a_non_opencode_provider(self):
-        self.write("HOMELAB_CODE_LIGHT=pi/light\n")
+        self.write("HOMELAB_CODE_HEAVY=pi/light\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", False, True)
+            agents.model_for("homelab", True, True)
         self.assertIn("agents code launches opencode", str(caught.exception))
 
     def test_start_still_accepts_any_provider(self):
@@ -579,6 +616,24 @@ class ProjectResolution(unittest.TestCase):
         project, problem = agents.project_by_cwd(
             [self.project(main)], main / "tooling", "homelab"
         )
+        self.assertIsNone(problem)
+        self.assertEqual(project["id"], "p1")
+
+    def test_an_exact_workspace_root_wins_over_a_nested_project(self):
+        main = self.base / "dotfiles"
+        child = main / "opencodeBTW"
+        parent = {"id": "p1", "title": "dotfiles", "workspaceRoot": str(main)}
+        nested = {"id": "p2", "title": "opencodeBTW", "workspaceRoot": str(child)}
+
+        project, problem = agents.pick_project([parent, nested], str(main), "asus")
+
+        self.assertIsNone(problem)
+        self.assertEqual(project["id"], "p1")
+
+        project, problem = agents.pick_project(
+            [parent, nested], str(main) + "/", "asus"
+        )
+
         self.assertIsNone(problem)
         self.assertEqual(project["id"], "p1")
 
@@ -620,6 +675,276 @@ class ProjectResolution(unittest.TestCase):
         )
         self.assertIsNone(project)
         self.assertIn("no project", problem)
+
+
+class ProjectCommands(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.stdout = ""
+        self.stderr = ""
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.base = pathlib.Path(self.directory.name).resolve()
+        self.install(agents, "local_machine", lambda: "homelab")
+        self.install(
+            agents, "picked", lambda server: ("homelab", {"name": "homelab"})
+        )
+        self.install(agents.t3mcp, "one", self.one)
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    def one(self, entry, tool, **arguments):
+        self.calls.append((tool, arguments))
+        return {
+            "id": "p1",
+            "title": arguments.get("title"),
+            "workspaceRoot": arguments.get("workspaceRoot"),
+        }
+
+    async def call_tool(self, session, name, arguments):
+        self.calls.append((name, arguments))
+        if name == "t3_project_list":
+            return {
+                "projects": [
+                    {"id": "p1", "title": "P", "workspaceRoot": str(self.base)}
+                ]
+            }
+        if name == "t3_project_delete":
+            return {
+                "id": arguments["projectId"],
+                "title": "P",
+                "workspaceRoot": str(self.base),
+                "deletedAt": "2026-11-28T00:00:00Z",
+            }
+        raise AssertionError(f"unexpected tool {name}")
+
+    def capture(self, argv):
+        args = agents.parse(argv)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = args.handler(args)
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return status
+
+    def test_add_registers_an_existing_directory_by_name(self):
+        folder = self.base / "my-app"
+        folder.mkdir()
+
+        status = self.capture(["projects", "add", str(folder), "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_project_create",
+                    {"title": "my-app", "workspaceRoot": str(folder)},
+                )
+            ],
+        )
+        self.assertEqual(json.loads(self.stdout)["id"], "p1")
+
+    def test_add_takes_a_title(self):
+        folder = self.base / "my-app"
+        folder.mkdir()
+
+        self.capture(["projects", "add", str(folder), "--title", "My App"])
+
+        self.assertEqual(self.calls[0][1]["title"], "My App")
+
+    def test_add_can_create_a_missing_directory(self):
+        folder = self.base / "new-app"
+
+        status = self.capture(["projects", "add", str(folder), "--create"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls[0][1],
+            {
+                "title": "new-app",
+                "workspaceRoot": str(folder),
+                "createWorkspaceRootIfMissing": True,
+            },
+        )
+        self.assertIn(f"added homelab project new-app  {folder}", self.stdout)
+
+    def test_add_refuses_a_missing_directory_without_create(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["projects", "add", str(self.base / "nope")])
+
+        self.assertIn("--create", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_add_resolves_a_relative_path_locally(self):
+        folder = self.base / "rel-app"
+        folder.mkdir()
+        previous = os.getcwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(self.base)
+
+        self.capture(["projects", "add", "rel-app"])
+
+        self.assertEqual(self.calls[0][1]["workspaceRoot"], str(folder))
+
+    def test_add_on_another_machine_uses_the_path_as_given(self):
+        self.install(agents, "picked", lambda server: ("asus", {"name": "asus"}))
+
+        status = self.capture(
+            ["projects", "add", "/srv/remote-app", "--server", "asus"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls[0][1],
+            {"title": "remote-app", "workspaceRoot": "/srv/remote-app"},
+        )
+
+    def test_an_unknown_host_treats_the_target_as_remote(self):
+        self.install(agents, "local_machine", lambda: None)
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["projects", "add", "rel-app"])
+
+        self.assertIn("must be absolute", str(caught.exception))
+        self.assertIn("this host is not homelab or asus", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_add_on_another_machine_needs_an_absolute_path(self):
+        self.install(agents, "picked", lambda server: ("asus", {"name": "asus"}))
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["projects", "add", "rel-app", "--server", "asus"])
+
+        self.assertIn("must be absolute", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_add_refuses_a_blank_title(self):
+        folder = self.base / "my-app"
+        folder.mkdir()
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["projects", "add", str(folder), "--title", "  "])
+
+        self.assertIn("--title is empty", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_remove_picks_by_name_and_passes_force(self):
+        status = self.capture(["projects", "remove", "P", "--force", "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls],
+            ["t3_project_list", "t3_project_delete"],
+        )
+        self.assertEqual(
+            self.calls[1][1], {"projectId": "p1", "force": True}
+        )
+        self.assertEqual(json.loads(self.stdout)["id"], "p1")
+
+    def test_remove_refuses_an_unknown_project(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["projects", "remove", "nope"])
+
+        self.assertIn("no project on homelab matches", str(caught.exception))
+        self.assertEqual([name for name, _ in self.calls], ["t3_project_list"])
+
+    def test_remove_reaches_an_archived_project(self):
+        archived = {
+            "id": "p2",
+            "title": "Old",
+            "workspaceRoot": "/old",
+            "archivedAt": "2026-11-01T00:00:00Z",
+        }
+
+        async def call_tool(session, name, arguments):
+            self.calls.append((name, arguments))
+            if name == "t3_project_list":
+                return {"projects": [archived]}
+            return dict(archived, deletedAt="2026-11-28T00:00:00Z")
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(["projects", "remove", "Old"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.calls[-1][1], {"projectId": "p2"})
+
+    def test_projects_on_follows_the_cursor(self):
+        pages = {
+            None: {"projects": [{"id": "p1"}], "nextCursor": 2},
+            2: {"projects": [{"id": "p2"}], "nextCursor": None},
+        }
+
+        async def call_tool(session, name, arguments):
+            self.assertEqual(name, "t3_project_list")
+            return pages[arguments.get("cursor")]
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+
+        projects = asyncio.run(agents.projects_on(object()))
+
+        self.assertEqual([project["id"] for project in projects], ["p1", "p2"])
+
+    def test_plain_projects_lists_both_machines(self):
+        self.install(
+            agents, "machine_states", lambda: [("homelab", {"name": "homelab"})]
+        )
+
+        status = self.capture(["projects"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn(f"homelab  P  {self.base}", self.stdout)
+
+    def test_projects_json_omits_archived_projects(self):
+        self.install(
+            agents, "machine_states", lambda: [("homelab", {"name": "homelab"})]
+        )
+
+        async def call_tool(session, name, arguments):
+            if name == "t3_project_list":
+                return {
+                    "projects": [
+                        {"id": "p1", "title": "Live", "workspaceRoot": "/live"},
+                        {
+                            "id": "p2",
+                            "title": "Old",
+                            "workspaceRoot": "/old",
+                            "archivedAt": "2026-11-01T00:00:00Z",
+                        },
+                    ]
+                }
+            raise AssertionError(f"unexpected tool {name}")
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(["projects", "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        payload = json.loads(self.stdout)
+        self.assertEqual(
+            [project["id"] for project in payload["homelab"]["projects"]], ["p1"]
+        )
+
+    def test_projects_subcommands_parse(self):
+        self.assertIs(agents.parse(["projects"]).handler, agents.command_projects)
+        self.assertIs(agents.parse(["projects", "list"]).handler, agents.command_projects)
+        self.assertEqual(agents.parse(["projects", "add", "x"]).project_command, "add")
+        self.assertEqual(
+            agents.parse(["projects", "remove", "x"]).project_command, "remove"
+        )
+
+    def test_json_works_before_and_after_a_nested_subcommand(self):
+        self.assertTrue(agents.parse(["projects", "--json", "add", "x"]).json)
+        self.assertTrue(agents.parse(["projects", "add", "x", "--json"]).json)
 
 
 class ScheduleFormat(unittest.TestCase):

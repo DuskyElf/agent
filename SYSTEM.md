@@ -14,9 +14,11 @@ We create custom tools for yourself over time to abstract out work intuitively f
 These custom tools are on PATH:
 * search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
 * agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]  # a row is working, snoozed, or inbox; settled with the flag; a schedule column shows a bound task's cadence and next run
-* agents projects
+* agents projects [list]  # every project on both machines
+* agents projects add PATH [--title T] [--create] [--server homelab*|asus]  # register a directory, making it with --create; absolute for another machine
+* agents projects remove PROJECT [--force] [--server homelab*|asus]  # unregister it; the folder stays, --force with threads
 * agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
-* agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]  # same launch, on the opencode provider
+* agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--wait]  # same launch, on the opencode provider's heavy model
 * agents schedule PROMPT SCHEDULE [--project P] | schedule --list [--project P] | schedule --cancel TASK  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (homelab's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread; later runs snooze it again unless the agent needs the user; a once task waits for its time and its thread appears unsnoozed; T3 runs the task in a worktree from the default branch
 * agents wait ID [--timeout S=120{>0}]
 * agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]

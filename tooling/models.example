@@ -1,11 +1,10 @@
-# Four keys per machine, two per verb. `agents start` reads MACHINE_LIGHT, or
-# MACHINE_HEAVY with --heavy; it runs the machine's default provider, pi on
-# homelab and opencode on asus because the pi provider is disabled there.
-# `agents code` reads MACHINE_CODE_LIGHT, or MACHINE_CODE_HEAVY with --heavy,
-# and those must name the machine's opencode provider, the harness that runs the
-# dotfiles' opencodeBTW config. Each value is provider/model, split at the first
-# slash. agents reads this file on every launch, so a new model only needs an
-# edit here.
+# Three keys per machine. `agents start` reads MACHINE_LIGHT, or MACHINE_HEAVY
+# with --heavy; it runs the machine's default provider, pi on homelab and
+# opencode on asus because the pi provider is disabled there. `agents code`
+# reads MACHINE_CODE_HEAVY and must name the machine's opencode provider, the
+# harness that runs the dotfiles' opencodeBTW config. Each value is
+# provider/model, split at the first slash. agents reads this file on every
+# launch, so a new model only needs an edit here.
 #
 # Copy this to ~/.pi/user/agents/models.env and keep it out of a repository.
 # Set AGENTS_MODELS to read another file. A model id comes from
@@ -13,9 +12,7 @@
 # `--server homelab` or `--server asus`.
 HOMELAB_LIGHT=pi/opencode-go/deepseek-v4.1-flash
 HOMELAB_HEAVY=pi/opencode-go/deepseek-v4-pro
-HOMELAB_CODE_LIGHT=opencode/opencode-go/deepseek-v4.1-flash
 HOMELAB_CODE_HEAVY=opencode/opencode-go/deepseek-v4-pro
 ASUS_LIGHT=opencode/opencode-go/deepseek-v4.1-flash
 ASUS_HEAVY=opencode/opencode-go/deepseek-v4-pro
-ASUS_CODE_LIGHT=opencode/opencode-go/deepseek-v4.1-flash
 ASUS_CODE_HEAVY=opencode/opencode-go/deepseek-v4-pro
