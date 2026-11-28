@@ -4,9 +4,10 @@
     python3 test-agents.py
 
 Pins the reported state the three views read, the command wiring that keeps a
-launch snoozed, and the launch surface the two verbs share with the models.env
-key each verb reads. The launch itself is a T3 call, so it is tested by running
-`agents code TITLE --server asus --wait` against the real server.
+launch snoozed, the launch surface the two verbs share with the models.env key
+each verb reads, and the schedule grammar, project and task identity, and
+create/list/cancel calls. The launch itself is a T3 call, so it is tested by
+running `agents code TITLE --server asus --wait` against the real server.
 
 agents.py imports t3mcp, which needs httpx, so this re-executes itself under
 the built wrapper's interpreter when the one it started with cannot. Build the
@@ -265,6 +266,26 @@ class CommandWiring(unittest.TestCase):
                 (
                     "t3_thread_organize",
                     {"threadId": "thread-1", "action": "unsnooze"},
+                )
+            ],
+        )
+
+    def test_snooze_organizes_the_thread_with_the_far_future_time(self):
+        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
+
+        status = self.on_thread(thread, agents.command_snooze, ["snooze", "thread-1"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_thread_organize",
+                    {
+                        "threadId": "thread-1",
+                        "action": "snooze",
+                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                    },
                 )
             ],
         )
@@ -541,6 +562,1436 @@ class ModelsFile(unittest.TestCase):
         self.assertEqual(
             agents.model_for("homelab", False), {"provider": "pi", "model": "light"}
         )
+
+
+class ProjectResolution(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = pathlib.Path(directory.name).resolve()
+
+    def project(self, root):
+        return {"id": "p1", "title": "P", "workspaceRoot": str(root)}
+
+    def test_a_subdirectory_resolves_to_its_project(self):
+        main = self.base / "main"
+        (main / "tooling").mkdir(parents=True)
+        project, problem = agents.project_by_cwd(
+            [self.project(main)], main / "tooling", "homelab"
+        )
+        self.assertIsNone(problem)
+        self.assertEqual(project["id"], "p1")
+
+    def test_a_worktree_resolves_to_its_main_checkout(self):
+        main = self.base / "main"
+        (main / ".git" / "worktrees" / "t3-x").mkdir(parents=True)
+        worktree = self.base / "worktrees" / "t3-x"
+        worktree.mkdir(parents=True)
+        (worktree / ".git").write_text(
+            f"gitdir: {main / '.git' / 'worktrees' / 't3-x'}\n"
+        )
+        project, problem = agents.project_by_cwd(
+            [self.project(main)], worktree, "homelab"
+        )
+        self.assertIsNone(problem)
+        self.assertEqual(project["id"], "p1")
+
+    def test_a_relative_worktree_gitdir_resolves(self):
+        main = self.base / "main"
+        (main / ".git" / "worktrees" / "t3-x").mkdir(parents=True)
+        worktree = self.base / "worktrees" / "t3-x"
+        worktree.mkdir(parents=True)
+        (worktree / ".git").write_text(
+            "gitdir: ../../main/.git/worktrees/t3-x\n"
+        )
+        project, problem = agents.project_by_cwd(
+            [self.project(main)], worktree, "homelab"
+        )
+        self.assertIsNone(problem)
+        self.assertEqual(project["id"], "p1")
+
+    def test_a_path_outside_every_project_is_a_problem(self):
+        main = self.base / "main"
+        main.mkdir()
+        elsewhere = self.base / "elsewhere"
+        elsewhere.mkdir()
+        project, problem = agents.project_by_cwd(
+            [self.project(main)], elsewhere, "homelab"
+        )
+        self.assertIsNone(project)
+        self.assertIn("no project", problem)
+
+
+class ScheduleFormat(unittest.TestCase):
+    def test_intervals(self):
+        self.assertEqual(
+            agents.parse_schedule("30m"), {"type": "interval", "everyMs": 1_800_000}
+        )
+        self.assertEqual(
+            agents.parse_schedule("1h30m"), {"type": "interval", "everyMs": 5_400_000}
+        )
+        self.assertEqual(
+            agents.parse_schedule("2d"), {"type": "interval", "everyMs": 172_800_000}
+        )
+
+    def test_interval_floor_is_a_minute(self):
+        with self.assertRaises(agents.Usage):
+            agents.parse_schedule("59s")
+        with self.assertRaises(agents.Usage):
+            agents.parse_schedule("0m")
+
+    def test_daily_clock(self):
+        self.assertEqual(
+            agents.parse_schedule("09:00"),
+            {"type": "fixed_time", "timeOfDay": "09:00"},
+        )
+        self.assertEqual(
+            agents.parse_schedule("9:05"),
+            {"type": "fixed_time", "timeOfDay": "09:05"},
+        )
+
+    def test_weekdays(self):
+        self.assertEqual(
+            agents.parse_schedule("mon-fri@09:00"),
+            {
+                "type": "fixed_time",
+                "timeOfDay": "09:00",
+                "weekdays": [1, 2, 3, 4, 5],
+            },
+        )
+        self.assertEqual(
+            agents.parse_schedule("mon,wed,fri@18:00"),
+            {
+                "type": "fixed_time",
+                "timeOfDay": "18:00",
+                "weekdays": [1, 3, 5],
+            },
+        )
+        self.assertEqual(
+            agents.parse_schedule("weekends@10:00"),
+            {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 6]},
+        )
+        self.assertEqual(
+            agents.parse_schedule("sun-mon@10:00"),
+            {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 1]},
+        )
+
+    def test_every_day_omits_weekdays(self):
+        self.assertEqual(
+            agents.parse_schedule("daily@09:00"),
+            {"type": "fixed_time", "timeOfDay": "09:00"},
+        )
+
+    def test_once(self):
+        self.assertEqual(
+            agents.parse_schedule("2026-12-01T09:00:00+05:30"),
+            {"type": "once", "runAt": "2026-12-01T09:00:00+05:30"},
+        )
+        self.assertEqual(
+            agents.parse_schedule("once@2026-12-01T09:00:00Z"),
+            {"type": "once", "runAt": "2026-12-01T09:00:00+00:00"},
+        )
+
+    def test_bad_tokens(self):
+        for text in (
+            "2026-12-01T09:00:00",
+            "2026-12-01",
+            "24:00",
+            "9:60",
+            "1w",
+            "every 30m",
+        ):
+            with self.subTest(text=text):
+                with self.assertRaises(agents.Usage):
+                    agents.parse_schedule(text)
+
+
+class ScheduleLabels(unittest.TestCase):
+    def test_interval_labels(self):
+        self.assertEqual(
+            agents.schedule_text({"type": "interval", "everyMs": 1_800_000}),
+            "every 30m",
+        )
+        self.assertEqual(
+            agents.schedule_text({"type": "interval", "everyMs": 5_400_000}),
+            "every 1h30m",
+        )
+
+    def test_fixed_time_labels(self):
+        self.assertEqual(
+            agents.schedule_text({"type": "fixed_time", "timeOfDay": "09:00"}),
+            "daily 09:00",
+        )
+        self.assertEqual(
+            agents.schedule_text(
+                {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [1, 2, 3, 4, 5]}
+            ),
+            "weekdays 09:00",
+        )
+        self.assertEqual(
+            agents.schedule_text(
+                {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 6]}
+            ),
+            "weekends 10:00",
+        )
+        self.assertEqual(
+            agents.schedule_text(
+                {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [1, 3, 5]}
+            ),
+            "mon,wed,fri 10:00",
+        )
+        self.assertEqual(
+            agents.schedule_text(
+                {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [4, 5, 6]}
+            ),
+            "thu-sat 09:00",
+        )
+
+    def test_once_label(self):
+        self.assertEqual(
+            agents.schedule_text(
+                {"type": "once", "runAt": "2026-12-01T09:00:00+05:30"}
+            ),
+            "once 2026-12-01T09:00:00+05:30",
+        )
+
+    def test_cell_marks_paused_and_failed(self):
+        schedule = {"type": "interval", "everyMs": 1_800_000}
+        self.assertEqual(
+            agents.schedule_cell({"enabled": False, "schedule": schedule}),
+            "every 30m (paused)",
+        )
+        self.assertEqual(
+            agents.schedule_cell(
+                {"enabled": True, "lastRunStatus": "failed", "schedule": schedule}
+            ),
+            "every 30m (failed)",
+        )
+        self.assertTrue(
+            agents.schedule_cell(
+                {
+                    "enabled": True,
+                    "lastRunStatus": "never",
+                    "schedule": schedule,
+                    "nextRunAt": "2030-01-01T00:00:00.000Z",
+                }
+            ).startswith("every 30m (in ")
+        )
+        self.assertTrue(
+            agents.schedule_cell(
+                {
+                    "enabled": True,
+                    "lastRunStatus": "failed",
+                    "schedule": schedule,
+                    "nextRunAt": "2030-01-01T00:00:00.000Z",
+                }
+            ).startswith("every 30m (failed, in ")
+        )
+
+    def test_a_blocked_task_is_marked(self):
+        self.assertEqual(
+            agents.schedule_cell(
+                {
+                    "enabled": True,
+                    "blockedByPolicy": "webhooks are off",
+                    "schedule": {"type": "interval", "everyMs": 1_800_000},
+                }
+            ),
+            "every 30m (blocked)",
+        )
+
+    def test_a_setup_marker_is_marked_for_repair(self):
+        self.assertEqual(
+            agents.schedule_cell(
+                {
+                    "enabled": False,
+                    "prompt": agents.SETUP_MARKER,
+                    "schedule": {"type": "interval", "everyMs": 1_800_000},
+                }
+            ),
+            "every 30m (setup failed)",
+        )
+
+    def test_an_unscheduled_thread_has_no_cell(self):
+        self.assertEqual(agents.schedule_cell(None), "-")
+
+
+class ScheduleCommand(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.stdout = ""
+        self.stderr = ""
+        self.tasks = []
+        self.thread = "thread:project:p1:01234567-89ab-cdef-0123-456789abcdef"
+        self.started_thread = self.thread
+        self.started = False
+        self.bound = None
+        self.fail_finish = None
+        self.fail_run = None
+        self.fail_snooze = None
+        self.fail_projects = None
+        self.recovered = None
+        self.blocked = None
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.root = pathlib.Path(self.directory.name).resolve()
+        (self.root / "prompts").mkdir()
+        self.prompt = (self.root / "prompts" / "TITLE.md").resolve()
+        self.prompt.write_text("Do the thing.\n")
+        self.install(agents, "picked", lambda server: ("homelab", {"name": "homelab", "access": "full-access"}))
+        self.install(
+            agents,
+            "pairings",
+            lambda: [("homelab", {"name": "homelab", "access": "full-access"})],
+        )
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [
+                ("homelab", {"name": "homelab", "access": "full-access"}),
+                ("asus", {"name": "asus", "access": "full-access"}),
+            ],
+        )
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.install(
+            agents.t3mcp,
+            "one",
+            lambda entry, tool, **arguments: asyncio.run(
+                self.call_tool(object(), tool, arguments)
+            ),
+        )
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    async def call_tool(self, session, name, arguments):
+        self.calls.append((name, arguments))
+        if name == "t3_project_list":
+            if self.fail_projects is not None:
+                raise agents.t3mcp.Failure(self.fail_projects)
+            return {
+                "projects": [
+                    {"id": "p1", "title": "P", "workspaceRoot": str(self.root)}
+                ]
+            }
+        if name == "list_scheduled_tasks":
+            if arguments.get("scheduledTaskId"):
+                tasks = (
+                    [
+                        {
+                            "scheduledTaskId": arguments["scheduledTaskId"],
+                            "boundThreadId": self.recovered,
+                        }
+                    ]
+                    if self.recovered
+                    else []
+                )
+                return {"tasks": tasks}
+            return {"tasks": self.tasks}
+        if name == "schedule_task":
+            if (
+                self.fail_finish is not None
+                and set(arguments) == {"scheduledTaskId", "prompt", "enabled"}
+            ):
+                raise agents.t3mcp.Failure(self.fail_finish)
+            return {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": arguments.get("title", "TITLE"),
+                "prompt": arguments.get("prompt", ""),
+                "enabled": arguments.get("enabled", True),
+                "projectId": arguments.get("projectId", "p1"),
+                "boundThreadId": self.bound
+                or (self.started_thread if self.started else None),
+                "freshSession": True,
+                "schedule": arguments.get(
+                    "schedule", {"type": "interval", "everyMs": 1_800_000}
+                ),
+                "nextRunAt": "2026-12-01T09:00:00.000Z",
+                "lastRunStatus": "never",
+                "blockedByPolicy": self.blocked,
+            }
+        if name == "run_scheduled_task_now":
+            if self.fail_run is not None:
+                raise agents.t3mcp.Failure(self.fail_run)
+            self.started = True
+            return {
+                "taskId": "scheduled-task:1",
+                "threadId": self.started_thread,
+                "link": "[T](t3-thread://x/thread:abc)",
+            }
+        if name == "t3_thread_organize":
+            if self.fail_snooze is not None:
+                raise agents.t3mcp.Failure(self.fail_snooze)
+            return {"sequence": 1}
+        if name == "delete_scheduled_task":
+            return {"deleted": True, "scheduledTaskId": arguments["scheduledTaskId"]}
+        raise AssertionError(f"unexpected tool {name}")
+
+    def capture(self, argv):
+        args = agents.parse(argv)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = args.handler(args)
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return status
+
+    def test_create_runs_once_and_snoozes(self):
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root), "--json"]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls],
+            [
+                "t3_project_list",
+                "list_scheduled_tasks",
+                "schedule_task",
+                "run_scheduled_task_now",
+                "t3_thread_organize",
+                "schedule_task",
+            ],
+        )
+        saved = self.calls[2][1]
+        self.assertEqual(saved["title"], "TITLE")
+        self.assertEqual(saved["schedule"], {"type": "interval", "everyMs": 1_800_000})
+        self.assertIn(str(self.prompt), saved["prompt"])
+        self.assertTrue(saved["freshSession"])
+        self.assertFalse(saved["enabled"])
+        self.assertEqual(self.calls[4][1]["threadId"], self.thread)
+        self.assertEqual(self.calls[4][1]["action"], "snooze")
+        self.assertEqual(self.calls[4][1]["snoozedUntil"], agents.SNOOZE_UNTIL)
+        finished = self.calls[5][1]
+        self.assertEqual(
+            set(finished), {"scheduledTaskId", "prompt", "enabled"}
+        )
+        self.assertEqual(finished["scheduledTaskId"], "scheduled-task:1")
+        self.assertTrue(finished["enabled"])
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", finished["prompt"])
+        self.assertEqual(json.loads(self.stdout)["threadId"], self.thread)
+
+    def test_same_title_updates_a_bound_task_without_running_it(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread,
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "09:00", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        names = [name for name, _ in self.calls]
+        self.assertEqual(
+            names,
+            ["t3_project_list", "list_scheduled_tasks", "schedule_task"],
+        )
+        self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
+        self.assertNotIn("enabled", self.calls[2][1])
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[2][1]["prompt"])
+        self.assertIn("scheduled homelab/01234567", self.stdout)
+        self.assertIn("daily 09:00", self.stdout)
+        self.assertIn("next 2026-12-01 09:00Z", self.stdout)
+
+    def test_missing_prompt_is_refused(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(
+                ["schedule", "prompts/NOPE.md", "30m", "--project", str(self.root)]
+            )
+        self.assertIn("no prompt file", str(caught.exception))
+
+    def test_a_different_prompt_with_the_same_title_is_refused(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "prompt": "Read /elsewhere/TITLE.md and carry out what it says.",
+            }
+        ]
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(
+                ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+            )
+        self.assertIn("different prompt", str(caught.exception))
+
+    def test_a_task_with_the_title_in_another_project_does_not_match(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:other",
+                "title": "TITLE",
+                "projectId": "p2",
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("scheduledTaskId", self.calls[2][1])
+        self.assertFalse(self.calls[2][1]["enabled"])
+
+    def test_a_hex_title_does_not_match_a_task_id_prefix(self):
+        prompt = self.root / "prompts" / "dead.md"
+        prompt.write_text("Do the thing.\n")
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:deadbeef-89ab-cdef-0123-456789abcdef",
+                "title": "OTHER",
+                "projectId": "p1",
+                "prompt": agents.pointer_prompt(prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/dead.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("scheduledTaskId", self.calls[2][1])
+
+    def test_once_waits_for_its_time(self):
+        status = self.capture(
+            [
+                "schedule",
+                "prompts/TITLE.md",
+                "2030-01-01T09:00:00Z",
+                "--project",
+                str(self.root),
+            ]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertIn("runs once at", self.stderr)
+        self.assertIn("next 2026-12-01 09:00Z", self.stdout)
+        prompt = self.calls[2][1]["prompt"]
+        self.assertIn("one-time scheduled run", prompt)
+        self.assertNotIn("command that created it snoozes", prompt)
+
+    def test_a_once_time_in_the_past_is_refused(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(
+                [
+                    "schedule",
+                    "prompts/TITLE.md",
+                    "2020-01-01T09:00:00Z",
+                    "--project",
+                    str(self.root),
+                ]
+            )
+        self.assertIn("not in the future", str(caught.exception))
+
+    def test_update_keeps_a_paused_task_paused(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread,
+                "enabled": False,
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("enabled", self.calls[2][1])
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertIn("paused", self.stdout)
+        self.assertNotIn("next ", self.stdout)
+
+    def test_update_keeps_an_unbound_paused_task_from_running(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertIn("stays paused", self.stderr)
+        prompt = self.calls[2][1]["prompt"]
+        self.assertNotIn(agents.SETUP_MARKER, prompt)
+        self.assertNotIn(f"{agents.SELF} snooze", prompt)
+        self.assertIn("This is a scheduled run.", prompt)
+
+    def test_a_run_that_starts_no_thread_exits_1(self):
+        self.started_thread = None
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("did not start a thread", self.stderr)
+
+    def test_a_remote_missing_prompt_warns_but_still_schedules(self):
+        self.install(
+            agents,
+            "picked",
+            lambda server: ("asus", {"name": "asus", "access": "full-access"}),
+        )
+        self.prompt.unlink()
+
+        status = self.capture(
+            [
+                "schedule",
+                "prompts/TITLE.md",
+                "30m",
+                "--project",
+                str(self.root),
+                "--server",
+                "asus",
+            ]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("could not check it", self.stderr)
+        self.assertIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_a_remote_server_needs_a_project(self):
+        self.install(
+            agents,
+            "picked",
+            lambda server: ("asus", {"name": "asus", "access": "full-access"}),
+        )
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(
+                ["schedule", "prompts/TITLE.md", "30m", "--server", "asus"]
+            )
+
+        self.assertIn("needs --project", str(caught.exception))
+
+    def test_a_once_schedule_on_a_bound_task_does_not_ask_for_a_snooze(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread,
+                "enabled": True,
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            [
+                "schedule",
+                "prompts/TITLE.md",
+                "2030-01-01T09:00:00Z",
+                "--project",
+                str(self.root),
+            ]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        prompt = self.calls[2][1]["prompt"]
+        self.assertIn("one-time scheduled run", prompt)
+        self.assertNotIn(f"{agents.SELF} snooze", prompt)
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+
+    def test_a_failed_finish_exits_1(self):
+        self.fail_finish = "finish failed"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("could not finish", self.stderr)
+        self.assertIn("re-run agents schedule", self.stderr)
+        self.assertFalse(self.calls[2][1]["enabled"])
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+
+    def test_a_failed_first_run_exits_1(self):
+        self.fail_run = "already running"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("could not start", self.stderr)
+        self.assertIn("setup failed", self.stdout)
+
+    def test_a_failed_first_run_uses_a_thread_the_scheduler_bound(self):
+        self.fail_run = "already running"
+        self.recovered = self.thread
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            set(self.calls[6][1]),
+            {"scheduledTaskId", "prompt", "enabled"},
+        )
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[6][1]["prompt"])
+
+    def test_a_blocked_task_is_not_run_now(self):
+        self.blocked = "webhooks are off"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertIn("stays blocked", self.stderr)
+        self.assertIn("blocked", self.stdout)
+        self.assertNotIn(agents.SETUP_MARKER, self.calls[-1][1]["prompt"])
+
+    def test_a_failed_first_run_leaves_the_task_disabled(self):
+        self.fail_run = "boom"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertFalse(self.calls[2][1]["enabled"])
+        self.assertNotIn(
+            {"scheduledTaskId": "scheduled-task:1", "enabled": True},
+            [arguments for _, arguments in self.calls],
+        )
+
+    def test_a_disabled_setup_marker_is_repaired(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
+        self.assertFalse(self.calls[2][1]["enabled"])
+        self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+        self.assertTrue(self.calls[-1][1]["enabled"])
+
+    def test_a_bound_setup_marker_is_enabled_without_running(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "boundThreadId": self.thread,
+                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertIn(agents.SETUP_MARKER, self.calls[2][1]["prompt"])
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+        self.assertTrue(self.calls[-1][1]["enabled"])
+
+    def test_a_failed_finish_is_repaired_by_a_second_run(self):
+        self.fail_finish = "finish failed"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.fail_finish = None
+        self.started = False
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+        self.assertTrue(self.calls[-1][1]["enabled"])
+
+    def test_a_failed_snooze_is_retried_by_the_repair(self):
+        self.fail_snooze = "boom"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.fail_snooze = None
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "boundThreadId": self.thread,
+                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+            }
+        ]
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls].count("t3_thread_organize"),
+            2,
+        )
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+
+    def test_a_failed_snooze_keeps_the_task_disabled(self):
+        self.fail_snooze = "boom"
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.stderr)
+        self.assertNotIn(
+            {"scheduledTaskId": "scheduled-task:1", "enabled": True},
+            [arguments for _, arguments in self.calls],
+        )
+
+    def test_a_busy_snooze_still_writes_the_pointer_and_enables(self):
+        self.fail_snooze = "Thread is still running."
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("still running", self.stderr)
+        self.assertEqual(
+            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
+        )
+        self.assertTrue(self.calls[-1][1]["enabled"])
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+
+    def test_list_survives_a_title_failure(self):
+        self.fail_projects = "projects down"
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "nextRunAt": "2026-12-01T09:00:00.000Z",
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--list"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("TITLE", self.stdout)
+        self.assertIn("project titles unavailable", self.stderr)
+
+    def test_cancel_by_full_id_when_a_machine_failed(self):
+        entries = [
+            ("homelab", {"name": "homelab", "access": "full-access"}),
+            ("asus", {"name": "asus", "access": "full-access"}),
+        ]
+        self.install(agents, "pairings", lambda: entries)
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        def one(entry, tool, **arguments):
+            if entry["name"] == "asus":
+                raise agents.t3mcp.Failure("down")
+            return asyncio.run(self.call_tool(object(), tool, arguments))
+
+        self.install(agents.t3mcp, "one", one)
+
+        status = self.capture(["schedule", "--cancel", "scheduled-task:1"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("delete_scheduled_task", [name for name, _ in self.calls])
+        self.assertIn("asus: down", self.stderr)
+
+    def test_cancel_with_a_failed_machine_and_no_match(self):
+        entries = [
+            ("homelab", {"name": "homelab", "access": "full-access"}),
+            ("asus", {"name": "asus", "access": "full-access"}),
+        ]
+        self.install(agents, "pairings", lambda: entries)
+
+        def one(entry, tool, **arguments):
+            if entry["name"] == "asus":
+                raise agents.t3mcp.Failure("down")
+            return asyncio.run(self.call_tool(object(), tool, arguments))
+
+        self.install(agents.t3mcp, "one", one)
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.capture(["schedule", "--cancel", "NOPE"])
+
+        self.assertIn("could not check every machine", str(caught.exception))
+
+    def test_list_notes_an_unpaired_machine(self):
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", {"name": "homelab"}), ("asus", None)],
+        )
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "nextRunAt": "2026-12-01T09:00:00.000Z",
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--list"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("asus is not paired", self.stderr)
+
+    def test_cancel_refuses_an_unpaired_machine_for_a_title(self):
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", {"name": "homelab"}), ("asus", None)],
+        )
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.capture(["schedule", "--cancel", "TITLE"])
+
+        self.assertIn("asus is not paired", str(caught.exception))
+
+    def test_cancel_prefers_a_title_over_a_hex_id_prefix(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:deadbeef-89ab-cdef-0123-456789abcdef",
+                "title": "OTHER",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            },
+            {
+                "scheduledTaskId": "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
+                "title": "dead",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            },
+        ]
+
+        status = self.capture(["schedule", "--cancel", "dead"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            self.calls[1][1]["scheduledTaskId"],
+            "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
+        )
+
+    def test_list_json_carries_an_unpaired_machine(self):
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", {"name": "homelab"}), ("asus", None)],
+        )
+
+        status = self.capture(["schedule", "--list", "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        payload = json.loads(self.stdout)
+        self.assertEqual(payload["asus"]["error"], "asus is not paired")
+        self.assertIn("asus is not paired", self.stderr)
+
+    def test_list_with_a_missing_project_exits_2(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["schedule", "--list", "--project", "no-such-project"])
+
+        self.assertIn("no project", str(caught.exception))
+
+    def test_list_prints_the_short_id_and_header(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "nextRunAt": "2026-12-01T09:00:00.000Z",
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--list"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("machine", self.stdout)
+        self.assertIn("01234567", self.stdout)
+        self.assertIn("TITLE", self.stdout)
+        self.assertIn("ready", self.stdout)
+
+    def test_the_pointer_asks_for_a_re_snooze(self):
+        self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        prompt = [
+            arguments
+            for name, arguments in self.calls
+            if name == "schedule_task" and "prompt" in arguments
+        ][-1]["prompt"]
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", prompt)
+        self.assertIn("`" + str(self.prompt) + "`", prompt)
+
+    def test_list_prints_tasks(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "boundThreadId": "thread:abc",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "nextRunAt": "2026-12-01T09:00:00.000Z",
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--list", "--json"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        payload = json.loads(self.stdout)
+        self.assertEqual(payload["homelab"]["tasks"][0]["title"], "TITLE")
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_cancel_deletes_and_settles(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "boundThreadId": "thread:abc",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--cancel", "TITLE"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls],
+            ["list_scheduled_tasks", "delete_scheduled_task", "t3_thread_organize"],
+        )
+        self.assertEqual(
+            self.calls[1][1], {"scheduledTaskId": "scheduled-task:1"}
+        )
+        self.assertEqual(self.calls[2][1]["action"], "settle")
+
+    def test_cancel_refuses_a_title_when_a_machine_failed(self):
+        entries = [
+            ("homelab", {"name": "homelab", "access": "full-access"}),
+            ("asus", {"name": "asus", "access": "full-access"}),
+        ]
+        self.install(agents, "pairings", lambda: entries)
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        def one(entry, tool, **arguments):
+            if entry["name"] == "asus":
+                raise agents.t3mcp.Failure("down")
+            return asyncio.run(self.call_tool(object(), tool, arguments))
+
+        self.install(agents.t3mcp, "one", one)
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.capture(["schedule", "--cancel", "TITLE"])
+
+        self.assertIn("refusing to cancel", str(caught.exception))
+        self.assertNotIn("delete_scheduled_task", [name for name, _ in self.calls])
+
+    def test_cancel_accepts_a_short_task_id(self):
+        task_id = "scheduled-task:01234567-89ab-cdef-0123-456789abcdef"
+        self.tasks = [
+            {
+                "scheduledTaskId": task_id,
+                "title": "TITLE",
+                "enabled": True,
+                "projectId": "p1",
+                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--cancel", "01234567"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.calls[1][1], {"scheduledTaskId": task_id})
+
+    def test_cancel_refuses_two_titles(self):
+        self.tasks = [
+            {"scheduledTaskId": "scheduled-task:a", "title": "DUP"},
+            {"scheduledTaskId": "scheduled-task:b", "title": "dup"},
+        ]
+
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(["schedule", "--cancel", "dup"])
+
+        self.assertIn("2 scheduled tasks match", str(caught.exception))
+
+
+class PulseFetch(unittest.TestCase):
+    def setUp(self):
+        self.entry = {"name": "homelab"}
+        self.args = agents.parse(["ps"])
+        self.install(agents, "threads_of", self.threads_of)
+        self.install(agents, "projects_on", self.projects_on)
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    async def threads_of(self, session, arguments, limit=None):
+        return {"threads": []}
+
+    async def projects_on(self, session):
+        return []
+
+    def task(self):
+        return {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "T",
+            "enabled": True,
+            "projectId": "p1",
+            "boundThreadId": "thread:abc",
+            "schedule": {"type": "interval", "everyMs": 1_800_000},
+            "nextRunAt": "2030-01-01T00:00:00.000Z",
+            "lastRunStatus": "never",
+        }
+
+    def test_fetch_threads_carries_the_scheduled_tasks(self):
+        task = self.task()
+
+        async def call_tool(session, name, arguments):
+            self.assertEqual(name, "list_scheduled_tasks")
+            self.assertEqual(arguments, {})
+            return {"tasks": [task]}
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+        page, _ = agents.fetch_threads(self.entry, self.args)
+
+        self.assertEqual(page["scheduledTasks"], [task])
+        self.assertNotIn("scheduledError", page)
+
+    def test_fetch_threads_warns_when_the_tool_is_missing(self):
+        async def call_tool(session, name, arguments):
+            raise agents.t3mcp.Failure("unknown tool")
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+        page, _ = agents.fetch_threads(self.entry, self.args)
+
+        self.assertEqual(page["scheduledTasks"], [])
+        self.assertEqual(page["scheduledError"], "unknown tool")
+
+    def test_a_project_filter_is_sent_to_the_task_list(self):
+        self.args = agents.parse(["ps", "--project", "P"])
+
+        async def projects(session):
+            return [{"id": "p1", "title": "P", "workspaceRoot": "/x"}]
+
+        async def call_tool(session, name, arguments):
+            self.assertEqual(name, "list_scheduled_tasks")
+            self.assertEqual(arguments, {"projectId": "p1"})
+            return {"tasks": []}
+
+        self.install(agents, "projects_on", projects)
+        self.install(agents.t3mcp, "call_tool", call_tool)
+        page, _ = agents.fetch_threads(self.entry, self.args)
+
+        self.assertEqual(page["scheduledTasks"], [])
+
+
+class ScheduleListFanOut(unittest.TestCase):
+    def test_one_machine_failure_keeps_the_other_rows(self):
+        entries = [("homelab", {"name": "homelab"}), ("asus", {"name": "asus"})]
+        original = agents.pairings
+        agents.pairings = lambda: entries
+        self.addCleanup(setattr, agents, "pairings", original)
+
+        def run_mcp(entry, action):
+            if entry["name"] == "asus":
+                raise agents.t3mcp.Failure("down")
+            return asyncio.run(action(object()))
+
+        original_run = agents.t3mcp.run_mcp
+        agents.t3mcp.run_mcp = run_mcp
+        self.addCleanup(setattr, agents.t3mcp, "run_mcp", original_run)
+
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "TITLE",
+            "enabled": True,
+            "projectId": "p1",
+            "schedule": {"type": "interval", "everyMs": 1_800_000},
+            "nextRunAt": "2030-01-01T00:00:00.000Z",
+            "lastRunStatus": "never",
+        }
+
+        async def call_tool(session, name, arguments):
+            if name == "t3_project_list":
+                return {"projects": [{"id": "p1", "title": "P"}]}
+            if name == "list_scheduled_tasks":
+                return {"tasks": [task]}
+            raise AssertionError(f"unexpected tool {name}")
+
+        original_call = agents.t3mcp.call_tool
+        agents.t3mcp.call_tool = call_tool
+        self.addCleanup(setattr, agents.t3mcp, "call_tool", original_call)
+
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = agents.command_schedule_list(
+                agents.parse(["schedule", "--list"])
+            )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("TITLE", out.getvalue())
+        self.assertIn("asus: down", err.getvalue())
+
+
+class PulseSchedule(unittest.TestCase):
+    def setUp(self):
+        self.entry = {"name": "homelab", "access": "full-access"}
+        self.install(agents, "machine_states", lambda: [("homelab", self.entry)])
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    def test_ps_shows_a_bound_schedule(self):
+        thread = {
+            "threadId": "thread:abc",
+            "title": "Nightly",
+            "projectId": "p1",
+            "updatedAt": "2026-11-28T00:00:00Z",
+            "settled": False,
+            "status": "idle",
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "Nightly",
+            "enabled": True,
+            "boundThreadId": "thread:abc",
+            "schedule": {"type": "interval", "everyMs": 1_800_000},
+            "nextRunAt": "2030-01-01T00:00:00.000Z",
+            "lastRunStatus": "never",
+        }
+
+        def fetch(entry, args):
+            return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
+
+        self.install(agents, "fetch_threads", fetch)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = agents.command_ps(agents.parse(["ps"]))
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("every 30m", out.getvalue())
+        self.assertIn("Nightly", out.getvalue())
+
+    def test_ps_survives_a_missing_schedule_tool(self):
+        thread = {
+            "threadId": "thread:abc",
+            "title": "Nightly",
+            "projectId": "p1",
+            "updatedAt": "2026-11-28T00:00:00Z",
+            "settled": False,
+            "status": "idle",
+            "snoozed": True,
+        }
+
+        def fetch(entry, args):
+            return {
+                "threads": [thread],
+                "scheduledError": "list_scheduled_tasks: unknown tool",
+            }, {"p1": "P"}
+
+        self.install(agents, "fetch_threads", fetch)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = agents.command_ps(agents.parse(["ps"]))
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("schedules unavailable", err.getvalue())
+        self.assertIn("Nightly", out.getvalue())
+
+    def test_ps_joins_a_bound_id_with_an_mcp_prefix(self):
+        thread = {
+            "threadId": "thread:abc",
+            "title": "Nightly",
+            "projectId": "p1",
+            "updatedAt": "2026-11-28T00:00:00Z",
+            "settled": False,
+            "status": "idle",
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "Nightly",
+            "enabled": True,
+            "boundThreadId": "mcp:thread:abc",
+            "schedule": {"type": "interval", "everyMs": 1_800_000},
+            "nextRunAt": "2030-01-01T00:00:00.000Z",
+            "lastRunStatus": "never",
+        }
+
+        def fetch(entry, args):
+            return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
+
+        self.install(agents, "fetch_threads", fetch)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = agents.command_ps(agents.parse(["ps"]))
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertIn("every 30m", out.getvalue())
+
+    def test_ps_json_carries_the_scheduled_tasks(self):
+        thread = {
+            "threadId": "thread:abc",
+            "title": "Nightly",
+            "projectId": "p1",
+            "updatedAt": "2026-11-28T00:00:00Z",
+            "settled": False,
+            "status": "idle",
+            "snoozed": True,
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "Nightly",
+            "enabled": True,
+            "boundThreadId": "thread:abc",
+            "schedule": {"type": "interval", "everyMs": 1_800_000},
+            "nextRunAt": "2030-01-01T00:00:00.000Z",
+            "lastRunStatus": "never",
+        }
+
+        def fetch(entry, args):
+            return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
+
+        self.install(agents, "fetch_threads", fetch)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            status = agents.command_ps(agents.parse(["ps", "--json"]))
+
+        self.assertEqual(status, agents.EXIT_OK)
+        payload = json.loads(out.getvalue())
+        self.assertEqual(payload["homelab"]["scheduledTasks"][0]["title"], "Nightly")
 
 
 if __name__ == "__main__":

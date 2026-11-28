@@ -6,11 +6,15 @@
                           [--heavy] [--mode LEVEL] [--wait]
     agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
+    agents schedule PROMPT SCHEDULE [--project P] [--server homelab*|asus]
+    agents schedule --list [--project P] [--server homelab|asus]
+    agents schedule --cancel TASK [--server homelab|asus]
     agents wait ID [--timeout S=120{>0}]
     agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     agents send ID [MSG|-] [--fresh] [--wait]
     agents stop ID [--reason R]
     agents settle ID [--reopen]
+    agents snooze ID
     agents inbox ID
 
 A value reads N=10 for its default, {1..100} for the range the tool accepts,
@@ -29,15 +33,35 @@ provider. `code` reads MACHINE_CODE_LIGHT and MACHINE_CODE_HEAVY and launches
 the OpenCode provider, the harness that runs the checkout's opencodeBTW config.
 models.example explains the file.
 
+`schedule` turns the file at PROMPT into a T3 scheduled task on the chosen
+machine, titled by the file stem. SCHEDULE is one token: 30m or 1h30m for an
+interval, 09:00 for every day at the schedule machine's local time,
+mon-fri@09:00 or mon,wed,fri@18:00 for chosen weekdays, and
+2026-12-01T09:00:00+05:30 for a single run. The task stores an absolute pointer
+to PROMPT, so editing the file changes the next run, and freshSession makes
+every run start a new provider session. T3 runs an unbound task in a worktree
+from the default branch, not the project checkout. A new recurring task runs
+once immediately so its thread exists; the command snoozes it, and the pointer
+tells later runs to snooze themselves again unless they need the user. A once
+task waits for its time. Re-running the same title on the same machine in the
+same project updates the task without resuming a paused one. --list shows every
+task with its short id, and --cancel TITLE, a short id, or a full id deletes one
+and settles its thread.
+
 Every launch asks T3 to snooze the thread, so it stays out of the user's inbox
 until `agents inbox` wakes it. T3 still surfaces a pending approval. ps reads a
 live run as working even while snoozed, and send restores a launch's own snooze
-after the run is dispatched when T3 permits it.
+after the run is dispatched when T3 permits it. `snooze` does the same for any
+thread. A scheduled run's pointer names its thread and asks the agent to run
+`agents snooze ID` when it finishes, because T3 wakes a thread on each scheduled
+message.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
 finished, 1 when the command failed or a waited run did not finish, 2 for a
 usage mistake, and 3 when a waited thread is still running. A delivered start
-or send whose follow-up snooze fails warns and keeps that status.
+or send whose follow-up snooze fails warns and keeps that status. A schedule
+whose first run, snooze, or final pointer-and-enable write fails exits 1; the
+task stays disabled, so re-run the command to repair it.
 
 t3mcp carries the tools this script does not wrap.
 """
@@ -46,10 +70,12 @@ import argparse
 import concurrent.futures
 import json
 import os
+import re
 import sys
 import time
 import urllib.parse
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import t3mcp
@@ -96,6 +122,27 @@ T3MCP = BIN + "/t3mcp"
 MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
 # Sources, not binaries: the example files stay in the working tree.
 MODELS_EXAMPLE = "~/.pi/agent/tooling/models.example"
+# T3's own floor for an interval schedule.
+MIN_EVERY_MS = 60_000
+# Sunday is 0 in T3's weekday list; the names are the short form a person types.
+WEEKDAYS = ("sun", "mon", "tue", "wed", "thu", "fri", "sat")
+WEEKDAY_NUMBERS = {name: number for number, name in enumerate(WEEKDAYS)}
+INTERVAL = re.compile(r"(\d+)([smhd])")
+CLOCK = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+RUN_AT = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$"
+)
+# T3 runs an unbound schedule in a worktree from the default branch, so the
+# pointer names both the project root and the run's own checkout.
+SCHEDULE_HELP = (
+    "SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at the "
+    "schedule machine's local time, mon-fri@09:00 or mon,wed,fri@18:00 for "
+    "weekdays, or 2026-12-01T09:00:00+05:30 for one run"
+)
+# A task that is created disabled while its first run binds a thread carries
+# this phrase in its pointer. A later agents schedule sees it and repairs the
+# setup even though the task is disabled.
+SETUP_MARKER = "agents schedule is still setting up this task"
 
 
 class Usage(Exception):
@@ -287,6 +334,348 @@ def pick_project(projects: list[dict], query: str, machine: str) -> tuple[dict |
         )
         + "\npass more of the name or path"
     )
+
+
+def parse_weekdays(text: str) -> list[int] | None:
+    """The weekday numbers a list or range names, or None for every day."""
+    names = text.strip().lower()
+    if not names:
+        raise Usage("@ needs a weekday list before it; write mon-fri@09:00")
+    if names in ("daily", "all", "everyday", "every-day"):
+        return None
+    if names == "weekdays":
+        names = "mon-fri"
+    elif names == "weekends":
+        names = "sat,sun"
+    days = set()
+    for part in names.split(","):
+        part = part.strip()
+        start, dash, end = part.partition("-")
+        if dash:
+            if start not in WEEKDAY_NUMBERS or end not in WEEKDAY_NUMBERS:
+                raise Usage(f"{part!r} is not a weekday range; use mon-fri")
+            number = WEEKDAY_NUMBERS[start]
+            stop = WEEKDAY_NUMBERS[end]
+            while True:
+                days.add(number)
+                if number == stop:
+                    break
+                number = (number + 1) % 7
+        else:
+            if part not in WEEKDAY_NUMBERS:
+                raise Usage(f"{part!r} is not a weekday; use mon, tue, and the rest")
+            days.add(WEEKDAY_NUMBERS[part])
+    ordered = sorted(days)
+    return None if len(ordered) == 7 else ordered
+
+
+def parse_every(text: str) -> int | None:
+    """The milliseconds an interval such as 1h30m names, or None."""
+    if not re.fullmatch(r"(?:\d+[smhd])+", text):
+        return None
+    units = {"s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}
+    return sum(int(number) * units[unit] for number, unit in INTERVAL.findall(text))
+
+
+def parse_clock(text: str) -> str | None:
+    """A local HH:MM time, zero-padded, or None."""
+    match = CLOCK.match(text.strip())
+    if match is None:
+        return None
+    return f"{int(match.group(1)):02d}:{match.group(2)}"
+
+
+def parse_run_at(text: str) -> str | None:
+    """An ISO date, time and offset normalized for T3, or None."""
+    raw = text.strip()
+    if RUN_AT.match(raw) is None:
+        return None
+    try:
+        when = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        return None
+    return when.isoformat(timespec="seconds")
+
+
+def parse_schedule(text: str) -> dict:
+    """The T3 schedule object a compact token names."""
+    raw = text.strip()
+    if raw.startswith("once@"):
+        run_at = parse_run_at(raw.removeprefix("once@"))
+        if run_at is None:
+            raise Usage(f"{raw[5:]!r} is not an ISO time with an offset; {SCHEDULE_HELP}")
+        return {"type": "once", "runAt": run_at}
+    if "@" in raw:
+        names, _, clock_text = raw.partition("@")
+        clock = parse_clock(clock_text)
+        if clock is None:
+            raise Usage(f"{clock_text!r} is not a time; write 09:00")
+        days = parse_weekdays(names)
+        schedule = {"type": "fixed_time", "timeOfDay": clock}
+        if days is not None:
+            schedule["weekdays"] = days
+        return schedule
+    clock = parse_clock(raw)
+    if clock is not None:
+        return {"type": "fixed_time", "timeOfDay": clock}
+    run_at = parse_run_at(raw)
+    if run_at is not None:
+        return {"type": "once", "runAt": run_at}
+    every = parse_every(raw)
+    if every is not None:
+        if every < MIN_EVERY_MS:
+            raise Usage(f"{raw} is less than a minute; T3's floor is 1m")
+        return {"type": "interval", "everyMs": every}
+    raise Usage(f"{text!r} is not a schedule; {SCHEDULE_HELP}")
+
+
+def duration_text(milliseconds: int) -> str:
+    """A compact duration such as 30m or 1h30m."""
+    seconds = max(0, int(milliseconds)) // 1000
+    parts = []
+    for unit, size in (("d", 86_400), ("h", 3_600), ("m", 60), ("s", 1)):
+        if seconds >= size:
+            parts.append(f"{seconds // size}{unit}")
+            seconds %= size
+    return "".join(parts) or "0s"
+
+
+def weekdays_text(days: list[int] | None) -> str:
+    """The short text for a weekday list, with runs written as ranges."""
+    ordered = sorted(set(days or []))
+    if not ordered or len(ordered) == 7:
+        return "daily"
+    if ordered == [1, 2, 3, 4, 5]:
+        return "weekdays"
+    if ordered == [0, 6]:
+        return "weekends"
+    parts = []
+    index = 0
+    while index < len(ordered):
+        end = index
+        while end + 1 < len(ordered) and ordered[end + 1] == ordered[end] + 1:
+            end += 1
+        if end - index >= 2:
+            parts.append(f"{WEEKDAYS[ordered[index]]}-{WEEKDAYS[ordered[end]]}")
+            index = end + 1
+        else:
+            parts.append(WEEKDAYS[ordered[index]])
+            index += 1
+    return ",".join(parts)
+
+
+def schedule_text(schedule: dict) -> str:
+    """One readable line for a T3 schedule object."""
+    kind = schedule.get("type")
+    if kind == "interval":
+        return f"every {duration_text(schedule.get('everyMs') or 0)}"
+    if kind == "fixed_time":
+        return f"{weekdays_text(schedule.get('weekdays'))} {schedule.get('timeOfDay') or '?'}"
+    if kind == "once":
+        return f"once {schedule.get('runAt') or '?'}"
+    if kind == "webhook":
+        return "webhook"
+    return kind or "?"
+
+
+def moment(iso: str | None) -> datetime | None:
+    """A stored ISO time as an aware datetime, or None."""
+    if not iso:
+        return None
+    try:
+        when = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo is not None else when.replace(tzinfo=timezone.utc)
+
+
+def relative_time(iso: str | None) -> str:
+    """How far away a stored time is, in one short unit, or due or ?."""
+    when = moment(iso)
+    if when is None:
+        return "?"
+    seconds = (when - datetime.now(timezone.utc)).total_seconds()
+    if seconds <= 0:
+        return "due"
+    for unit, size in (("d", 86_400), ("h", 3_600), ("m", 60)):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit}"
+    return "<1m"
+
+
+def next_text(iso: str | None) -> str:
+    """A next run as a UTC date and minute, or -."""
+    when = moment(iso)
+    return f"{when.astimezone(timezone.utc):%Y-%m-%d %H:%M}Z" if when else "-"
+
+
+def schedule_cell(task: dict | None) -> str:
+    """The ps cell for a thread's schedule, or - when it has none."""
+    if not task:
+        return "-"
+    text = schedule_text(task.get("schedule") or {})
+    if SETUP_MARKER in (task.get("prompt") or ""):
+        return f"{text} (setup failed)"
+    if task.get("blockedByPolicy"):
+        return f"{text} (blocked)"
+    if not task.get("enabled", True):
+        return f"{text} (paused)"
+    marks = []
+    if task.get("lastRunStatus") == "failed":
+        marks.append("failed")
+    if task.get("nextRunAt"):
+        distance = relative_time(task["nextRunAt"])
+        marks.append("due" if distance == "due" else f"in {distance}")
+    return f"{text} ({', '.join(marks)})" if marks else text
+
+
+def repo_root(path: Path) -> Path | None:
+    """The main checkout a path belongs to, following a worktree's .git file.
+
+    T3 runs a scheduled agent in a worktree, so the current directory is often
+    not under the project root. The worktree's .git file names the main
+    checkout's .git directory, which gives the project root back.
+    """
+    for directory in (path, *path.parents):
+        marker = directory / ".git"
+        try:
+            if marker.is_dir():
+                return directory
+            if not marker.is_file():
+                continue
+            text = marker.read_text(errors="replace").strip()
+        except OSError:
+            return None
+        if not text.startswith("gitdir:"):
+            return None
+        gitdir = Path(text.removeprefix("gitdir:").strip())
+        if not gitdir.is_absolute():
+            gitdir = (directory / gitdir).resolve()
+        parts = gitdir.parts
+        if ".git" not in parts:
+            return None
+        index = len(parts) - 1 - parts[::-1].index(".git")
+        if "worktrees" not in parts[index + 1 :]:
+            return None
+        return Path(*parts[:index])
+    return None
+
+
+def project_by_cwd(projects: list[dict], cwd: Path, machine: str) -> tuple[dict | None, str | None]:
+    """The live project whose root contains cwd or its main checkout."""
+    here = cwd.resolve()
+    places = [here]
+    main = repo_root(here)
+    if main is not None and main != here:
+        places.append(main)
+    roots = []
+    for project in projects:
+        root = project.get("workspaceRoot")
+        if not root:
+            continue
+        path = Path(root).expanduser().resolve()
+        if any(place == path or path in place.parents for place in places):
+            roots.append((len(path.parts), project))
+    if not roots:
+        return None, (
+            f"no project on {machine} contains {here}; pass --project with a "
+            "project name or path"
+        )
+    roots.sort(key=lambda pair: pair[0], reverse=True)
+    return roots[0][1], None
+
+
+def prompt_path(raw: str, root: Path) -> Path:
+    """The absolute prompt file a project-relative path names."""
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = root / path
+    return path.resolve()
+
+
+def pointer_names(path: Path) -> str:
+    """The prefix that identifies a task's prompt pointer."""
+    return f"Read `{path}` "
+
+
+def pointer_prompt(
+    path: Path,
+    root: Path,
+    thread_id: str | None = None,
+    once: bool = False,
+    setup: bool = False,
+) -> str:
+    """The first message a scheduled run gets: a pointer and its re-snooze rule."""
+    text = (
+        f"{pointer_names(path)}and carry out what it says. It is the source of truth; "
+        f"read it before acting. The project root is `{root}`; T3 runs an unbound "
+        "task in a worktree, which is the working directory."
+    )
+    if once:
+        text += " This is a one-time scheduled run."
+    elif thread_id:
+        text += (
+            f" This is scheduled thread {thread_id}. After the prompt's work, run "
+            f"`{SELF} snooze {thread_id}` unless you need the user; if you do, run "
+            f"`{SELF} inbox {thread_id}`."
+        )
+    elif setup:
+        text += (
+            " This is a scheduled run; agents schedule is still setting up this "
+            "task and snoozes the thread."
+        )
+    else:
+        text += " This is a scheduled run."
+    return text
+
+
+def title_matches(tasks: list[dict], title: str, project_id: str) -> list[dict]:
+    """The tasks in one project with this title, case aside."""
+    needle = title.strip().lower()
+    return [
+        task
+        for task in tasks
+        if task.get("projectId") == project_id
+        and (task.get("title") or "").lower() == needle
+    ]
+
+
+def task_matches(
+    tasks: list[dict], wanted: str, project_id: str | None = None
+) -> list[dict]:
+    """The tasks a title, case aside, prefers; then a full id or 8-char short id."""
+    needle = wanted.strip().lower()
+    wanted_id = wanted.strip()
+    candidates = [
+        task
+        for task in tasks
+        if project_id is None or task.get("projectId") == project_id
+    ]
+    by_title = [
+        task for task in candidates if (task.get("title") or "").lower() == needle
+    ]
+    if by_title:
+        return by_title
+    if wanted_id.startswith("scheduled-task:"):
+        return [
+            task for task in candidates if task.get("scheduledTaskId") == wanted_id
+        ]
+    if re.fullmatch(r"[0-9a-f]{8}", needle):
+        return [
+            task
+            for task in candidates
+            if (task.get("scheduledTaskId") or "").rsplit(":", 1)[-1].startswith(
+                needle
+            )
+        ]
+    return []
+
+
+def task_short(task_id: str) -> str:
+    """The 8 characters a --list row prints for a scheduled task id."""
+    return task_id.rsplit(":", 1)[-1][:SHORT]
 
 
 def access_mode(requested: str | None, entry: dict) -> str:
@@ -697,8 +1086,23 @@ def fetch_threads(entry: dict, args):
                 return Problem(problem)
             arguments["projectId"] = project["id"]
         page = await threads_of(session, arguments, args.limit)
+        scheduled, scheduled_error = [], None
+        task_arguments = {}
+        if "projectId" in arguments:
+            task_arguments["projectId"] = arguments["projectId"]
+        try:
+            payload = await t3mcp.call_tool(
+                session, "list_scheduled_tasks", task_arguments
+            )
+            scheduled = payload.get("tasks") or []
+        except t3mcp.Failure as error:
+            # A thread still lists when the schedule tool is unavailable.
+            scheduled_error = str(error)
+        page["scheduledTasks"] = scheduled
         if title_error is not None:
             page["projectError"] = title_error
+        if scheduled_error is not None:
+            page["scheduledError"] = scheduled_error
         return page, titles
 
     return t3mcp.run_mcp(entry, load)
@@ -714,17 +1118,18 @@ def command_ps(args) -> int:
     answers = spread(lambda entry: fetch_threads(entry, args), entries)
     known = dict(entries)
     found, problems, payload, misses = [], [], {}, []
+    scheduled = {}
     answered = False
     for name, answer in answers:
         if isinstance(answer, Problem):
             payload[name] = {"error": answer.message}
             misses.append(answer.message)
-            problems.append((name, "no project", "", "", "no match"))
+            problems.append((name, "no project", "-", "", "", "no match"))
             continue
         if isinstance(answer, t3mcp.Failure):
             payload[name] = {"error": str(answer)}
             problems.append(
-                (name, "no answer", "", "", f"pairing {ending(known[name])}")
+                (name, "no answer", "-", "", "", f"pairing {ending(known[name])}")
             )
             continue
         page, titles = answer
@@ -734,6 +1139,14 @@ def command_ps(args) -> int:
                 f"agents: {name}: project titles unavailable: {page['projectError']}",
                 file=sys.stderr,
             )
+        if page.get("scheduledError"):
+            print(
+                f"agents: {name}: schedules unavailable: {page['scheduledError']}",
+                file=sys.stderr,
+            )
+        for task in page.get("scheduledTasks") or []:
+            if task.get("boundThreadId"):
+                scheduled[(name, bare(task["boundThreadId"]))] = task
         answered = True
         for thread in page.get("threads") or []:
             found.append((thread.get("updatedAt") or "", name, thread, titles))
@@ -741,13 +1154,14 @@ def command_ps(args) -> int:
         if entry is None:
             payload[name] = {"error": f"{name} is not paired"}
             problems.append(
-                (name, "not paired", "", "", f"run `{T3MCP} pair {name} --url URL`")
+                (name, "not paired", "-", "", "", f"run `{T3MCP} pair {name} --url URL`")
             )
     found.sort(key=lambda row: row[0], reverse=True)
     rows = [
         (
             label(name, thread["threadId"]),
             state_of(thread),
+            schedule_cell(scheduled.get((name, bare(thread["threadId"])))),
             titles.get(thread.get("projectId")) or "-",
             model_of(thread),
             thread.get("title") or "(untitled)",
@@ -1067,6 +1481,18 @@ def command_settle(args) -> int:
     return EXIT_OK
 
 
+def command_snooze(args) -> int:
+    async def action(session, machine, thread):
+        return await snooze(session, thread["threadId"])
+
+    machine, thread, payload = on_agent(args.id, "snooze", action)
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(f"snoozed {label(machine, thread['threadId'])}")
+    return EXIT_OK
+
+
 def command_inbox(args) -> int:
     async def action(session, machine, thread):
         if thread.get("settled"):
@@ -1087,6 +1513,513 @@ def command_inbox(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK
     print(f"in the inbox {label(machine, thread['threadId'])}")
+    return EXIT_OK
+
+
+def schedule_entries(args) -> list[tuple[str, dict]]:
+    """The one machine --server names, or both for a list or a cancel."""
+    return [picked(args.server)] if args.server else pairings()
+
+
+def unpaired_states(args) -> list[tuple[str, str]]:
+    """The machines a list or cancel could not query, with their note."""
+    if args.server:
+        return []
+    return [
+        (name, f"{name} is not paired")
+        for name, entry in machine_states()
+        if entry is None
+    ]
+
+
+def unpaired_notes(args) -> list[str]:
+    """The machines a list or cancel could not query, as one line each."""
+    return [message for _, message in unpaired_states(args)]
+
+
+def command_schedule(args) -> int:
+    """Create or update a scheduled task from a prompt file, or list or cancel."""
+    if args.list and args.cancel is not None:
+        raise Usage("--list and --cancel are separate; pick one")
+    if args.list:
+        return command_schedule_list(args)
+    if args.cancel is not None:
+        return command_schedule_cancel(args)
+    if args.prompt is None or args.schedule is None:
+        raise Usage("schedule needs PROMPT and SCHEDULE, or --list / --cancel TASK")
+    if not args.prompt.strip():
+        raise Usage("PROMPT needs a file")
+    schedule = parse_schedule(args.schedule)
+    if schedule["type"] == "once":
+        when = moment(schedule["runAt"])
+        if when is not None and when <= datetime.now(timezone.utc):
+            raise Usage(f"{schedule['runAt']} is not in the future")
+    machine, entry = picked(args.server)
+    if machine != DEFAULT_MACHINE and args.project is None:
+        raise Usage(
+            f"--server {machine} needs --project; "
+            "the current directory is on this machine"
+        )
+
+    async def setup(session):
+        warnings = []
+        projects = projects_of({"projects": await projects_on(session)})
+        if args.project is not None:
+            if not args.project.strip():
+                return Problem("--project needs a name or path")
+            project, problem = pick_project(projects, args.project, machine)
+        else:
+            project, problem = project_by_cwd(projects, Path.cwd(), machine)
+        if problem is not None:
+            return Problem(problem)
+        root = Path(project["workspaceRoot"]).expanduser().resolve()
+        path = prompt_path(args.prompt, root)
+        if not path.is_file():
+            if machine == DEFAULT_MACHINE:
+                return Problem(
+                    f"no prompt file at {path}; write it, or pass a path relative to {root}"
+                )
+            warnings.append(
+                f"{path} is not on this machine, so this machine could not check it; "
+                f"{machine} reads it at run time"
+            )
+        title = Path(args.prompt).stem
+        tasks = (
+            await t3mcp.call_tool(session, "list_scheduled_tasks", {})
+        ).get("tasks") or []
+        matches = title_matches(tasks, title, project["id"])
+        if len(matches) > 1:
+            return Problem(
+                f"{len(matches)} scheduled tasks in {project.get('title') or project['id']} "
+                f"are titled {title!r}:\n"
+                + "\n".join(f"  {task['scheduledTaskId']}" for task in matches)
+                + "\nrename one, or cancel it with --cancel"
+            )
+        if matches and not (matches[0].get("prompt") or "").startswith(
+            pointer_names(path)
+        ):
+            return Problem(
+                f"a scheduled task in {project.get('title') or project['id']} is "
+                f"already titled {title!r} with a different prompt; rename this "
+                "file, or cancel that task first"
+            )
+        repair = bool(matches and SETUP_MARKER in (matches[0].get("prompt") or ""))
+        paused = bool(
+            matches and not matches[0].get("enabled", True) and not repair
+        )
+        blocked = bool(
+            (matches[0].get("blockedByPolicy") if matches else None)
+        )
+        bound = matches[0].get("boundThreadId") if matches else None
+        state = "blocked" if blocked else ("paused" if paused else None)
+        will_run = (
+            bound is None and schedule["type"] != "once" and state is None
+        )
+        # A setup keeps the marker in the stored prompt until the final
+        # pointer-and-enable write succeeds, so a failure is always repairable.
+        setup_prompt = bool(repair or will_run)
+        prompt = pointer_prompt(
+            path,
+            root,
+            None if setup_prompt else bound,
+            schedule["type"] == "once",
+            setup=setup_prompt,
+        )
+        arguments = {
+            "projectId": project["id"],
+            "title": title,
+            "prompt": prompt,
+            "schedule": schedule,
+            "freshSession": True,
+        }
+        if matches:
+            arguments["scheduledTaskId"] = matches[0]["scheduledTaskId"]
+        if will_run:
+            # Set up disabled so a failed first run cannot chirp every interval.
+            arguments["enabled"] = False
+        elif not matches:
+            arguments["enabled"] = True
+        task = await t3mcp.call_tool(session, "schedule_task", arguments)
+        # Tasks created elsewhere, such as a webhook, can report this.
+        if task.get("blockedByPolicy"):
+            blocked = True
+            state = "blocked"
+            will_run = False
+            if not matches:
+                # The task is blocked by policy, but it should run once the
+                # policy clears; drop the setup marker in the same enable call.
+                try:
+                    enabled = await t3mcp.call_tool(
+                        session,
+                        "schedule_task",
+                        {
+                            "scheduledTaskId": task["scheduledTaskId"],
+                            "enabled": True,
+                            "prompt": pointer_prompt(path, root),
+                        },
+                    )
+                    task.update(enabled)
+                except t3mcp.Failure as error:
+                    warnings.append(f"could not enable {title!r}: {error}")
+
+        async def bound_now() -> str | None:
+            """The task's bound thread, after the scheduler may have run it."""
+            try:
+                payload = await t3mcp.call_tool(
+                    session,
+                    "list_scheduled_tasks",
+                    {"scheduledTaskId": task["scheduledTaskId"]},
+                )
+            except t3mcp.Failure:
+                return None
+            tasks = payload.get("tasks") or []
+            return tasks[0].get("boundThreadId") if tasks else None
+
+        async def snooze_bound(thread: str) -> bool:
+            """Snooze a bound thread; a busy thread is a warning, not a stop."""
+            thread = bare(thread)
+            task["boundThreadId"] = thread
+            try:
+                await snooze(session, thread)
+            except t3mcp.Failure as error:
+                text = str(error).lower()
+                warnings.append(
+                    f"could not snooze {label(machine, thread)}: {error}; run "
+                    f"`{SELF} snooze {thread}` when it is free"
+                )
+                busy = any(
+                    word in text
+                    for word in ("approval", "queued", "still running", "busy")
+                )
+                if not busy:
+                    return True
+            return False
+
+        async def finish(thread: str) -> bool:
+            """Write the id pointer and enable the task in one call."""
+            thread = bare(thread)
+            try:
+                updated = await t3mcp.call_tool(
+                    session,
+                    "schedule_task",
+                    {
+                        "scheduledTaskId": task["scheduledTaskId"],
+                        "prompt": pointer_prompt(path, root, thread),
+                        "enabled": True,
+                    },
+                )
+                task.update(updated)
+                task["boundThreadId"] = thread
+            except t3mcp.Failure as error:
+                warnings.append(
+                    f"could not finish {title!r}: {error}; re-run agents "
+                    "schedule to repair it"
+                )
+                return True
+            return False
+
+        thread_id = task.get("boundThreadId")
+        link = None
+        fatal = False
+        if thread_id is None and state is not None:
+            warnings.append(
+                f"{title!r} stays {state}; its thread appears when it runs"
+            )
+        elif thread_id is None and schedule["type"] == "once":
+            warnings.append(
+                f"{title!r} runs once at {next_text(task.get('nextRunAt'))}; "
+                "its thread appears then"
+            )
+        started_now = False
+        if thread_id is None and will_run:
+            try:
+                started = await t3mcp.call_tool(
+                    session,
+                    "run_scheduled_task_now",
+                    {"taskId": task["scheduledTaskId"]},
+                )
+            except t3mcp.Failure as error:
+                thread_id = await bound_now()
+                started_now = thread_id is not None
+                if not started_now:
+                    warnings.append(
+                        f"could not start {title!r} now: {error}; re-run agents "
+                        "schedule to repair it"
+                    )
+                    fatal = True
+            else:
+                thread_id = started.get("threadId")
+                link = started.get("link")
+                started_now = thread_id is not None
+                if not started_now:
+                    thread_id = await bound_now()
+                    started_now = thread_id is not None
+                if not started_now:
+                    warnings.append(
+                        f"{title!r} did not start a thread; re-run agents "
+                        "schedule to repair it"
+                    )
+                    fatal = True
+        if started_now:
+            fatal = await snooze_bound(thread_id) or fatal
+            if not fatal:
+                fatal = await finish(thread_id) or fatal
+        elif repair and thread_id:
+            # A previous setup bound the thread but stopped before finishing.
+            fatal = await snooze_bound(thread_id) or fatal
+            if not fatal:
+                fatal = await finish(thread_id) or fatal
+        return task, thread_id, link, warnings, fatal, state
+
+    answer = t3mcp.run_mcp(entry, setup)
+    if isinstance(answer, Problem):
+        raise Usage(answer.message)
+    task, thread_id, link, warnings, fatal, state = answer
+    if fatal and state is None:
+        state = "setup failed"
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "task": task,
+                    "threadId": thread_id,
+                    "link": link,
+                    "warnings": warnings,
+                    "fatal": fatal,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return EXIT_FAILED if fatal else EXIT_OK
+    where = label(machine, thread_id) if thread_id else task["scheduledTaskId"]
+    parts = [
+        f"scheduled {where}",
+        schedule_text(task.get("schedule") or {}),
+        task.get("title") or "",
+    ]
+    next_run = task.get("nextRunAt")
+    if state is not None:
+        parts.append(state)
+    elif next_run:
+        distance = relative_time(next_run)
+        parts.append(
+            f"next {next_text(next_run)} "
+            f"({'due' if distance == 'due' else f'in {distance}'})"
+        )
+    print("  ".join(part for part in parts if part))
+    if link:
+        print(link)
+    for warning in warnings:
+        print(f"agents: {warning}", file=sys.stderr)
+    return EXIT_FAILED if fatal else EXIT_OK
+
+
+def command_schedule_list(args) -> int:
+    """Every task on one or both machines, grouped by machine, soonest first."""
+    if args.prompt is not None or args.schedule is not None:
+        raise Usage("--list takes no PROMPT or SCHEDULE")
+    if args.project is not None and not args.project.strip():
+        raise Usage("--project needs a name or path")
+    entries = schedule_entries(args)
+
+    def fetch(entry):
+        async def load(session):
+            title_error = None
+            try:
+                all_projects = await projects_on(session)
+            except t3mcp.Failure as error:
+                # Without a title a task still lists; only --project needs the list.
+                if args.project is not None:
+                    raise
+                all_projects = []
+                title_error = str(error)
+            titles = {
+                project["id"]: project.get("title") or ""
+                for project in all_projects
+                if not project.get("deletedAt")
+            }
+            arguments = {}
+            if args.project is not None:
+                project, problem = pick_project(
+                    projects_of({"projects": all_projects}),
+                    args.project,
+                    entry["name"],
+                )
+                if problem is not None:
+                    return Problem(problem)
+                arguments["projectId"] = project["id"]
+            tasks = (
+                await t3mcp.call_tool(session, "list_scheduled_tasks", arguments)
+            ).get("tasks") or []
+            return tasks, titles, title_error
+
+        return t3mcp.run_mcp(entry, load)
+
+    answers = spread(fetch, entries)
+    unpaired = unpaired_states(args)
+    payload = {name: {"error": message} for name, message in unpaired}
+    rows, misses, answered = [], [], False
+    notes = [message for _, message in unpaired]
+    for name, answer in answers:
+        if isinstance(answer, Problem):
+            payload[name] = {"error": answer.message}
+            notes.append(f"{name}: {answer.message}")
+            misses.append(answer.message)
+            continue
+        if isinstance(answer, t3mcp.Failure):
+            payload[name] = {"error": str(answer)}
+            notes.append(f"{name}: {answer}")
+            continue
+        tasks, titles, title_error = answer
+        if title_error:
+            notes.append(f"{name}: project titles unavailable: {title_error}")
+        payload[name] = {"tasks": tasks}
+        answered = True
+        for task in sorted(
+            tasks,
+            key=lambda task: (task.get("nextRunAt") or "9999", task.get("title") or ""),
+        ):
+            if SETUP_MARKER in (task.get("prompt") or ""):
+                state = "setup failed"
+            elif task.get("blockedByPolicy"):
+                state = "blocked"
+            elif not task.get("enabled", True):
+                state = "paused"
+            elif task.get("lastRunStatus") == "failed":
+                state = "failed"
+            elif task.get("lastRunStatus") == "running":
+                state = "running"
+            else:
+                state = "ready"
+            rows.append(
+                (
+                    name,
+                    task_short(task.get("scheduledTaskId") or ""),
+                    task.get("title") or "(untitled)",
+                    schedule_text(task.get("schedule") or {}),
+                    next_text(task.get("nextRunAt")),
+                    state,
+                    label(name, task["boundThreadId"])
+                    if task.get("boundThreadId")
+                    else "-",
+                    titles.get(task.get("projectId")) or "-",
+                )
+            )
+    failed = any(isinstance(answer, t3mcp.Failure) for _, answer in answers)
+    if misses and not answered and not failed:
+        # Every machine that answered had no such project, so no row can help.
+        if args.json:
+            for note in notes:
+                print(f"agents: {note}", file=sys.stderr)
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+            return EXIT_USAGE
+        raise Usage("\n\n".join(misses))
+    if args.json:
+        for note in notes:
+            print(f"agents: {note}", file=sys.stderr)
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK if answered else EXIT_FAILED
+    for note in notes:
+        print(f"agents: {note}", file=sys.stderr)
+    if not rows and answered:
+        print("no scheduled tasks")
+        return EXIT_OK
+    if rows:
+        rows.insert(
+            0,
+            ("machine", "task", "title", "schedule", "next", "state", "thread", "project"),
+        )
+    for line in table(rows):
+        print(line)
+    return EXIT_OK if answered else EXIT_FAILED
+
+
+def command_schedule_cancel(args) -> int:
+    """Delete a schedule by title or id and settle the thread it bound."""
+    if args.prompt is not None or args.schedule is not None:
+        raise Usage("--cancel takes a task title or id, not PROMPT or SCHEDULE")
+    if args.project is not None and args.project.strip():
+        raise Usage("--cancel looks a task up by title or id; leave --project out")
+    wanted = args.cancel.strip()
+    if not wanted:
+        raise Usage("--cancel needs a title or task id")
+    entries = schedule_entries(args)
+    failures = unpaired_notes(args)
+    found = spread(
+        lambda entry: t3mcp.one(entry, "list_scheduled_tasks"), entries
+    )
+    matches = []
+    for machine, answer in found:
+        if isinstance(answer, t3mcp.Failure):
+            failures.append(f"{machine}: {answer}")
+            continue
+        for task in task_matches(answer.get("tasks") or [], wanted):
+            matches.append((machine, task))
+    if not matches:
+        if failures:
+            raise t3mcp.Failure(
+                f"could not check every machine for {wanted!r}:\n"
+                + "\n".join(failures)
+            )
+        raise Usage(f"no scheduled task matches {wanted!r}")
+    if len(matches) > 1:
+        lines = [f"{len(matches)} scheduled tasks match {wanted!r}:"]
+        lines += [
+            f"  {machine}  {task.get('scheduledTaskId')}  {task.get('title')}"
+            for machine, task in matches
+        ]
+        lines.append(
+            "pass --server for another machine, or a short id to choose a task "
+            "on one machine"
+        )
+        raise Usage("\n".join(lines))
+    if failures and not wanted.startswith("scheduled-task:"):
+        raise t3mcp.Failure(
+            f"refusing to cancel {wanted!r} by title or short id because "
+            + ", ".join(failures)
+            + "; pass --server, or the full task id from --list --json"
+        )
+    machine, task = matches[0]
+    entry = next(entry for name, entry in pairings() if name == machine)
+
+    async def remove(session):
+        deleted = await t3mcp.call_tool(
+            session,
+            "delete_scheduled_task",
+            {"scheduledTaskId": task["scheduledTaskId"]},
+        )
+        warnings = []
+        thread_id = bare(task["boundThreadId"]) if task.get("boundThreadId") else None
+        if thread_id:
+            try:
+                await t3mcp.call_tool(
+                    session,
+                    "t3_thread_organize",
+                    {"threadId": thread_id, "action": "settle"},
+                )
+            except t3mcp.Failure as error:
+                warnings.append(
+                    f"could not settle {label(machine, thread_id)}: {error}"
+                )
+        return deleted, warnings
+
+    deleted, warnings = t3mcp.run_mcp(entry, remove)
+    warnings = failures + warnings
+    if args.json:
+        print(
+            json.dumps(
+                {"deleted": deleted, "task": task, "warnings": warnings},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return EXIT_OK
+    print(
+        f"cancelled {task.get('scheduledTaskId')}  {task.get('title') or ''}".rstrip()
+    )
+    for warning in warnings:
+        print(f"agents: {warning}", file=sys.stderr)
     return EXIT_OK
 
 
@@ -1166,7 +2099,9 @@ def build_parser() -> argparse.ArgumentParser:
         epilog="Exit status is 0 when the work finished, 1 when the command "
         "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
         "when a waited thread is still running. A snooze warning after a "
-        "delivered start or send does not change that status.",
+        "delivered start or send does not change that status. A schedule whose "
+        "first run, snooze, or final pointer-and-enable write fails exits 1; the "
+        "task stays disabled, so re-run the command to repair it.",
     )
     parser.add_argument("--json", action="store_true", help="print the tool payloads")
     # The same flag again, so it works after the verb too; SUPPRESS keeps the
@@ -1185,6 +2120,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Unsettled top-level agents on homelab and asus, newest update "
         "first, with the project each one is in. A row reads working while its "
         "run is live, snoozed when the thread is snoozed, and inbox otherwise. "
+        "A schedule column shows a bound task's cadence and next run. "
         "--include-settled also shows settled.",
     )
     ps_parser.add_argument("--project", help="only this project, by name or path")
@@ -1222,6 +2158,54 @@ def build_parser() -> argparse.ArgumentParser:
     )
     add_launch_options(code_parser)
     code_parser.set_defaults(handler=command_start, code=True)
+
+    schedule_parser = commands.add_parser(
+        "schedule",
+        parents=[common],
+        help="run a prompt file on a schedule as a snoozed agent",
+        description="Turn the file at PROMPT into a T3 scheduled task titled "
+        "by the file stem. T3 runs the task in a worktree from the default "
+        "branch, not the project checkout. A new recurring task runs once now so its "
+        "thread exists, then the command snoozes it and later runs read the pointer "
+        "to the file in a fresh session, snoozing the thread again unless it needs "
+        "the user. A once task waits for its time; its thread is not snoozed. "
+        "Re-running the same title on the "
+        "same machine in the same project updates the task and keeps a paused task "
+        "paused. --list shows tasks with their short ids, and --cancel deletes one "
+        "by title or id.",
+        epilog=f"{SCHEDULE_HELP}.",
+    )
+    schedule_parser.add_argument(
+        "prompt",
+        nargs="?",
+        help="prompt file, relative to the project root",
+    )
+    schedule_parser.add_argument(
+        "schedule",
+        nargs="?",
+        help="30m, 1h30m, 09:00, mon-fri@09:00, or 2026-12-01T09:00:00+05:30",
+    )
+    schedule_parser.add_argument(
+        "--project",
+        help="project for the prompt file and task; the project containing "
+        "the current directory by default, and required with a non-default "
+        "--server",
+    )
+    schedule_parser.add_argument(
+        "--server",
+        choices=MACHINES,
+        help="machine to schedule on; homelab by default, and both machines "
+        "for --list or --cancel",
+    )
+    schedule_parser.add_argument(
+        "--list", action="store_true", help="list scheduled tasks"
+    )
+    schedule_parser.add_argument(
+        "--cancel",
+        metavar="TASK",
+        help="delete a task by title, short id, or full id",
+    )
+    schedule_parser.set_defaults(handler=command_schedule)
 
     wait_parser = commands.add_parser(
         "wait",
@@ -1294,6 +2278,17 @@ def build_parser() -> argparse.ArgumentParser:
     settle_parser.add_argument("id")
     settle_parser.add_argument("--reopen", action="store_true", help="put it back")
     settle_parser.set_defaults(handler=command_settle)
+
+    snooze_parser = commands.add_parser(
+        "snooze",
+        parents=[common],
+        help="hide an agent from the inbox until `agents inbox` wakes it",
+        description="Snooze an agent with the far-future wake time a launch uses. "
+        "A scheduled run's pointer asks it to run this at the end, because T3 "
+        "wakes a thread on each scheduled message.",
+    )
+    snooze_parser.add_argument("id")
+    snooze_parser.set_defaults(handler=command_snooze)
 
     inbox_parser = commands.add_parser(
         "inbox",

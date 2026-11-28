@@ -13,14 +13,15 @@ Tools: read, write, edit, bash (pi defaults)
 We create custom tools for yourself over time to abstract out work intuitively for less token usage.
 These custom tools are on PATH:
 * search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-* agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]  # a row is working, snoozed, or inbox; settled with the flag
+* agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]  # a row is working, snoozed, or inbox; settled with the flag; a schedule column shows a bound task's cadence and next run
 * agents projects
 * agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
 * agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]  # same launch, on the opencode provider
+* agents schedule PROMPT SCHEDULE [--project P] [--server homelab*|asus] | schedule --list [--project P] [--server homelab|asus] | schedule --cancel TASK [--server homelab|asus]  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (the machine's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread; later runs snooze it again unless the agent needs the user; a once task waits for its time and its thread appears unsnoozed; T3 runs the task in a worktree from the default branch
 * agents wait ID [--timeout S=120{>0}]
 * agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
 * agents send ID [MSG|-] [--wait]
-* agents stop ID [--reason R] | settle ID [--reopen] | inbox ID  # all agents are "snoozed" on the user's screen dimmed down, inbox command unsnoozes them and takes user's attention
+* agents stop ID [--reason R] | settle ID [--reopen] | snooze ID | inbox ID  # all agents are "snoozed" on the user's screen dimmed down; snooze hides a thread, inbox unsnoozes it and brings it to the user's attention
 * t3mcp {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents does not wrap
 * zk {new -t TITLE -p | list [-m QUERY] [-t TAG] [-l PATH] [-L PATH]}  # notes are plain markdown in ~/.pi/agent/notes, so edit the files yourself; -l is backlinks, -L outlinks; links are [[filename]], not title.
 * fetch URL [--crawl4ai] [--json] [--images (needs --crawl4ai, 8 at most)] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
