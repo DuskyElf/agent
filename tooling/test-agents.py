@@ -1157,12 +1157,20 @@ class ScheduleCommand(unittest.TestCase):
         self.fail_projects = None
         self.recovered = None
         self.blocked = None
+        self.fail_configure = None
+        self.models = []
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = pathlib.Path(self.directory.name).resolve()
         (self.root / "prompts").mkdir()
         self.prompt = (self.root / "prompts" / "TITLE.md").resolve()
         self.prompt.write_text("Do the thing.\n")
+        self.install(
+            agents,
+            "model_for",
+            lambda machine, heavy: self.models.append((machine, heavy))
+            or {"provider": "pi", "model": "heavy" if heavy else "light"},
+        )
         self.install(
             agents,
             "pairings",
@@ -1246,6 +1254,10 @@ class ScheduleCommand(unittest.TestCase):
             if self.fail_snooze is not None:
                 raise agents.t3mcp.Failure(self.fail_snooze)
             return {"sequence": 1}
+        if name == "t3_thread_configure":
+            if self.fail_configure is not None:
+                raise agents.t3mcp.Failure(self.fail_configure)
+            return {"sequence": 1}
         if name == "delete_scheduled_task":
             return {"deleted": True, "scheduledTaskId": arguments["scheduledTaskId"]}
         raise AssertionError(f"unexpected tool {name}")
@@ -1280,6 +1292,7 @@ class ScheduleCommand(unittest.TestCase):
                 "schedule_task",
                 "run_scheduled_task_now",
                 "t3_thread_organize",
+                "t3_thread_configure",
                 "schedule_task",
             ],
         )
@@ -1292,7 +1305,15 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(self.calls[4][1]["threadId"], self.thread)
         self.assertEqual(self.calls[4][1]["action"], "snooze")
         self.assertEqual(self.calls[4][1]["snoozedUntil"], agents.SNOOZE_UNTIL)
-        finished = self.calls[5][1]
+        configure = self.calls[5][1]
+        self.assertEqual(
+            configure,
+            {
+                "threadId": self.thread,
+                "modelSelection": {"provider": "pi", "model": "light"},
+            },
+        )
+        finished = self.calls[6][1]
         self.assertEqual(
             set(finished), {"scheduledTaskId", "prompt", "enabled"}
         )
@@ -1300,6 +1321,73 @@ class ScheduleCommand(unittest.TestCase):
         self.assertTrue(finished["enabled"])
         self.assertIn(f"{agents.SELF} snooze {self.thread}", finished["prompt"])
         self.assertEqual(json.loads(self.stdout)["threadId"], self.thread)
+        self.assertEqual(self.models, [("homelab", False)])
+
+    def test_heavy_pins_the_heavy_model(self):
+        status = self.capture(
+            [
+                "schedule",
+                "prompts/TITLE.md",
+                "30m",
+                "--project",
+                str(self.root),
+                "--heavy",
+            ]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        configure = next(
+            arguments for name, arguments in self.calls if name == "t3_thread_configure"
+        )
+        self.assertEqual(
+            configure["modelSelection"],
+            {"provider": "pi", "model": "heavy"},
+        )
+        self.assertEqual(self.models, [("homelab", True)])
+
+    def test_a_failed_pin_leaves_a_new_schedule_disabled(self):
+        self.fail_configure = "Thread is still running."
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertIn("could not set the model on homelab/01234567", self.stderr)
+        self.assertIn("re-run agents schedule to repair it", self.stderr)
+        self.assertIn("setup failed", self.stdout)
+        self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
+        self.assertFalse(self.calls[2][1]["enabled"])
+
+    def test_a_missing_light_model_fails_before_creating_a_task(self):
+        def no_light(machine, heavy):
+            raise agents.t3mcp.Failure("no HOMELAB_LIGHT")
+
+        self.install(agents, "model_for", no_light)
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.capture(
+                ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+            )
+
+        self.assertIn("HOMELAB_LIGHT", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_heavy_on_a_fresh_once_task_is_refused(self):
+        with self.assertRaises(agents.Usage) as caught:
+            self.capture(
+                [
+                    "schedule",
+                    "prompts/TITLE.md",
+                    "2030-01-01T09:00:00Z",
+                    "--project",
+                    str(self.root),
+                    "--heavy",
+                ]
+            )
+
+        self.assertIn("--heavy needs a recurring schedule", str(caught.exception))
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
 
     def test_same_title_updates_a_bound_task_without_running_it(self):
         self.bound = self.thread
@@ -1321,11 +1409,17 @@ class ScheduleCommand(unittest.TestCase):
         names = [name for name, _ in self.calls]
         self.assertEqual(
             names,
-            ["t3_project_list", "list_scheduled_tasks", "schedule_task"],
+            [
+                "t3_project_list",
+                "list_scheduled_tasks",
+                "schedule_task",
+                "t3_thread_configure",
+            ],
         )
         self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
         self.assertNotIn("enabled", self.calls[2][1])
         self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[2][1]["prompt"])
+        self.assertEqual(self.calls[3][1]["threadId"], self.thread)
         self.assertIn("scheduled homelab/01234567", self.stdout)
         self.assertIn("daily 09:00", self.stdout)
         self.assertIn("next 2026-12-01 09:00Z", self.stdout)
@@ -1507,6 +1601,61 @@ class ScheduleCommand(unittest.TestCase):
         self.assertNotIn(f"{agents.SELF} snooze", prompt)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
 
+    def test_heavy_on_a_bound_once_task_pins_the_thread(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread,
+                "enabled": True,
+                "prompt": agents.pointer_prompt(self.prompt, self.root),
+            }
+        ]
+
+        status = self.capture(
+            [
+                "schedule",
+                "prompts/TITLE.md",
+                "2030-01-01T09:00:00Z",
+                "--project",
+                str(self.root),
+                "--heavy",
+            ]
+        )
+
+        self.assertEqual(status, agents.EXIT_OK)
+        configure = next(
+            arguments for name, arguments in self.calls if name == "t3_thread_configure"
+        )
+        self.assertEqual(
+            configure["modelSelection"],
+            {"provider": "pi", "model": "heavy"},
+        )
+
+    def test_a_failed_pin_on_a_repair_exits_1(self):
+        self.bound = self.thread
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "enabled": False,
+                "boundThreadId": self.thread,
+                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+            }
+        ]
+        self.fail_configure = "Thread is still running."
+
+        status = self.capture(
+            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
+        )
+
+        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
+        self.assertIn("could not set the model on", self.stderr)
+
     def test_a_failed_finish_exits_1(self):
         self.fail_finish = "finish failed"
 
@@ -1543,10 +1692,10 @@ class ScheduleCommand(unittest.TestCase):
 
         self.assertEqual(status, agents.EXIT_OK)
         self.assertEqual(
-            set(self.calls[6][1]),
+            set(self.calls[-1][1]),
             {"scheduledTaskId", "prompt", "enabled"},
         )
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[6][1]["prompt"])
+        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
 
     def test_a_blocked_task_is_not_run_now(self):
         self.blocked = "webhooks are off"
@@ -1558,8 +1707,10 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(status, agents.EXIT_OK)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertIn("stays blocked", self.stderr)
+        self.assertIn("when it clears, re-run", self.stderr)
         self.assertIn("blocked", self.stdout)
-        self.assertNotIn(agents.SETUP_MARKER, self.calls[-1][1]["prompt"])
+        self.assertIn(agents.SETUP_MARKER, self.calls[-1][1]["prompt"])
+        self.assertFalse(self.calls[-1][1]["enabled"])
 
     def test_a_failed_first_run_leaves_the_task_disabled(self):
         self.fail_run = "boom"

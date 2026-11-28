@@ -20,6 +20,9 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
+# The heartbeat's journal is local state; the task list is a note
+/journal/
+
 # zk's index and notes are local; the notebook config is tracked
 notes/*
 !notes/.zk/

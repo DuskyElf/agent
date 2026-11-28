@@ -8,7 +8,7 @@
                           [--heavy] [--mode LEVEL] [--wait]
     agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--mode LEVEL] [--wait]
-    agents schedule PROMPT SCHEDULE [--project P]
+    agents schedule PROMPT SCHEDULE [--project P] [--heavy]
     agents schedule --list [--project P]
     agents schedule --cancel TASK
     agents wait ID [--timeout S=120{>0}]
@@ -42,16 +42,21 @@ registration and leaves the folder on disk; a project that still has threads
 needs --force to delete it.
 
 `schedule` turns the file at PROMPT into a T3 scheduled task on homelab, titled
-by the file stem. SCHEDULE is one token: 30m or 1h30m for an interval, 09:00
-for every day at homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for
-chosen weekdays, and 2026-12-01T09:00:00+05:30 for a single run. The task
+by the file stem. Prompt files usually live in ~/.pi/agent/prompts/. SCHEDULE is
+one token: 30m or 1h30m for an interval, 09:00 for every day at homelab's local
+time, mon-fri@09:00 or mon,wed,fri@18:00 for chosen weekdays, and
+2026-12-01T09:00:00+05:30 for a single run. The task
 stores an absolute pointer to PROMPT, so editing the file changes the next run,
 and freshSession makes every run start a new provider session. T3 runs an
 unbound task in a worktree from the default branch, not the project checkout. A
-new recurring task runs once immediately so its thread exists; the command
-snoozes it, and the pointer tells later runs to snooze themselves again unless
-they need the user. A once task waits for its time. Re-running the same title in
-the same project updates the task without resuming a paused one. --list shows
+new recurring task runs once immediately so its thread exists; that setup run
+uses the model of the session that creates the task. The command then snoozes
+the thread and pins it to the machine's light model, or MACHINE_HEAVY with
+--heavy, which later runs keep; re-run the command if the thread is ever
+replaced. A fresh once task waits for its time and keeps the model of the session
+that created it, because its thread does not exist yet. The pointer tells later
+runs to snooze themselves again unless they need the user. Re-running the same title
+in the same project updates the task without resuming a paused one. --list shows
 every task with its short id, and --cancel TITLE, a short id, or a full id
 deletes one and settles its thread.
 
@@ -67,8 +72,9 @@ Every verb takes --json for its tool payloads. Exit status is 0 when the work
 finished, 1 when the command failed or a waited run did not finish, 2 for a
 usage mistake, and 3 when a waited thread is still running. A delivered start
 or send whose follow-up snooze fails warns and keeps that status. A schedule
-whose first run, snooze, or final pointer-and-enable write fails exits 1; the
-task stays disabled, so re-run the command to repair it.
+whose first run, model pin, or final pointer-and-enable write fails exits 1; a
+new task stays disabled, so re-run the command to repair it. A snooze that
+fails because the thread is busy warns and still enables the task.
 
 t3mcp carries the tools this script does not wrap.
 """
@@ -1654,6 +1660,9 @@ def command_schedule(args) -> int:
         if when is not None and when <= datetime.now(timezone.utc):
             raise Usage(f"{schedule['runAt']} is not in the future")
     machine, entry = homelab()
+    # Read the key before creating anything: a missing model must not leave a
+    # schedule that runs on whatever model the caller happened to use.
+    pin_model = model_for(machine, args.heavy)
 
     async def setup(session):
         warnings = []
@@ -1700,6 +1709,11 @@ def command_schedule(args) -> int:
             (matches[0].get("blockedByPolicy") if matches else None)
         )
         bound = matches[0].get("boundThreadId") if matches else None
+        if args.heavy and schedule["type"] == "once" and bound is None:
+            return Problem(
+                "--heavy needs a recurring schedule; a fresh once task keeps "
+                "the model of the session that creates it"
+            )
         state = "blocked" if blocked else ("paused" if paused else None)
         will_run = (
             bound is None and schedule["type"] != "once" and state is None
@@ -1734,22 +1748,13 @@ def command_schedule(args) -> int:
             blocked = True
             state = "blocked"
             will_run = False
-            if not matches:
-                # The task is blocked by policy, but it should run once the
-                # policy clears; drop the setup marker in the same enable call.
-                try:
-                    enabled = await t3mcp.call_tool(
-                        session,
-                        "schedule_task",
-                        {
-                            "scheduledTaskId": task["scheduledTaskId"],
-                            "enabled": True,
-                            "prompt": pointer_prompt(path, root),
-                        },
-                    )
-                    task.update(enabled)
-                except t3mcp.Failure as error:
-                    warnings.append(f"could not enable {title!r}: {error}")
+            if not matches and schedule["type"] != "once":
+                # Keep it disabled: its thread does not exist, so the model pin
+                # cannot run. A re-run after the policy clears does both.
+                warnings.append(
+                    f"{title!r} stays blocked by policy; when it clears, re-run "
+                    "agents schedule to enable it and pin its thread"
+                )
 
         async def bound_now() -> str | None:
             """The task's bound thread, after the scheduler may have run it."""
@@ -1851,13 +1856,29 @@ def command_schedule(args) -> int:
                     fatal = True
         if started_now:
             fatal = await snooze_bound(thread_id) or fatal
-            if not fatal:
-                fatal = await finish(thread_id) or fatal
         elif repair and thread_id:
             # A previous setup bound the thread but stopped before finishing.
             fatal = await snooze_bound(thread_id) or fatal
-            if not fatal:
-                fatal = await finish(thread_id) or fatal
+        if thread_id is not None:
+            # The MCP schema has no model field. A task keeps the model of its
+            # creator, so pin the bound thread; a rebind needs a re-run.
+            try:
+                await t3mcp.call_tool(
+                    session,
+                    "t3_thread_configure",
+                    {
+                        "threadId": bare(thread_id),
+                        "modelSelection": pin_model,
+                    },
+                )
+            except t3mcp.Failure as error:
+                fatal = True
+                warnings.append(
+                    f"could not set the model on {label(machine, thread_id)}: "
+                    f"{error}; re-run agents schedule to repair it"
+                )
+        if (started_now or (repair and thread_id)) and not fatal:
+            fatal = await finish(thread_id) or fatal
         return task, thread_id, link, warnings, fatal, state
 
     answer = t3mcp.run_mcp(entry, setup)
@@ -2131,8 +2152,9 @@ def build_parser() -> argparse.ArgumentParser:
         "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
         "when a waited thread is still running. A snooze warning after a "
         "delivered start or send does not change that status. A schedule whose "
-        "first run, snooze, or final pointer-and-enable write fails exits 1; the "
-        "task stays disabled, so re-run the command to repair it.",
+        "first run, model pin, or final pointer-and-enable write fails exits 1; a "
+        "new task stays disabled, so re-run the command to repair it. A snooze "
+        "that fails because the thread is busy warns and still enables the task.",
     )
     parser.add_argument("--json", action="store_true", help="print the tool payloads")
     # The same flag again, so it works after the verb too; SUPPRESS keeps the
@@ -2251,9 +2273,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Turn the file at PROMPT into a T3 scheduled task on homelab, "
         "titled by the file stem. T3 runs the task in a worktree from the default "
         "branch, not the project checkout. A new recurring task runs once now so its "
-        "thread exists, then the command snoozes it and later runs read the pointer "
-        "to the file in a fresh session, snoozing the thread again unless it needs "
-        "the user. A once task waits for its time; its thread is not snoozed. "
+        "thread exists. That setup run uses the model of the session that creates "
+        "the task; the command then snoozes the thread and pins it to the machine's "
+        "light model, or MACHINE_HEAVY with --heavy. Later runs read the pointer in "
+        "a fresh session, snoozing the thread again unless it needs the user. Re-run "
+        "the command if the thread is replaced. A fresh once task waits for its "
+        "time and keeps the model of the session that created it. "
         "Re-running the same title in the "
         "same project updates the task and keeps a paused task "
         "paused. --list shows tasks with their short ids, and --cancel deletes one "
@@ -2274,6 +2299,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--project",
         help="project for the prompt file and task; the project containing "
         "the current directory by default",
+    )
+    schedule_parser.add_argument(
+        "--heavy",
+        action="store_true",
+        help="pin the bound thread to the machine's heavy model; a fresh once "
+        "task cannot use it",
     )
     schedule_parser.add_argument(
         "--list", action="store_true", help="list scheduled tasks"
