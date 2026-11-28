@@ -5,6 +5,8 @@ work moving and journal what you did.
   Your own thread still reads working after you snooze it, so skip it.
 - a coding run comes to my inbox only when it is finished and the branch,
   diff, and tests check out. If the report is missing them, send it back.
+- bring me at most one thing an hour. If two are ready, keep the other here
+  for the next hour.
 - never bring me a failed run or a half-done question. Send it back to the
   child.
 - keep the tasks note updated with current ideas and tasks, remove done things.
