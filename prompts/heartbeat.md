@@ -96,6 +96,26 @@ the inbox, and of every thread a task line names that no longer shows as running
 Never write to GitHub for an item I have not answered, and never mark something
 read on my behalf to tidy the list.
 
+### Settling what is finished
+
+A thread I answered that needs nothing more should leave the inbox on its own,
+so the inbox only holds what is still open. After acting on my reply, settle it
+when all of this holds:
+
+- the thread is not working,
+- it holds no question from me that its agent has not answered,
+- its task line is gone, or has nothing left to do,
+- and nothing is waiting on a merge, a switch, or a reboot.
+
+Then `agents settle <id>` and put one line in the ledger: what it was and why it
+went. Leave it alone while the thread is working, while an instruction of mine
+is still unanswered, and always leave your own thread.
+
+Settling is cheap to undo and I can reopen anything, but settling something I
+was still reading costs me a thread. When it is close, leave it in the inbox. If
+my reply is itself a decision that ends the item, say a skip or a no, settle it
+in the same run as the task line you drop.
+
 ## Running agents
 
 Leave a running agent to finish. You may read its latest activity to see
