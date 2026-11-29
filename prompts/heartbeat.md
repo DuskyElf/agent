@@ -24,6 +24,11 @@ The ledger holds today alone. On the first run after midnight, write a fresh
 `## ledger, <today>` and drop yesterday's section. The state block at the top
 stays, rewritten to what is true now.
 
+A `## standing` entry is different from a queued one: it never gets dropped, its
+brief runs on every run, and the phase block inside it is the state. Follow that
+brief the way you follow this one, one step, and keep its block current in the
+same run.
+
 ## Look at the box and the threads
 
 `uptime` and `agents ps` say what is running. The box carries 3 to 5 agents at
