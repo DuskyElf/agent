@@ -44,6 +44,8 @@ Journal meaningful work done in `/home/duskyelf/.pi/agent/journal/YYYY-MM-DD.md`
 
 The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then the tasks note and the runs, delegates queued tasks.
 
+I should just be able to settle any thread and start a new one at anytime, or just abandon it for the heartbeat to take over, so keep all tasks and states current.
+
 Scheduled prompts live in `~/.pi/agent/prompts/`. Run `agents schedule prompts/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem. Schedule tasks on the machine's light model; pass `--heavy` only for a prompt that needs it.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
