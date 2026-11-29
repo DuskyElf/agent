@@ -63,11 +63,11 @@ it has seen the box come back with the kernel it installed.
 
 ## What reaches the inbox
 
-A coding run reaches the inbox only when it is finished and the report has
-the branch, full diff, and test output. Read the report and check the branch
-and diff yourself. A research child inboxes itself when its report is ready;
-check that it did and leave it alone. Do not run the tests; the child already
-did. If the report is missing any of them, send it back.
+A coding run reaches the inbox only when it is finished and the report has the
+branch, full diff, and test output. Read the report and check that it makes
+sense. If the report is missing any of them, send it back. A research child inboxes itself
+when its report is ready; check that it did and leave it alone. Do not run the
+tests; the child already did.
 
 ## Replies in the inbox
 
