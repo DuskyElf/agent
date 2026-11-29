@@ -31,8 +31,8 @@ same run.
 
 ## Look at the box and the threads
 
-`uptime` and `agents ps` say what is running. The box carries 3 to 5 agents at
-once; past that, leave the rest for later.
+`uptime`, `ssh asus uptime` and `agents ps` say what is running. Each box carries
+3 to 5 agents at once; past that, leave the rest for later.
 
 `agents activity --minutes 30` is the presence probe: `fresh` means I wrote in
 the last 30m, `stale` means I did not, `unknown` means there was nothing to
