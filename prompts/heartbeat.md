@@ -8,7 +8,7 @@ first and keep it current.
 Work in the live project root, `/home/duskyelf/.pi/agent`, on `main`. The
 scheduled run starts in a throwaway worktree; ignore it and leave it alone.
 
-Your own notes and journal edits go straight to main. A coding child works
+Your own note edits go straight to main. A coding child works
 on its branch. While it runs, leave its checkout alone. When it is done,
 bring its thread to the inbox and return the live repo to main. Merge only
 when I ask. If the live repo is not on main and no child is using it, return
@@ -20,6 +20,10 @@ the live checkout. If you cannot return it safely, bring it to me.
 `/home/duskyelf/.pi/agent/notes/tasks.md` is the index; the ledger is in
 `notes/heartbeat-state.md`. Keep both short and remove what is done. Do not
 edit either just to refresh a timestamp.
+
+The ledger holds today alone. On the first run after midnight, write a fresh
+`## ledger, <today>` and drop yesterday's section. The state block at the top
+stays, rewritten to what is true now.
 
 A slot is due when its time has passed today and the ledger has no line for
 that task and slot today. One line per slot: a task due at 08:00 and 20:00 is
@@ -156,13 +160,6 @@ after snooze. Ignore that.
 
 Never edit `prompts/heartbeat.md` or `SYSTEM.md` without an explicit task from
 me. If a change is needed, bring it to me; do not add it to the tasks note.
-
-## Journal
-
-Journal only meaningful work in
-`/home/duskyelf/.pi/agent/journal/YYYY-MM-DD.md`, with today's date. An empty
-hour is one line: `## HH:MM empty hour`. Do not list routine checks. Append,
-never overwrite. Do not invent work.
 
 ## Finishing
 

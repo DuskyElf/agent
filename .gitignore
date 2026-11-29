@@ -20,9 +20,6 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
-# The heartbeat's journal is local state; the task list is a note
-/journal/
-
 # zk's index and the other notes are local; the notebook config is tracked. The
 # Pi docs note ships because SYSTEM.md points at it.
 notes/*

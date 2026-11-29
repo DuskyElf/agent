@@ -40,7 +40,6 @@ When I open a session and rant an idea, do not start coding. Restate in your own
     agents start TITLE --project P --task -    # research, reading, planning
 
 `--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
-Journal meaningful work done in `/home/duskyelf/.pi/agent/journal/YYYY-MM-DD.md`
 
 The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then the tasks note and the runs, delegates queued tasks.
 

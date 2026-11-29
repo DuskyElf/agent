@@ -37,7 +37,7 @@ puts it to work. Then:
 2. Call `sudo -n /usr/local/sbin/reboot-if-new-kernel.sh`. It reboots only when
    the two links differ, so it is safe by construction.
 3. Record the slot as done. The next heartbeat clears the pending line once
-   uptime is small and the links match, and journals the new kernel.
+   uptime is small and the links match, and clears the pending line.
 
 If the helper is missing, say so in the ledger line and inbox me once that day.
 No reboots by other means.
