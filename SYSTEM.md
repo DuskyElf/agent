@@ -41,7 +41,7 @@ When I open a session and rant an idea, do not start coding. Restate in your own
 
 `--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
 
-The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then the tasks note and the runs, delegates queued tasks, reads finished runs, and updates the state file. It works in the live project root on main and ignores the scheduled task's throwaway worktree. The journal records only meaningful work; an empty hour is one line.
+The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then the tasks note and the runs, delegates queued tasks.
 
 Scheduled prompts live in `~/.pi/agent/prompts/`. Run `agents schedule prompts/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem. Schedule tasks on the machine's light model; pass `--heavy` only for a prompt that needs it.
 
