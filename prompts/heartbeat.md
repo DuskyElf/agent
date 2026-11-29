@@ -115,9 +115,6 @@ your own words and adjusted to the job:
   commit and says so in that same line.
 - Answer what I asked and stop. My other checkouts are not its business unless I
   name them.
-- The report ends with the one thing I still have to do, including the step it was
-  told not to take. Name that step and its command, so it cannot be left for
-  whoever reads the thread next to notice on their own.
 - Write the report for a person reading it in T3 Code: Markdown, short
   paragraphs, a list where it helps. Link every pull request, issue, commit
   and CI run on a short label, with the full URL, never a bare number or hash.
@@ -159,9 +156,7 @@ Then overwrite the line after "state updated":
 
 ## Finishing
 
-Do not inbox yourself until you need me. If you do need me, write it in the state,
-The schedule would keep moving, each heartbeat at the end should state the need again
-until it gets my attention from the inbox.
-
-Set the next wake as above, then snooze this thread when you are done, unless
-you need me.
+Snooze this thread when the run is done and asks nothing of me. When you do need
+me, inbox it instead, and put the need in the state block: every later run
+repeats it in one line until I answer, because each run starts with fresh
+context and I may not open the inbox for a long time.
