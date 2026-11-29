@@ -12,13 +12,21 @@ done, so `?all=false` hides everything I read and never finished, and the inbox
 fills up behind the triage's back. Read `?all=true&per_page=50`, and treat the
 `unread` flag as nothing more than a priority hint.
 
-## The list is a superset
+## The list is a superset, so we keep the record
 
-`all=true` keeps returning threads that are already done, including ones marked
-done in the web UI, so the list does not shrink when this task finishes its
-work. Never read a thread's presence there as "still in my inbox", and never
-conclude the task failed because the count did not drop. The recorded action is
-what matters: `DELETE` returns 204 and that is the end of it.
+GitHub does not expose the done state. `all=true` returns every thread it still
+has, done or not, and neither REST nor GraphQL reports which ones are done
+(GraphQL has no notification threads at all). So a thread's presence in the list
+says nothing about my inbox, and the count never drops after `DELETE`.
+
+What we have instead is our own record: `notes/gh-done.txt`, one thread id per
+line, everything this box has marked done. Read it first and skip those ids
+entirely. After every `DELETE`, append the id to it, and never re-run the triage
+on an id it already holds.
+
+A thread I mark done by hand in the web UI leaves nothing behind that we can
+see, so it can be offered once more. That is the one leak, and it closes as soon
+as I settle it: the id gets recorded then.
 
 ## What it does
 
