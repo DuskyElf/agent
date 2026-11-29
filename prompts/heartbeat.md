@@ -37,6 +37,20 @@ a coding child to run the tests, report the branch, full diff and test output,
 and not to inbox itself. Tell it not to edit `prompts/heartbeat.md` or
 `SYSTEM.md`.
 
+### Queued items
+
+A queued entry that names an item and says investigate gets its own thread, one
+per item, so I can open it alone and answer there. Start it with `agents start`,
+titled `<repo>#<number> <three or four words>`, on the machine and project the
+entry names, with `prompts/tasks/investigate-item.md` and the item's line,
+reason, URL and date filled in at the top. Tell it to put its own thread in the
+inbox when the report is ready, and that nothing reaches GitHub without my say.
+
+Record the thread id in the entry once it starts. The entry stays until that
+thread is settled, and then it goes, so the next triage does not add it again.
+Start at most three investigations in one run and leave the rest queued; the
+point is that each one gets attention, not that they all land at once.
+
 ### A pending reboot
 
 When the ledger says a reboot is pending, start no new agents that hour, and
