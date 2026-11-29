@@ -30,3 +30,7 @@ Then find your own row with `agents ps`, put this thread in the inbox with
 The thread stays yours. I may send you back for more depth, ask you to test it
 locally, have you draft a comment or a review as a file, or settle the whole
 thing. Nothing reaches GitHub until I say post, and then only the item I named.
+
+A skip, or a "not interested", is not yours to execute: the heartbeat takes the
+notification off the list and drops the task line. Answer it in one line and let
+that happen. Never write to GitHub yourself, not even to mark read.

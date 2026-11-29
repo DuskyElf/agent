@@ -66,6 +66,36 @@ check that it did and leave it alone. Do not run the tests; the child already di
 is missing any of them, send it back. Never bring a failed run or a half-done
 question. Do not inbox a thread already in the state's inbox.
 
+## Replies in the inbox
+
+The inbox is a conversation, not a to-do list. An entry sitting there may hold
+my answer, and I may have settled or snoozed a thread without doing anything
+else. So before you delegate anything, read the last exchange of every thread in
+the inbox, and of every thread a task line names that no longer shows as running
+(`agents ps --include-settled`), with `agents read <id> --limit 3
+--no-toolcalls`. Work from what I said, not from what the task line assumes.
+
+- A skip, "not interested", "drop it", "won't do" on a notification item:
+  take that notification off the list, drop the task line, and settle the
+  thread. Find the thread id by the item's subject URL, since that is what the
+  task line names:
+
+      gh api 'notifications?all=false&per_page=50' \
+        --jq '.[] | select(.subject.url|endswith("/pulls/587973")) | .id'
+      gh api -X PATCH /notifications/threads/<id>    # read
+      gh api -X DELETE /notifications/threads/<id>   # gone from the list
+
+- Any other decision that ends an item: drop its task line, leave the thread in
+  the state I left it (settled stays settled, snoozed stays snoozed), and say
+  what changed in the ledger in one line.
+- An instruction the thread's own agent can carry out: it already has it. Do not
+  repeat it, do not reopen the thread, and never start a second child for the
+  same item.
+- Nothing from me, or the thread is still working: leave it alone.
+
+Never write to GitHub for an item I have not answered, and never mark something
+read on my behalf to tidy the list.
+
 ## Running agents
 
 Leave a running agent to finish. You may read its latest activity to see
