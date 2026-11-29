@@ -17,20 +17,38 @@ the live checkout. If you cannot return it safely, bring it to me.
 
 ## Tasks
 
-The tasks note is `/home/duskyelf/.pi/agent/notes/tasks.md`. Keep it short and
-remove done work. Do not edit it just to refresh a timestamp.
+`/home/duskyelf/.pi/agent/notes/tasks.md` is the index; the ledger is in
+`notes/heartbeat-state.md`. Keep both short and remove what is done. Do not
+edit either just to refresh a timestamp.
 
-For a queued task, start it with `agents code` on the machine and project in
-the note. Check `uptime` and `agents ps` first, and hold off if the load is
-high or another agent is already running. Pass the task from the note. Tell
-the child to run the tests, report the branch, full diff, and test output,
-not inbox itself, and not edit `prompts/heartbeat.md` or `SYSTEM.md`.
+A slot is due when its time has passed today and the ledger has no line for
+that task and slot today. One line per slot: a task due at 08:00 and 20:00 is
+two slots, and each stays due until it is recorded. A slot that passed while
+the machine was down is due, not lost. Never count a slot twice.
+
+A task that says it runs here, you run yourself, following its brief in
+`prompts/tasks/`.
+
+A task that names a child gets one: `agents code` for work that changes files,
+`agents start` for reading and reporting, on the machine and project the entry
+names. Check `uptime` and `agents ps` first, and leave the slot due if the load
+is high or another agent is already running. Pass the brief from its file. Tell
+a coding child to run the tests, report the branch, full diff and test output,
+and not to inbox itself. Tell it not to edit `prompts/heartbeat.md` or
+`SYSTEM.md`.
+
+### A pending reboot
+
+When the ledger says a reboot is pending, start no new agents that hour, and
+do the reboot before any other task. The next heartbeat clears the line after
+it has seen the box come back with the kernel it installed.
 
 ## What reaches the inbox
 
 A coding run reaches the inbox only when it is finished and the report has
 the branch, full diff, and test output. Read the report and check the branch
-and diff yourself. Do not run the tests; the child already did. If the report
+and diff yourself. A research child inboxes itself when its report is ready;
+check that it did and leave it alone. Do not run the tests; the child already did. If the report
 is missing any of them, send it back. Never bring a failed run or a half-done
 question. Do not inbox a thread already in the state's inbox.
 
