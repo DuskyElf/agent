@@ -100,6 +100,13 @@ task line names that no longer shows as running, with `agents read <id> --limit 
   line.
 - Never start a second child for the same item.
 - Nothing from me, or the thread is still working: leave it alone.
+- A thread with no run and no schedule that is snoozed or in the inbox is
+  unfinished business. `agents ps` lists it. If its last message needs nothing
+  from me, settle it. If it waits on me, put it in the inbox. Only this
+  heartbeat's own thread and a schedule's thread stay snoozed.
+- Work that is merged, dropped or already answered ends with a report that asks
+  for nothing. Settle that thread in the run that records it, children
+  included. Never leave a finished thread for me to settle.
 
 ## The brief you write
 
