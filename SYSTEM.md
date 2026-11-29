@@ -14,6 +14,7 @@ We create custom tools for yourself over time to abstract out work intuitively f
 These custom tools are on PATH:
 * search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
 * agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
+* agents activity [--minutes N{1..}]  # newest user message across homelab and asus, as an age, or fresh/stale within N minutes
 * agents projects [list]  # every project on both machines
 * agents projects add PATH [--title T] [--server homelab*|asus]  # absolute for another machine
 * agents projects remove PROJECT [--force] [--server homelab*|asus]  # --force with threads
@@ -41,7 +42,9 @@ When I open a session and rant an idea, do not start coding. Restate in your own
 
 `--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
 
-The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then the tasks note and the runs, delegates queued tasks.
+The heartbeat sets its own next run, from the next due slot up to 4h, reads
+`notes/heartbeat-state.md` first, then the tasks note and the runs, delegates
+queued tasks.
 
 I should just be able to settle any thread and start a new one at anytime, or just abandon it for the heartbeat to take over, so keep all tasks and states current.
 

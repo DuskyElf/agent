@@ -1,6 +1,7 @@
 """Orchestrate T3 Code agents on homelab and asus.
 
     agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
+    agents activity [--minutes N{1..}]
     agents projects [list]
     agents projects add PATH [--title T] [--create] [--server homelab*|asus]
     agents projects remove PROJECT [--force] [--server homelab*|asus]
@@ -33,6 +34,14 @@ A launch asks for one of the models each machine lists in
 with --heavy, and launches the machine's default provider. `code` always reads
 MACHINE_CODE_HEAVY and launches the OpenCode provider, the harness that runs
 the checkout's opencodeBTW config. models.example explains the file.
+
+`activity` prints the newest user-authored item across homelab and asus: its age,
+the machine and short thread id, and the item's time, as in
+`4m homelab/5835a98d 2026-11-29T06:15:41.484Z`. It reads the newest three
+top-level threads and ten items of each, newest first. A machine that fails is named on
+stderr and the other still answers; when neither has a user item the line is
+`unknown`. `--minutes N` prints `fresh` or `stale` for that many minutes in
+place of the age, which is the presence probe a scheduled run uses.
 
 `projects` lists every project on both machines. `projects add PATH` registers
 a directory, defaults the title to its name, and creates it with --create when
@@ -112,6 +121,10 @@ SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z"
 FULL_CHARS = 20000
 # One activity page, the most items a read can print.
 READ_ITEMS = 100
+# A presence probe reads the newest few threads and a page of each, enough to
+# find the last user message without walking a whole server.
+ACTIVITY_THREADS = 3
+ACTIVITY_ITEMS = 10
 # The activity item types that T3's work log treats as hideable tool calls.
 # A subagent stays out: its item carries the delegate's answer.
 TOOL_TYPES = {
@@ -531,6 +544,18 @@ def relative_time(iso: str | None) -> str:
     seconds = (when - datetime.now(timezone.utc)).total_seconds()
     if seconds <= 0:
         return "due"
+    for unit, size in (("d", 86_400), ("h", 3_600), ("m", 60)):
+        if seconds >= size:
+            return f"{int(seconds // size)}{unit}"
+    return "<1m"
+
+
+def age_text(iso: str | None) -> str:
+    """How long ago a stored time was, in one short unit, or ?."""
+    when = moment(iso)
+    if when is None:
+        return "?"
+    seconds = max(0.0, (datetime.now(timezone.utc) - when).total_seconds())
     for unit, size in (("d", 86_400), ("h", 3_600), ("m", 60)):
         if seconds >= size:
             return f"{int(seconds // size)}{unit}"
@@ -1008,6 +1033,46 @@ async def last_activity(session, thread_id: str) -> list[dict]:
     return items[-1:]
 
 
+async def newest_user_item(session) -> dict | None:
+    """This server's newest user message, from its newest three top-level threads.
+
+    An activity page runs oldest to newest, so scan from its end; ten items per
+    thread is the cap. A subagent is left out, as it is in the inbox: its parent
+    thread carries the work that matters.
+    """
+    page = await t3mcp.call_tool(
+        session,
+        "t3_thread_list",
+        {"allProjects": True, "includeSubagents": False, "limit": ACTIVITY_THREADS},
+    )
+    newest = None
+    for thread in (page.get("threads") or [])[:ACTIVITY_THREADS]:
+        payload = await t3mcp.call_tool(
+            session,
+            "t3_thread_read",
+            {
+                "threadId": thread["threadId"],
+                "view": "activity",
+                "limit": ACTIVITY_ITEMS,
+                "maxCharsPerItem": 1,
+                "beforePosition": END,
+            },
+        )
+        for item in reversed((payload.get("items") or [])[-ACTIVITY_ITEMS:]):
+            if item.get("createdBy") != "user":
+                continue
+            when = moment(item.get("updatedAt"))
+            if when is not None and (newest is None or when > newest["when"]):
+                newest = {
+                    "threadId": thread["threadId"],
+                    "itemId": item.get("itemId"),
+                    "at": item.get("updatedAt"),
+                    "when": when,
+                }
+            break
+    return newest
+
+
 async def wait_run(session, thread_id: str, seconds: float):
     """Wait for the run within the deadline, then read what to print.
 
@@ -1223,6 +1288,61 @@ def command_ps(args) -> int:
         empty = "no agents" if args.include_settled else "no unsettled agents"
         print(f"{empty} in {args.project}" if args.project else empty)
     return EXIT_OK if answered else EXIT_FAILED
+
+
+def command_activity(args) -> int:
+    entries = []
+    failures = []
+    payload = {}
+    for name, entry in machine_states():
+        if entry is None:
+            failures.append((name, f"{name} is not paired"))
+            payload[name] = {"error": f"{name} is not paired"}
+        else:
+            entries.append((name, entry))
+
+    answers = (
+        spread(lambda entry: t3mcp.run_mcp(entry, newest_user_item), entries)
+        if entries
+        else []
+    )
+    newest = None
+    for name, answer in answers:
+        if isinstance(answer, t3mcp.Failure):
+            failures.append((name, str(answer)))
+            payload[name] = {"error": str(answer)}
+            continue
+        if answer is None:
+            payload[name] = None
+            continue
+        seconds = max(0.0, (datetime.now(timezone.utc) - answer["when"]).total_seconds())
+        payload[name] = {
+            "threadId": answer["threadId"],
+            "itemId": answer["itemId"],
+            "at": answer["at"],
+            "ageSeconds": int(seconds),
+        }
+        if newest is None or answer["when"] > newest[1]["when"]:
+            newest = (name, answer, seconds)
+
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK
+
+    for name, message in failures:
+        where = "" if name in message else f"{name}: "
+        print(f"agents: {where}{message}", file=sys.stderr)
+    if newest is None:
+        print("unknown")
+        return EXIT_OK
+
+    machine, found, seconds = newest
+    if args.minutes is not None:
+        state = "fresh" if seconds <= args.minutes * 60 else "stale"
+    else:
+        state = age_text(found["at"])
+    print(f"{state} {label(machine, found['threadId'])} {found['at']}")
+    return EXIT_OK
 
 
 def command_projects(args) -> int:
@@ -2185,6 +2305,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--include-settled", action="store_true", help="include settled agents"
     )
     ps_parser.set_defaults(handler=command_ps)
+
+    activity_parser = commands.add_parser(
+        "activity",
+        parents=[common],
+        help="the newest user message on either machine",
+        description="Print the newest user-authored item across homelab and asus "
+        "as its age, machine and short thread id, and time. A machine that "
+        "fails is named on stderr and the other still answers; with no user "
+        "item the line is unknown. --minutes N prints fresh or stale for that "
+        "many minutes in place of the age.",
+    )
+    activity_parser.add_argument(
+        "--minutes",
+        type=positive,
+        metavar="N",
+        help="print fresh or stale instead of the age",
+    )
+    activity_parser.set_defaults(handler=command_activity)
 
     projects_parser = commands.add_parser(
         "projects",

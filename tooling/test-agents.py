@@ -25,7 +25,7 @@ import re
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -945,6 +945,235 @@ class ProjectCommands(unittest.TestCase):
     def test_json_works_before_and_after_a_nested_subcommand(self):
         self.assertTrue(agents.parse(["projects", "--json", "add", "x"]).json)
         self.assertTrue(agents.parse(["projects", "add", "x", "--json"]).json)
+
+
+class Activity(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime.now(timezone.utc)
+        self.threads = {"homelab": [], "asus": []}
+        self.items = {}
+        self.calls = []
+        self.down = set()
+        self.stdout = ""
+        self.stderr = ""
+        self.install(agents, "machine_states", self.states)
+        self.install(agents.t3mcp, "run_mcp", self.run_mcp)
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    def states(self):
+        return [("homelab", {"name": "homelab"}), ("asus", {"name": "asus"})]
+
+    def run_mcp(self, entry, action):
+        if entry["name"] in self.down:
+            raise agents.t3mcp.Failure(f"{entry['name']} MCP call failed: offline")
+        return asyncio.run(action(entry["name"]))
+
+    async def call_tool(self, machine, name, arguments):
+        self.calls.append((machine, name, arguments))
+        if name == "t3_thread_list":
+            return {"threads": self.threads[machine]}
+        if name == "t3_thread_read":
+            return {"items": self.items[arguments["threadId"]]}
+        raise AssertionError(f"unexpected tool {name}")
+
+    def ago(self, minutes):
+        when = self.now - timedelta(minutes=minutes)
+        return when.isoformat().replace("+00:00", "Z")
+
+    def item(self, created_by, minutes, item_id="item"):
+        return {
+            "createdBy": created_by,
+            "updatedAt": self.ago(minutes),
+            "itemId": item_id,
+        }
+
+    def thread(self, thread_id, machine="homelab", items=()):
+        self.threads[machine].append({"threadId": thread_id})
+        self.items[thread_id] = list(items)
+
+    def capture(self, argv):
+        args = agents.parse(argv)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = args.handler(args)
+        self.stdout, self.stderr = out.getvalue(), err.getvalue()
+        return status
+
+    def test_the_newest_user_item_wins_over_a_newer_agent_item(self):
+        self.thread(
+            "5835a98d",
+            items=[self.item("user", 9), self.item("user", 5), self.item("agent", 1)],
+        )
+        self.thread(
+            "597775ba",
+            items=[self.item("user", 10)],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
+        self.assertIn(self.ago(5), self.stdout)
+
+    def test_a_newer_user_item_in_a_later_thread_wins(self):
+        self.thread("5835a98d", items=[self.item("user", 9)])
+        self.thread("597775ba", items=[self.item("user", 4)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("4m homelab/597775ba "), self.stdout)
+
+    def test_a_newer_agent_only_thread_does_not_hide_a_user_thread(self):
+        self.thread("5835a98a", items=[self.item("agent", 1)])
+        self.thread("5835a98d", items=[self.item("user", 5)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
+
+    def test_reads_at_most_three_threads(self):
+        for name in ("5835a98a", "5835a98b", "5835a98c"):
+            self.thread(name, items=[self.item("agent", 2)])
+        self.thread("597775ba", items=[self.item("user", 5)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.stdout, "unknown\n")
+        reads = [call for call in self.calls if call[1] == "t3_thread_read"]
+        self.assertEqual(len(reads), 3)
+
+    def test_reads_the_tail_of_ten_items(self):
+        self.thread(
+            "5835a98d",
+            items=[self.item("user", 40)]
+            + [self.item("agent", 30 - minute) for minute in range(10)],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.stdout, "unknown\n")
+
+    def test_requests_three_threads_and_their_newest_ten_items(self):
+        self.thread("5835a98d", items=[self.item("user", 5)])
+
+        self.capture(["activity"])
+
+        self.assertCountEqual(
+            [call for call in self.calls if call[1] == "t3_thread_list"],
+            [
+                (
+                    "homelab",
+                    "t3_thread_list",
+                    {"allProjects": True, "includeSubagents": False, "limit": 3},
+                ),
+                (
+                    "asus",
+                    "t3_thread_list",
+                    {"allProjects": True, "includeSubagents": False, "limit": 3},
+                ),
+            ],
+        )
+        reads = [call for call in self.calls if call[1] == "t3_thread_read"]
+        self.assertEqual(
+            reads,
+            [
+                (
+                    "homelab",
+                    "t3_thread_read",
+                    {
+                        "threadId": "5835a98d",
+                        "view": "activity",
+                        "limit": 10,
+                        "maxCharsPerItem": 1,
+                        "beforePosition": agents.END,
+                    },
+                )
+            ],
+        )
+
+    def test_a_user_item_newer_on_asus_wins(self):
+        self.thread("5835a98d", items=[self.item("user", 20)])
+        self.thread(
+            "397ba14a",
+            machine="asus",
+            items=[self.item("user", 4)],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("4m asus/397ba14a "), self.stdout)
+
+    def test_minutes_prints_fresh_within_the_window(self):
+        self.thread("5835a98d", items=[self.item("user", 10)])
+
+        status = self.capture(["activity", "--minutes", "30"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(
+            self.stdout.startswith("fresh homelab/5835a98d "), self.stdout
+        )
+
+    def test_minutes_prints_stale_past_the_window(self):
+        self.thread("5835a98d", items=[self.item("user", 10)])
+
+        status = self.capture(["activity", "--minutes", "5"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(
+            self.stdout.startswith("stale homelab/5835a98d "), self.stdout
+        )
+
+    def test_asus_unreachable_still_answers_from_homelab(self):
+        self.down.add("asus")
+        self.thread("5835a98d", items=[self.item("user", 20)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("20m homelab/5835a98d "), self.stdout)
+        self.assertIn("agents: asus MCP call failed: offline", self.stderr)
+
+    def test_no_user_item_is_unknown_and_still_succeeds(self):
+        self.thread("5835a98d", items=[self.item("agent", 3)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.stdout, "unknown\n")
+
+    def test_both_machines_unreachable_is_unknown(self):
+        self.down.update(("homelab", "asus"))
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(self.stdout, "unknown\n")
+        self.assertIn("homelab MCP call failed", self.stderr)
+        self.assertIn("asus MCP call failed", self.stderr)
+
+    def test_an_unpaired_machine_is_named_and_the_other_answers(self):
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", {"name": "homelab"}), ("asus", None)],
+        )
+        self.thread("5835a98d", items=[self.item("user", 5)])
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
+        self.assertIn("asus is not paired", self.stderr)
 
 
 class ScheduleFormat(unittest.TestCase):

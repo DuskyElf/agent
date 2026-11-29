@@ -15,6 +15,13 @@ no mark-read, no push. The reads are yours: `gh pr view`, `gh pr diff`,
 `gh checks`, `gh issue view`, `gh search`, plus the code this item touches and
 the web when it helps.
 
+Write the report for a person reading it in T3 Code: Markdown, short paragraphs,
+a list where it helps. Link every pull request, issue, commit and CI run on a
+short label with its full URL, never a bare number or hash. Verdict or answer
+first, evidence after, loose ends as a list, the one thing I must do last. The
+four answers stay short, and artifacts are links or named files, not pasted
+walls.
+
 Answer in this order and keep it to a handful of lines:
 
 1. What the item is. Two lines at most.
