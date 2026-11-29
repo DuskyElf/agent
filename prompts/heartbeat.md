@@ -92,6 +92,11 @@ A task that names a child gets one: `agents code` for work that changes files,
 `agents start` for reading and reporting, on the machine and project the entry
 names. Pass the brief from its file.
 
+A task that waits on my answer gets a child too, never a question in this
+thread: start it and tell it to ask there and to inbox itself when the answer
+blocks it. This thread comes to the inbox only when the box, a schedule or the
+state is broken.
+
 A queued entry that names an item and says investigate gets its own thread, one
 per item, so I can open it alone and answer there. Start it with `agents start`,
 titled `<repo>#<number> <three or four words>`, on the machine and project the
