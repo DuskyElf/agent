@@ -21,5 +21,6 @@ brief can point at them instead of copying them.
   I name them.
 - `agents ps` finds your thread by its title. `agents snooze <id>` when the run
   asks nothing of me, `agents inbox <id>` when it waits on me, and the inbox
-  entry ends with the one thing I have to do. Nothing reaches GitHub without my
-  say.
+  entry ends with the one thing I have to do.
+- Nothing you post where others can read it on GitHub without my say, GitHub
+  Actions' comments aside: draft it as a file, show me the command, wait.
