@@ -131,6 +131,9 @@ your own words and adjusted to the job:
   commit and says so in that same line.
 - Answer what I asked and stop. My other checkouts are not its business unless I
   name them.
+- The report ends with the one thing I still have to do, including the step it was
+  told not to take. Name that step and its command, so it cannot be left for
+  whoever reads the thread next to notice on their own.
 
 ## Running agents
 

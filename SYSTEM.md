@@ -46,6 +46,8 @@ The heartbeat runs every hour. It reads `notes/heartbeat-state.md` first, then t
 
 I should just be able to settle any thread and start a new one at anytime, or just abandon it for the heartbeat to take over, so keep all tasks and states current.
 
+An inbox entry is a request for me, so it ends with the one thing you need from me, in one line, after everything that did not need me is done. Never ask mid-way, never leave the ask implied, and never stop at a step that only I can approve without naming it. When my answer unlocks more work, say what that work is, so one approval is enough.
+
 Scheduled prompts live in `~/.pi/agent/prompts/`. Run `agents schedule prompts/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem. Schedule tasks on the machine's light model; pass `--heavy` only for a prompt that needs it.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
