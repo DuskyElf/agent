@@ -80,14 +80,21 @@ the inbox, and of every thread a task line names that no longer shows as running
   thread. Find the thread id by the item's subject URL, since that is what the
   task line names:
 
-      gh api 'notifications?all=false&per_page=50' \
+      gh api 'notifications?all=true&per_page=50' \
         --jq '.[] | select(.subject.url|endswith("/pulls/587973")) | .id'
-      gh api -X PATCH /notifications/threads/<id>    # read
-      gh api -X DELETE /notifications/threads/<id>   # gone from the list
+      gh api -X DELETE /notifications/threads/<id>   # done, out of the inbox
 
-- Any other decision that ends an item: drop its task line, leave the thread in
-  the state I left it (settled stays settled, snoozed stays snoozed), and say
-  what changed in the ledger in one line.
+  Mark done, not read. A thread I skipped should leave the inbox by itself;
+  `PATCH` only marks it read and leaves it there for me to click, which is the
+  work this is meant to save me.
+
+- Any other decision that ends an item: drop its task line, mark its
+  notification done if it came from one, leave the thread in the state I left it
+  (settled stays settled, snoozed stays snoozed), and say what changed in the
+  ledger in one line.
+- An item that merged, closed or went away under us: drop the task line, mark the
+  notification done, and tell me in one line. Leaving it in the inbox for me to
+  click is the failure this rule exists to prevent.
 - An instruction the thread's own agent can carry out: it already has it. Do not
   repeat it, do not reopen the thread, and never start a second child for the
   same item.
