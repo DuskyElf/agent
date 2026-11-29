@@ -116,6 +116,22 @@ was still reading costs me a thread. When it is close, leave it in the inbox. If
 my reply is itself a decision that ends the item, say a skip or a no, settle it
 in the same run as the task line you drop.
 
+## The brief you write
+
+A child does not see this file, so every brief carries the standing rules, in
+your own words and adjusted to the job:
+
+- No subagents, no reviewer of its own, no review rounds. One pass, one report.
+- No narration between tool calls. A thread is the job, not a running log; the
+  few messages it writes are the answer, not status.
+- The report is its last message: the branch, the diff, the test output, and
+  what surprised it. Nothing else.
+- "merge" means merge and push, then one line saying where it landed. Not a new
+  correctness pass. If it trips over a real bug on the way, it fixes it in one
+  commit and says so in that same line.
+- Answer what I asked and stop. My other checkouts are not its business unless I
+  name them.
+
 ## Running agents
 
 Leave a running agent to finish. You may read its latest activity to see
