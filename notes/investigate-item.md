@@ -21,13 +21,18 @@ code this item touches and the web when it helps. Nothing else writes to GitHub:
 no label, no mark-read, no push, no edit to the item. When the item is a review
 request, the review is the deliverable but I decide when it goes up.
 
-Write the report as [[child-rules]] says, ending with the one thing I
-must do. Artifacts are links or named files, not pasted walls.
+The report is the four answers below, in this order. I have not seen the item
+before, so the first answer introduces it, and the verdict is the second. Do not
+open with a verdict. After the introduction, [[child-rules]]' shape applies,
+except its verdict-first line. Artifacts are links or named files, not pasted
+walls.
 
-Answer in this order and keep it to a handful of lines:
+The introduction can take four or five lines; keep the rest tight.
 
-1. What the item is. Two lines at most.
-2. What a good outcome looks like.
+1. What the item is. Name the repo and number, the title, who opened it, what
+   they hit or what the change does, what the thread has said so far, and the
+   reason it reached me. Enough that I can follow the rest without opening it.
+2. What a good outcome looks like. The verdict or answer, then one line of why.
 3. What it would touch, and the risk: files, tests, docs, what could break.
 4. What you would do first, and what you need from me for it.
 

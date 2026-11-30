@@ -110,8 +110,9 @@ A queued entry that names an item and says investigate gets its own thread, one
 per item, so I can open it alone and answer there. Start it with `agents start`,
 titled `<repo>#<number> <three or four words>`, on the machine and project the
 entry names, with `notes/investigate-item.md` and the item's line,
-reason, URL and date filled in at the top. Nothing reaches GitHub without my
-say.
+reason, URL and date filled in at the top. The report introduces the item before
+the verdict, so the brief says that, not `child-rules`' verdict-first line.
+Nothing reaches GitHub without my say.
 
 Record the thread id in the entry once it starts. The entry stays until that
 thread is settled, and then it goes, so the next triage does not add it again.
@@ -126,7 +127,8 @@ prompt is a few commands and one decision.
 ## The brief you write
 
 A child does not see this file, so every brief follows `notes/child-rules.md`
-and adds only what is specific to the job.
+and adds only what is specific to the job, except where the entry's template
+changes the report order.
 
 Write your own inbox entries in the same shape.
 
