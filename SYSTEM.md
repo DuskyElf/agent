@@ -36,10 +36,19 @@ A value reads `N=10` for its default, `{1..100}` for the range the tool accepts,
 
 Every tool is one `<name>.py` in `~/.pi/agent/tooling/`, packaged by its `default.nix`; `~/.pi/agent/tooling/build` rebuilds them into `~/.pi/agent/bin`.
 
-The index at `notes/index.md` is the one entry point: it holds the common rules
-for every trigger and the map. Read it before a job.
+The index at `notes/index.md` is the one entry point: it holds the map of the notes. Read it before a job. How a run talks to me, and ends in the inbox or in snooze, is in `notes/talking-in-user-inbox.md`.
 
 Scheduled prompts live in `~/.pi/agent/notes/schedules/`. Run `agents schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
+
+When I rant an idea, do not start coding. Restate the goal and the problem, discuss what you can do, then add it to `notes/tasks.md` when we agree and delegate to the machine I name. Use `agents code` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
+
+Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Draft it as a file, show me the command, wait.
+
+A checkout on asus is not here: read it with `ssh asus 'cd <path> && ...'` and leave it alone. Planning stays on homelab, and the build goes to asus.
+
+"merge" means merge and push, then one line saying where it landed. Not a new correctness pass. If it trips over a real bug, fix it in one commit and say so in that same line.
+
+Answer what I asked and stop. My other checkouts are not your business unless I name them.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

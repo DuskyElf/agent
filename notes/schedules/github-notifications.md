@@ -7,9 +7,11 @@ scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:
 reading GitHub's list, writing task lines into [[tasks]], and taking
 finished notifications off the list.
 
-The common rules in [[index]] apply.
-
 The edits go to [[tasks]], `notes/gh-done.txt` and [[heartbeat-state]].
+
+Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
+branch when the job edits notes or state. A scheduled run's worktree is
+throwaway.
 
 A run goes in this order: the list and the record, not now, the triage, trouble,
 then snooze or inbox.
@@ -64,7 +66,7 @@ done like everything else that needs no work.
 
        - `<repo>#<number>`, <what it is> (<review request|mention|assigned>),
          investigate, added <date>. No code changes. Brief
-         [[investigate-item]].
+         [[talking-in-user-inbox]].
 
    The line is a task, not a summary: three or four words on what the item is.
 4. Write one line into today's ledger in [[heartbeat-state]]: how many

@@ -8,7 +8,9 @@ update fires at 03:00 with up to 30 minutes of jitter. It has no retry of its
 own: a run that cannot judge inboxes this thread with one line saying so and
 stops. Re-judging is the heartbeat's call.
 
-The common rules in [[index]] apply.
+Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
+branch when the job edits notes or state. A scheduled run's worktree is
+throwaway.
 
 A run goes in this order: is it done, did it work, did the kernel move, then the
 line.
