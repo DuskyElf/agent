@@ -1,9 +1,10 @@
 # investigate-item
 
-Not scheduled. A template. The heartbeat fills the block below when it starts
-this thread, then stops: the thread is mine and you work the item alone.
+Not scheduled. A template. The heartbeat (`schedules/heartbeat.md`) fills the
+block below when it starts this thread, then stops: the thread is mine and you
+work the item alone.
 
-The standing rules in `prompts/child-rules.md` apply.
+The standing rules in [[child-rules]] apply.
 
 The thread goes: the item, your job, then my answer.
 
@@ -20,7 +21,7 @@ code this item touches and the web when it helps. Nothing else writes to GitHub:
 no label, no mark-read, no push, no edit to the item. When the item is a review
 request, the review is the deliverable but I decide when it goes up.
 
-Write the report as `prompts/child-rules.md` says, ending with the one thing I
+Write the report as [[child-rules]] says, ending with the one thing I
 must do. Artifacts are links or named files, not pasted walls.
 
 Answer in this order and keep it to a handful of lines:

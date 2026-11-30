@@ -1,13 +1,13 @@
 # github-notifications
 
-Its own schedule: `agents schedule prompts/tasks/github-notifications.md 8h`.
+Its own schedule: `agents schedule schedules/github-notifications.md 8h`.
 
 It has no fixed run time, so do not reason about the time of day. It is its own
 scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:
 reading GitHub's list, writing task lines into `notes/tasks.md`, and taking
 finished notifications off the list.
 
-The standing rules in `prompts/child-rules.md` apply.
+The standing rules in `notes/child-rules.md` apply.
 
 The edits to `notes/tasks.md`, `notes/gh-done.txt` and
 `notes/heartbeat-state.md` have to land in the live project root,
@@ -66,7 +66,7 @@ done like everything else that needs no work.
 
        - `<repo>#<number>`, <what it is> (<review request|mention|assigned>),
          investigate, added <date>. No code changes. Brief
-         `prompts/tasks/investigate-item.md`.
+         [[investigate-item]].
 
    The line is a task, not a summary: three or four words on what the item is.
 4. Write one line into today's ledger in `notes/heartbeat-state.md`: how many

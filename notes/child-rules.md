@@ -1,7 +1,8 @@
 # child rules
 
-Standing rules for a thread started from these prompts, written here once so a
-brief can point at them instead of copying them.
+Standing rules for a thread started by a schedule run or an investigation
+template, written here once so a brief can point at them instead of copying
+them.
 
 - Work in the live project root on the default branch when the job edits notes
   or state. A scheduled run's auto worktree is throwaway.
@@ -26,3 +27,5 @@ brief can point at them instead of copying them.
 - `agents ps` finds your thread by its title. `agents snooze <id>` when the run
   asks nothing of me, `agents inbox <id>` when it waits on me, and the inbox
   entry ends with the one thing I have to do.
+
+The notification template is [[investigate-item]]; the index is [[index]].

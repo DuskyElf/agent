@@ -1,6 +1,6 @@
 # verify-daily-update
 
-Its own schedule: `agents schedule prompts/tasks/verify-daily-update.md 04:00`.
+Its own schedule: `agents schedule schedules/verify-daily-update.md 04:00`.
 
 It is its own scheduled thread, not a brief for the heartbeat: a few commands
 and one decision, not a job for a child. The box is the homelab, where the daily
@@ -8,7 +8,7 @@ update fires at 03:00 with up to 30 minutes of jitter. It has no retry of its
 own: a run that cannot judge inboxes this thread with one line saying so and
 stops. Re-judging is the heartbeat's call.
 
-The standing rules in `prompts/child-rules.md` apply.
+The standing rules in `notes/child-rules.md` apply.
 
 Work in `/home/duskyelf/.pi/agent` on `main` and leave the throwaway worktree
 alone.

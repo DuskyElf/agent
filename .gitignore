@@ -20,9 +20,13 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
-# zk's index and the other notes are local; the notebook config is tracked. The
-# Pi docs note ships because SYSTEM.md points at it.
+# zk's database and the live state stay local; the index, the rules and the
+# references ship with the repo.
 notes/*
 !notes/.zk/
 notes/.zk/notebook.db*
 !notes/pi-documentation.md
+!notes/index.md
+!notes/child-rules.md
+!notes/how-to-write-prompts.md
+!notes/investigate-item.md

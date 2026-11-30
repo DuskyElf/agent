@@ -1,8 +1,8 @@
 # how-to-write-prompts
 
-Not scheduled. A reference. Read it before you write or edit a file under
-`prompts/`. `prompts/heartbeat.md` and `prompts/child-rules.md` are the examples;
-read them beside this file.
+Not scheduled. A reference. Read it before you write or edit a schedule prompt
+or a prompt note under `notes/`. The examples are `schedules/heartbeat.md` and
+[[child-rules]]; read them beside this file.
 
 A prompt is me talking to an agent, not a document about an agent. "You" is the
 agent, "I/me/my" is me. Write it the way I speak: short sentences, imperative,
@@ -21,7 +21,7 @@ not for every thought.
 
 Sections follow the run, in the order the work happens. Put one map line after
 the front matter, naming the sections in that order with the headings' own
-words. `prompts/heartbeat.md` opens with:
+words. `schedules/heartbeat.md` opens with:
 
     A run goes in this order: the state and the tasks, the box and the threads,
     what I said, what is due, the brief you write, the schedules, the next wake,
@@ -36,7 +36,7 @@ the same word. A second word for the ledger means two things or a bug.
 State each rule once, where it acts. A duplicate is not emphasis; it is a second
 copy that will disagree with the first. When two paragraphs state halves of one
 fact, merge them. A rule that belongs to every child lives in
-`prompts/child-rules.md`; here, point at it and delete the copy.
+[[child-rules]]; here, point at it and delete the copy.
 
 In a prompt, say what it does, not how it feels. Name the command, the path, the
 number, the file. "Read the last exchange of every thread in the inbox" is a
@@ -60,7 +60,7 @@ inventory before and after, and give every old rule a home.
 
 ## What comes back
 
-The report shape and the snooze or inbox rule are in `prompts/child-rules.md`;
+The report shape and the snooze or inbox rule are in [[child-rules]];
 do not copy them. Say what comes back and what is specific: the answers, the
 artifacts, the decision you need from me, and whether this run ends in the inbox
 or in snooze.

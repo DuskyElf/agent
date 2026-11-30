@@ -51,7 +51,7 @@ registration and leaves the folder on disk; a project that still has threads
 needs --force to delete it.
 
 `schedule` turns the file at PROMPT into a T3 scheduled task on homelab, titled
-by the file stem. Prompt files usually live in ~/.pi/agent/prompts/. SCHEDULE is
+by the file stem. Prompt files usually live in ~/.pi/agent/schedules/. SCHEDULE is
 one token: 30m or 1h30m for an interval, 09:00 for every day at homelab's local
 time, mon-fri@09:00 or mon,wed,fri@18:00 for chosen weekdays, and
 2026-12-01T09:00:00+05:30 for a single run. The task
