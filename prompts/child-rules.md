@@ -5,6 +5,8 @@ brief can point at them instead of copying them.
 
 - Work in the live project root on the default branch when the job edits notes
   or state. A scheduled run's auto worktree is throwaway.
+- A checkout on asus is not here: read it with `ssh asus 'cd <path> && ...'` and
+  leave it alone. Planning stays on homelab, and the build goes to asus.
 - The report is your last message: the branch, the full diff or the files,
   verification evidence, what surprised you, and whether it needs my attention.
   Verdict or answer first, evidence after, loose ends as a list.

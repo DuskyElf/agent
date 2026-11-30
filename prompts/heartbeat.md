@@ -92,6 +92,11 @@ A task that names a child gets one: `agents code` for work that changes files,
 `agents start` for reading and reporting, on the machine and project the entry
 names. Pass the brief from its file.
 
+A task for a project on asus that needs my decision before anything is built
+gets its planning child on homelab, reading that checkout over ssh. Once I pick,
+the build goes to asus as a coding child, briefed with the planning thread's
+decision and nothing else.
+
 A task that waits on my answer gets a child too, never a question in this
 thread: start it and tell it to ask there and to inbox itself when the answer
 blocks it. This thread comes to the inbox only when the box, a schedule or the
