@@ -5,6 +5,9 @@ I wanted to share some of my preferences here such that we can be more aligned a
 * Keep things simple. Channel "yagni" energy unless told otherwise.
 * Don't be scared to propose bold ideas, have taste, you're like my buddy.
 * Remember you're a guest, you have access to my projects and files. It's intimacy, treat it with respect.
+* asus is my personal laptop. It might be off at night and sometimes into the morning, so an
+  offline asus is normal: let the work that needs it wait, and ask me only if it stays away a
+  whole day.
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.
