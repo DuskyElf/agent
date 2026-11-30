@@ -1,17 +1,15 @@
 # github-notifications
 
-Its own schedule: `agents schedule schedules/github-notifications.md 8h`.
+Its own schedule: `agents schedule notes/schedules/github-notifications.md 8h`.
 
 It has no fixed run time, so do not reason about the time of day. It is its own
 scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:
-reading GitHub's list, writing task lines into `notes/tasks.md`, and taking
+reading GitHub's list, writing task lines into [[tasks]], and taking
 finished notifications off the list.
 
-The standing rules in `notes/child-rules.md` apply.
+The common rules in [[index]] apply.
 
-The edits to `notes/tasks.md`, `notes/gh-done.txt` and
-`notes/heartbeat-state.md` have to land in the live project root,
-`/home/duskyelf/.pi/agent` on `main`.
+The edits go to [[tasks]], `notes/gh-done.txt` and [[heartbeat-state]].
 
 A run goes in this order: the list and the record, not now, the triage, trouble,
 then snooze or inbox.
@@ -61,7 +59,7 @@ done like everything else that needs no work.
    releases and discussions). Done, not read: a thread marked read sits in the
    inbox for me to click, which is the one thing this task exists to stop.
 3. The survivors are `review_requested`, `mention` and `assignee` on something
-   still open. Add one line per survivor under `## queued` in `notes/tasks.md`,
+   still open. Add one line per survivor under `## queued` in [[tasks]],
    unless the item is already there, matched on `repo#number`:
 
        - `<repo>#<number>`, <what it is> (<review request|mention|assigned>),
@@ -69,7 +67,7 @@ done like everything else that needs no work.
          [[investigate-item]].
 
    The line is a task, not a summary: three or four words on what the item is.
-4. Write one line into today's ledger in `notes/heartbeat-state.md`: how many
+4. Write one line into today's ledger in [[heartbeat-state]]: how many
    items it kept, how many it marked done, and what it added to the queue.
 
 It writes task lines only; it never starts threads or children, because the

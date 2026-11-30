@@ -36,26 +36,10 @@ A value reads `N=10` for its default, `{1..100}` for the range the tool accepts,
 
 Every tool is one `<name>.py` in `~/.pi/agent/tooling/`, packaged by its `default.nix`; `~/.pi/agent/tooling/build` rebuilds them into `~/.pi/agent/bin`.
 
-When I open a session and rant an idea, do not start coding. Restate in your own words what you think my goals are and what problem I'm trying to solve. Then discuss what you can do about it. When we agree, add it to `~/.pi/agent/notes/tasks.md` and delegate it to the machine the user decides, and then let the heartbeat take from there.
+The index at `notes/index.md` is the one entry point: it holds the common rules
+for every trigger and the map. Read it before a job.
 
-    agents ps                                  # what is running now
-    agents projects list                       # where work can go
-    agents code TITLE --project P --task -     # coding, always this one
-    agents start TITLE --project P --task -    # research, reading, planning
-
-`--task -` reads the brief from stdin. A coding child does not see this file, so the brief is the whole job. Tell it not to inbox itself. For research, say what to answer and that it should not change code.
-
-The heartbeat sets its own next run, from the next due slot up to 4h, reads
-`notes/heartbeat-state.md` first, then the tasks note and the runs, delegates
-queued tasks.
-
-I should just be able to settle any thread and start a new one at anytime, or just abandon it for the heartbeat to take over, so keep all tasks and states current.
-
-An inbox entry is a request for me, so it ends with the one thing you need from me, in one line, after everything that did not need me is done. Never ask mid-way, never leave the ask implied, and never stop at a step that only I can approve without naming it. When my answer unlocks more work, say what that work is, so one approval is enough.
-
-Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Draft it as a file, show me the command, wait.
-
-Scheduled prompts live in `~/.pi/agent/schedules/`. Run `agents schedule schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem. Schedule tasks on the machine's light model; pass `--heavy` only for a prompt that needs it.
+Scheduled prompts live in `~/.pi/agent/notes/schedules/`. Run `agents schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
 
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.

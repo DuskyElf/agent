@@ -1,6 +1,6 @@
 # verify-daily-update
 
-Its own schedule: `agents schedule schedules/verify-daily-update.md 04:00`.
+Its own schedule: `agents schedule notes/schedules/verify-daily-update.md 04:00`.
 
 It is its own scheduled thread, not a brief for the heartbeat: a few commands
 and one decision, not a job for a child. The box is the homelab, where the daily
@@ -8,10 +8,7 @@ update fires at 03:00 with up to 30 minutes of jitter. It has no retry of its
 own: a run that cannot judge inboxes this thread with one line saying so and
 stops. Re-judging is the heartbeat's call.
 
-The standing rules in `notes/child-rules.md` apply.
-
-Work in `/home/duskyelf/.pi/agent` on `main` and leave the throwaway worktree
-alone.
+The common rules in [[index]] apply.
 
 A run goes in this order: is it done, did it work, did the kernel move, then the
 line.
@@ -44,7 +41,7 @@ Different on a clean run means the update brought a new kernel and only a boot
 puts it to work. Then:
 
 1. Write `reboot pending: <booted version> -> <new version>, requested <time>`
-   into today's ledger in `notes/heartbeat-state.md`. Write it before the
+   into today's ledger in [[heartbeat-state]]. Write it before the
    reboot, never after: the call ends this session and the boot may outlive it.
 2. Call `sudo -n /usr/local/sbin/reboot-if-new-kernel.sh`. It reboots only when
    the two links differ, so it is safe by construction.
@@ -58,5 +55,5 @@ that day. No reboots by other means.
 ## The line
 
 Every outcome except the reboot appends one line to today's ledger in
-`notes/heartbeat-state.md`: what it found, the exit or the two kernel versions,
+[[heartbeat-state]]: what it found, the exit or the two kernel versions,
 and whether it was judged.

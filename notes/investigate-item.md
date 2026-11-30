@@ -1,10 +1,9 @@
 # investigate-item
 
-Not scheduled. A template. The heartbeat (`schedules/heartbeat.md`) fills the
-block below when it starts this thread, then stops: the thread is mine and you
-work the item alone.
+The heartbeat ([[schedules/heartbeat]]) fills the block below when it starts
+this thread, then stops: the thread is mine and you work the item alone.
 
-The standing rules in [[child-rules]] apply.
+The common rules in [[index]] apply.
 
 The thread goes: the item, your job, then my answer.
 
@@ -23,9 +22,8 @@ request, the review is the deliverable but I decide when it goes up.
 
 The report is the four answers below, in this order. I have not seen the item
 before, so the first answer introduces it, and the verdict is the second. Do not
-open with a verdict. After the introduction, [[child-rules]]' shape applies,
-except its verdict-first line. Artifacts are links or named files, not pasted
-walls.
+open with a verdict. After the introduction, [[index]]'s report shape applies,
+except its verdict-first line.
 
 The introduction can take four or five lines; keep the rest tight.
 

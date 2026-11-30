@@ -20,13 +20,13 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
-# zk's database and the live state stay local; the index, the rules and the
-# references ship with the repo.
+# zk's database and the live state stay local; the index, the schedules, the
+# rules and the references ship with the repo.
 notes/*
 !notes/.zk/
 notes/.zk/notebook.db*
+!notes/schedules/
 !notes/pi-documentation.md
 !notes/index.md
-!notes/child-rules.md
 !notes/how-to-write-prompts.md
 !notes/investigate-item.md
