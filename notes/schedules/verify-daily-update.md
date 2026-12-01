@@ -2,17 +2,16 @@
 
 Its own schedule: `agents schedule notes/schedules/verify-daily-update.md 04:00`.
 
-It is its own scheduled thread, not a brief for the heartbeat: a few commands
+It is its own scheduled thread, not a job for the heartbeat: a few commands
 and one decision, not a job for a child. The box is the homelab, where the daily
 update fires at 03:00 with up to 30 minutes of jitter. It has no retry of its
 own: a run that cannot judge inboxes this thread with one line saying so and
 stops. Re-judging is the heartbeat's call.
 
 Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
-branch when the job edits notes or state. A scheduled run's worktree is
-throwaway.
+branch when the job edits notes or state.
 
-A run goes in this order: is it done, did it work, did the kernel move, then the
+A run goes in this order: is it done?, did it work?, did the kernel move?, the
 line.
 
 ## Is it done?
@@ -58,4 +57,5 @@ that day. No reboots by other means.
 
 Every outcome except the reboot appends one line to today's ledger in
 [[heartbeat-state]]: what it found, the exit or the two kernel versions,
-and whether it was judged.
+and whether it was judged. Append the ledger only; the heartbeat owns the
+state block.

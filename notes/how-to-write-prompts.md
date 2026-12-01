@@ -23,12 +23,12 @@ Sections follow the run, in the order the work happens. Put one map line after
 the front matter, naming the sections in that order with the headings' own
 words. [[schedules/heartbeat]] opens with:
 
-    A run goes in this order: the state and the tasks, the box and the threads,
-    what I said, what is due, the brief you write, the schedules, the next wake,
-    then snooze or inbox.
+    A run goes in this order: the state and the tasks, the box and the threads, what
+    I said, what is due, the schedules, the next wake.
 
-Front matter carries the file's own facts: its schedule line and what it is. The
-body starts after it. One name per thing: the heading, the map and the prose use
+Front matter carries the file's own facts: what it is, and for a fixed schedule
+its schedule line. The heartbeat carries none, each run sets the next wake at
+the end. The body starts after it. One name per thing: the heading, the map and the prose use
 the same word. A second word for the ledger means two things or a bug.
 
 ## The rules
@@ -68,7 +68,8 @@ or in snooze.
 ## Before it lands
 
 Read it as a fresh thread would: with only this file and the files it names, can
-the job be done? Check every path, command and schedule line against the box.
+the job be done? Check every path, command, schedule line, and next-wake delay
+against the box.
 
 Then give it to a reviewer with fresh eyes. Answer the findings in the file, not
 in the report. A review that only praises it has not read it.

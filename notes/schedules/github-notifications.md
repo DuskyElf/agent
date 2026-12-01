@@ -10,11 +10,9 @@ finished notifications off the list.
 The edits go to [[tasks]], `notes/gh-done.txt` and [[heartbeat-state]].
 
 Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
-branch when the job edits notes or state. A scheduled run's worktree is
-throwaway.
+branch when the job edits notes or state.
 
-A run goes in this order: the list and the record, not now, the triage, trouble,
-then snooze or inbox.
+A run goes in this order: the list and the record, not now, the triage, trouble.
 
 ## The list and the record
 
@@ -65,12 +63,13 @@ done like everything else that needs no work.
    unless the item is already there, matched on `repo#number`:
 
        - `<repo>#<number>`, <what it is> (<review request|mention|assigned>),
-         investigate, added <date>. No code changes. Brief
+         investigate, added <date>. No code changes. Brief references
          [[talking-in-user-inbox]].
 
    The line is a task, not a summary: three or four words on what the item is.
 4. Write one line into today's ledger in [[heartbeat-state]]: how many
    items it kept, how many it marked done, and what it added to the queue.
+   Append the ledger only; the heartbeat owns the state block.
 
 It writes task lines only; it never starts threads or children, because the
 heartbeat does that. No digging, no per-item summaries. Each item's own thread
@@ -79,4 +78,4 @@ does the work.
 ## Trouble
 
 Inbox this thread only when something needs me, such as `gh` answering 401 or a
-token problem.
+token problem. Otherwise snooze.

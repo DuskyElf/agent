@@ -45,7 +45,11 @@ When I rant an idea, do not start coding. Restate the goal and the problem, disc
 
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Draft it as a file, show me the command, wait.
 
-A checkout on asus is not here: read it with `ssh asus 'cd <path> && ...'` and leave it alone. Planning stays on homelab, and the build goes to asus.
+Never read secret files directly, including ~/.pi/user/*, ssh keys, and credential files. The scripts read them at run time. Use the tool that owns the secret, and never print a secret.
+
+Never edit `notes/schedules/heartbeat.md` or `SYSTEM.md` without an explicit task from me. If a change is needed, bring it to me; do not add it to the tasks note.
+
+A checkout on asus is not here: read it with `ssh asus 'cd <path> && ...'`. Planning stays on homelab, and the build goes to asus.
 
 "merge" means merge and push, then one line saying where it landed. Not a new correctness pass. If it trips over a real bug, fix it in one commit and say so in that same line.
 
