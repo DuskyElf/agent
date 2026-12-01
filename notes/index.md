@@ -1,36 +1,25 @@
 # index
 
-The map. Each row names the moment in "use when", then the note. The rules that
-hold for every run are in `SYSTEM.md`, not here.
-
-If a note has no row, or its row has no link, fix it here before adding a second
-index.
-
-## Schedules
-
-- [[schedules/heartbeat]]: use when a heartbeat run starts, to read the state,
-  the queue and the next wake, then delegate what is due.
-- [[schedules/github-notifications]]: use when the 8h GitHub triage runs, to
-  read the list, mark done what needs no work, and queue the rest.
-- [[schedules/verify-daily-update]]: use when the 04:00 check runs, to judge the
-  daily update and the kernel.
-
-## State and data (live box only)
-
-Their paths are from the repo root.
-
-- `notes/heartbeat-state.md`: use when you need what runs, what waits on me,
-  what is due, or the next wake.
-- `notes/tasks.md`: use when the heartbeat is choosing work, or an idea becomes
-  a task.
-- `notes/gh-done.txt`: use when the GitHub triage needs the thread ids already
-  marked done.
+We follow progressive discloser and exact pre-decided "stories" when certain
+knowledge might be needed. That's why you'd see "use before" everywhere. Currently
+there's only one index, but that might grow in the future when certain types
+of workflows might be nested (would need to be quite a workflow).
 
 ## Jobs and references
 
-- [[talking-in-user-inbox]]: use when a run has something to tell me, to write
-  the report and end in the inbox or in snooze.
-- [[how-to-write-prompts]]: use when you write or edit a schedule prompt or a
+- [[talking-in-user-inbox]]: use before going into agents' inbox
+- [[discord-chat]]: use before iterating me over discord.
+- [[how-to-write-prompts]]: use before writing or editing a schedule prompt or a
   prompt note, for the voice, the run order, and the edit.
-- [[pi-documentation]]: use when the question is about Pi, its docs, or changing
+- [[pi-documentation]]: use when the question is about Pi, its docs, or customizing
   the harness.
+
+## Misc
+- [[schedules/heartbeat]]: auto-ran dynamically every 10m to 4h
+- [[schedules/github-notifications]]: auto-ran every 8h, polls github notifications
+- [[schedules/verify-daily-update]]: auto-ran at 04:00 post update, decides weather to update
+
+### State and data (constantly changing)
+- [[heartbeat-state]]: all schedule's main state, not only heartbeat's 
+- [[tasks]]: queued tasks and rants, heartbeat uses this to be proactive
+- `gh-done.txt`: thread ids already marked done.
