@@ -2,15 +2,17 @@
 
     discord send MSG [--reply-to ID]   post MSG to the DM, as a reply
     discord read [--limit N=10{1..}] [--before ID]
-    discord watch [--poll S=15]
+    discord watch
 
 `send` posts one message to the DM, as a reply when --reply-to names a
 Discord message id. `read` prints recent DM messages with ids, authors,
-times and reply refs, for agent context. `watch` polls the DM and
-forwards each new message authored by the user into the heartbeat thread
-with `agents send`, so the heartbeat answers back through `discord send`.
-The bot's own messages are ignored. This command never posts T3 text to
-Discord.
+times and reply refs, for agent context. `watch` listens to the DM over
+the Discord gateway and forwards each new message authored by the user
+into the heartbeat thread with `agents send`, so the heartbeat answers
+back through `discord send`. While the reply is on its way the bot shows
+the typing hint, until its own message lands or ten minutes pass. The
+bot's own messages are otherwise ignored. This command never posts T3
+text to Discord.
 
 The bot talks to one user in a DM. Secrets live in
 ~/.pi/user/discord/keys.env, read on every run:
@@ -20,27 +22,45 @@ The bot talks to one user in a DM. Secrets live in
 
 Set DISCORD_KEYS to read another file. A missing file, or a missing or empty
 value, fails with one line naming the file. Watch instead logs that line and
-retries on the next poll, so the service waits for the user to add secrets.
+retries, so the service waits for the user to add secrets.
 
-The DM channel is opened with POST users/@me/channels and cached in the
-state dir, so one send or read costs one DM open at most. `watch` resolves
+For send and read the DM channel is opened with POST users/@me/channels
+and cached in the state dir; watch resolves it through the library
+instead, with fetch_user and create_dm. `watch` resolves
 the heartbeat thread on every send by exact title match (`heartbeat`) in
 the homelab agent project, never a similar name. It records a message only
 after T3 accepts the send; a refused send is spooled to a retry file and
-retried with backoff, dropped with one log line after 48 tries. The first
-successful read only records the newest id, so old DM history is never
-injected into the thread. One watch runs at a time per state dir: a second
-one exits naming the lock. State lives in ~/.pi/agent/.tmp/discord, or
-DISCORD_STATE elsewhere. There is no gateway library, polling only.
+retried with backoff, dropped with one log line after 48 tries. A dropped
+gateway connection resumes or re-identifies, then fills the gap from the
+DM history, so nothing is missed or doubled: delivery is keyed on last_id.
+The first successful read only records the newest id, so old DM history is
+never injected into the thread. One watch runs at a time per state dir: a
+second one exits naming the lock. State lives in ~/.pi/agent/.tmp/discord,
+or DISCORD_STATE elsewhere.
 """
 
 import argparse
+import asyncio
 import fcntl
 import json
+import logging
 import os
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+
+# This file is discord.py, so its own directory shadows the discord.py
+# library on sys.path. Hide that directory just for the library import,
+# then put it back for the sibling tools.
+_here = os.path.dirname(os.path.abspath(__file__))
+_saved_path = sys.path[:]
+sys.path[:] = [entry for entry in _saved_path if os.path.abspath(entry or ".") != _here]
+try:
+    import discord
+    from discord.ext import tasks
+finally:
+    sys.path[:] = _saved_path
 
 import httpx
 
@@ -58,8 +78,6 @@ HEARTBEAT_PROJECT = "homelab agent"
 BIN = os.path.expanduser("~/.pi/agent/bin/agents")
 MAX_SEND_CHARS = 2000
 MAX_ATTEMPTS = 48
-FETCH_PAGE = 50
-FETCH_PAGES = 6
 RETRY_BASE_SECONDS = 30
 RETRY_MAX_SECONDS = 600
 
@@ -385,31 +403,241 @@ def backoff(attempts):
     return min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2**attempts)
 
 
-def fetch_new(token, channel, last_id):
-    """Messages after last_id, oldest first, across a few pages.
+GATEWAY_WAIT = 15
+DRAIN_EVERY = 30
+TYPING_TIMEOUT = 600
 
-    One page holds 50; a stall can leave more than that waiting, so follow the
-    `after` cursor until a short page, at most FETCH_PAGES pages.
+
+def dm_intents():
+    intents = discord.Intents.none()
+    intents.dm_messages = True
+    return intents
+
+
+class Watcher:
+    """Delivery state for one watch run: baseline, spool, typing hint.
+
+    Blocking IO (T3 sends, baseline and spool files) stays in sync
+    methods, which run in worker threads; the gateway client holds the
+    async glue.
     """
-    items = []
-    after = last_id
-    for _ in range(FETCH_PAGES):
+
+    def __init__(self, user_id, channel_id, last_id, last_path, retry_path):
+        self.user_int = int(user_id)
+        self.channel_id = channel_id or ""
+        self.last_id = last_id
+        self.last_path = last_path
+        self.retry_path = retry_path
+        self.pending = load_retry(retry_path)
+        self.replied_upto = None
+        self.listening = False
+        self.dm_error = None
+        self.log_prefix = "discord: watch"
+
+    def use_channel(self, channel_id):
+        """Track the resolved DM, re-baselining when it changed."""
+        if channel_id != self.channel_id:
+            self.channel_id = channel_id
+            self.last_id = None
+
+    def advance(self, message):
+        self.last_id = str(message.id)
+        save_baseline(self.last_path, self.channel_id, self.last_id)
+
+    def record_baseline(self, newest):
+        save_baseline(self.last_path, self.channel_id,
+                      str(newest) if newest is not None else "*")
+        self.last_id = load_baseline(self.last_path)[1]
+
+    def note_own(self, msg_id):
+        if self.replied_upto is None or msg_id > self.replied_upto:
+            self.replied_upto = msg_id
+
+    def replied_after(self, msg_id):
+        return self.replied_upto is not None and self.replied_upto > msg_id
+
+    def text_of(self, message):
+        text = (message.content or "").strip()
+        if text:
+            return text
+        names = [getattr(att, "filename", None) or "file" for att in (message.attachments or [])]
+        if names:
+            return "[attachments: %s]" % ", ".join(names[:5])
+        return ""
+
+    def handle_user(self, message):
+        """File one user message. Return True when it wants a typing hint."""
+        text = self.text_of(message)
+        if not text:
+            self.advance(message)
+            return False
+        ref = getattr(message, "reference", None)
+        replied_to = getattr(ref, "message_id", None) or "none"
         try:
-            page = fetch_messages(token, channel, FETCH_PAGE, after=after)
-        except DiscordFailed:
-            if items:
-                break
-            raise
-        if not page:
-            break
-        items += page
-        if len(page) < FETCH_PAGE:
-            break
-        after = page[-1].get("id")
-    return items
+            deliver(str(message.id), str(replied_to), text)
+        except DiscordFailed as exc:
+            print(f"{self.log_prefix}: {exc}", file=sys.stderr)
+            self.pending.append({"id": str(message.id), "replied_to": str(replied_to),
+                                 "text": text, "attempts": 0,
+                                 "next_try": time.time() + backoff(0)})
+            save_retry(self.retry_path, self.pending)
+        self.advance(message)
+        return True
+
+    def drain(self):
+        """Retry spooled sends. Needs no Discord secrets, only T3."""
+        now = time.time()
+        due = [item for item in self.pending if item.get("next_try", 0) <= now]
+        self.pending = [item for item in self.pending if item.get("next_try", 0) > now]
+        for item in due:
+            try:
+                deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""))
+            except DiscordFailed as exc:
+                print(f"{self.log_prefix}: {exc}", file=sys.stderr)
+                item["attempts"] = item.get("attempts", 0) + 1
+                if item["attempts"] >= MAX_ATTEMPTS:
+                    print(f"{self.log_prefix}: drops {item['id']} after {MAX_ATTEMPTS} tries",
+                          file=sys.stderr)
+                else:
+                    item["next_try"] = time.time() + backoff(item["attempts"])
+                    self.pending.append(item)
+            else:
+                print(f"{self.log_prefix}: retried {item['id']}", file=sys.stderr)
+        if self.pending:
+            save_retry(self.retry_path, self.pending)
+        elif os.path.exists(self.retry_path):
+            try:
+                os.remove(self.retry_path)
+            except OSError:
+                pass
+
+
+class WatchClient(discord.Client):
+    """The gateway listener: user messages in, typing hint while replying."""
+
+    def __init__(self, watcher):
+        super().__init__(intents=dm_intents())
+        self.watcher = watcher
+        self.typing_tasks = set()
+
+    async def close(self):
+        for task in list(self.typing_tasks):
+            task.cancel()
+        if self.drain_loop.is_running():
+            self.drain_loop.stop()
+        await super().close()
+
+    async def setup_hook(self):
+        self.drain_loop.start()
+        await self.guarded(self.watcher.drain)
+
+    async def guarded(self, fn, *arg):
+        """Run blocking watcher IO one at a time across the event loop."""
+        lock = getattr(self, "_io_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._io_lock = lock
+        async with lock:
+            return await asyncio.to_thread(fn, *arg)
+
+    @tasks.loop(seconds=DRAIN_EVERY)
+    async def drain_loop(self):
+        await self.guarded(self.watcher.drain)
+
+    async def on_ready(self):
+        watcher = self.watcher
+        try:
+            user = await self.fetch_user(watcher.user_int)
+            channel = user.dm_channel or await user.create_dm()
+        except discord.NotFound:
+            watcher.dm_error = "cannot find that user"
+            await self.close()
+            return
+        except discord.HTTPException as exc:
+            watcher.dm_error = f"cannot open the DM: {one_line(exc)}"[:200]
+            await self.close()
+            return
+        watcher.use_channel(str(channel.id))
+        try:
+            await self.catch_up(channel)
+        except (discord.HTTPException, OSError) as exc:
+            watcher.dm_error = f"cannot read the DM: {one_line(exc)}"[:200]
+            await self.close()
+            return
+        print(f"{watcher.log_prefix}: listens to the DM", file=sys.stderr)
+        watcher.listening = True
+
+    async def catch_up(self, channel):
+        """Baseline on first run, else deliver what arrived while away."""
+        watcher = self.watcher
+        if watcher.last_id is None:
+            # Baseline: record the newest id without delivering, so history
+            # already in the DM never reaches the thread. An empty
+            # DM records "*", so the next read delivers what arrived.
+            recent = [message async for message in channel.history(limit=10)]
+            newest = max((int(message.id) for message in recent), default=None)
+            await self.guarded(watcher.record_baseline, newest)
+            return
+        if watcher.last_id == "*":
+            items = [message async for message in
+                     channel.history(limit=100, oldest_first=True)]
+        else:
+            items = []
+            after = discord.Object(id=int(watcher.last_id))
+            for _ in range(3):
+                page = [message async for message in
+                        channel.history(limit=100, after=after, oldest_first=True)]
+                if not page:
+                    break
+                items += page
+                if len(page) < 100:
+                    break
+                after = discord.Object(id=int(page[-1].id))
+        for message in items:
+            await self.route_message(message, live=False)
+
+    async def on_message(self, message):
+        await self.route_message(message, live=True)
+
+    async def route_message(self, message, live):
+        watcher = self.watcher
+        if str(getattr(message.channel, "id", "")) != watcher.channel_id or not message.id:
+            return
+        if (watcher.last_id and watcher.last_id != "*"
+                and int(message.id) <= int(watcher.last_id)):
+            return
+        if self.user is not None and message.author.id == self.user.id:
+            watcher.note_own(int(message.id))
+            await self.guarded(watcher.advance, message)
+            return
+        if message.author.id == watcher.user_int:
+            snapshot = SimpleNamespace(id=message.id, content=message.content,
+                                       attachments=message.attachments,
+                                       reference=message.reference)
+            if await self.guarded(watcher.handle_user, snapshot):
+                if live:
+                    task = asyncio.create_task(
+                        self.typing_until_reply(message.channel, int(message.id)))
+                    self.typing_tasks.add(task)
+                    task.add_done_callback(self.typing_tasks.discard)
+            return
+        await self.guarded(watcher.advance, message)
+
+    async def typing_until_reply(self, channel, after_id):
+        try:
+            async with channel.typing():
+                start = time.monotonic()
+                while time.monotonic() - start < TYPING_TIMEOUT:
+                    await asyncio.sleep(5)
+                    if self.watcher.replied_after(after_id):
+                        return
+        except discord.HTTPException as exc:
+            print(f"{self.watcher.log_prefix}: typing hint failed: {one_line(exc)}"[:200],
+                  file=sys.stderr)
 
 
 def command_watch(args):
+    logging.getLogger("discord").setLevel(logging.WARNING)
     lock_path, last_path, retry_path = state_paths()
     try:
         lock = open(lock_path, "a")
@@ -422,118 +650,47 @@ def command_watch(args):
             print(f"discord: cannot lock {lock_path}: {one_line(exc)}"[:200], file=sys.stderr)
         return 1
     log_prefix = "discord: watch"
-    pending = load_retry(retry_path)
     saved_channel, last_id = load_baseline(last_path)
     secrets_logged = False
-    dm_logged = False
-
-    def drain():
-        """Retry spooled sends. Needs no Discord secrets, only T3."""
-        nonlocal pending
-        now = time.time()
-        due = [item for item in pending if item.get("next_try", 0) <= now]
-        pending = [item for item in pending if item.get("next_try", 0) > now]
-        for item in due:
-            try:
-                deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""))
-            except DiscordFailed as exc:
-                print(f"{log_prefix}: {exc}", file=sys.stderr)
-                item["attempts"] = item.get("attempts", 0) + 1
-                if item["attempts"] >= MAX_ATTEMPTS:
-                    print(f"{log_prefix}: drops {item['id']} after {MAX_ATTEMPTS} tries",
-                          file=sys.stderr)
-                else:
-                    item["next_try"] = time.time() + backoff(item["attempts"])
-                    pending.append(item)
-            else:
-                print(f"{log_prefix}: retried {item['id']}", file=sys.stderr)
-        if pending:
-            save_retry(retry_path, pending)
-        elif os.path.exists(retry_path):
-            try:
-                os.remove(retry_path)
-            except OSError:
-                pass
+    dm_error = None
 
     while True:
-        drain()
-
         try:
             token, user_id = read_keys()
+            user_int = int(user_id)
         except DiscordFailed as exc:
             if not secrets_logged:
                 print(str(exc), file=sys.stderr)
                 print("discord: watch waits for secrets, retrying", file=sys.stderr)
                 secrets_logged = True
-            time.sleep(args.poll)
+            time.sleep(GATEWAY_WAIT)
+            continue
+        except ValueError:
+            if not secrets_logged:
+                print(f"discord: DISCORD_USER_ID is not a user id in {keys_file()}, retrying",
+                      file=sys.stderr)
+                secrets_logged = True
+            time.sleep(GATEWAY_WAIT)
             continue
         secrets_logged = False
+        watcher = Watcher(user_int, saved_channel, last_id, last_path, retry_path)
         try:
-            channel = open_dm_channel(token, user_id)
-        except DiscordFailed as exc:
-            if not dm_logged:
-                print(f"{log_prefix}: {exc}", file=sys.stderr)
-                print("discord: watch waits for the DM, retrying", file=sys.stderr)
-                dm_logged = True
-            time.sleep(args.poll)
+            WatchClient(watcher).run(token)
+        except discord.LoginFailure:
+            print(f"{log_prefix}: the token was rejected, retrying", file=sys.stderr)
+            time.sleep(60)
             continue
-        dm_logged = False
-        if channel != saved_channel:
-            saved_channel, last_id = channel, None
-
-        try:
-            if last_id is None:
-                items = fetch_messages(token, channel, 10)
-            elif last_id == "*":
-                items = fetch_messages(token, channel, 100)
-            else:
-                items = fetch_new(token, channel, last_id)
-        except DiscordFailed as exc:
-            print(f"{log_prefix}: {exc}", file=sys.stderr)
-            time.sleep(args.poll)
+        except Exception as exc:
+            print(f"{log_prefix}: {one_line(exc)}"[:200], file=sys.stderr)
+            time.sleep(GATEWAY_WAIT)
             continue
-
-        if last_id is None:
-            # Baseline: record the newest id without delivering, so history
-            # already in the DM never reaches the thread. An empty
-            # DM records "*", so the next read delivers what arrived.
-            save_baseline(last_path, channel, items[-1]["id"] if items else "*")
-            last_id = load_baseline(last_path)[1]
-            time.sleep(args.poll)
-            continue
-
-        for item in items:
-            msg_id = item.get("id")
-            if not msg_id:
-                continue
-            author = item.get("author") or {}
-            text = ""
-            if str(author.get("id") or "") == user_id:
-                text = (item.get("content") or "").strip()
-                if not text:
-                    names = [att.get("filename") or "file"
-                             for att in (item.get("attachments") or [])
-                             if isinstance(att, dict)]
-                    if names:
-                        text = "[attachments: %s]" % ", ".join(names[:5])
-            if not text:
-                last_id = msg_id
-                save_baseline(last_path, channel, last_id)
-                continue
-            ref = item.get("message_reference") or {}
-            replied_to = ref.get("message_id") or "none"
-            try:
-                deliver(msg_id, replied_to, text)
-            except DiscordFailed as exc:
-                print(f"{log_prefix}: {exc}", file=sys.stderr)
-                pending.append({"id": msg_id, "replied_to": replied_to,
-                                "text": text, "attempts": 0,
-                                "next_try": time.time() + backoff(0)})
-                save_retry(retry_path, pending)
-            last_id = msg_id
-            save_baseline(last_path, channel, last_id)
-
-        time.sleep(args.poll)
+        if watcher.listening:
+            dm_error = None
+        if watcher.dm_error and watcher.dm_error != dm_error:
+            print(f"{log_prefix}: {watcher.dm_error}, retrying", file=sys.stderr)
+            dm_error = watcher.dm_error
+        saved_channel, last_id = watcher.channel_id, watcher.last_id
+        time.sleep(GATEWAY_WAIT)
 
 
 def limit_of(value):
@@ -543,16 +700,6 @@ def limit_of(value):
         raise argparse.ArgumentTypeError("must be a whole number")
     if number < 1:
         raise argparse.ArgumentTypeError("must be 1 or more")
-    return number
-
-
-def poll_of(value):
-    try:
-        number = float(value)
-    except ValueError:
-        raise argparse.ArgumentTypeError("must be a number of seconds")
-    if number <= 0:
-        raise argparse.ArgumentTypeError("must be above zero")
     return number
 
 
@@ -568,8 +715,7 @@ def main(argv=None):
     read.add_argument("--limit", type=limit_of, default=10, help="messages wanted, 1 or more (default 10)")
     read.add_argument("--before", help="a Discord message id to read before")
 
-    watch = sub.add_parser("watch", help="forward new DM messages to the heartbeat thread")
-    watch.add_argument("--poll", type=poll_of, default=15, help="seconds between polls (default 15)")
+    sub.add_parser("watch", help="listen to the DM and forward new messages to the heartbeat thread")
     args = parser.parse_args(argv)
 
     try:
