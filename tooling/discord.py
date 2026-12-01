@@ -4,15 +4,13 @@
     discord read [--limit N=10{1..}] [--before ID]
     discord watch
 
-`send` posts one message to the DM, as a reply when --reply-to names a
-Discord message id. `read` prints recent DM messages with ids, authors,
-times and reply refs, for agent context. `watch` listens to the DM over
-the Discord gateway and forwards each new message authored by the user
-into the heartbeat thread with `agents send`, so the heartbeat answers
-back through `discord send`. While the reply is on its way the bot shows
-the typing hint, until its own message lands or ten minutes pass. The
-bot's own messages are otherwise ignored. This command never posts T3
-text to Discord.
+`send` flashes the typing hint, then posts one message to the DM, as a
+reply when --reply-to names a Discord message id. `read` prints recent DM
+messages with ids, authors, times and reply refs, for agent context.
+`watch` listens to the DM over the Discord gateway and forwards each new
+message authored by the user into the heartbeat thread with `agents send`,
+so the heartbeat answers back through `discord send`. The bot's own
+messages are ignored. This command never posts T3 text to Discord.
 
 The bot talks to one user in a DM. Secrets live in
 ~/.pi/user/discord/keys.env, read on every run:
@@ -195,6 +193,10 @@ def command_send(args):
     if args.reply_to:
         payload["message_reference"] = {"message_id": args.reply_to}
     with client(token) as http:
+        try:
+            http.post(f"/channels/{channel}/typing")
+        except Exception:
+            pass
         try:
             response = http.post(f"/channels/{channel}/messages", json=payload)
         except httpx.HTTPError as exc:
@@ -405,7 +407,6 @@ def backoff(attempts):
 
 GATEWAY_WAIT = 15
 DRAIN_EVERY = 30
-TYPING_TIMEOUT = 600
 
 
 def dm_intents():
@@ -415,7 +416,7 @@ def dm_intents():
 
 
 class Watcher:
-    """Delivery state for one watch run: baseline, spool, typing hint.
+    """Delivery state for one watch run: baseline and spool.
 
     Blocking IO (T3 sends, baseline and spool files) stays in sync
     methods, which run in worker threads; the gateway client holds the
@@ -429,7 +430,6 @@ class Watcher:
         self.last_path = last_path
         self.retry_path = retry_path
         self.pending = load_retry(retry_path)
-        self.replied_upto = None
         self.listening = False
         self.dm_error = None
         self.log_prefix = "discord: watch"
@@ -449,13 +449,6 @@ class Watcher:
                       str(newest) if newest is not None else "*")
         self.last_id = load_baseline(self.last_path)[1]
 
-    def note_own(self, msg_id):
-        if self.replied_upto is None or msg_id > self.replied_upto:
-            self.replied_upto = msg_id
-
-    def replied_after(self, msg_id):
-        return self.replied_upto is not None and self.replied_upto > msg_id
-
     def text_of(self, message):
         text = (message.content or "").strip()
         if text:
@@ -466,11 +459,11 @@ class Watcher:
         return ""
 
     def handle_user(self, message):
-        """File one user message. Return True when it wants a typing hint."""
+        """File one user message."""
         text = self.text_of(message)
         if not text:
             self.advance(message)
-            return False
+            return
         ref = getattr(message, "reference", None)
         replied_to = getattr(ref, "message_id", None) or "none"
         try:
@@ -482,7 +475,6 @@ class Watcher:
                                  "next_try": time.time() + backoff(0)})
             save_retry(self.retry_path, self.pending)
         self.advance(message)
-        return True
 
     def drain(self):
         """Retry spooled sends. Needs no Discord secrets, only T3."""
@@ -513,19 +505,11 @@ class Watcher:
 
 
 class WatchClient(discord.Client):
-    """The gateway listener: user messages in, typing hint while replying."""
+    """The gateway listener: user messages in, nothing else."""
 
     def __init__(self, watcher):
         super().__init__(intents=dm_intents())
         self.watcher = watcher
-        self.typing_tasks = set()
-
-    async def close(self):
-        for task in list(self.typing_tasks):
-            task.cancel()
-        if self.drain_loop.is_running():
-            self.drain_loop.stop()
-        await super().close()
 
     async def setup_hook(self):
         self.drain_loop.start()
@@ -594,12 +578,12 @@ class WatchClient(discord.Client):
                     break
                 after = discord.Object(id=int(page[-1].id))
         for message in items:
-            await self.route_message(message, live=False)
+            await self.route_message(message)
 
     async def on_message(self, message):
-        await self.route_message(message, live=True)
+        await self.route_message(message)
 
-    async def route_message(self, message, live):
+    async def route_message(self, message):
         watcher = self.watcher
         if str(getattr(message.channel, "id", "")) != watcher.channel_id or not message.id:
             return
@@ -607,33 +591,15 @@ class WatchClient(discord.Client):
                 and int(message.id) <= int(watcher.last_id)):
             return
         if self.user is not None and message.author.id == self.user.id:
-            watcher.note_own(int(message.id))
             await self.guarded(watcher.advance, message)
             return
         if message.author.id == watcher.user_int:
             snapshot = SimpleNamespace(id=message.id, content=message.content,
                                        attachments=message.attachments,
                                        reference=message.reference)
-            if await self.guarded(watcher.handle_user, snapshot):
-                if live:
-                    task = asyncio.create_task(
-                        self.typing_until_reply(message.channel, int(message.id)))
-                    self.typing_tasks.add(task)
-                    task.add_done_callback(self.typing_tasks.discard)
+            await self.guarded(watcher.handle_user, snapshot)
             return
         await self.guarded(watcher.advance, message)
-
-    async def typing_until_reply(self, channel, after_id):
-        try:
-            async with channel.typing():
-                start = time.monotonic()
-                while time.monotonic() - start < TYPING_TIMEOUT:
-                    await asyncio.sleep(5)
-                    if self.watcher.replied_after(after_id):
-                        return
-        except discord.HTTPException as exc:
-            print(f"{self.watcher.log_prefix}: typing hint failed: {one_line(exc)}"[:200],
-                  file=sys.stderr)
 
 
 def command_watch(args):
