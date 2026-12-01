@@ -1,34 +1,37 @@
-"""Bridge one Discord channel and the heartbeat thread.
+"""Bridge the user's Discord DM and the heartbeat thread.
 
-    discord send MSG [--reply-to ID]   post MSG to the channel, as a reply
+    discord send MSG [--reply-to ID]   post MSG to the DM, as a reply
     discord read [--limit N=10{1..}] [--before ID]
     discord watch [--poll S=15]
 
-`send` posts one message to the channel, as a reply when --reply-to names a
-Discord message id. `read` prints recent channel messages with ids, authors,
-times and reply refs, for agent context. `watch` polls the channel and
-forwards each new non-bot message into the heartbeat thread with
-`agents send`, so the heartbeat answers back through `discord send`. This
-command never posts T3 text to Discord.
+`send` posts one message to the DM, as a reply when --reply-to names a
+Discord message id. `read` prints recent DM messages with ids, authors,
+times and reply refs, for agent context. `watch` polls the DM and
+forwards each new message authored by the user into the heartbeat thread
+with `agents send`, so the heartbeat answers back through `discord send`.
+The bot's own messages are ignored. This command never posts T3 text to
+Discord.
 
-The bot owns one channel. Secrets live in ~/.pi/user/discord/keys.env, read
-on every run:
+The bot talks to one user in a DM. Secrets live in
+~/.pi/user/discord/keys.env, read on every run:
 
     DISCORD_BOT_TOKEN=...
-    DISCORD_CHANNEL_ID=...
+    DISCORD_USER_ID=...
 
 Set DISCORD_KEYS to read another file. A missing file, or a missing or empty
 value, fails with one line naming the file. Watch instead logs that line and
 retries on the next poll, so the service waits for the user to add secrets.
 
-`watch` resolves the heartbeat thread on every send by exact title match
-(`heartbeat`) in the homelab agent project, never a similar name. It records
-a message only after T3 accepts the send; a refused send is spooled to a
-retry file and retried with backoff, dropped with one log line after 48 tries.
-The first successful read only records the newest id, so old channel history
-is never injected into the thread. One watch runs at a time per state dir:
-a second one exits naming the lock. State lives in ~/.pi/agent/.tmp/discord,
-or DISCORD_STATE elsewhere. There is no gateway library, polling only.
+The DM channel is opened with POST users/@me/channels and cached in the
+state dir, so one send or read costs one DM open at most. `watch` resolves
+the heartbeat thread on every send by exact title match (`heartbeat`) in
+the homelab agent project, never a similar name. It records a message only
+after T3 accepts the send; a refused send is spooled to a retry file and
+retried with backoff, dropped with one log line after 48 tries. The first
+successful read only records the newest id, so old DM history is never
+injected into the thread. One watch runs at a time per state dir: a second
+one exits naming the lock. State lives in ~/.pi/agent/.tmp/discord, or
+DISCORD_STATE elsewhere. There is no gateway library, polling only.
 """
 
 import argparse
@@ -70,7 +73,7 @@ def one_line(text):
 
 
 def read_keys():
-    """(token, channel) or raise DiscordFailed with one line naming the file."""
+    """(token, user_id) or raise DiscordFailed with one line naming the file."""
     values = {}
     keys = keys_file()
     try:
@@ -84,10 +87,57 @@ def read_keys():
     except (OSError, UnicodeDecodeError):
         raise DiscordFailed(f"discord: no secrets at {keys}")
     token = values.get("DISCORD_BOT_TOKEN", "")
-    channel = values.get("DISCORD_CHANNEL_ID", "")
-    if not token or not channel:
-        raise DiscordFailed(f"discord: DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID missing in {keys}")
-    return token, channel
+    user_id = values.get("DISCORD_USER_ID", "")
+    if not token or not user_id:
+        raise DiscordFailed(f"discord: DISCORD_BOT_TOKEN or DISCORD_USER_ID missing in {keys}")
+    return token, user_id
+
+
+def dm_channel_path():
+    try:
+        directory = state_dir()
+        os.makedirs(directory, mode=0o700, exist_ok=True)
+    except OSError as exc:
+        raise DiscordFailed(f"discord: cannot use the state dir: {one_line(exc)}"[:300])
+    return os.path.join(directory, "dm_channel")
+
+
+def open_dm_channel(token, user_id):
+    """The DM channel id with the user, cached in the state dir.
+
+    Reads the cached id when it names this user, else opens the DM with
+    POST users/@me/channels and caches the answer.
+    """
+    path = dm_channel_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            parts = handle.read().split()
+        if len(parts) == 2 and parts[0] == user_id and parts[1].isdigit():
+            return parts[1]
+    except (OSError, UnicodeDecodeError):
+        pass
+    with client(token) as http:
+        try:
+            response = http.post("/users/@me/channels", json={"recipient_id": user_id})
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code not in (200, 201):
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        raise DiscordFailed("discord: the DM answer was malformed")
+    channel = body.get("id") if isinstance(body, dict) else None
+    if not channel:
+        raise DiscordFailed("discord: the DM answer was malformed")
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(f"{user_id} {channel}\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        raise DiscordFailed(f"discord: cannot cache the DM channel: {one_line(exc)}"[:300])
+    return channel
 
 
 def client(token):
@@ -101,20 +151,27 @@ def client(token):
 def discord_error(response):
     try:
         body = response.json()
-        detail = body.get("message") or one_line(str(body))
     except ValueError:
         detail = one_line(response.text)
+    else:
+        detail = body.get("message") if isinstance(body, dict) else None
+        detail = detail or one_line(str(body))
     return f"discord: HTTP {response.status_code} {detail}"[:300]
 
 
 def command_send(args):
-    token, channel = read_keys()
+    token, user_id = read_keys()
     text = args.msg
     if not text.strip():
         print("discord: send needs a message", file=sys.stderr)
         return 1
     if len(text.encode("utf-16-le")) // 2 > MAX_SEND_CHARS:
         print(f"discord: message is {len(text)} characters, Discord takes {MAX_SEND_CHARS}", file=sys.stderr)
+        return 1
+    try:
+        channel = open_dm_channel(token, user_id)
+    except DiscordFailed as exc:
+        print(str(exc), file=sys.stderr)
         return 1
     payload = {"content": text}
     if args.reply_to:
@@ -128,7 +185,12 @@ def command_send(args):
     if response.status_code not in (200, 201):
         print(discord_error(response), file=sys.stderr)
         return 1
-    print(response.json().get("id", ""))
+    try:
+        body = response.json()
+        msg_id = body.get("id", "") if isinstance(body, dict) else ""
+    except ValueError:
+        msg_id = ""
+    print(msg_id)
     return 0
 
 
@@ -157,14 +219,19 @@ def fetch_messages(token, channel, limit, before=None, after=None):
     try:
         items = response.json()
     except ValueError:
-        raise DiscordFailed("discord: the channel answered with a malformed message list")
+        raise DiscordFailed("discord: the DM answered with a malformed message list")
     if not isinstance(items, list):
-        raise DiscordFailed("discord: the channel answered with a malformed message list")
+        raise DiscordFailed("discord: the DM answered with a malformed message list")
     return sorted(items, key=lambda item: int(item.get("id") or 0))
 
 
 def command_read(args):
-    token, channel = read_keys()
+    token, user_id = read_keys()
+    try:
+        channel = open_dm_channel(token, user_id)
+    except DiscordFailed as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
     try:
         items = fetch_messages(token, channel, args.limit, before=args.before)
     except DiscordFailed as exc:
@@ -214,10 +281,10 @@ def save_retry(path, pending):
 
 
 def load_baseline(path):
-    """(channel, last_id) of the newest delivered message, or (None, None).
+    """(dm_channel, last_id) of the newest delivered message, or (None, None).
 
     `last_id` is a snowflake, or "*" when a baseline read found an empty
-    channel: the next read delivers everything it sees. A corrupt file or a
+    DM: the next read delivers everything it sees. A corrupt file or a
     bad id resets to none, which baselines again instead of failing requests.
     """
     try:
@@ -226,14 +293,6 @@ def load_baseline(path):
     except (OSError, UnicodeDecodeError):
         return None, None
     if len(parts) != 2 or not parts[0] or (parts[1] != "*" and not parts[1].isdigit()):
-        return None, None
-    return parts[0], parts[1]
-    try:
-        with open(path, encoding="utf-8") as handle:
-            parts = handle.read().split()
-    except (OSError, UnicodeDecodeError):
-        return None, None
-    if len(parts) != 2 or not parts[0] or not parts[1].isdigit():
         return None, None
     return parts[0], parts[1]
 
@@ -366,6 +425,7 @@ def command_watch(args):
     pending = load_retry(retry_path)
     saved_channel, last_id = load_baseline(last_path)
     secrets_logged = False
+    dm_logged = False
 
     def drain():
         """Retry spooled sends. Needs no Discord secrets, only T3."""
@@ -399,7 +459,7 @@ def command_watch(args):
         drain()
 
         try:
-            token, channel = read_keys()
+            token, user_id = read_keys()
         except DiscordFailed as exc:
             if not secrets_logged:
                 print(str(exc), file=sys.stderr)
@@ -408,6 +468,16 @@ def command_watch(args):
             time.sleep(args.poll)
             continue
         secrets_logged = False
+        try:
+            channel = open_dm_channel(token, user_id)
+        except DiscordFailed as exc:
+            if not dm_logged:
+                print(f"{log_prefix}: {exc}", file=sys.stderr)
+                print("discord: watch waits for the DM, retrying", file=sys.stderr)
+                dm_logged = True
+            time.sleep(args.poll)
+            continue
+        dm_logged = False
         if channel != saved_channel:
             saved_channel, last_id = channel, None
 
@@ -425,8 +495,8 @@ def command_watch(args):
 
         if last_id is None:
             # Baseline: record the newest id without delivering, so history
-            # already in the channel never reaches the thread. An empty
-            # channel records "*", so the next read delivers what arrived.
+            # already in the DM never reaches the thread. An empty
+            # DM records "*", so the next read delivers what arrived.
             save_baseline(last_path, channel, items[-1]["id"] if items else "*")
             last_id = load_baseline(last_path)[1]
             time.sleep(args.poll)
@@ -438,7 +508,7 @@ def command_watch(args):
                 continue
             author = item.get("author") or {}
             text = ""
-            if not author.get("bot"):
+            if str(author.get("id") or "") == user_id:
                 text = (item.get("content") or "").strip()
                 if not text:
                     names = [att.get("filename") or "file"
@@ -487,18 +557,18 @@ def poll_of(value):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="discord", description="Bridge one Discord channel and the heartbeat thread.")
+    parser = argparse.ArgumentParser(prog="discord", description="Bridge the user's Discord DM and the heartbeat thread.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    send = sub.add_parser("send", help="post a message to the channel")
+    send = sub.add_parser("send", help="post a message to the DM")
     send.add_argument("msg", help="the message text")
     send.add_argument("--reply-to", help="a Discord message id to reply to")
 
-    read = sub.add_parser("read", help="print recent channel messages")
+    read = sub.add_parser("read", help="print recent DM messages")
     read.add_argument("--limit", type=limit_of, default=10, help="messages wanted, 1 or more (default 10)")
     read.add_argument("--before", help="a Discord message id to read before")
 
-    watch = sub.add_parser("watch", help="forward new channel messages to the heartbeat thread")
+    watch = sub.add_parser("watch", help="forward new DM messages to the heartbeat thread")
     watch.add_argument("--poll", type=poll_of, default=15, help="seconds between polls (default 15)")
     args = parser.parse_args(argv)
 
