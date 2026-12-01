@@ -39,6 +39,11 @@ same run.
 
 `uptime`, `ssh asus uptime` and `agents ps` say what is running. Each box carries
 3 to 5 agents at once; past that, leave the rest for later.
+`systemctl --user is-failed discord-heartbeat-bridge.service` says whether the
+Discord bridge failed. If it prints `failed`, run
+`systemctl --user restart discord-heartbeat-bridge.service` and check again;
+record both in the run's ledger line. If it is still failed, say so in the
+state block and put one line in the inbox, once.
 
 `agents activity --minutes 30` is the presence probe: `fresh` means I wrote in
 the last 30m, `stale` means I did not, `unknown` means there was nothing to
