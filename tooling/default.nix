@@ -184,6 +184,7 @@ let
     };
     search = mkTool { name = "search"; };
     agents = mkTool { name = "agents"; };
+    discord = mkTool { name = "discord"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
     # a default, not an override: a notebook at or above cwd still wins.

@@ -1,0 +1,9 @@
+# Discord channel template: copy to ~/.pi/user/discord/keys.env and fill in.
+# discord reads that file on every run, so an edit is live immediately. Keep
+# it out of a repository: it is a credential. Point DISCORD_KEYS at another
+# file to read secrets from elsewhere.
+#
+# The bot needs View Channel, Read Message History and Send Messages on the
+# one channel it bridges. Turn the token and channel id into the two lines:
+DISCORD_BOT_TOKEN=
+DISCORD_CHANNEL_ID=
