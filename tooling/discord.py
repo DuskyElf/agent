@@ -24,11 +24,15 @@ retries on the next poll, so the service waits for the user to add secrets.
 `watch` resolves the heartbeat thread on every send by exact title match
 (`heartbeat`) in the homelab agent project, never a similar name. It records
 a message only after T3 accepts the send; a refused send is spooled to a
-retry file and retried with backoff. State lives in ~/.pi/agent/.tmp/discord,
+retry file and retried with backoff, dropped with one log line after 48 tries.
+The first successful read only records the newest id, so old channel history
+is never injected into the thread. One watch runs at a time per state dir:
+a second one exits naming the lock. State lives in ~/.pi/agent/.tmp/discord,
 or DISCORD_STATE elsewhere. There is no gateway library, polling only.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import subprocess
@@ -50,6 +54,9 @@ HEARTBEAT_TITLE = "heartbeat"
 HEARTBEAT_PROJECT = "homelab agent"
 BIN = os.path.expanduser("~/.pi/agent/bin/agents")
 MAX_SEND_CHARS = 2000
+MAX_ATTEMPTS = 48
+FETCH_PAGE = 50
+FETCH_PAGES = 6
 RETRY_BASE_SECONDS = 30
 RETRY_MAX_SECONDS = 600
 
@@ -106,7 +113,7 @@ def command_send(args):
     if not text.strip():
         print("discord: send needs a message", file=sys.stderr)
         return 1
-    if len(text) > MAX_SEND_CHARS:
+    if len(text.encode("utf-16-le")) // 2 > MAX_SEND_CHARS:
         print(f"discord: message is {len(text)} characters, Discord takes {MAX_SEND_CHARS}", file=sys.stderr)
         return 1
     payload = {"content": text}
@@ -171,7 +178,8 @@ def command_read(args):
 def state_paths():
     directory = state_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    return os.path.join(directory, "last_id"), os.path.join(directory, "retry.json")
+    return (os.path.join(directory, "watch.lock"), os.path.join(directory, "last_id"),
+            os.path.join(directory, "retry.json"))
 
 
 def load_retry(path):
@@ -205,19 +213,35 @@ def save_retry(path, pending):
     os.replace(tmp, path)
 
 
-def load_last_id(path):
+def load_baseline(path):
+    """(channel, last_id) of the newest delivered message, or (None, None).
+
+    `last_id` is a snowflake, or "*" when a baseline read found an empty
+    channel: the next read delivers everything it sees. A corrupt file or a
+    bad id resets to none, which baselines again instead of failing requests.
+    """
     try:
         with open(path, encoding="utf-8") as handle:
-            value = handle.read().strip()
-    except OSError:
-        return None
-    return value or None
+            parts = handle.read().split()
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    if len(parts) != 2 or not parts[0] or (parts[1] != "*" and not parts[1].isdigit()):
+        return None, None
+    return parts[0], parts[1]
+    try:
+        with open(path, encoding="utf-8") as handle:
+            parts = handle.read().split()
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    if len(parts) != 2 or not parts[0] or not parts[1].isdigit():
+        return None, None
+    return parts[0], parts[1]
 
 
-def save_last_id(path, value):
+def save_baseline(path, channel, value):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(value + "\n")
+        handle.write(f"{channel} {value}\n")
     os.replace(tmp, path)
 
 
@@ -302,53 +326,65 @@ def backoff(attempts):
     return min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2**attempts)
 
 
+def fetch_new(token, channel, last_id):
+    """Messages after last_id, oldest first, across a few pages.
+
+    One page holds 50; a stall can leave more than that waiting, so follow the
+    `after` cursor until a short page, at most FETCH_PAGES pages.
+    """
+    items = []
+    after = last_id
+    for _ in range(FETCH_PAGES):
+        try:
+            page = fetch_messages(token, channel, FETCH_PAGE, after=after)
+        except DiscordFailed:
+            if items:
+                break
+            raise
+        if not page:
+            break
+        items += page
+        if len(page) < FETCH_PAGE:
+            break
+        after = page[-1].get("id")
+    return items
+
+
 def command_watch(args):
-    last_path, retry_path = state_paths()
-    last_id = load_last_id(last_path)
-    pending = load_retry(retry_path)
-    if last_id is None:
-        try:
-            token, channel = read_keys()
-        except DiscordFailed as exc:
-            print(str(exc), file=sys.stderr)
-            print("discord: watch waits for secrets, retrying", file=sys.stderr)
-            token = channel = None
-        if token:
-            try:
-                items = fetch_messages(token, channel, 10)
-                if items:
-                    last_id = items[-1]["id"]
-                    save_last_id(last_path, last_id)
-            except DiscordFailed as exc:
-                print(str(exc), file=sys.stderr)
+    lock_path, last_path, retry_path = state_paths()
+    try:
+        lock = open(lock_path, "a")
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        import errno
+        if exc.errno == errno.EWOULDBLOCK:
+            print(f"discord: another watch holds {lock_path}", file=sys.stderr)
         else:
-            time.sleep(args.poll)
+            print(f"discord: cannot lock {lock_path}: {one_line(exc)}"[:200], file=sys.stderr)
+        return 1
     log_prefix = "discord: watch"
+    pending = load_retry(retry_path)
+    saved_channel, last_id = load_baseline(last_path)
+    secrets_logged = False
 
-    while True:
-        try:
-            token, channel = read_keys()
-        except DiscordFailed as exc:
-            print(str(exc), file=sys.stderr)
-            time.sleep(args.poll)
-            continue
-
+    def drain():
+        """Retry spooled sends. Needs no Discord secrets, only T3."""
+        nonlocal pending
         now = time.time()
-        due, later = [], []
-        for item in pending:
-            if item.get("next_try", 0) <= now:
-                due.append(item)
-            else:
-                later.append(item)
-        pending = later
+        due = [item for item in pending if item.get("next_try", 0) <= now]
+        pending = [item for item in pending if item.get("next_try", 0) > now]
         for item in due:
             try:
                 deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""))
             except DiscordFailed as exc:
                 print(f"{log_prefix}: {exc}", file=sys.stderr)
                 item["attempts"] = item.get("attempts", 0) + 1
-                item["next_try"] = time.time() + backoff(item["attempts"])
-                pending.append(item)
+                if item["attempts"] >= MAX_ATTEMPTS:
+                    print(f"{log_prefix}: drops {item['id']} after {MAX_ATTEMPTS} tries",
+                          file=sys.stderr)
+                else:
+                    item["next_try"] = time.time() + backoff(item["attempts"])
+                    pending.append(item)
             else:
                 print(f"{log_prefix}: retried {item['id']}", file=sys.stderr)
         if pending:
@@ -359,14 +395,40 @@ def command_watch(args):
             except OSError:
                 pass
 
+    while True:
+        drain()
+
         try:
-            params_limit = 50
+            token, channel = read_keys()
+        except DiscordFailed as exc:
+            if not secrets_logged:
+                print(str(exc), file=sys.stderr)
+                print("discord: watch waits for secrets, retrying", file=sys.stderr)
+                secrets_logged = True
+            time.sleep(args.poll)
+            continue
+        secrets_logged = False
+        if channel != saved_channel:
+            saved_channel, last_id = channel, None
+
+        try:
             if last_id is None:
                 items = fetch_messages(token, channel, 10)
+            elif last_id == "*":
+                items = fetch_messages(token, channel, 100)
             else:
-                items = fetch_messages(token, channel, params_limit, after=last_id)
+                items = fetch_new(token, channel, last_id)
         except DiscordFailed as exc:
             print(f"{log_prefix}: {exc}", file=sys.stderr)
+            time.sleep(args.poll)
+            continue
+
+        if last_id is None:
+            # Baseline: record the newest id without delivering, so history
+            # already in the channel never reaches the thread. An empty
+            # channel records "*", so the next read delivers what arrived.
+            save_baseline(last_path, channel, items[-1]["id"] if items else "*")
+            last_id = load_baseline(last_path)[1]
             time.sleep(args.poll)
             continue
 
@@ -375,17 +437,21 @@ def command_watch(args):
             if not msg_id:
                 continue
             author = item.get("author") or {}
-            if author.get("bot"):
-                last_id = msg_id
-                save_last_id(last_path, last_id)
-                continue
-            text = (item.get("content") or "").strip()
-            ref = item.get("message_reference") or {}
-            replied_to = ref.get("message_id") or "none"
+            text = ""
+            if not author.get("bot"):
+                text = (item.get("content") or "").strip()
+                if not text:
+                    names = [att.get("filename") or "file"
+                             for att in (item.get("attachments") or [])
+                             if isinstance(att, dict)]
+                    if names:
+                        text = "[attachments: %s]" % ", ".join(names[:5])
             if not text:
                 last_id = msg_id
-                save_last_id(last_path, last_id)
+                save_baseline(last_path, channel, last_id)
                 continue
+            ref = item.get("message_reference") or {}
+            replied_to = ref.get("message_id") or "none"
             try:
                 deliver(msg_id, replied_to, text)
             except DiscordFailed as exc:
@@ -395,7 +461,7 @@ def command_watch(args):
                                 "next_try": time.time() + backoff(0)})
                 save_retry(retry_path, pending)
             last_id = msg_id
-            save_last_id(last_path, last_id)
+            save_baseline(last_path, channel, last_id)
 
         time.sleep(args.poll)
 

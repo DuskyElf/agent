@@ -1,5 +1,5 @@
-# Discord channel template: copy to ~/.pi/user/discord/keys.env and fill in.
-# discord reads that file on every run, so an edit is live immediately. Keep
+# Copy this to ~/.pi/user/discord/keys.env, fill in, and chmod 600. discord
+# reads that file on every run, so an edit is live immediately. Keep
 # it out of a repository: it is a credential. Point DISCORD_KEYS at another
 # file to read secrets from elsewhere.
 #
