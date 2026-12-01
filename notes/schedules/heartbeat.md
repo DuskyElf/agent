@@ -5,7 +5,7 @@ them, putting in inbox, settle, or snooze. Read [[heartbeat-state]] first and
 keep it current.
 
 A run goes in this order: the state and the tasks, the box and the threads, what
-I said, what is due, the schedules, the next wake.
+I said, what is due, the schedules, `discord read`, the next wake.
 
 You must Snooze yourself at the end until you need me.
 
@@ -107,6 +107,14 @@ the state block.
 For a schedule whose thread has a message newer than `state updated`, read it
 with `agents read <thread> --limit 3 --no-toolcalls` and check the run did its
 job and if it needs something.
+
+## discord read
+
+On the heartbeat schedule, the agent's context gets refreshed, so see the last few
+messages via `discord read` to gain some context just in case it was in mid
+conversation.
+
+Make sure you've read [[discord-chat]] before replying, and keep it updated.
 
 ## The next wake
 
