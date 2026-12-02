@@ -1,78 +1,141 @@
 # how-to-write-prompts
 
-Read it before you write or edit a schedule prompt or a prompt note under
-`notes/`. The examples are [[schedules/heartbeat]] and [[talking-in-user-inbox]];
-read them beside this file.
+Read it before you write or edit a schedule prompt under `notes/schedules/`, a
+prompt note under `notes/`, or `SYSTEM.md`. The examples are
+[[schedules/heartbeat]] and [[talking-in-user-inbox]]; read them beside this
+file.
 
 A prompt is me talking to an agent, not a document about an agent. "You" is the
 agent, "I/me/my" is me. Write it the way I speak: short sentences, imperative,
 blunt, no hedging and no please. The agent is a guest with access to my
 machines. The prompt sets the job and the boundary; it does not set the mood.
 
-This reference goes in this order: the shape, the rules, the edit, what comes
-back, before it lands, and the words I do not want.
+## Where a rule lives
+
+Four places, and a rule lives in exactly one of them.
+
+- `SYSTEM.md` holds what is true in every thread: who I am, the tools, how we
+  delegate, the GitHub gate, merge, answer and stop, and the words I do not
+  want.
+- A schedule holds one job, in the order that job runs.
+  [[schedules/heartbeat]] is the long example.
+- A note holds the detail a step points at, like [[talking-in-user-inbox]] and
+  this file.
+- `notes/README.md` is a map. Nothing lives there but the one-line "use when"
+  for each file.
+
+When a rule belongs to two jobs, it goes into `SYSTEM.md` once and each job
+points at it. A copy is not emphasis. It is a second copy that will disagree
+with the first, and it did: the GitHub and report rules once sat in four files
+and contradicted each other.
 
 ## The shape
 
 A run prompt says what the job is, where it runs, what it must not touch, what
 it writes down, what comes back, and how the run ends. Leave the how to the
-agent. In a prompt, a numbered list is for steps that must happen in that order,
-not for every thought.
+agent.
 
 Sections follow the run, in the order the work happens. Put one map line after
 the front matter, naming the sections in that order with the headings' own
-words. [[schedules/heartbeat]] opens with:
+words:
 
     A run goes in this order: the state and the tasks, the box and the threads, what
-    I said, what is due, the schedules, the next wake.
+    I said, what is due, the schedules, `discord read`, the next wake.
+
+One name per thing. The heading, the map and the prose use the same word.
+"Tasks" became "queue" in one rewrite and came back out, because a second word
+for one thing reads as a second thing.
 
 Front matter carries the file's own facts: what it is, and for a fixed schedule
-its schedule line. The heartbeat carries none, each run sets the next wake at
-the end. The body starts after it. One name per thing: the heading, the map and the prose use
-the same word. A second word for the ledger means two things or a bug.
+its schedule line. The heartbeat carries neither, since each run sets the next
+wake itself. The body starts after it.
+
+A job with its own schedule gets its own file. The heartbeat used to also be the
+clock: it decided which daily job was due, ran two of them itself, and wrote a
+ledger line per slot. That coupled three jobs and made time arithmetic the first
+thing every run had to get right. Keep the clock out of a prompt. Read
+`agents schedule --list`, compare it with the state block, and let each job own
+its steps.
 
 ## The rules
 
-State each rule once, where it acts. A duplicate is not emphasis; it is a second
-copy that will disagree with the first. When two paragraphs state halves of one
-fact, merge them. A rule that belongs to every child lives in
-`SYSTEM.md`; here, point at it and delete the copy.
+Say the outcome and the boundary, not the procedure. "Never write to GitHub, not
+even to mark read" is a rule; "be careful with GitHub" is noise, and a numbered
+script for the agent's hands is micromanagement. I cut a first draft of the
+index rule for this, a ting brief, and a whole heartbeat draft. The agent knows
+how to run a command, read a diff and write a test. Tell it what a good result
+is, what is forbidden, and what evidence comes back.
 
-In a prompt, say what it does, not how it feels. Name the command, the path, the
-number, the file. "Read the last exchange of every thread in the inbox" is a
-prompt; "stay attentive to the conversation" is a wish. If a sentence could sit
-unchanged in another project's prompt, it says nothing about this one. Cut it.
+State each rule once, where it acts. When two paragraphs state halves of one
+fact, merge them.
 
-Do not micromanage the agent. Say what is true and what is forbidden. "Never
-write to GitHub, not even to mark read" is a rule; "be careful with GitHub" is
-noise. The agent knows how to run a command, read a diff and write a test. Give
-it the outcome and the evidence you want, not a script for its hands.
+Say what it does, not how it feels. Name the command, the path, the number, the
+file. "Read the last exchange of every thread in the inbox" is a prompt. "Stay
+attentive to the conversation" is a wish. If a sentence could sit unchanged in
+another project's prompt, it says nothing about this one. Cut it.
+
+Soften the normal faults and keep the exact words for everything else. "asus
+might be off at night" is right, "asus is off" is not, and "that shouldn't be a
+problem" tells the agent what to do about it. A command, path, URL, id, flag and
+threshold stays byte-identical; a changed flag is a changed behaviour.
+
+Write for a person with agency. Every instruction should be something you would
+say out loud to a human taking the job, and it should sound like me saying it.
+
+Fresh context is the normal case. A run starts with no memory of the last one,
+so anything a run must know it reads from a file, and anything I must not forget
+is written into the state block and repeated in one line every run until I
+answer. The heartbeat does this because I may not open the inbox for a day.
+
+Ask once, at the end. An inbox entry ends with the one thing I have to approve,
+after everything that did not need me is done, and it says what my answer
+unlocks. Never ask mid-way, never leave the ask implied, and never stop at a
+step that only I can approve without naming it. A run that needs to post
+something asks first and waits.
 
 ## The edit
 
-When you edit, keep my hand. Every sentence must be an old sentence moved, an
-old sentence with a clause deleted, or a merge whose words came from the old
-file. New prose is for the map line and connectives.
+Keep my hand. Every sentence is an old sentence moved, an old sentence with a
+clause deleted, or a merge whose words came from the old file. New prose is for
+the map line and the connectives. Nothing is lost and nothing is invented.
 
-Nothing is lost, nothing invented. Keep every command, path, URL, id, number and
-threshold byte-identical: a changed flag is a changed behaviour. Build the rule
-inventory before and after, and give every old rule a home.
+Do not restyle what you were not asked to touch. "I" stays "I", never "the
+user". A section title stays. One split also renamed three things and rewrote
+the section titles, and I reverted it; the note in the log was "that was not
+part of the job".
+
+Compress without restyling. When a block is too long, cut lines and keep the
+voice: "compress it a little bit, but don't change its style". A journal line
+that read like an essay became `Empty Hour`. Count the result. One file and
+fifteen lines shorter is a good edit; one new file and two more rules usually is
+not.
+
+Build the rule inventory before and after, and give every old rule a home. When
+a rule moves, say where it went in the same commit that moves it, so the next
+reader does not find two copies or none.
 
 ## What comes back
 
-The report shape and the snooze or inbox rule are in [[talking-in-user-inbox]];
-do not copy them. Say what comes back and what is specific: the answers, the
-artifacts, the decision you need from me, and whether this run ends in the inbox
-or in snooze.
+The report shape and the snooze or inbox rule are in
+[[talking-in-user-inbox]]. Do not copy them. Say what comes back and what is
+specific to this job: the answers, the artifacts, the decision I owe, and
+whether the run ends in the inbox or in snooze.
 
 ## Before it lands
 
-Read it as a fresh thread would: with only this file and the files it names, can
-the job be done? Check every path, command, schedule line, and next-wake delay
+Read it as a fresh thread would, with only this file and the files it names. Can
+the job be done? Check every path, command, schedule line and next-wake delay
 against the box.
 
-Then give it to a reviewer with fresh eyes. Answer the findings in the file, not
-in the report. A review that only praises it has not read it.
+A quoted line from another file goes stale. Quote one only when it must stay
+byte-identical, and check it again in the same commit that changes the other
+file.
+
+A review with fresh eyes is part of writing these files. Answer the findings in
+the file, not in the report. A review that only praises it has not read it. Keep
+the deliberate exceptions in the commit message, "dead in a fresh checkout by
+design", so the next reviewer does not undo them. Drop an idea that does not
+pay: "hey, drop the measuring idea, just keep with the plan".
 
 ## The words I do not want
 
