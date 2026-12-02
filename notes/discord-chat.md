@@ -9,4 +9,4 @@
 - when asked to do something that takes more than 10s, always use another agent and not block the current chat
 
 ## discord chat state (keep this at most 2 sentences long)
-none
+Gcal wrapper built on main (uncommitted), awaits review/commit and gcalcli init for OAuth; discord DM bridge waits on DISCORD_BOT_TOKEN and DISCORD_USER_ID in ~/.pi/user/discord/keys.env. Discord read image work landed uncommitted on main, both jobs pinged.

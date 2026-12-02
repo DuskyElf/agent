@@ -6,7 +6,8 @@
 
 `send` flashes the typing hint, then posts one message to the DM, as a
 reply when --reply-to names a Discord message id. `read` prints recent DM
-messages with ids, authors, times and reply refs, for agent context.
+messages with ids, authors, times and reply refs, downloading image
+attachments and printing local paths, for agent context.
 `watch` listens to the DM over the Discord gateway and forwards each new
 message authored by the user into the heartbeat thread with `agents send`,
 so the heartbeat answers back through `discord send`. The bot's own
@@ -223,6 +224,135 @@ def format_message(item):
     return f"[{item.get('id')}] {name} {item.get('timestamp')} (reply to {reply}): {text}"
 
 
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
+ATTACHMENTS_MAX_BYTES = 100 * 1024 * 1024
+
+
+def is_image_attachment(att):
+    content_type = (att.get("content_type") or "").lower()
+    if content_type.startswith("image/"):
+        return True
+    return (att.get("filename") or "").lower().endswith(IMAGE_EXTS)
+
+
+def attachments_dir():
+    directory = os.path.join(state_dir(), "attachments")
+    os.makedirs(state_dir(), mode=0o700, exist_ok=True)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    return os.path.abspath(directory)
+
+
+def safe_attachment_name(filename):
+    base = (filename or "").replace("\\", "/").split("/")[-1].strip()
+    if not base or base in (".", ".."):
+        return "file"
+    return base
+
+
+def fetch_attachment_bytes(token, url):
+    with httpx.Client(timeout=30) as plain:
+        response = plain.get(url)
+    if response.status_code in (401, 403):
+        with client(token) as authed:
+            response = authed.get(url)
+    if response.status_code != 200:
+        raise DiscordFailed(f"HTTP {response.status_code}")
+    return response.content
+
+
+def prune_attachments(directory, keep=()):
+    """Delete oldest files in directory until total bytes fit the cap.
+
+    Oldest mtime first. Paths in keep are never deleted; when a kept
+    file alone exceeds the cap it is kept and pruning stops. Only
+    regular files directly inside directory are touched. Failures print
+    one stderr line and never raise.
+    """
+    try:
+        base = os.path.abspath(directory)
+        if isinstance(keep, str):
+            keep_set = {os.path.abspath(keep)}
+        else:
+            keep_set = {os.path.abspath(path) for path in keep}
+        entries = []
+        total = 0
+        for name in os.listdir(base):
+            full = os.path.abspath(os.path.join(base, name))
+            if os.path.dirname(full) != base:
+                continue
+            try:
+                stat = os.stat(full)
+            except OSError:
+                continue
+            if not os.path.isfile(full):
+                continue
+            total += stat.st_size
+            entries.append((stat.st_mtime, stat.st_size, full))
+        if total <= ATTACHMENTS_MAX_BYTES:
+            return
+        entries.sort()
+        failed = False
+        for _, size, full in entries:
+            if total <= ATTACHMENTS_MAX_BYTES:
+                break
+            if full in keep_set:
+                continue
+            try:
+                os.remove(full)
+            except OSError:
+                failed = True
+                continue
+            total -= size
+        if failed:
+            print("discord: cannot prune some attachments", file=sys.stderr)
+    except OSError as exc:
+        print(f"discord: cannot prune attachments: {one_line(exc)}"[:300],
+              file=sys.stderr)
+    except Exception as exc:
+        print(f"discord: cannot prune attachments: {one_line(exc)}"[:300],
+              file=sys.stderr)
+
+
+def local_image_paths(token, item, directory):
+    """Local paths for a message's image attachments, downloading as needed."""
+    msg_id = item.get("id") or "unknown"
+    paths = []
+    fresh = []
+    attachments = item.get("attachments") or []
+    for idx, att in enumerate(attachments):
+        if not isinstance(att, dict) or not is_image_attachment(att):
+            continue
+        url = att.get("url")
+        if not url:
+            print(f"discord: cannot save image for message {msg_id}: missing url",
+                  file=sys.stderr)
+            continue
+        name = safe_attachment_name(att.get("filename"))
+        path = os.path.join(directory, f"{msg_id}-{idx}-{name}")
+        if os.path.exists(path):
+            paths.append(path)
+            continue
+        try:
+            content = fetch_attachment_bytes(token, url)
+        except (httpx.HTTPError, DiscordFailed) as exc:
+            print(f"discord: cannot save image for message {msg_id}: {one_line(exc)}"[:300],
+                  file=sys.stderr)
+            continue
+        try:
+            with open(path, "wb") as handle:
+                handle.write(content)
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            print(f"discord: cannot save image for message {msg_id}: {one_line(exc)}"[:300],
+                  file=sys.stderr)
+            continue
+        paths.append(path)
+        fresh.append(path)
+    if fresh:
+        prune_attachments(directory, fresh)
+    return paths
+
+
 def fetch_messages(token, channel, limit, before=None, after=None):
     params = {"limit": limit}
     if before:
@@ -257,8 +387,18 @@ def command_read(args):
     except DiscordFailed as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    try:
+        directory = attachments_dir()
+    except OSError as exc:
+        print(f"discord: cannot use the attachments dir: {one_line(exc)}"[:300],
+              file=sys.stderr)
+        directory = None
     for item in items:
         print(format_message(item))
+        if directory is None:
+            continue
+        for path in local_image_paths(token, item, directory):
+            print(f"  image: {path}")
     return 0
 
 

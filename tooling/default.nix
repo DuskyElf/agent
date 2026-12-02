@@ -187,6 +187,11 @@ let
     };
     search = mkTool { name = "search"; };
     agents = mkTool { name = "agents"; };
+    gcal = mkTool {
+      name = "gcal";
+      # GCALCLI points at nixpkgs gcalcli; gcal.py falls back to PATH without it.
+      variables = { GCALCLI = "${pkgs.gcalcli}/bin/gcalcli"; };
+    };
     discord = mkTool { name = "discord"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
