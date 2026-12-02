@@ -1,15 +1,15 @@
 # Pi agent
 
-Pi harness for my two machines: `homelab`, a headless box that runs the schedules
-and the planning, and `asus`, a laptop where the builds happen. `SYSTEM.md`
-replaces Pi's default prompt instead of appending to it, so it holds the whole
-thing: the tools on `PATH`, the delegation rules, the GitHub gate, and the voice.
-The notes hold what a run reads on demand, one file per job, and the state a run
-carries between runs stays out of the repo.
+it's an always on agent that runs on my homelab and proactively manages all my
+running threads, unblocks them, put em on my inbox when they need my attention,
+and even monitors the entire homelab and my calendar.
 
-`notes/README.md` is the map of the notes. `notes/schedules/` holds the jobs that
-run on their own. `tooling/` has one python file per tool, and
-`tooling/default.nix` packages them.
+I just rant to it via discord, and it finds a way to break that down into tasks
+and queues them on one of my machines to be done.
+
+It's been really helpful to get things done. I usually had lots and lots of ideas
+but just didn't know in which order should I start. It keeps 3 - 5 agents running
+on my each machine at any given time.
 
 ## Setup
 
@@ -23,11 +23,11 @@ agents schedule notes/schedules/heartbeat.md 30m
 ```
 
 Secrets are read at run time from `~/.pi/user/<tool>/keys.env`, never from the
-repo. `tooling/*.example` shows the format where one ships.
+repo.
 
-## This is not a template
+## Not a template
 
-The machine names, the model names, the schedule intervals and the state
-templates describe this one setup. Renaming the boxes means `SYSTEM.md`, the
-schedules and `tooling/models.env`. `notes/state/` and `notes/personal/` are
-gitignored, and they are the only place personal data belongs.
+The machine names, models, intervals and state templates describe this one
+setup. Renaming a box means `SYSTEM.md`, the schedules and `tooling/models.env`.
+`notes/state/` and `notes/personal/` are gitignored and are the only place
+personal data belongs.
