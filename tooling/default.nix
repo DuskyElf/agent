@@ -126,6 +126,22 @@ let
     ps.httpx
   ]);
 
+  # gwscli is the official Google Workspace CLI. It is not in nixpkgs, so
+  # the Linux x86_64 binary is pinned by hash from the guide's download
+  # URL (aarch64 needs the linux_arm64 URL instead, with its own hash).
+  # That URL is mutable (it always serves the latest build), and the
+  # hash is what keeps the build honest: a new upstream binary fails the
+  # build instead of slipping in. Bump the version and hash together.
+  gwscliVersion = "1.0.6.1026726559";
+  gwscliSrc = pkgs.fetchurl {
+    url = "https://dl.google.com/workspace-cli/linux/gwscli";
+    hash = "sha256-RDpJBcUh3xhISAX+bnicAqv3lDW0rI/qMhnrOjEVsdU=";
+  };
+  gwscliBin = pkgs.runCommand "gwscli-${gwscliVersion}" { } ''
+    mkdir -p $out/bin
+    install -m755 ${gwscliSrc} $out/bin/gwscli
+  '';
+
   # Only the sources reach the store. `default.nix`, `build`, the tests and the
   # `.example` files stay in the working tree, so editing one of them does not
   # change the hash and force every wrapper to rebuild. Nix does not read
@@ -189,8 +205,8 @@ let
     agents = mkTool { name = "agents"; };
     gcal = mkTool {
       name = "gcal";
-      # GCALCLI points at nixpkgs gcalcli; gcal.py falls back to PATH without it.
-      variables = { GCALCLI = "${pkgs.gcalcli}/bin/gcalcli"; };
+      # GWSCLI points at the pinned gwscli; gcal.py uses nothing else.
+      variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
     };
     discord = mkTool { name = "discord"; };
     t3mcp = mkTool { name = "t3mcp"; };
