@@ -1,0 +1,19 @@
+# tasks
+
+The queue the heartbeat reads. One entry per task: one line with the brief that
+holds the steps. Items arrive from the triage or from me. A task's specifics
+live in the brief it names, not here.
+
+The state is `notes/state/heartbeat-state.md`.
+
+## standing
+
+- example: a standing entry is a forever task that other tasks keep originating
+  from. Name the project, the machine it runs on and how a child reaches it.
+  Replace this line with your own, or delete the section.
+
+## queued
+
+- example: one line naming the work and the brief that holds the steps. The
+  heartbeat starts a child for it and records the thread id here. The entry goes
+  when that thread is settled.

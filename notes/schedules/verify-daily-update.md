@@ -8,7 +8,7 @@ update fires at 03:00 with up to 30 minutes of jitter. It has no retry of its
 own: a run that cannot judge inboxes this thread with one line saying so and
 stops. Re-judging is the heartbeat's call.
 
-Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
+Work in the live project root, `~/.pi/agent`, on the default
 branch when the job edits notes or state.
 
 A run goes in this order: is it done?, did it work?, did the kernel move?, the
@@ -42,7 +42,7 @@ Different on a clean run means the update brought a new kernel and only a boot
 puts it to work. Then:
 
 1. Write `reboot pending: <booted version> -> <new version>, requested <time>`
-   into today's ledger in [[heartbeat-state]]. Write it before the
+   into today's ledger in `notes/state/heartbeat-state.md`. Write it before the
    reboot, never after: the call ends this session and the boot may outlive it.
 2. Call `sudo -n /usr/local/sbin/reboot-if-new-kernel.sh`. It reboots only when
    the two links differ, so it is safe by construction.
@@ -56,6 +56,6 @@ that day. No reboots by other means.
 ## The line
 
 Every outcome except the reboot appends one line to today's ledger in
-[[heartbeat-state]]: what it found, the exit or the two kernel versions,
+`notes/state/heartbeat-state.md`: what it found, the exit or the two kernel versions,
 and whether it was judged. Append the ledger only; the heartbeat owns the
 state block.

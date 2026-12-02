@@ -4,12 +4,13 @@ Its own schedule: `agents schedule notes/schedules/github-notifications.md 8h`.
 
 It has no fixed run time, so do not reason about the time of day. It is its own
 scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:
-reading GitHub's list, writing task lines into [[tasks]], and taking
+reading GitHub's list, writing task lines into `notes/state/tasks.md`, and taking
 finished notifications off the list.
 
-The edits go to [[tasks]], `notes/gh-done.txt` and [[heartbeat-state]].
+The edits go to `notes/state/tasks.md`, `notes/state/gh-done.txt` and
+`notes/state/heartbeat-state.md`.
 
-Work in the live project root, `/home/duskyelf/.pi/agent`, on the default
+Work in the live project root, `~/.pi/agent`, on the default
 branch when the job edits notes or state.
 
 A run goes in this order: the list and the record, not now, the triage, trouble.
@@ -26,7 +27,7 @@ has, done or not, and neither REST nor GraphQL reports which ones are done
 (GraphQL has no notification threads at all). So a thread's presence in the list
 says nothing about my inbox, and the count never drops after `DELETE`.
 
-What we have instead is our own record: `notes/gh-done.txt`, one thread id per
+What we have instead is our own record: `notes/state/gh-done.txt`, one thread id per
 line, everything this box has marked done. Read it first and skip those ids
 entirely. After every `DELETE`, append the id to it.
 
@@ -39,7 +40,7 @@ as I settle it: the id gets recorded then.
 Repos I do not want to work in, from 2026-11-29. Their notifications get marked
 done like everything else that needs no work.
 
-- `peteonrails/voxtype`. Muted on the account, and its review requests stay
+- `<owner>/<repo>`, an example of a muted repo. Muted on the account, and its review requests stay
   standing because only the maintainer can drop a requested reviewer, so the
   threads will keep arriving.
 
@@ -59,7 +60,8 @@ done like everything else that needs no work.
    releases and discussions). Done, not read: a thread marked read sits in the
    inbox for me to click, which is the one thing this task exists to stop.
 3. The survivors are `review_requested`, `mention` and `assignee` on something
-   still open. Add one line per survivor under `## queued` in [[tasks]],
+   still open. Add one line per survivor under `## queued` in
+`notes/state/tasks.md`,
    unless the item is already there, matched on `repo#number`:
 
        - `<repo>#<number>`, <what it is> (<review request|mention|assigned>),
@@ -67,7 +69,7 @@ done like everything else that needs no work.
          [[talking-in-user-inbox]].
 
    The line is a task, not a summary: three or four words on what the item is.
-4. Write one line into today's ledger in [[heartbeat-state]]: how many
+4. Write one line into today's ledger in `notes/state/heartbeat-state.md`: how many
    items it kept, how many it marked done, and what it added to the queue.
    Append the ledger only; the heartbeat owns the state block.
 

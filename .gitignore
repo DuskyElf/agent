@@ -20,13 +20,26 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
-# zk's database and the live state stay local; the index, the schedules, the
-# rules and the references ship with the repo.
-notes/*
-!notes/.zk/
+# Live state and personal notes stay local; the index, schedules, rules and
+# references ship with the repo. notes/state/ holds what changes every run,
+# notes/personal/ holds anything about me that is not part of the workflow.
+notes/state/
+notes/personal/
 notes/.zk/notebook.db*
-!notes/schedules/
-!notes/pi-documentation.md
-!notes/index.md
-!notes/how-to-write-prompts.md
-!notes/talking-in-user-inbox.md
+
+# Old state paths, so a run that writes the previous layout cannot publish it.
+/notes/tasks.md
+/notes/heartbeat-state.md
+/notes/gh-done.txt
+/notes/discord-chat-state.md
+
+# Credential files by convention, in case one is ever dropped in the tree.
+.env
+*.env
+keys.env
+*secret*
+*credential*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
