@@ -1,8 +1,5 @@
 # git commits
 
-Read it before you commit. It is the commit half of the commit-planner skill I
-use in opencode, written down here so a clone carries it too.
-
 A commit is a message to whoever reads the log in six months, usually me. It
 says what changed and why it mattered, not which functions moved.
 
@@ -10,10 +7,6 @@ says what changed and why it mattered, not which functions moved.
 
 One concern per commit. Three commits that each explain themselves beat one that
 lists three things under a title that names none of them.
-
-Never the state: `notes/state/`, `notes/personal/`, sessions, logs, built
-binaries, lock noise. `.gitignore` holds the list; read `git status` before
-`git add -A`.
 
 Stage by hand when the change spans concerns. `git add -A` is how unrelated files
 end up travelling together.
@@ -59,11 +52,6 @@ Push only when asked. A commit on main is local work. The remote is a decision I
 make, and so is a force push.
 
 ## History is part of the commit
-
-The author name and email go into every commit and stay there. Mine is
-`DuskyElf <duskyelf.dev+git@gmail.com>`. Before publishing a repo, check
-`git log --format='%an <%ae>' | sort -u`. A wrong noreply address credits someone
-else: the number before the `+` is the account id, not a label.
 
 Rewriting history keeps the dates as long as `GIT_AUTHOR_DATE` and
 `GIT_COMMITTER_DATE` are left alone. Prove it by diffing the date list before and
