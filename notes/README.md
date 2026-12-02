@@ -11,6 +11,8 @@ of workflows might be nested (would need to be quite a workflow).
 - [[discord-chat]]: use before iterating me over discord.
 - [[how-to-write-prompts]]: use before writing or editing a schedule prompt or a
   prompt note, for the voice, the run order, and the edit.
+- [[git-commits]]: use before committing, for the title, the body and what never
+  goes in the tree.
 - [[my-voice-replying-on-github]]: use before writing or approving anything that
   lands on GitHub under my name, for the voice, the one-line reviews, and the
   things I keep deleting.
