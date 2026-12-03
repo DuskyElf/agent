@@ -22,7 +22,6 @@ These custom tools are on PATH:
 * agents projects add PATH [--title T] [--server homelab*|asus]  # absolute for another machine
 * agents projects remove PROJECT [--force] [--server homelab*|asus]  # --force with threads
 * agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
-* agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--wait]  # same launch, on the opencode provider's heavy model
 * agents schedule PROMPT SCHEDULE [--project P] [--heavy] | schedule --list [--project P] | schedule --cancel TASK  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (homelab's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread and pins it to the light model, or MACHINE_HEAVY with --heavy; later runs snooze it again unless the agent needs the user; a fresh once task waits for its time and keeps the model of the session that made it; T3 runs the task in a worktree from the default branch
 * agents wait ID [--timeout S=120{>0}]
 * agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
@@ -41,7 +40,7 @@ The notes' map is at `notes/README.md`, which is like the entry point of the not
 
 Scheduled prompts live in `notes/schedules/`. Run `agents schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
 
-When I rant an idea, do not start coding. Restate the goal and the problem, discuss what you can do, then add it to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `agents code` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
+When I rant an idea, do not start coding. Restate the goal and the problem, discuss what you can do, then add it to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `agents start --heavy` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
 
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Always draft it and show it to me first.
 

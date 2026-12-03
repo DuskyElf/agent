@@ -4,10 +4,9 @@
     python3 test-agents.py
 
 Pins the reported state the three views read, the command wiring that keeps a
-launch snoozed, the launch surface the two verbs share with the models.env key
-each verb reads, and the schedule grammar, project and task identity, and
+launch snoozed, the launch surface with the models.env keys it reads, and the schedule grammar, project and task identity, and
 create/list/cancel calls. The launch itself is a T3 call, so it is tested by
-running `agents code TITLE --server asus --wait` against the real server.
+running `agents start TITLE --server asus --wait` against the real server.
 
 agents.py imports t3mcp, which needs httpx, so this re-executes itself under
 the built wrapper's interpreter when the one it started with cannot. Build the
@@ -188,8 +187,8 @@ class CommandWiring(unittest.TestCase):
             "picked",
             lambda server: ("homelab", {"name": "homelab", "access": "full-access"}),
         )
-        def model_for(machine, heavy, code=False):
-            self.models.append((machine, heavy, code))
+        def model_for(machine, heavy):
+            self.models.append((machine, heavy))
             return {"provider": "pi", "model": "m"}
 
         self.install(agents, "model_for", model_for)
@@ -201,13 +200,13 @@ class CommandWiring(unittest.TestCase):
         self.install(agents.t3mcp, "call_tool", self.call_tool)
         return self.capture(agents.command_start, argv)
 
-    def test_code_uses_the_heavy_model(self):
-        self.start(["code", "T", "--scratch", "--json"])
-        self.assertEqual(self.models, [("homelab", True, True)])
+    def test_start_uses_the_heavy_model_with_heavy(self):
+        self.start(["start", "T", "--scratch", "--heavy", "--json"])
+        self.assertEqual(self.models, [("homelab", True)])
 
     def test_start_uses_the_light_model_without_heavy(self):
         self.start(["start", "T", "--scratch", "--json"])
-        self.assertEqual(self.models, [("homelab", False, False)])
+        self.assertEqual(self.models, [("homelab", False)])
 
     def test_start_finds_a_project_past_the_first_page(self):
         self.project_pages = [
@@ -226,24 +225,21 @@ class CommandWiring(unittest.TestCase):
         self.assertEqual(launch["projectId"], "p2")
 
     def test_each_launch_is_snoozed(self):
-        for verb in ("start", "code"):
-            with self.subTest(verb=verb):
-                self.calls = []
-                status = self.start([verb, "T", "--scratch", "--json"])
+        status = self.start(["start", "T", "--scratch", "--json"])
 
-                self.assertEqual(status, agents.EXIT_OK)
-                self.assertEqual(
-                    [name for name, _ in self.calls],
-                    ["t3_thread_launch", "t3_thread_organize"],
-                )
-                self.assertEqual(
-                    self.calls[1][1],
-                    {
-                        "threadId": "thread-1",
-                        "action": "snooze",
-                        "snoozedUntil": agents.SNOOZE_UNTIL,
-                    },
-                )
+        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls],
+            ["t3_thread_launch", "t3_thread_organize"],
+        )
+        self.assertEqual(
+            self.calls[1][1],
+            {
+                "threadId": "thread-1",
+                "action": "snooze",
+                "snoozedUntil": agents.SNOOZE_UNTIL,
+            },
+        )
 
     def test_launch_prints_the_id_and_warns_when_snooze_fails(self):
         self.fail_organize = "Thread is still running."
@@ -462,53 +458,40 @@ class CommandWiring(unittest.TestCase):
 
 
 class LaunchFlags(unittest.TestCase):
-    def test_each_verb_selects_its_model_pair(self):
-        self.assertFalse(agents.parse(["start", "T"]).code)
-        self.assertTrue(agents.parse(["code", "T"]).code)
-
-    def test_code_uses_the_heavy_model_and_takes_no_heavy_flag(self):
-        self.assertTrue(agents.parse(["code", "T"]).heavy)
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                agents.parse(["code", "T", "--heavy"])
-
     def test_start_defaults_to_the_light_model_and_takes_heavy(self):
         self.assertFalse(agents.parse(["start", "T"]).heavy)
         self.assertTrue(agents.parse(["start", "T", "--heavy"]).heavy)
 
-    def test_both_verbs_take_the_shared_flags(self):
-        for verb in ("start", "code"):
-            args = agents.parse(
-                [
-                    verb,
-                    "T",
-                    "--server",
-                    "asus",
-                    "--mode",
-                    "auto",
-                    "--scratch",
-                    "--wait",
-                    "--task",
-                    "go",
-                    "--json",
-                ]
-            )
-            self.assertEqual(args.title, "T")
-            self.assertEqual(args.server, "asus")
-            self.assertEqual(args.mode, "auto")
-            self.assertTrue(args.scratch)
-            self.assertTrue(args.wait)
-            self.assertEqual(args.task, "go")
-            self.assertTrue(args.json)
+    def test_start_takes_the_shared_flags(self):
+        args = agents.parse(
+            [
+                "start",
+                "T",
+                "--server",
+                "asus",
+                "--mode",
+                "auto",
+                "--scratch",
+                "--wait",
+                "--task",
+                "go",
+                "--json",
+            ]
+        )
+        self.assertEqual(args.title, "T")
+        self.assertEqual(args.server, "asus")
+        self.assertEqual(args.mode, "auto")
+        self.assertTrue(args.scratch)
+        self.assertTrue(args.wait)
+        self.assertEqual(args.task, "go")
+        self.assertTrue(args.json)
 
     def test_no_mode_flag_leaves_the_default(self):
-        for verb in ("start", "code"):
-            self.assertIsNone(agents.parse([verb, "T"]).mode)
+        self.assertIsNone(agents.parse(["start", "T"]).mode)
 
     def test_json_works_before_and_after_the_verb(self):
-        for verb in ("start", "code"):
-            self.assertTrue(agents.parse([verb, "T", "--json"]).json)
-            self.assertTrue(agents.parse(["--json", verb, "T"]).json)
+        self.assertTrue(agents.parse(["start", "T", "--json"]).json)
+        self.assertTrue(agents.parse(["--json", "start", "T"]).json)
 
     def test_inbox_takes_one_id(self):
         self.assertEqual(agents.parse(["inbox", "abc12345"]).id, "abc12345")
@@ -559,11 +542,10 @@ class ModelsFile(unittest.TestCase):
     def write(self, text):
         self.path.write_text(text)
 
-    def test_start_and_code_read_different_keys(self):
+    def test_start_reads_light_and_heavy_keys(self):
         self.write(
             "HOMELAB_LIGHT=pi/light\n"
             "HOMELAB_HEAVY=pi/heavy\n"
-            "HOMELAB_CODE_HEAVY=opencode/code-heavy\n"
         )
         self.assertEqual(
             agents.model_for("homelab", False), {"provider": "pi", "model": "light"}
@@ -571,30 +553,26 @@ class ModelsFile(unittest.TestCase):
         self.assertEqual(
             agents.model_for("homelab", True), {"provider": "pi", "model": "heavy"}
         )
-        self.assertEqual(
-            agents.model_for("homelab", True, True),
-            {"provider": "opencode", "model": "code-heavy"},
-        )
 
-    def test_missing_code_key_is_named(self):
+    def test_missing_heavy_key_is_named(self):
         self.write("HOMELAB_LIGHT=pi/light\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", True, True)
-        self.assertIn("HOMELAB_CODE_HEAVY", str(caught.exception))
+            agents.model_for("homelab", True)
+        self.assertIn("HOMELAB_HEAVY", str(caught.exception))
 
-    def test_empty_code_key_is_refused(self):
-        self.write("HOMELAB_CODE_HEAVY=\n")
+    def test_empty_heavy_key_is_refused(self):
+        self.write("HOMELAB_HEAVY=\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", True, True)
+            agents.model_for("homelab", True)
         self.assertIn("is empty", str(caught.exception))
 
-    def test_code_refuses_a_non_opencode_provider(self):
-        self.write("HOMELAB_CODE_HEAVY=pi/light\n")
+    def test_bad_shape_is_refused(self):
+        self.write("HOMELAB_LIGHT=nobar\n")
         with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", True, True)
-        self.assertIn("agents code launches opencode", str(caught.exception))
+            agents.model_for("homelab", False)
+        self.assertIn("is not provider/model", str(caught.exception))
 
-    def test_start_still_accepts_any_provider(self):
+    def test_start_accepts_any_provider(self):
         self.write("HOMELAB_LIGHT=pi/light\n")
         self.assertEqual(
             agents.model_for("homelab", False), {"provider": "pi", "model": "light"}
@@ -621,9 +599,9 @@ class ProjectResolution(unittest.TestCase):
 
     def test_an_exact_workspace_root_wins_over_a_nested_project(self):
         main = self.base / "dotfiles"
-        child = main / "opencodeBTW"
+        child = main / "nested"
         parent = {"id": "p1", "title": "dotfiles", "workspaceRoot": str(main)}
-        nested = {"id": "p2", "title": "opencodeBTW", "workspaceRoot": str(child)}
+        nested = {"id": "p2", "title": "nested", "workspaceRoot": str(child)}
 
         project, problem = agents.pick_project([parent, nested], str(main), "asus")
 

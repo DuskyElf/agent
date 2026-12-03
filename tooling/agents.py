@@ -7,8 +7,6 @@
     agents projects remove PROJECT [--force] [--server homelab*|asus]
     agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
-    agents code TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
-                          [--mode LEVEL] [--wait]
     agents schedule PROMPT SCHEDULE [--project P] [--heavy]
     agents schedule --list [--project P]
     agents schedule --cancel TASK
@@ -31,9 +29,7 @@ homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the models each machine lists in
 ~/.pi/user/agents/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
-with --heavy, and launches the machine's default provider. `code` always reads
-MACHINE_CODE_HEAVY and launches the OpenCode provider, the harness that runs
-the checkout's opencodeBTW config. models.example explains the file.
+with --heavy. models.example explains the file.
 
 `activity` prints the newest user-authored item across homelab and asus: its age,
 the machine and short thread id, and the item's time, as in
@@ -786,19 +782,17 @@ def read_models(path: Path) -> dict[str, str]:
     return models
 
 
-def model_for(machine: str, heavy: bool, code: bool = False) -> dict:
+def model_for(machine: str, heavy: bool) -> dict:
     """The provider and model a launch asks for on this machine.
 
-    start reads MACHINE_LIGHT, or MACHINE_HEAVY with --heavy. code always
-    passes heavy, so it reads MACHINE_CODE_HEAVY.
+    start reads MACHINE_LIGHT, or MACHINE_HEAVY with --heavy.
     """
     path = Path(os.environ.get("AGENTS_MODELS") or MODELS_FILE).expanduser()
-    key = f"{machine.upper()}_{'CODE_' if code else ''}{'HEAVY' if heavy else 'LIGHT'}"
+    key = f"{machine.upper()}_{'HEAVY' if heavy else 'LIGHT'}"
     value = read_models(path).get(key)
     if value is None:
         raise t3mcp.Failure(
-            f"{path} has no {key}; {MODELS_EXAMPLE} lists the "
-            f"{'code' if code else 'start'} keys"
+            f"{path} has no {key}; {MODELS_EXAMPLE} lists the start keys"
         )
     if not value:
         raise t3mcp.Failure(f"{path}: {key} is empty; {MODELS_EXAMPLE} shows the shape")
@@ -807,11 +801,6 @@ def model_for(machine: str, heavy: bool, code: bool = False) -> dict:
         raise t3mcp.Failure(
             f"{path}: {key}={value!r} is not provider/model; "
             f"{MODELS_EXAMPLE} shows the shape"
-        )
-    if code and provider != "opencode":
-        raise t3mcp.Failure(
-            f"{path}: {key}={value!r} names the {provider} provider; "
-            "agents code launches opencode"
         )
     return {"provider": provider, "model": model}
 
@@ -1502,7 +1491,7 @@ def command_start(args) -> int:
     mode = access_mode(args.mode, entry)
     arguments = {
         "title": args.title,
-        "modelSelection": model_for(machine, args.heavy, args.code),
+        "modelSelection": model_for(machine, args.heavy),
         "clientRequestId": str(uuid.uuid4()),
     }
     arguments["runtimeMode"] = mode
@@ -2238,8 +2227,8 @@ def parse(argv: list[str]):
     return args
 
 
-def add_launch_options(parser: argparse.ArgumentParser, code: bool = False) -> None:
-    """The flags start and code share; code always uses the heavy model."""
+def add_launch_options(parser: argparse.ArgumentParser) -> None:
+    """The flags start takes."""
     parser.add_argument("title")
     parser.add_argument("--task", help="first prompt, or - for stdin")
     where = parser.add_mutually_exclusive_group()
@@ -2251,10 +2240,9 @@ def add_launch_options(parser: argparse.ArgumentParser, code: bool = False) -> N
         default=DEFAULT_MACHINE,
         help="machine to start it on; homelab is the default",
     )
-    if not code:
-        parser.add_argument(
-            "--heavy", action="store_true", help="use this machine's heavy model"
-        )
+    parser.add_argument(
+        "--heavy", action="store_true", help="use this machine's heavy model"
+    )
     parser.add_argument(
         "--mode",
         choices=t3mcp.ACCESS_LEVELS,
@@ -2392,18 +2380,7 @@ def build_parser() -> argparse.ArgumentParser:
         "surfaces a pending approval. It uses the light model unless --heavy.",
     )
     add_launch_options(start_parser)
-    start_parser.set_defaults(handler=command_start, code=False)
-
-    code_parser = commands.add_parser(
-        "code",
-        parents=[common],
-        help="start an OpenCode agent that asks to be snoozed, and print its id",
-        description="Like start, but asks for this machine's heavy OpenCode model "
-        "from the CODE_HEAVY key in models.env and always runs the OpenCode "
-        "provider.",
-    )
-    add_launch_options(code_parser, code=True)
-    code_parser.set_defaults(handler=command_start, code=True, heavy=True)
+    start_parser.set_defaults(handler=command_start)
 
     schedule_parser = commands.add_parser(
         "schedule",
