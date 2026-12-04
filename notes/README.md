@@ -28,7 +28,8 @@ These live under `notes/state/`, change every run, and stay out of the repo.
 
 - `notes/state/heartbeat-state.md`: every schedule's main state, not only the heartbeat's
 - `notes/state/tasks.md`: queued tasks and rants, the heartbeat uses it to be proactive
-- `notes/state/gh-done.txt`: thread ids already marked done
+- `notes/state/gh-done.txt`: use when a run must know whether it already saw
+  a thread, see [[schedules/github-notifications]].
 - `notes/state/discord-chat.md`: the live chat line
 - `notes/personal/`: notes about me that are not part of the workflow
 

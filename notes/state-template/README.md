@@ -14,4 +14,5 @@ These are empty copies of the files those runs expect, named `*.example` like
 
 Then fill them in on the first run. The schedules read them by path, so the
 names matter and the headings inside them do too. `gh-done.txt` takes one
-notification thread id per line, append only.
+`<thread_id> <updated_at>` row per thread. The format is in
+[[schedules/github-notifications]].

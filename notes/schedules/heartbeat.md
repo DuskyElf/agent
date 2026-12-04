@@ -61,14 +61,16 @@ not from what the task line assumes.
 
 - A notification item I skipped or dropped, or one that merged or went away
   under us: take the notification off the list as done, not read, drop the task
-  line, record its id in `notes/state/gh-done.txt` in the same breath, settle the
-  thread, and say what changed in one ledger line. GitHub never tells us what
-  is done, so that file is how the triage stops offering it again. Find the
-  thread by the item's URL, which is what the task line names:
+  line, record or replace that row (`<thread_id> <updated_at>`) from the
+  fetched time in `notes/state/gh-done.txt`, per the newest-wins rule in
+  [[schedules/github-notifications]]; settle the thread, and say what
+  changed in one ledger line. Find the thread by the item's URL, which is
+  what the task line names; done ones are gone from the inbox poll, so
+  this lookup keeps `all=true`:
 
-      gh api 'notifications?all=true&per_page=50' \
-        --jq '.[] | select(.subject.url|endswith("/pulls/587973")) | .id'
-      gh api -X DELETE /notifications/threads/<id>   # done, out of the inbox
+      gh api --paginate 'notifications?all=true&per_page=50' \
+      --jq '.[]|select(.subject.url|endswith("/pulls/587973"))|"\(.id) \(.updated_at)"'
+      gh api -X DELETE /notifications/threads/<thread_id>   # done
 
 - A thread with no run and no schedule, snoozed or in the inbox, is unfinished
   business: settle it when its last message asks nothing of me and has nothing
