@@ -208,6 +208,12 @@ let
       # GWSCLI points at the pinned gwscli; gcal.py uses nothing else.
       variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
     };
+    # life is one command over calendar events and Google to-dos, so it gets
+    # the same pinned gwscli. Two tools, one backend binary.
+    life = mkTool {
+      name = "life";
+      variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
+    };
     discord = mkTool { name = "discord"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
