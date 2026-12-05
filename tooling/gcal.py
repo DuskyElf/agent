@@ -84,7 +84,6 @@ class GWS:
     F_ORDER = "--orderBy"
     F_PAGE_SIZE = "--pageSize"
     F_PAGE_TOKEN = "--pageToken"
-    F_FULLTEXT = "--fullText"
     F_QUERY = "--query"
     F_SUMMARY = "--summary"
     F_EVENT_ID = "--eventId"
