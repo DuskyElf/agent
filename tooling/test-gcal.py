@@ -209,6 +209,10 @@ def main():
     check("add bad when is usage", p.returncode == 2 and p.stdout == "", repr((p.stdout, p.stderr)))
     p = run("add", "X", "--when", "2026-12-03 10:00", "--dur", "999999999999999999999")
     check("add huge dur is usage", p.returncode == 2 and p.stdout == "", repr((p.stdout, p.stderr)))
+    p = run("add", "  ", "--when", "2026-12-03 10:00", "--dur", "30")
+    check("add empty guarded", p.returncode == 2 and p.stdout == "" and "non-empty" in p.stderr, repr((p.stdout, p.stderr)))
+    p = run("add", "  ", "--when", "2026-12-03 10:00", "--dur", "30", "--json")
+    check("add empty guarded json", p.returncode == 2 and p.stdout == "" and "non-empty" in p.stderr, repr((p.stdout, p.stderr)))
 
     p = run("quick", "Lunch with Kim tomorrow 12:00", "--json")
     data = json.loads(p.stdout)
@@ -234,6 +238,10 @@ def main():
     creates = logged("create_event")
     check("quick explicit today stays", creates and flagof(creates[-1], "--startTime") == "2026-12-02T07:00:00",
           repr(creates[-1:] if creates else []))
+    p = run("quick", "  ")
+    check("quick empty guarded", p.returncode == 2 and p.stdout == "" and "non-empty" in p.stderr, repr((p.stdout, p.stderr)))
+    p = run("quick", "  ", "--json")
+    check("quick empty guarded json", p.returncode == 2 and p.stdout == "" and "non-empty" in p.stderr, repr((p.stdout, p.stderr)))
 
     p = run("search", "kim")
     check("search primary", p.returncode == 0 and p.stdout.splitlines() == [

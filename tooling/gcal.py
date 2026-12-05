@@ -503,6 +503,9 @@ def parse_when(value):
 
 
 def command_add(args):
+    if not args.title.strip():
+        # An empty title would create a junk event in Google.
+        return usage_error("add needs a non-empty title")
     if len(args.cal) > 1:
         return usage_error("add takes at most one --cal")
     start = parse_when(args.when)
@@ -523,6 +526,8 @@ def command_add(args):
 
 
 def command_quick(args):
+    if not args.text.strip():
+        return usage_error("quick needs non-empty text")
     if len(args.cal) > 1:
         return usage_error("quick takes at most one --cal")
     title, start, end = parse_quick(args.text)
