@@ -5,7 +5,8 @@ them, putting in inbox, settle, or snooze. Read `notes/state/heartbeat-state.md`
 keep it current.
 
 A run goes in this order: the state and the tasks, the box and the threads, what
-I said, what is due, the schedules, `discord read`, the next wake, finishing.
+I said, what is due, the schedules, `discord read`, the morning check, the
+next wake, finishing.
 
 You must Snooze yourself at the end until you need me.
 
@@ -118,6 +119,14 @@ conversation.
 
 Make sure you've read [[discord-chat]] and `notes/state/discord-chat.md` before
 replying, and keep the state line updated.
+
+## The morning check
+
+Morning is the `life:` line's wake until 12:00 local, else 06:50 until 12:00.
+Once an hour at most: a `checked HH:MM` within the hour means skip. Otherwise
+read the line, life.md when present and `bin/life today`, and send one Discord
+DM with the context: what is now, what is next, what slipped. Then write
+`checked HH:MM` into the line.
 
 ## The next wake
 

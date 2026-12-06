@@ -21,6 +21,10 @@ of workflows might be nested (would need to be quite a workflow).
 - [[schedules/heartbeat]]: auto-ran dynamically every 10m to 4h
 - [[schedules/github-notifications]]: auto-ran every 8h, polls github notifications
 - [[schedules/verify-daily-update]]: auto-ran at 04:00 post update, decides weather to update
+- [[schedules/morning-brief]]: briefs the day over Discord DM at the wake the evening check sets
+- [[schedules/evening-check]]: auto-ran at 22:00, closes the day and sets the wake
+- [[schedules/reminder]]: one nudge per run, armed by the morning brief, each run arms the next
+- `notes/personal/life.md`: sleep plan, habits on watch and daily log; the three life schedules read it
 
 ### State, data and personal (not published)
 
