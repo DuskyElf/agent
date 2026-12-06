@@ -203,13 +203,8 @@ let
     };
     search = mkTool { name = "search"; };
     agents = mkTool { name = "agents"; };
-    gcal = mkTool {
-      name = "gcal";
-      # GWSCLI points at the pinned gwscli; gcal.py uses nothing else.
-      variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
-    };
-    # life is one command over calendar events and Google to-dos, so it gets
-    # the same pinned gwscli. Two tools, one backend binary.
+    # life is the only Google Workspace tool: calendar events and to-dos in
+    # one command, on the pinned gwscli.
     life = mkTool {
       name = "life";
       variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };

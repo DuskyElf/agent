@@ -17,6 +17,15 @@
     life tasks delete TITLE [--list NAME] [--json]
     life tasks reschedule TITLE --when "YYYY-MM-DD[ HH:MM]" [--list NAME] [--json]
 
+--json works before or after the command. --cal repeats to name several
+calendars, before or after the command and in both positions at once; add
+and quick take at most one. A
+--cal value is a calendar id (an email address) or a name from
+`list_calendars`, resolved to an id first, and an empty --cal is a usage
+mistake. Reads with no --cal cover every calendar; add and quick with no
+--cal create on the primary calendar. `--list` takes one task list the same
+way, by title or id.
+
 Calendar and to-dos are two backends with two vocabularies, and this tool
 is the one place the user's day is asked about. An event is a block of time
 with a start and an end; a to-do is a thing to do with a flexible day or a
@@ -24,8 +33,8 @@ deadline. The event commands sit at the top level, because that is what a
 day question is about; the to-do commands sit under `tasks` so that one
 verb never silently means two different things.
 
-Events print one per line, `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM  title`, as
-gcal does. To-dos print one per line, `[x] when  title  [repeats]`, where
+Events print one per line, `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM  title`.
+To-dos print one per line, `[x] when  title  [repeats]`, where
 `when` is the scheduled day with its time when there is one, `due DATE` for
 a deadline, and `-` for a to-do with neither. With --json, a list answers
 {"events": [...]} or {"tasks": [...]}, a write answers {"ok": true, ...},
@@ -64,12 +73,10 @@ and timed events that already started; free skips declined events but
 counts ongoing ones as busy; search, delete and reschedule match declined
 and started events too. search with no --cal is the primary calendar's
 semantic search; with --cal it matches the title across the chosen
-calendars, because `search_events` takes no calendar flag. Bounds are
-host-local; keep the host time zone on the calendar zone.
-
-The calendar layer repeats gcal's shapes on purpose: gcal keeps its own
-copy until both can move onto one backend module, because gcal's choke
-point cannot surface a policy block and changing it is a separate job.
+calendars, because `search_events` takes no calendar flag. delete and
+search with --cal look a year either side of today; the primary search is
+unbounded. Bounds are host-local; keep the host time zone on the calendar
+zone.
 
 Backend mapping (official gwscli, `calendar` and `tasks` services): events
 read through `list_events`, search through `search_events` or `list_events`,
@@ -78,15 +85,21 @@ read through `list_tasks` (filtered by task list, and by completion state
 for --all), lists through `list_task_lists`, writes through `create_task`,
 `update_task`, `complete_task` and `delete_task`. Task dates go with
 --timeZone set to the host's IANA zone, because gwscli resolves them in UTC
-otherwise. Every gwscli flag and JSON field this tool touches lives in GWS,
-and the `life` command names stay the stable interface.
+otherwise. Reads page through every result. gwscli discovers its commands at
+runtime and its output schema can change, so every gwscli flag and JSON field
+this tool touches lives in GWS, and the `life` command names stay the stable
+interface.
 
 Writes can be approval-gated by Google Workspace policy. stdin stays closed
 here, so an approval prompt gets end-of-file and the tool fails with the
 command to run in a terminal instead of hanging. A read blocked by policy
 (DLP screening, grounding) arrives as a tool-result envelope that is not the
 response asked for; that is an error naming the block, never an empty list.
-gwscli holds the OAuth token and is user-only; this tool never logs in.
+gwscli holds the OAuth token and is user-only; this tool never logs in. Set
+it up from this host with SSH port forwarding, so the browser redirect back
+to localhost reaches it (the host is headless): `gwscli auth setup
+--oauth_client_file=<file>`, then `gwscli auth login --bundle=readonly`,
+then `gwscli auth login <service>` once for calendar and once for tasks.
 """
 
 import argparse
