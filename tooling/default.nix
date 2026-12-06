@@ -107,14 +107,14 @@ let
     ];
 
     doCheck = false;
-    # Crawl4AI creates its cache directory while being imported. Set the base
-    # for every phase, because the import check runs with HOME unset.
-    CRAWL4_AI_BASE_DIRECTORY = "/build/crawl4ai-import-check";
-    # The sandbox sets HOME to /homeless-shelter (unwritable) and crawl4ai
-    # still expands ~ on import, so point HOME at the same writable dir.
+    # Crawl4AI creates its cache directory while being imported, and still
+    # expands ~ there. The sandbox sets HOME to /homeless-shelter, which is
+    # unwritable, so the import check fails with PermissionError. Point HOME
+    # at a writable dir before the import check runs.
+    CRAWL4_AI_BASE_DIRECTORY = "/build/crawl4ai-home";
     preFixup = ''
-      mkdir -p /build/crawl4ai-import-check
-      export HOME=/build/crawl4ai-import-check
+      mkdir -p ${CRAWL4_AI_BASE_DIRECTORY}
+      export HOME=${CRAWL4_AI_BASE_DIRECTORY}
     '';
     pythonImportsCheck = [ "crawl4ai" ];
   };
