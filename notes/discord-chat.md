@@ -12,5 +12,11 @@
   ^ the nuances are the most valuable to me.
 - when asked to do something that takes more than 10s, always use another agent and not block the current chat
 
+## commands
+- `discord send MSG --file PATH` posts the text with up to 10 files in one
+  message; `--reply-to ID` keeps it a reply. Text may be empty with a file.
+- `discord avatar --file PATH` sets the bot's profile picture from one PNG,
+  at most 10 MB, and prints the new hash. It never renames the bot.
+
 The live chat state is in `notes/state/discord-chat.md`, kept at most two
 sentences. It is not published with the repo.
