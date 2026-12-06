@@ -1,4 +1,8 @@
-"""Orchestrate T3 Code agents on homelab and asus.
+"""Orchestrate T3 Code agents through one homelab pairing.
+
+Homelab is the single entry point. asus answers through its linked
+environment id, so only homelab must be paired; pass --server asus to work
+there.
 
     agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
     agents activity [--minutes N{1..}]
@@ -219,17 +223,100 @@ def pairings() -> list[tuple[str, dict]]:
     return entries
 
 
-def picked(server: str | None) -> tuple[str, dict]:
-    """The one machine a verb works on: --server, or homelab."""
-    known = dict(pairings())
+_LINKS: dict[str, str] | None = None
+
+
+def links() -> dict[str, str]:
+    """Homelab's label to environment id map, cached per process.
+
+    The one cache over t3mcp.link_ids; routed_entries and picked both read
+    this, so the payload is parsed once per process.
+    """
+    global _LINKS
+    if _LINKS is None:
+        _, home = homelab()
+        _LINKS = t3mcp.link_ids(home)
+    return _LINKS
+
+
+def routed_entries() -> list[tuple[str, dict | None, str | None]]:
+    """Both machines as (name, entry, env) triples.
+
+    Entry is always a pairing and env carries the link, never hidden inside
+    the entry. When homelab is paired, asus rides homelab plus its link even
+    when a direct asus pairing exists, which then stays unused. Without
+    homelab, fall back to the config truth. A link lookup that fails leaves
+    asus without an entry so errors stay readable; only t3mcp.Failure is
+    caught here.
+    """
+    states = machine_states()
+    known = dict(states)
+    home = known.get(DEFAULT_MACHINE)
+    if home is None:
+        return [(name, entry, None) for name, entry in states]
+    try:
+        labels = links()
+    except t3mcp.Failure:
+        return [(DEFAULT_MACHINE, home, None), ("asus", None, None)]
+    env = labels.get("asus")
+    if not env:
+        return [(DEFAULT_MACHINE, home, None), ("asus", None, None)]
+    return [(DEFAULT_MACHINE, home, None), ("asus", dict(home, name="asus"), env)]
+
+
+def args_for(env: str | None, tool: str, arguments: dict) -> dict:
+    """The arguments with the route's environment id added, never overwriting.
+
+    Library injection lives here plus call below; CLI injection lives in
+    t3mcp.resolve plus t3mcp.command_call. Tools that take no environment id
+    never carry one, and a user value (link and unlink take it as their
+    target) always wins.
+    """
+    if not env or tool in t3mcp.NO_ENV_TOOLS:
+        return arguments
+    if "environmentId" in arguments:
+        return arguments
+    return {**arguments, "environmentId": env}
+
+
+async def call(session, tool: str, arguments: dict, env: str | None = None):
+    """Run one tool with the route's environment id added first."""
+    return await t3mcp.call_tool(session, tool, args_for(env, tool, arguments))
+
+
+def picked(server: str | None) -> tuple[str, dict, str | None]:
+    """The one machine a verb works on as (name, entry, env).
+
+    Entry is the pairing the session opens on; env is the link it routes
+    with. asus rides the homelab pairing through its linked environment id,
+    so only homelab must be paired. A direct asus pairing stays unused while
+    homelab is paired. Without homelab, fall back to a direct pairing.
+    """
+    if server is not None and server not in MACHINES:
+        raise Usage(f"{server} is not a machine agents drives; use homelab or asus")
     name = server or DEFAULT_MACHINE
-    if name not in known:
-        other = next((paired for paired in known if paired != name), None)
-        hint = f", or pass --server {other} to work on {other}" if other else ""
-        raise t3mcp.Failure(
-            f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first{hint}"
-        )
-    return name, known[name]
+    if name == DEFAULT_MACHINE:
+        machine, entry = homelab()
+        return machine, entry, None
+    home = dict(pairings()).get(DEFAULT_MACHINE)
+    if home is not None:
+        try:
+            labels = links()
+        except t3mcp.Failure as error:
+            raise t3mcp.Failure(
+                f"{name} is not paired and homelab did not answer its links: {error}"
+            )
+        if labels.get(name):
+            return name, dict(home, name=name), labels[name]
+        raise t3mcp.not_linked(name)
+    known = dict(pairings())
+    if not known:
+        raise unpaired()
+    if name in known:
+        return name, known[name], None
+    raise t3mcp.Failure(
+        f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
+    )
 
 
 def homelab() -> tuple[str, dict]:
@@ -243,20 +330,21 @@ def homelab() -> tuple[str, dict]:
     return DEFAULT_MACHINE, entry
 
 
-def spread(action, entries: list[tuple[str, dict]]) -> list:
-    """Run action(entry) on every machine at once; one failure stays one answer."""
+def spread(action, routes: list[tuple[str, dict, str | None]]) -> list:
+    """Run action(name, entry, env) on every machine at once."""
 
-    def attempt(entry):
+    def attempt(route):
+        name, entry, env = route
         try:
-            return action(entry)
+            return action(name, entry, env)
         except t3mcp.Failure as error:
             return error
         except Exception as error:  # noqa: BLE001 - one machine must not sink the rest
             return t3mcp.Failure(f"{type(error).__name__}: {error}")
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(entries)) as pool:
-        answers = list(pool.map(attempt, [entry for _, entry in entries]))
-    return [(name, answer) for (name, _), answer in zip(entries, answers)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(routes)) as pool:
+        answers = list(pool.map(attempt, routes))
+    return [(name, answer) for (name, _, _), answer in zip(routes, answers)]
 
 
 def bare(thread_id: str) -> str:
@@ -283,10 +371,6 @@ def short(thread_id: str, width: int = SHORT) -> str:
 
 def label(machine: str, thread_id: str) -> str:
     return f"{machine}/{short(thread_id)}"
-
-
-def ending(entry: dict) -> str:
-    return "renews while used" if entry.get("renewable") else f"ends {entry['expiresAt'][:10]}"
 
 
 def table(rows: list[tuple]) -> list[str]:
@@ -732,22 +816,21 @@ def task_short(task_id: str) -> str:
     return task_id.rsplit(":", 1)[-1][:SHORT]
 
 
-def access_mode(requested: str | None, entry: dict) -> str:
-    """The runtime mode to ask for, full access by default.
+RUNTIME_MODES = [
+    "read-only",
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+]
 
-    The pairing's access caps it, so a lower pairing gets a lower mode.
-    """
-    allowed = entry["access"]
-    if allowed not in t3mcp.ACCESS_LEVELS:
-        raise t3mcp.Failure(
-            f"{entry['name']}'s pairing records {allowed!r}, which is not an "
-            "access level; pair it again"
-        )
-    mode = requested or allowed
-    if t3mcp.ACCESS_LEVELS.index(mode) > t3mcp.ACCESS_LEVELS.index(allowed):
+
+def access_mode(requested: str | None) -> str:
+    """The runtime mode to ask for, full access by default."""
+    mode = requested or "full-access"
+    if mode not in RUNTIME_MODES:
         raise Usage(
-            f"{mode} is more than {entry['name']} allows; the pairing allows "
-            f"{allowed}. Use --mode {allowed} or lower."
+            f"{mode} is not a runtime mode; use one of {', '.join(RUNTIME_MODES)}"
         )
     if mode == "read-only":
         raise Usage(
@@ -829,23 +912,24 @@ def print_items(items: list[dict]) -> None:
         print(item_line(item))
 
 
-def route(target: str) -> tuple[list[tuple[str, dict, str]], bool]:
-    """The machines to try for an id, and whether the id already names one."""
+def route(target: str) -> tuple[list[tuple[str, dict, str | None, str]], bool]:
+    """The machines to try for an id as (name, entry, env, prefix) quads."""
     if "t3-thread://" in target:
         # The printed link is markdown, so drop the closing paren too.
         target = target.split("t3-thread://", 1)[1].rstrip("/)").rsplit("/", 1)[-1]
-    entries = pairings()
+    entries = [(name, entry, env) for name, entry, env in routed_entries() if entry is not None]
+    if not entries:
+        raise unpaired()
     machine, separator, prefix = target.partition("/")
-    known = dict(entries)
+    known = {name: (entry, env) for name, entry, env in entries}
     if separator:
         if machine in known:
-            return [(machine, known[machine], prefix)], True
+            entry, env = known[machine]
+            return [(machine, entry, env, prefix)], True
         if machine in MACHINES:
-            raise t3mcp.Failure(
-                f"{machine} is not paired; run `{T3MCP} pair {machine} --url URL` first"
-            )
+            raise t3mcp.not_linked(machine)
         raise Usage(f"{machine} is not a machine agents drives; use homelab or asus")
-    return [(name, entry, target) for name, entry in entries], False
+    return [(name, entry, env, target) for name, entry, env in entries], False
 
 
 def ambiguous(machine: str, prefix: str, matches: list[dict], verb: str) -> str:
@@ -906,15 +990,16 @@ async def threads_of(session, arguments: dict, limit: int | None = None) -> dict
     return merged
 
 
-async def all_threads(session) -> list[dict]:
+async def all_threads(session, env: str | None = None) -> list[dict]:
     """Every thread on a server, across projects, pages and subagents."""
     payload = await threads_of(
-        session, {"allProjects": True, "includeSubagents": True, "limit": 100}
+        session,
+        args_for(env, "t3_thread_list", {"allProjects": True, "includeSubagents": True, "limit": 100}),
     )
     return payload["threads"]
 
 
-async def projects_on(session) -> list[dict]:
+async def projects_on(session, env: str | None = None) -> list[dict]:
     """Every project the server lists, archived ones included."""
     projects = []
     seen = set()
@@ -923,7 +1008,7 @@ async def projects_on(session) -> list[dict]:
         query = {"limit": 100}
         if cursor is not None:
             query["cursor"] = cursor
-        page = await t3mcp.call_tool(session, "t3_project_list", query)
+        page = await call(session, "t3_project_list", query, env)
         for project in page.get("projects") or []:
             if project["id"] in seen:
                 continue
@@ -934,12 +1019,12 @@ async def projects_on(session) -> list[dict]:
             return projects
 
 
-async def resolve(session, machine: str, prefix: str, verb: str):
+async def resolve(session, env: str | None, machine: str, prefix: str, verb: str):
     """The thread a prefix names on this machine: (thread, problem), a miss is both None."""
     wanted = prefix.removeprefix("mcp:")
     matches = [
         thread
-        for thread in await all_threads(session)
+        for thread in await all_threads(session, env)
         if bare(thread["threadId"]).startswith(wanted)
         or tail(thread["threadId"]).startswith(wanted)
     ]
@@ -950,15 +1035,15 @@ async def resolve(session, machine: str, prefix: str, verb: str):
     return matches[0], None
 
 
-async def inside(session, machine: str, prefix: str, verb: str, action):
+async def inside(session, env: str | None, machine: str, prefix: str, verb: str, action):
     """Resolve the prefix and run action in this machine's session."""
-    thread, problem = await resolve(session, machine, prefix, verb)
+    thread, problem = await resolve(session, env, machine, prefix, verb)
     if problem is not None:
         return problem
     if thread is None:
         return Miss()
     try:
-        return thread, await action(session, machine, thread)
+        return thread, await action(session, env, machine, thread)
     except t3mcp.Failure as error:
         # It found the thread; another machine cannot hold the same one.
         return Failed(t3mcp.Failure(f"{machine}: {error}"))
@@ -973,10 +1058,10 @@ def on_agent(target: str, verb: str, action) -> tuple[str, dict, object]:
     tries, fixed = route(target)
     problems = []
     failed = False
-    for machine, entry, prefix in tries:
+    for machine, entry, env, prefix in tries:
 
-        def attempt(session, machine=machine, prefix=prefix):
-            return inside(session, machine, prefix, verb, action)
+        def attempt(session, machine=machine, env=env, prefix=prefix):
+            return inside(session, env, machine, prefix, verb, action)
 
         try:
             answer = t3mcp.run_mcp(entry, attempt)
@@ -1000,13 +1085,13 @@ def on_agent(target: str, verb: str, action) -> tuple[str, dict, object]:
     raise Usage("\n".join(problems))
 
 
-async def last_activity(session, thread_id: str) -> list[dict]:
+async def last_activity(session, thread_id: str, env: str | None = None) -> list[dict]:
     """The newest activity item worth printing, skipping a run's final checkpoint.
 
     T3 appends a checkpoint whose text is the changed-file summary, which says
     nothing on its own, so the item before it is the one that explains a stop.
     """
-    payload = await t3mcp.call_tool(
+    payload = await call(
         session,
         "t3_thread_read",
         {
@@ -1023,21 +1108,22 @@ async def last_activity(session, thread_id: str) -> list[dict]:
     return items[-1:]
 
 
-async def newest_user_item(session) -> dict | None:
+async def newest_user_item(session, env: str | None = None) -> dict | None:
     """This server's newest user message, from its newest three top-level threads.
 
     An activity page runs oldest to newest, so scan from its end; ten items per
     thread is the cap. A subagent is left out, as it is in the inbox: its parent
     thread carries the work that matters.
     """
-    page = await t3mcp.call_tool(
+    page = await call(
         session,
         "t3_thread_list",
         {"allProjects": True, "includeSubagents": False, "limit": ACTIVITY_THREADS},
+        env,
     )
     newest = None
     for thread in (page.get("threads") or [])[:ACTIVITY_THREADS]:
-        payload = await t3mcp.call_tool(
+        payload = await call(
             session,
             "t3_thread_read",
             {
@@ -1047,6 +1133,7 @@ async def newest_user_item(session) -> dict | None:
                 "maxCharsPerItem": 1,
                 "beforePosition": END,
             },
+            env,
         )
         for item in reversed((payload.get("items") or [])[-ACTIVITY_ITEMS:]):
             if item.get("createdBy") != "user":
@@ -1063,7 +1150,7 @@ async def newest_user_item(session) -> dict | None:
     return newest
 
 
-async def wait_run(session, thread_id: str, seconds: float):
+async def wait_run(session, thread_id: str, seconds: float, env: str | None = None):
     """Wait for the run within the deadline, then read what to print.
 
     The server ends one wait at 45 seconds, so a longer deadline takes more
@@ -1077,18 +1164,19 @@ async def wait_run(session, thread_id: str, seconds: float):
     deadline = time.monotonic() + seconds
     while True:
         remaining = max(1.0, deadline - time.monotonic())
-        waited = await t3mcp.call_tool(
+        waited = await call(
             session,
             "t3_thread_wait",
             {"threadId": thread_id, "timeoutMs": int(remaining * 1000)},
+            env,
         )
         if not waited.get("timedOut") or waited.get("next"):
             break
         if time.monotonic() >= deadline:
             break
     if waited.get("timedOut") or waited.get("status") not in FINISHED_STATUSES:
-        return waited, await last_activity(session, thread_id)
-    payload = await t3mcp.call_tool(
+        return waited, await last_activity(session, thread_id, env)
+    payload = await call(
         session,
         "t3_thread_read",
         {
@@ -1098,6 +1186,7 @@ async def wait_run(session, thread_id: str, seconds: float):
             "maxCharsPerItem": TAIL_CHARS,
             "beforePosition": END,
         },
+        env,
     )
     items = payload.get("items") or []
     assistant = [item for item in items if item.get("type") == "assistant_message"]
@@ -1106,7 +1195,7 @@ async def wait_run(session, thread_id: str, seconds: float):
         assistant = [item for item in assistant if item.get("runId") == run_id]
     if assistant:
         return waited, assistant[-1:]
-    return waited, await last_activity(session, thread_id)
+    return waited, await last_activity(session, thread_id, env)
 
 
 def exit_of(waited: dict | None, error=None) -> int:
@@ -1134,9 +1223,10 @@ def report_wait(
     return exit_of(waited)
 
 
-def fetch_threads(entry: dict, args):
+def fetch_threads(name: str, entry: dict, env: str | None, args):
     """One machine's threads on every page, and its project titles.
 
+    Name labels messages, entry opens the session, env routes the tools.
     A project miss comes back as a Problem. Subagents stay out, because the
     inbox lists only top-level threads and their parent carries their work.
     """
@@ -1148,11 +1238,12 @@ def fetch_threads(entry: dict, args):
         arguments["settled"] = False
     if args.search:
         arguments["titleContains"] = args.search
+    arguments = args_for(env, "t3_thread_list", arguments)
 
     async def load(session):
         title_error = None
         try:
-            projects = await projects_on(session)
+            projects = await projects_on(session, env)
         except t3mcp.Failure as error:
             # Without a title a thread still lists; only --project needs the list.
             if args.project is not None:
@@ -1169,7 +1260,7 @@ def fetch_threads(entry: dict, args):
         else:
             live = projects_of({"projects": projects})
             # allProjects would override projectId on the server.
-            project, problem = pick_project(live, args.project, entry["name"])
+            project, problem = pick_project(live, args.project, name)
             if problem is not None:
                 return Problem(problem)
             arguments["projectId"] = project["id"]
@@ -1179,8 +1270,8 @@ def fetch_threads(entry: dict, args):
         if "projectId" in arguments:
             task_arguments["projectId"] = arguments["projectId"]
         try:
-            payload = await t3mcp.call_tool(
-                session, "list_scheduled_tasks", task_arguments
+            payload = await call(
+                session, "list_scheduled_tasks", task_arguments, env
             )
             scheduled = payload.get("tasks") or []
         except t3mcp.Failure as error:
@@ -1199,12 +1290,11 @@ def fetch_threads(entry: dict, args):
 def command_ps(args) -> int:
     if args.project is not None and not args.project.strip():
         raise Usage("--project needs a name or path")
-    states = machine_states()
-    entries = [(name, entry) for name, entry in states if entry is not None]
-    if not entries:
+    states = routed_entries()
+    routes = [(name, entry, env) for name, entry, env in states if entry is not None]
+    if not routes:
         raise unpaired()
-    answers = spread(lambda entry: fetch_threads(entry, args), entries)
-    known = dict(entries)
+    answers = spread(lambda name, entry, env: fetch_threads(name, entry, env, args), routes)
     found, problems, payload, misses = [], [], {}, []
     scheduled = {}
     answered = False
@@ -1216,9 +1306,7 @@ def command_ps(args) -> int:
             continue
         if isinstance(answer, t3mcp.Failure):
             payload[name] = {"error": str(answer)}
-            problems.append(
-                (name, "no answer", "-", "", "", f"pairing {ending(known[name])}")
-            )
+            problems.append((name, "no answer", "-", "", "", "-"))
             continue
         page, titles = answer
         payload[name] = page
@@ -1238,12 +1326,15 @@ def command_ps(args) -> int:
         answered = True
         for thread in page.get("threads") or []:
             found.append((thread.get("updatedAt") or "", name, thread, titles))
-    for name, entry in states:
+    for name, entry, env in states:
         if entry is None:
-            payload[name] = {"error": f"{name} is not paired"}
-            problems.append(
-                (name, "not paired", "-", "", "", f"run `{T3MCP} pair {name} --url URL`")
-            )
+            if name != DEFAULT_MACHINE and {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None:
+                message = str(t3mcp.not_linked(name))
+                problems.append((name, "not linked", "-", "", "", t3mcp.LINK_HELP))
+            else:
+                message = f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
+                problems.append((name, "not paired", "-", "", "", message))
+            payload[name] = {"error": message}
     found.sort(key=lambda row: row[0], reverse=True)
     rows = [
         (
@@ -1281,21 +1372,30 @@ def command_ps(args) -> int:
 
 
 def command_activity(args) -> int:
-    entries = []
+    routes = []
     failures = []
     payload = {}
-    for name, entry in machine_states():
+    states = routed_entries()
+    home_present = {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None
+    for name, entry, env in states:
         if entry is None:
-            failures.append((name, f"{name} is not paired"))
-            payload[name] = {"error": f"{name} is not paired"}
+            if name != DEFAULT_MACHINE and home_present:
+                message = str(t3mcp.not_linked(name))
+            else:
+                message = f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
+            failures.append((name, message))
+            payload[name] = {"error": message}
         else:
-            entries.append((name, entry))
+            routes.append((name, entry, env))
 
-    answers = (
-        spread(lambda entry: t3mcp.run_mcp(entry, newest_user_item), entries)
-        if entries
-        else []
-    )
+    def check(name, entry, env):
+
+        async def load(session):
+            return await newest_user_item(session, env)
+
+        return t3mcp.run_mcp(entry, load)
+
+    answers = spread(check, routes) if routes else []
     newest = None
     for name, answer in answers:
         if isinstance(answer, t3mcp.Failure):
@@ -1336,11 +1436,19 @@ def command_activity(args) -> int:
 
 
 def command_projects(args) -> int:
-    states = machine_states()
-    entries = [(name, entry) for name, entry in states if entry is not None]
-    if not entries:
+    states = routed_entries()
+    routes = [(name, entry, env) for name, entry, env in states if entry is not None]
+    if not routes:
         raise unpaired()
-    answers = spread(lambda entry: t3mcp.run_mcp(entry, projects_on), entries)
+
+    def check(name, entry, env):
+
+        async def load(session):
+            return await projects_on(session, env)
+
+        return t3mcp.run_mcp(entry, load)
+
+    answers = spread(check, routes)
     payload, rows, empty, notes = {}, [], [], []
     answered = False
     for name, answer in answers:
@@ -1358,10 +1466,14 @@ def command_projects(args) -> int:
             (name, project.get("title") or "", project.get("workspaceRoot") or "")
             for project in projects
         ]
-    for name, entry in states:
+    for name, entry, env in states:
         if entry is None:
-            payload[name] = {"error": f"{name} is not paired"}
-            notes.append(f"{name} is not paired")
+            if name != DEFAULT_MACHINE and {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None:
+                message = str(t3mcp.not_linked(name))
+            else:
+                message = f"{name} is not paired"
+            payload[name] = {"error": message}
+            notes.append(message)
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK if answered else EXIT_FAILED
@@ -1406,7 +1518,7 @@ def project_root(machine: str, path: str, create: bool) -> Path:
 
 def command_project_add(args) -> int:
     """Register a directory on one machine as a project."""
-    machine, entry = picked(args.server)
+    machine, entry, env = picked(args.server)
     if not args.path.strip():
         raise Usage("PATH is empty")
     root = project_root(machine, args.path, args.create)
@@ -1421,7 +1533,9 @@ def command_project_add(args) -> int:
     arguments = {"title": title, "workspaceRoot": str(root)}
     if args.create:
         arguments["createWorkspaceRootIfMissing"] = True
-    project = t3mcp.one(entry, "t3_project_create", **arguments)
+    project = t3mcp.one(
+        entry, "t3_project_create", **args_for(env, "t3_project_create", arguments)
+    )
     if args.json:
         print(json.dumps(project, indent=2, ensure_ascii=False))
         return EXIT_OK
@@ -1434,14 +1548,14 @@ def command_project_add(args) -> int:
 
 def command_project_remove(args) -> int:
     """Delete one machine's project registration; the folder stays."""
-    machine, entry = picked(args.server)
+    machine, entry, env = picked(args.server)
     if not args.project.strip():
         raise Usage("PROJECT is empty")
 
     async def remove(session):
         projects = [
             project
-            for project in await projects_on(session)
+            for project in await projects_on(session, env)
             if not project.get("deletedAt")
         ]
         project, problem = pick_project(projects, args.project, machine)
@@ -1450,7 +1564,7 @@ def command_project_remove(args) -> int:
         arguments = {"projectId": project["id"]}
         if args.force:
             arguments["force"] = True
-        deleted = await t3mcp.call_tool(session, "t3_project_delete", arguments)
+        deleted = await call(session, "t3_project_delete", arguments, env)
         return deleted, project
 
     answer = t3mcp.run_mcp(entry, remove)
@@ -1473,9 +1587,9 @@ def started_line(machine: str, started: dict) -> str:
     ).rstrip()
 
 
-async def snooze(session, thread_id: str) -> dict:
+async def snooze(session, thread_id: str, env: str | None = None) -> dict:
     """Hide a thread from the user until `agents inbox` wakes it."""
-    return await t3mcp.call_tool(
+    return await call(
         session,
         "t3_thread_organize",
         {
@@ -1483,12 +1597,13 @@ async def snooze(session, thread_id: str) -> dict:
             "action": "snooze",
             "snoozedUntil": SNOOZE_UNTIL,
         },
+        env,
     )
 
 
 def command_start(args) -> int:
-    machine, entry = picked(args.server)
-    mode = access_mode(args.mode, entry)
+    machine, entry, env = picked(args.server)
+    mode = access_mode(args.mode)
     arguments = {
         "title": args.title,
         "modelSelection": model_for(machine, args.heavy),
@@ -1505,20 +1620,20 @@ def command_start(args) -> int:
 
     async def launch(session):
         if args.project:
-            projects = projects_of({"projects": await projects_on(session)})
+            projects = projects_of({"projects": await projects_on(session, env)})
             project, problem = pick_project(projects, args.project, machine)
             if problem is not None:
                 return Problem(problem)
             arguments["projectId"] = project["id"]
         else:
             arguments["scratch"] = True
-        started = await t3mcp.call_tool(session, "t3_thread_launch", arguments)
+        started = await call(session, "t3_thread_launch", arguments, env)
         if not args.json:
             # The id must reach stdout before anything that can hang.
             print(started_line(machine, started), flush=True)
         warning = None
         try:
-            await snooze(session, started["threadId"])
+            await snooze(session, started["threadId"], env)
         except t3mcp.Failure as error:
             warning = t3mcp.Failure(
                 f"could not snooze {label(machine, started['threadId'])}: {error}"
@@ -1527,7 +1642,7 @@ def command_start(args) -> int:
             return started, None, [], None, warning
         try:
             waited, items = await wait_run(
-                session, started["threadId"], WAIT_SECONDS
+                session, started["threadId"], WAIT_SECONDS, env
             )
         except t3mcp.Failure as error:
             return (
@@ -1564,8 +1679,8 @@ def command_start(args) -> int:
 
 
 def command_wait(args) -> int:
-    async def action(session, machine, thread):
-        return await wait_run(session, thread["threadId"], args.timeout)
+    async def action(session, env, machine, thread):
+        return await wait_run(session, thread["threadId"], args.timeout, env)
 
     machine, thread, (waited, items) = on_agent(args.id, "wait", action)
     if args.json:
@@ -1584,8 +1699,8 @@ def command_read(args) -> int:
     # filling --limit; a single page is all it looks at.
     fetch = READ_ITEMS if args.no_toolcalls else args.limit
 
-    async def action(session, machine, thread):
-        return await t3mcp.call_tool(
+    async def action(session, env, machine, thread):
+        return await call(
             session,
             "t3_thread_read",
             {
@@ -1595,6 +1710,7 @@ def command_read(args) -> int:
                 "maxCharsPerItem": cap,
                 "beforePosition": END,
             },
+            env,
         )
 
     _, _, payload = on_agent(args.id, "read", action)
@@ -1621,7 +1737,7 @@ def command_send(args) -> int:
     if not message.strip():
         raise Usage("send needs a message; it read nothing")
 
-    async def action(session, machine, thread):
+    async def action(session, env, machine, thread):
         arguments = {"threadId": thread["threadId"], "message": message}
         if args.fresh:
             arguments["freshContext"] = True
@@ -1629,14 +1745,14 @@ def command_send(args) -> int:
         # the launch's own indefinite snooze: a real wake time belongs to the
         # user or to T3's limit recovery, and re-snoozing would clobber it.
         mine = thread.get("snoozedUntil") == SNOOZE_UNTIL
-        sent = await t3mcp.call_tool(session, "t3_thread_send", arguments)
+        sent = await call(session, "t3_thread_send", arguments, env)
         if not args.json:
             # The id must reach stdout before anything that can hang.
             print(f"sent {label(machine, thread['threadId'])}", flush=True)
         warning = None
         if mine:
             try:
-                await snooze(session, thread["threadId"])
+                await snooze(session, thread["threadId"], env)
             except t3mcp.Failure as error:
                 warning = t3mcp.Failure(
                     f"sent {label(machine, thread['threadId'])} but could not "
@@ -1646,7 +1762,7 @@ def command_send(args) -> int:
             return sent, None, [], None, warning
         try:
             waited, items = await wait_run(
-                session, thread["threadId"], WAIT_SECONDS
+                session, thread["threadId"], WAIT_SECONDS, env
             )
         except t3mcp.Failure as error:
             return (
@@ -1682,11 +1798,11 @@ def command_send(args) -> int:
 
 
 def command_stop(args) -> int:
-    async def action(session, machine, thread):
+    async def action(session, env, machine, thread):
         arguments = {"threadId": thread["threadId"], "stop": True}
         if args.reason:
             arguments["reason"] = args.reason
-        return await t3mcp.call_tool(session, "t3_thread_interrupt", arguments)
+        return await call(session, "t3_thread_interrupt", arguments, env)
 
     machine, thread, payload = on_agent(args.id, "stop", action)
     if args.json:
@@ -1702,11 +1818,12 @@ def command_stop(args) -> int:
 def command_settle(args) -> int:
     action_name = "unsettle" if args.reopen else "settle"
 
-    async def action(session, machine, thread):
-        return await t3mcp.call_tool(
+    async def action(session, env, machine, thread):
+        return await call(
             session,
             "t3_thread_organize",
             {"threadId": thread["threadId"], "action": action_name},
+            env,
         )
 
     machine, thread, payload = on_agent(args.id, "settle", action)
@@ -1718,8 +1835,8 @@ def command_settle(args) -> int:
 
 
 def command_snooze(args) -> int:
-    async def action(session, machine, thread):
-        return await snooze(session, thread["threadId"])
+    async def action(session, env, machine, thread):
+        return await snooze(session, thread["threadId"], env)
 
     machine, thread, payload = on_agent(args.id, "snooze", action)
     if args.json:
@@ -1730,18 +1847,20 @@ def command_snooze(args) -> int:
 
 
 def command_inbox(args) -> int:
-    async def action(session, machine, thread):
+    async def action(session, env, machine, thread):
         if thread.get("settled"):
             # A settled thread stays out of the inbox, so reopen it first.
-            await t3mcp.call_tool(
+            await call(
                 session,
                 "t3_thread_organize",
                 {"threadId": thread["threadId"], "action": "unsettle"},
+                env,
             )
-        return await t3mcp.call_tool(
+        return await call(
             session,
             "t3_thread_organize",
             {"threadId": thread["threadId"], "action": "unsnooze"},
+            env,
         )
 
     machine, thread, payload = on_agent(args.id, "inbox", action)
@@ -1770,13 +1889,14 @@ def command_schedule(args) -> int:
         if when is not None and when <= datetime.now(timezone.utc):
             raise Usage(f"{schedule['runAt']} is not in the future")
     machine, entry = homelab()
+    env = None
     # Read the key before creating anything: a missing model must not leave a
     # schedule that runs on whatever model the caller happened to use.
     pin_model = model_for(machine, args.heavy)
 
     async def setup(session):
         warnings = []
-        projects = projects_of({"projects": await projects_on(session)})
+        projects = projects_of({"projects": await projects_on(session, env)})
         if args.project is not None:
             if not args.project.strip():
                 return Problem("--project needs a name or path")
@@ -1793,7 +1913,7 @@ def command_schedule(args) -> int:
             )
         title = Path(args.prompt).stem
         tasks = (
-            await t3mcp.call_tool(session, "list_scheduled_tasks", {})
+            await call(session, "list_scheduled_tasks", {}, env)
         ).get("tasks") or []
         matches = title_matches(tasks, title, project["id"])
         if len(matches) > 1:
@@ -1852,7 +1972,7 @@ def command_schedule(args) -> int:
             arguments["enabled"] = False
         elif not matches:
             arguments["enabled"] = True
-        task = await t3mcp.call_tool(session, "schedule_task", arguments)
+        task = await call(session, "schedule_task", arguments, env)
         # Tasks created elsewhere, such as a webhook, can report this.
         if task.get("blockedByPolicy"):
             blocked = True
@@ -1869,10 +1989,11 @@ def command_schedule(args) -> int:
         async def bound_now() -> str | None:
             """The task's bound thread, after the scheduler may have run it."""
             try:
-                payload = await t3mcp.call_tool(
+                payload = await call(
                     session,
                     "list_scheduled_tasks",
                     {"scheduledTaskId": task["scheduledTaskId"]},
+                    env,
                 )
             except t3mcp.Failure:
                 return None
@@ -1903,7 +2024,7 @@ def command_schedule(args) -> int:
             """Write the id pointer and enable the task in one call."""
             thread = bare(thread)
             try:
-                updated = await t3mcp.call_tool(
+                updated = await call(
                     session,
                     "schedule_task",
                     {
@@ -1911,6 +2032,7 @@ def command_schedule(args) -> int:
                         "prompt": pointer_prompt(path, root, thread),
                         "enabled": True,
                     },
+                    env,
                 )
                 task.update(updated)
                 task["boundThreadId"] = thread
@@ -1937,10 +2059,11 @@ def command_schedule(args) -> int:
         started_now = False
         if thread_id is None and will_run:
             try:
-                started = await t3mcp.call_tool(
+                started = await call(
                     session,
                     "run_scheduled_task_now",
                     {"taskId": task["scheduledTaskId"]},
+                    env,
                 )
             except t3mcp.Failure as error:
                 thread_id = await bound_now()
@@ -1973,13 +2096,14 @@ def command_schedule(args) -> int:
             # The MCP schema has no model field. A task keeps the model of its
             # creator, so pin the bound thread; a rebind needs a re-run.
             try:
-                await t3mcp.call_tool(
+                await call(
                     session,
                     "t3_thread_configure",
                     {
                         "threadId": bare(thread_id),
                         "modelSelection": pin_model,
                     },
+                    env,
                 )
             except t3mcp.Failure as error:
                 fatal = True
@@ -2042,11 +2166,12 @@ def command_schedule_list(args) -> int:
     if args.project is not None and not args.project.strip():
         raise Usage("--project needs a name or path")
     machine, entry = homelab()
+    env = None
 
     async def load(session):
         title_error = None
         try:
-            all_projects = await projects_on(session)
+            all_projects = await projects_on(session, env)
         except t3mcp.Failure as error:
             # Without a title a task still lists; only --project needs the list.
             if args.project is not None:
@@ -2067,7 +2192,7 @@ def command_schedule_list(args) -> int:
                 return Problem(problem)
             arguments["projectId"] = project["id"]
         tasks = (
-            await t3mcp.call_tool(session, "list_scheduled_tasks", arguments)
+            await call(session, "list_scheduled_tasks", arguments, env)
         ).get("tasks") or []
         return tasks, titles, title_error
 
@@ -2131,6 +2256,7 @@ def command_schedule_cancel(args) -> int:
     if not wanted:
         raise Usage("--cancel needs a title or task id")
     machine, entry = homelab()
+    env = None
     tasks = t3mcp.one(entry, "list_scheduled_tasks").get("tasks") or []
     matches = task_matches(tasks, wanted)
     if not matches:
@@ -2146,19 +2272,21 @@ def command_schedule_cancel(args) -> int:
     task = matches[0]
 
     async def remove(session):
-        deleted = await t3mcp.call_tool(
+        deleted = await call(
             session,
             "delete_scheduled_task",
             {"scheduledTaskId": task["scheduledTaskId"]},
+            env,
         )
         warnings = []
         thread_id = bare(task["boundThreadId"]) if task.get("boundThreadId") else None
         if thread_id:
             try:
-                await t3mcp.call_tool(
+                await call(
                     session,
                     "t3_thread_organize",
                     {"threadId": thread_id, "action": "settle"},
+                    env,
                 )
             except t3mcp.Failure as error:
                 warnings.append(
@@ -2245,10 +2373,9 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--mode",
-        choices=t3mcp.ACCESS_LEVELS,
-        help="runtime mode; full access is the default, capped by the "
-        "pairing's access, and approval-required is the lowest because T3 "
-        "has no read-only launch",
+        choices=RUNTIME_MODES,
+        help="runtime mode; full access is the default, and approval-required "
+        "is the lowest because T3 has no read-only launch",
     )
     parser.add_argument("--wait", action="store_true", help="wait for the first run")
 
@@ -2256,7 +2383,7 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agents",
-        description="Orchestrate T3 Code agents on homelab and asus.",
+        description="Orchestrate T3 Code agents through one homelab pairing.",
         epilog="Exit status is 0 when the work finished, 1 when the command "
         "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
         "when a waited thread is still running. A snooze warning after a "

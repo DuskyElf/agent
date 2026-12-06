@@ -1,33 +1,33 @@
-"""Call a T3 Code server's MCP tools from a shell.
+"""Reach every linked T3 Code environment through one homelab pairing.
 
-    t3mcp {pair NAME --url URL [--code CODE] [--access read-only|approval-required|auto-accept-edits|auto|full-access] | servers | default NAME | unpair NAME | tools [--server NAME] | call TOOL ['<json>' | -] [--server NAME]}
+    t3mcp {pair NAME --url URL [--code CODE] | servers | default NAME | unpair NAME | tools [--server NAME] | call TOOL ['<json>' | -] [--server NAME]}
 
-Every tool the server advertises is reachable through `call`; this script only
-hardcodes the pairing handshake. Pairing is T3's own MCP OAuth flow without a
-browser: register a client, pass a one-time pairing code to the approval
-endpoint, exchange the returned code for a session token, then speak MCP over
-the server's /mcp endpoint. A full-access pairing registers the client as a
-peer link, so the server renews its session to 30 days on use, at most once a
-day, and only about 30 idle days end it. Lower access levels get a fixed 30-day
-session. Peer links need Linked environments on in the server's Settings, under
-Labs; without it the pairing is refused, and an existing link's calls fail with
-403.
+Homelab is the single entry point. Its server links the other machines, so a
+call that names asus runs on homelab with the environment id T3 lists for
+that link. A direct asus pairing, when one exists, stays unused. `t3_environment_links` shows the ids by label. A tool that takes
+no environment id runs on homelab itself, and the call says so.
 
-`pair --access` picks what the paired agent may do on that server: read-only,
-approval-required (the default), auto-accept-edits, auto, or full-access.
+Pairing is T3's own MCP OAuth without a browser: register a client, pass a
+one-time pairing code to the approval endpoint, exchange the returned code
+for a session token, then speak MCP over the server's /mcp endpoint. Every
+pairing registers as a peer link, so the session renews while it is used.
+Linked environments must be on in the server's Settings, under Labs, or the
+pairing is refused.
 
-Config lives in ~/.pi/user/t3mcp/config.json with one entry per paired server,
-so a tool call can target this machine or another one by name. `servers` lists
-them with a * on the default, `tools --server NAME` prints each tool's name,
-description and input schema, `call TOOL ARGS` runs one, and `default NAME`
-chooses what a call without --server uses. That argument falls back to
-$T3MCP_SERVER, then the default, then the only paired server.
+Config lives in ~/.pi/user/t3mcp/config.json with one entry per paired
+server, each holding only url and token. Older entries that also store
+access or expiry still load, and the extra keys are ignored. `servers`
+lists the entries with a * on the default, `tools --server NAME` prints
+each tool's name, description and input schema, `call TOOL ARGS` runs one,
+and `default NAME` chooses what a call without --server uses. That argument
+falls back to $T3MCP_SERVER, then the default, then the only paired server.
 
-Arguments are a JSON object, or - for stdin. Most thread tools need a threadId,
-and this client runs outside a thread, so list threads first and pass one.
+Arguments are a JSON object, or - for stdin. Most thread tools need a
+threadId, and this client runs outside a thread, so list threads first and
+pass one.
 
-Exit status is 0 on success, 1 when the CLI or the tool failed (a tool error
-body still goes to stdout), and 2 for a usage mistake.
+Exit status is 0 on success, 1 when the CLI or the tool failed (a tool
+error body still goes to stdout), and 2 for a usage mistake.
 """
 
 import argparse
@@ -51,32 +51,52 @@ from mcp import ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.types import CallToolResult, PaginatedRequestParams
 
-ACCESS_LEVELS = [
-    "read-only",
-    "approval-required",
-    "auto-accept-edits",
-    "auto",
-    "full-access",
-]
-SERVER_KEYS = ("url", "token", "access", "expiresAt")
+SERVER_KEYS = ("url", "token")
+# One line for every "not linked" error, so agents.py reuses it instead of
+# copying the sentence. t3mcp.link_ids parses the payload; agents.links
+# caches it. CLI injection lives here (resolve plus command_call); library
+# injection lives in agents.args_for plus agents.call. Keep it that way.
+LINK_HELP = "turn Linked environments on in T3 Settings, under Labs, then retry"
+# Tools that take no environment id, probed live on 2026-12-06: every
+# thread, project and schedule tool takes one, and these do not. A call for
+# a linked machine that names one of these runs on homelab itself.
+NO_ENV_TOOLS = frozenset(
+    [
+        "t3_environment_links",
+        "t3_attachment_prepare_upload",
+        "t3_attachment_discard",
+        "t3_thread_send_attachments",
+        "t3_theme_read",
+        "t3_theme_set",
+        "list_issues",
+        "read_issue",
+        "create_issue",
+        "comment_on_issue",
+        "set_issue_state",
+        "link_issue",
+        "unlink_issue",
+        "list_thread_issues",
+    ]
+)
 # Nothing listens on this address; the approval response carries the code.
 REDIRECT_URI = "http://127.0.0.1/t3code-peer-link"
 CALL_TIMEOUT = datetime.timedelta(minutes=10)
 # A peer that is asleep must fail fast; tool calls get CALL_TIMEOUT instead.
 CONNECT_TIMEOUT = 30
-# Only the probe in link_expiry sends this; the SDK negotiates its own.
-PROTOCOL_VERSION = "2025-06-18"
 
 
 # Library interface. agents.py imports this module and uses these names, so a
 # change to one may mean editing agents.py too:
-#   ACCESS_LEVELS  access levels, weakest first
-#   Failure        a problem printed as-is, exit status 1
-#   call_tool      one tool's payload, or Failure with the tool's message
-#   describe_error an exception group flattened into text
-#   load_config    the parsed ~/.pi/user/t3mcp/config.json
-#   one            one tool call on a server entry, in a new session
-#   run_mcp        an action run in a session for a server entry
+#   Failure         a problem printed as-is, exit status 1
+#   LINK_HELP       the shared "not linked" hint
+#   NO_ENV_TOOLS    tools that take no environment id
+#   call_tool       one tool's payload, or Failure with the tool's message
+#   describe_error  an exception group flattened into text
+#   link_ids        homelab's label to environment id map
+#   load_config     the parsed ~/.pi/user/t3mcp/config.json
+#   not_linked      the Failure for a label homelab does not link
+#   one             one tool call on a server entry, in a session of its own
+#   run_mcp         an action run in a session for a server entry
 # Everything else in this file, including command_* and main, is internal.
 
 
@@ -99,6 +119,7 @@ def load_config() -> dict:
     if not isinstance(config, dict) or not isinstance(config.get("servers", {}), dict):
         raise Failure(f"{path} is not a t3mcp config")
     for name, entry in config.get("servers", {}).items():
+        # Older entries carry access and expiresAt; only url and token matter.
         if not isinstance(entry, dict) or any(key not in entry for key in SERVER_KEYS):
             raise Failure(
                 f"{path}: server {name} needs {', '.join(SERVER_KEYS)}; "
@@ -199,78 +220,20 @@ def base64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def terminate_mcp_session(origin: str, token: str, session_id: str) -> None:
-    """Delete the throwaway session the renewal probe opened."""
-    request = urllib.request.Request(
-        origin + "/mcp",
-        headers={
-            "authorization": "Bearer " + token,
-            "mcp-session-id": session_id,
+def pair(origin: str, code: str, name: str) -> dict:
+    """The session fields for a fresh pairing code, always a full-access peer link."""
+    registered = post(
+        origin,
+        "/oauth/mcp/register",
+        {
+            # The name is what the server lists under Sharing & access, as
+            # t3mcp:<name>. The software id asks for a peer link, which
+            # renews its session while it is used.
+            "client_name": f"t3mcp:{name}",
+            "redirect_uris": [REDIRECT_URI],
+            "software_id": "t3code-peer-link",
         },
-        method="DELETE",
     )
-    try:
-        urllib.request.urlopen(request, timeout=CONNECT_TIMEOUT).close()
-    except Exception:  # noqa: BLE001 - best effort; the probe's answer stands
-        pass
-
-
-def link_expiry(origin: str, token: str) -> tuple[str | None, bool]:
-    """The server's renewal expiry for this token, and whether it answered.
-
-    The server adds t3-link-expires-at to an authenticated MCP response exactly
-    when the session is a peer link. The SDK hides response headers, so ask with
-    a bare initialize request, read the header, then delete that session. A
-    probe that cannot finish says so rather than claiming the session is fixed.
-    """
-    request = urllib.request.Request(
-        origin + "/mcp",
-        data=json.dumps(
-            {
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "t3mcp", "version": "1"},
-                },
-            }
-        ).encode(),
-        headers={
-            "content-type": "application/json",
-            "accept": "application/json, text/event-stream",
-            "authorization": "Bearer " + token,
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=CONNECT_TIMEOUT) as response:
-            expiry = response.headers.get("t3-link-expires-at")
-            session_id = response.headers.get("mcp-session-id")
-    except Exception:  # noqa: BLE001 - the SDK call already proved the session
-        return None, False
-    if session_id:
-        terminate_mcp_session(origin, token, session_id)
-    return expiry, True
-
-
-def pair(origin: str, access: str, code: str, name: str) -> dict:
-    """Return the session fields for a fresh pairing code."""
-    payload = {
-        # The name is what the server lists under Sharing & access, as
-        # t3mcp:<name>.
-        "client_name": f"t3mcp:{name}",
-        "redirect_uris": [REDIRECT_URI],
-    }
-    if access == "full-access":
-        # A peer link renews its session on use, but T3 also treats it as a
-        # linked environment: below full access it may change only work that
-        # link started, so ask for one only at the level that is not fenced.
-        # The string is the one T3 Code 0.1.11 compares; another version may
-        # read it as an ordinary client and keep the fixed 30-day session.
-        payload["software_id"] = "t3code-peer-link"
-    registered = post(origin, "/oauth/mcp/register", payload)
     verifier = secrets.token_urlsafe(32)
     state = secrets.token_urlsafe(16)
     resource = origin + "/mcp"
@@ -287,7 +250,7 @@ def pair(origin: str, access: str, code: str, name: str) -> dict:
                 "state": state,
                 "resource": resource,
             },
-            "decision": {"_tag": "pairing-code", "access": access, "code": code},
+            "decision": {"_tag": "pairing-code", "access": "full-access", "code": code},
         },
     )
     query = urllib.parse.parse_qs(
@@ -313,15 +276,7 @@ def pair(origin: str, access: str, code: str, name: str) -> dict:
         },
         form=True,
     )
-    expires_at = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(
-        seconds=token.get("expires_in", 0)
-    )
-    return {
-        "url": origin,
-        "token": token["access_token"],
-        "access": access,
-        "expiresAt": expires_at.isoformat(timespec="seconds"),
-    }
+    return {"url": origin, "token": token["access_token"]}
 
 
 def server_entry(config: dict, requested: str | None) -> tuple[str, dict]:
@@ -345,10 +300,51 @@ def server_entry(config: dict, requested: str | None) -> tuple[str, dict]:
     return name, servers[name]
 
 
+def link_ids(home: dict) -> dict[str, str]:
+    """Homelab's label to environment id map, the one place that parses it."""
+    payload = one(home, "t3_environment_links")
+    found = {}
+    for link in payload.get("links") or []:
+        if link.get("label") and link.get("environmentId"):
+            found[link["label"]] = link["environmentId"]
+    return found
+
+
+def not_linked(label: str) -> Failure:
+    """The Failure for a label homelab does not link."""
+    return Failure(f"{label} is not linked to homelab; {LINK_HELP}")
+
+
+def linked_env(home: dict, label: str) -> str:
+    """The environment id homelab lists under this label."""
+    ids = link_ids(home)
+    if ids.get(label):
+        return ids[label]
+    raise not_linked(label)
+
+
+def resolve(config: dict, requested: str | None) -> tuple[str, dict, str | None]:
+    """The label a call runs as, the entry its session opens on, plus env.
+
+    Homelab is the single entry point: when homelab is paired, any other name
+    resolves through its link even when that name is also paired on its own.
+    A direct asus pairing is then unused. The first item keeps the requested
+    label so output reads right, while the entry stays homelab so repair
+    hints point at the pairing that needs it.
+    """
+    servers = config.get("servers", {})
+    if requested is not None and requested != "homelab" and "homelab" in servers:
+        home = dict(servers["homelab"], name="homelab")
+        return requested, home, linked_env(home, requested)
+    name, entry = server_entry(config, requested)
+    return name, dict(entry, name=name), None
+
+
 def expired_message(entry: dict) -> str:
+    url = entry.get("url", "URL")
     return (
-        f"the session for {entry['name']} was refused; it expired or was revoked. "
-        f"Run `t3mcp pair {entry['name']} --url {entry['url']}` with a fresh code."
+        f"the session for {entry['name']} was refused; pair it again with "
+        f"`t3mcp pair {entry['name']} --url {url}` and a fresh code"
     )
 
 
@@ -412,9 +408,8 @@ def run_mcp(entry: dict, action):
                 raise Failure(expired_message(entry))
             if status == 403:
                 raise Failure(
-                    f"{entry['name']} refused the call (403). If it is a peer link, "
-                    "Linked environments may be off on that machine (Settings → "
-                    "Labs); otherwise the session lacks a scope this tool needs."
+                    f"{entry['name']} refused the call (403). Linked environments "
+                    "may be off on that machine (Settings, Labs)."
                 )
             if "forbidden" in text.lower():
                 raise Failure(f"{entry['name']} refused the call: {text}")
@@ -520,39 +515,17 @@ def command_pair(args) -> int:
             raise Failure("no pairing code; pass --code or run it on a terminal")
     if not code:
         raise Failure("a pairing code is required")
-    entry = pair(origin, args.access, code, args.name)
+    entry = pair(origin, code, args.name)
     # Prove the session works before it is the thing later calls rely on.
     entry["name"] = args.name
     tools = run_mcp(entry, all_tools)
-    # A full-access pairing asks to be a peer link; only the server's own
-    # header proves it agreed, and a probe that cannot finish stays unknown
-    # rather than claiming a lifetime nobody observed.
-    renewal: bool | None = False
-    if args.access == "full-access":
-        renewal = None
-        expiry, answered = link_expiry(origin, entry["token"])
-        if expiry is not None:
-            entry["expiresAt"] = expiry
-            renewal = True
-        elif answered:
-            renewal = False
     config = load_config()
-    stored = {key: entry[key] for key in SERVER_KEYS}
-    if renewal:
-        stored["renewable"] = True
-    config.setdefault("servers", {})[args.name] = stored
+    config.setdefault("servers", {})[args.name] = {
+        key: entry[key] for key in SERVER_KEYS
+    }
     config.setdefault("default", args.name)
     save_config(config)
-    if renewal:
-        ending = "renews while used; about 30 idle days ends it"
-    elif renewal is None:
-        ending = f"session ends {entry['expiresAt']} (renewal not confirmed)"
-    else:
-        ending = f"session ends {entry['expiresAt']}"
-    print(
-        f"paired {args.name} at {origin} ({entry['access']}), "
-        f"{len(tools)} tools, {ending}"
-    )
+    print(f"paired {args.name} at {origin} (full-access), {len(tools)} tools")
     return 0
 
 
@@ -565,12 +538,13 @@ def command_servers(args) -> int:
     default = config.get("default")
     for name, entry in sorted(servers.items()):
         marker = "*" if name == default else " "
-        ending = (
-            "renews while used"
-            if entry.get("renewable")
-            else f"ends {entry['expiresAt']}"
+        print(f"{marker} {name}\t{entry['url']}")
+    if "homelab" in servers and "asus" in servers:
+        print(
+            "note: asus calls route via the homelab link; "
+            "its own pairing stays unused",
+            file=sys.stderr,
         )
-        print(f"{marker} {name}\t{entry['url']}\t{entry['access']}\t{ending}")
     return 0
 
 
@@ -600,21 +574,21 @@ def command_unpair(args) -> int:
         config.pop("default")
     save_config(config)
     print(f"unpaired {args.name} locally")
-    detail = (
-        "the server renews it while it is used"
-        if entry.get("renewable")
-        else f"its recorded expiry is {entry['expiresAt']}"
-    )
     print(
-        f"this does not revoke the server session; {detail}. Revoke it there "
-        "with `t3 auth session revoke ID`, or in Settings → Sharing & access."
+        "this does not revoke the server session. Revoke it there "
+        "with `t3 auth session revoke ID`, or in Settings, Sharing & access."
     )
     return 0
 
 
 def command_tools(args) -> int:
-    name, entry = server_entry(load_config(), args.server)
-    entry["name"] = name
+    name, entry, env = resolve(load_config(), args.server)
+    if env is not None:
+        print(
+            f"t3mcp: {name} shares homelab's tools; "
+            f"listing them on homelab for {name}",
+            file=sys.stderr,
+        )
     tools = run_mcp(entry, all_tools)
     print(
         json.dumps(
@@ -634,9 +608,19 @@ def command_tools(args) -> int:
 
 
 def command_call(args) -> int:
-    name, entry = server_entry(load_config(), args.server)
-    entry["name"] = name
+    name, entry, env = resolve(load_config(), args.server)
     arguments = read_arguments(args.arguments)
+    if env is not None:
+        if args.tool in NO_ENV_TOOLS:
+            print(
+                f"t3mcp: {args.tool} takes no environment id; "
+                f"running it on homelab for {name}",
+                file=sys.stderr,
+            )
+        else:
+            # Never clobber: link and unlink take environmentId as their
+            # target, so a user value wins over the route.
+            arguments.setdefault("environmentId", env)
     result = require_call_result(
         args.tool,
         run_mcp(
@@ -653,7 +637,8 @@ def command_call(args) -> int:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="t3mcp",
-        description="Call a paired T3 Code server's MCP tools.",
+        description="Call a paired T3 Code server's tools, reaching linked "
+        "environments through homelab.",
         epilog="Exit status is 0 on success, 1 when the CLI or the tool failed, "
         "and 2 for a usage mistake.",
     )
@@ -664,12 +649,6 @@ def main(argv: list[str]) -> int:
     pair_parser.add_argument("--url", required=True, help="server address")
     pair_parser.add_argument(
         "--code", help="pairing code, or - for stdin; prompted when omitted"
-    )
-    pair_parser.add_argument(
-        "--access",
-        choices=ACCESS_LEVELS,
-        default="approval-required",
-        help="what the paired agent may do; only full-access renews the session",
     )
     pair_parser.set_defaults(handler=command_pair)
 
@@ -688,7 +667,7 @@ def main(argv: list[str]) -> int:
 
     tools_parser = commands.add_parser("tools", help="list a server's tools as JSON")
     tools_parser.add_argument(
-        "--server", help="paired server name; defaults to $T3MCP_SERVER or the default"
+        "--server", help="paired server or linked label; defaults to $T3MCP_SERVER or the default"
     )
     tools_parser.set_defaults(handler=command_tools)
 
@@ -698,7 +677,7 @@ def main(argv: list[str]) -> int:
         "arguments", nargs="?", help="JSON object, or - for stdin"
     )
     call_parser.add_argument(
-        "--server", help="paired server name; defaults to $T3MCP_SERVER or the default"
+        "--server", help="paired server or linked label; defaults to $T3MCP_SERVER or the default"
     )
     call_parser.set_defaults(handler=command_call)
 

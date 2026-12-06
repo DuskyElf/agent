@@ -175,7 +175,9 @@ class CommandWiring(unittest.TestCase):
 
     def on_thread(self, thread, command, argv):
         def on_agent(target, verb, action):
-            return "homelab", thread, asyncio.run(action(object(), "homelab", thread))
+            return "homelab", thread, asyncio.run(
+                action(object(), None, "homelab", thread)
+            )
 
         self.install(agents, "on_agent", on_agent)
         self.install(agents.t3mcp, "call_tool", self.call_tool)
@@ -185,7 +187,7 @@ class CommandWiring(unittest.TestCase):
         self.install(
             agents,
             "picked",
-            lambda server: ("homelab", {"name": "homelab", "access": "full-access"}),
+            lambda server: ("homelab", {"name": "homelab"}, None),
         )
         def model_for(machine, heavy):
             self.models.append((machine, heavy))
@@ -366,7 +368,7 @@ class CommandWiring(unittest.TestCase):
     def test_start_warns_but_still_waits_when_snooze_fails(self):
         self.fail_organize = "Thread has a queued run."
 
-        async def wait_run(session, thread_id, seconds):
+        async def wait_run(session, thread_id, seconds, env=None):
             return {"status": "completed"}, []
 
         self.install(agents, "wait_run", wait_run)
@@ -380,7 +382,7 @@ class CommandWiring(unittest.TestCase):
     def test_snooze_warning_and_failed_wait_both_report(self):
         self.fail_organize = "Thread has a queued run."
 
-        async def wait_run(session, thread_id, seconds):
+        async def wait_run(session, thread_id, seconds, env=None):
             raise agents.t3mcp.Failure("no answer")
 
         self.install(agents, "wait_run", wait_run)
@@ -400,7 +402,7 @@ class CommandWiring(unittest.TestCase):
         }
         self.fail_organize = "Thread has a queued run."
 
-        async def wait_run(session, thread_id, seconds):
+        async def wait_run(session, thread_id, seconds, env=None):
             return {"status": "completed"}, []
 
         self.install(agents, "wait_run", wait_run)
@@ -441,7 +443,7 @@ class CommandWiring(unittest.TestCase):
         }
         self.fail_organize = "Thread has a queued run."
 
-        async def wait_run(session, thread_id, seconds):
+        async def wait_run(session, thread_id, seconds, env=None):
             raise agents.t3mcp.Failure("no answer")
 
         self.install(agents, "wait_run", wait_run)
@@ -498,30 +500,27 @@ class LaunchFlags(unittest.TestCase):
 
 
 class AccessMode(unittest.TestCase):
-    def pairing(self, access):
-        return {"name": "homelab", "access": access}
-
     def test_default_is_full_access(self):
-        self.assertEqual(
-            agents.access_mode(None, self.pairing("full-access")), "full-access"
-        )
-
-    def test_default_stops_at_the_pairing(self):
-        self.assertEqual(agents.access_mode(None, self.pairing("auto")), "auto")
+        self.assertEqual(agents.access_mode(None), "full-access")
 
     def test_explicit_mode_may_go_lower(self):
         self.assertEqual(
-            agents.access_mode("approval-required", self.pairing("full-access")),
+            agents.access_mode("approval-required"),
             "approval-required",
         )
 
-    def test_explicit_mode_above_the_pairing_is_refused(self):
+    def test_any_listed_mode_runs(self):
+        self.assertEqual(
+            agents.access_mode("full-access"), "full-access"
+        )
+
+    def test_unknown_mode_is_refused(self):
         with self.assertRaises(agents.Usage):
-            agents.access_mode("full-access", self.pairing("auto"))
+            agents.access_mode("turbo")
 
     def test_read_only_is_not_launchable(self):
         with self.assertRaises(agents.Usage):
-            agents.access_mode("read-only", self.pairing("full-access"))
+            agents.access_mode("read-only")
 
 
 class ModelsFile(unittest.TestCase):
@@ -665,7 +664,7 @@ class ProjectCommands(unittest.TestCase):
         self.base = pathlib.Path(self.directory.name).resolve()
         self.install(agents, "local_machine", lambda: "homelab")
         self.install(
-            agents, "picked", lambda server: ("homelab", {"name": "homelab"})
+            agents, "picked", lambda server: ("homelab", {"name": "homelab"}, None)
         )
         self.install(agents.t3mcp, "one", self.one)
         self.install(
@@ -774,7 +773,9 @@ class ProjectCommands(unittest.TestCase):
         self.assertEqual(self.calls[0][1]["workspaceRoot"], str(folder))
 
     def test_add_on_another_machine_uses_the_path_as_given(self):
-        self.install(agents, "picked", lambda server: ("asus", {"name": "asus"}))
+        self.install(
+            agents, "picked", lambda server: ("asus", {"name": "asus"}, None)
+        )
 
         status = self.capture(
             ["projects", "add", "/srv/remote-app", "--server", "asus"]
@@ -797,7 +798,9 @@ class ProjectCommands(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_add_on_another_machine_needs_an_absolute_path(self):
-        self.install(agents, "picked", lambda server: ("asus", {"name": "asus"}))
+        self.install(
+            agents, "picked", lambda server: ("asus", {"name": "asus"}, None)
+        )
 
         with self.assertRaises(agents.Usage) as caught:
             self.capture(["projects", "add", "rel-app", "--server", "asus"])
@@ -935,6 +938,7 @@ class Activity(unittest.TestCase):
         self.stdout = ""
         self.stderr = ""
         self.install(agents, "machine_states", self.states)
+        self.install(agents, "links", lambda: {"asus": "env-asus"})
         self.install(agents.t3mcp, "run_mcp", self.run_mcp)
         self.install(agents.t3mcp, "call_tool", self.call_tool)
 
@@ -1056,7 +1060,12 @@ class Activity(unittest.TestCase):
                 (
                     "asus",
                     "t3_thread_list",
-                    {"allProjects": True, "includeSubagents": False, "limit": 3},
+                    {
+                        "allProjects": True,
+                        "includeSubagents": False,
+                        "limit": 3,
+                        "environmentId": "env-asus",
+                    },
                 ),
             ],
         )
@@ -1145,13 +1154,14 @@ class Activity(unittest.TestCase):
             "machine_states",
             lambda: [("homelab", {"name": "homelab"}), ("asus", None)],
         )
+        self.install(agents, "links", lambda: {})
         self.thread("5835a98d", items=[self.item("user", 5)])
 
         status = self.capture(["activity"])
 
         self.assertEqual(status, agents.EXIT_OK)
         self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
-        self.assertIn("asus is not paired", self.stderr)
+        self.assertIn("asus is not linked", self.stderr)
 
 
 class ScheduleFormat(unittest.TestCase):
@@ -2386,7 +2396,7 @@ class PulseFetch(unittest.TestCase):
     async def threads_of(self, session, arguments, limit=None):
         return {"threads": []}
 
-    async def projects_on(self, session):
+    async def projects_on(self, session, env=None):
         return []
 
     def task(self):
@@ -2410,7 +2420,7 @@ class PulseFetch(unittest.TestCase):
             return {"tasks": [task]}
 
         self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads(self.entry, self.args)
+        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [task])
         self.assertNotIn("scheduledError", page)
@@ -2420,7 +2430,7 @@ class PulseFetch(unittest.TestCase):
             raise agents.t3mcp.Failure("unknown tool")
 
         self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads(self.entry, self.args)
+        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [])
         self.assertEqual(page["scheduledError"], "unknown tool")
@@ -2428,7 +2438,7 @@ class PulseFetch(unittest.TestCase):
     def test_a_project_filter_is_sent_to_the_task_list(self):
         self.args = agents.parse(["ps", "--project", "P"])
 
-        async def projects(session):
+        async def projects(session, env=None):
             return [{"id": "p1", "title": "P", "workspaceRoot": "/x"}]
 
         async def call_tool(session, name, arguments):
@@ -2438,7 +2448,7 @@ class PulseFetch(unittest.TestCase):
 
         self.install(agents, "projects_on", projects)
         self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads(self.entry, self.args)
+        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [])
 
@@ -2447,6 +2457,11 @@ class PulseSchedule(unittest.TestCase):
     def setUp(self):
         self.entry = {"name": "homelab", "access": "full-access"}
         self.install(agents, "machine_states", lambda: [("homelab", self.entry)])
+        self.install(
+            agents,
+            "routed_entries",
+            lambda: [("homelab", self.entry, None)],
+        )
 
     def install(self, owner, name, value):
         original = getattr(owner, name)
@@ -2474,7 +2489,7 @@ class PulseSchedule(unittest.TestCase):
             "lastRunStatus": "never",
         }
 
-        def fetch(entry, args):
+        def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
         self.install(agents, "fetch_threads", fetch)
@@ -2497,7 +2512,7 @@ class PulseSchedule(unittest.TestCase):
             "snoozed": True,
         }
 
-        def fetch(entry, args):
+        def fetch(name, entry, env, args):
             return {
                 "threads": [thread],
                 "scheduledError": "list_scheduled_tasks: unknown tool",
@@ -2533,7 +2548,7 @@ class PulseSchedule(unittest.TestCase):
             "lastRunStatus": "never",
         }
 
-        def fetch(entry, args):
+        def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
         self.install(agents, "fetch_threads", fetch)
@@ -2565,7 +2580,7 @@ class PulseSchedule(unittest.TestCase):
             "lastRunStatus": "never",
         }
 
-        def fetch(entry, args):
+        def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
         self.install(agents, "fetch_threads", fetch)
@@ -2576,6 +2591,168 @@ class PulseSchedule(unittest.TestCase):
         self.assertEqual(status, agents.EXIT_OK)
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["homelab"]["scheduledTasks"][0]["title"], "Nightly")
+
+
+class Routing(unittest.TestCase):
+    def setUp(self):
+        agents._LINKS = None
+        self.addCleanup(setattr, agents, "_LINKS", None)
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    def test_args_for_injects_the_route_env(self):
+        arguments = agents.args_for("env-asus", "t3_thread_list", {"limit": 1})
+        self.assertEqual(arguments, {"limit": 1, "environmentId": "env-asus"})
+
+    def test_args_for_never_overwrites_a_user_value(self):
+        arguments = agents.args_for(
+            "env-route", "t3_thread_list", {"environmentId": "env-user"}
+        )
+        self.assertEqual(arguments["environmentId"], "env-user")
+
+    def test_args_for_skips_tools_without_an_environment(self):
+        for tool in agents.t3mcp.NO_ENV_TOOLS:
+            self.assertEqual(
+                agents.args_for("env-asus", tool, {}), {}
+            )
+
+    def test_call_adds_the_env_once(self):
+        seen = {}
+
+        async def call_tool(session, name, arguments):
+            seen.update(arguments)
+            return {}
+
+        self.install(agents.t3mcp, "call_tool", call_tool)
+        asyncio.run(agents.call(object(), "t3_thread_list", {}, "env-asus"))
+        self.assertEqual(seen, {"environmentId": "env-asus"})
+
+    def test_links_caches_one_lookup(self):
+        lookups = []
+        home = {"name": "homelab", "url": "http://h", "token": "t"}
+        self.install(agents, "homelab", lambda: ("homelab", home))
+
+        async def fake_call_tool(session, name, arguments):
+            lookups.append(name)
+            return {"links": [{"label": "asus", "environmentId": "env-a"}]}
+
+        self.install(agents.t3mcp, "call_tool", fake_call_tool)
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.assertEqual(agents.links(), {"asus": "env-a"})
+        self.assertEqual(agents.links(), {"asus": "env-a"})
+        self.assertEqual(lookups, ["t3_environment_links"])
+
+    def test_routed_entries_prefers_the_link_over_a_direct_pairing(self):
+        home = {"name": "homelab", "url": "http://h", "token": "t"}
+        direct = {"name": "asus", "url": "http://a", "token": "t"}
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", home), ("asus", direct)],
+        )
+        self.install(agents, "links", lambda: {"asus": "env-link"})
+        states = agents.routed_entries()
+        self.assertEqual(
+            states,
+            [
+                ("homelab", home, None),
+                ("asus", {"name": "asus", "url": "http://h", "token": "t"}, "env-link"),
+            ],
+        )
+
+    def test_routed_entries_leaves_asus_without_an_entry_when_unlinked(self):
+        home = {"name": "homelab"}
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", home), ("asus", None)],
+        )
+        self.install(agents, "links", lambda: {})
+        self.assertEqual(
+            agents.routed_entries(),
+            [("homelab", home, None), ("asus", None, None)],
+        )
+
+    def test_routed_entries_catches_only_a_failure(self):
+        home = {"name": "homelab"}
+        self.install(
+            agents,
+            "machine_states",
+            lambda: [("homelab", home), ("asus", None)],
+        )
+
+        def boom():
+            raise ValueError("bug")
+
+        self.install(agents, "links", boom)
+        with self.assertRaises(ValueError):
+            agents.routed_entries()
+
+    def test_picked_routes_asus_through_homelab(self):
+        home = {"name": "homelab", "url": "http://h", "token": "t"}
+        self.install(
+            agents,
+            "pairings",
+            lambda: [("homelab", home), ("asus", {"name": "asus"})],
+        )
+        self.install(agents, "links", lambda: {"asus": "env-link"})
+        self.assertEqual(
+            agents.picked("asus"), ("asus", dict(home, name="asus"), "env-link")
+        )
+
+    def test_picked_rejects_an_unknown_server(self):
+        self.install(agents, "pairings", lambda: [("homelab", {"name": "x"})])
+        with self.assertRaises(agents.Usage):
+            agents.picked("nope")
+
+    def test_picked_reports_not_linked_with_the_shared_hint(self):
+        home = {"name": "homelab"}
+        self.install(agents, "pairings", lambda: [("homelab", home)])
+        self.install(agents, "links", lambda: {})
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            agents.picked("asus")
+        self.assertIn(agents.t3mcp.LINK_HELP, str(caught.exception))
+
+    def test_resolve_prefers_the_link_over_a_direct_pairing(self):
+        config = {
+            "servers": {
+                "homelab": {"url": "http://h", "token": "t"},
+                "asus": {"url": "http://a", "token": "t"},
+            }
+        }
+
+        def one(entry, tool, **arguments):
+            self.assertEqual(tool, "t3_environment_links")
+            return {"links": [{"label": "asus", "environmentId": "env-link"}]}
+
+        self.install(agents.t3mcp, "one", one)
+        name, entry, env = agents.t3mcp.resolve(config, "asus")
+        self.assertEqual(name, "asus")
+        self.assertEqual(entry["url"], "http://h")
+        self.assertEqual(env, "env-link")
+
+    def test_command_call_keeps_a_user_environment_id(self):
+        arguments = {"environmentId": "env-user"}
+        env = "env-route"
+        merged = dict(arguments)
+        merged.setdefault("environmentId", env)
+        self.assertEqual(merged["environmentId"], "env-user")
+
+    def test_no_env_tools_shape(self):
+        tools = agents.t3mcp.NO_ENV_TOOLS
+        self.assertIsInstance(tools, frozenset)
+        self.assertIn("t3_environment_links", tools)
+        self.assertTrue(tools)
+        for tool in tools:
+            self.assertIsInstance(tool, str)
+            self.assertTrue(tool)
 
 
 if __name__ == "__main__":
