@@ -46,9 +46,10 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-import httpx
+import httpx2 as httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+from mcp.types import CallToolResult, PaginatedRequestParams
 
 ACCESS_LEVELS = [
     "read-only",
@@ -395,7 +396,7 @@ def run_mcp(entry: dict, action):
             async with http:
                 async with streamable_http_client(
                     entry["url"] + "/mcp", http_client=http
-                ) as (read, write, _):
+                ) as (read, write):
                     async with ClientSession(read, write) as session:
                         await asyncio.wait_for(session.initialize(), CONNECT_TIMEOUT)
                         return await action(session)
@@ -426,9 +427,11 @@ async def all_tools(session) -> list:
     tools = []
     cursor = None
     while True:
-        result = await session.list_tools(cursor=cursor)
+        result = await session.list_tools(
+            params=PaginatedRequestParams(cursor=cursor)
+        )
         tools.extend(result.tools)
-        cursor = result.nextCursor
+        cursor = result.next_cursor
         if not cursor:
             return tools
 
@@ -440,11 +443,11 @@ def render(result) -> str:
             parts.append(item.text)
         elif item.type == "image":
             size = len(item.data) * 3 // 4
-            parts.append(f"[{item.mimeType} image, about {size} bytes, omitted]")
+            parts.append(f"[{item.mime_type} image, about {size} bytes, omitted]")
         else:
             parts.append(f"[{item.type} content omitted]")
-    if result.structuredContent is not None and not parts:
-        parts.append(json.dumps(result.structuredContent, indent=2, ensure_ascii=False))
+    if result.structured_content is not None and not parts:
+        parts.append(json.dumps(result.structured_content, indent=2, ensure_ascii=False))
     return "\n".join(parts)
 
 
@@ -462,16 +465,28 @@ def message_of(text: str) -> str:
     return " ".join(text.split()) or "no message"
 
 
+def require_call_result(name: str, result):
+    """Reject replies that are not a tool result; t3mcp cannot answer prompts."""
+    if not isinstance(result, CallToolResult):
+        raise Failure(f"{name}: tool needs input, which t3mcp cannot answer")
+    return result
+
+
 async def call_tool(session, name: str, arguments: dict):
     """Run one tool and return its payload, or raise Failure with its message."""
-    result = await session.call_tool(name, arguments, read_timeout_seconds=CALL_TIMEOUT)
-    if result.isError:
+    result = require_call_result(
+        name,
+        await session.call_tool(
+            name, arguments, read_timeout_seconds=CALL_TIMEOUT.total_seconds()
+        ),
+    )
+    if result.is_error:
         raise Failure(f"{name}: {message_of(render(result))}")
     text = render(result)
     try:
         return json.loads(text)
     except ValueError:
-        return result.structuredContent if result.structuredContent is not None else text
+        return result.structured_content if result.structured_content is not None else text
 
 
 def one(entry: dict, tool: str, **arguments):
@@ -607,7 +622,7 @@ def command_tools(args) -> int:
                 {
                     "name": tool.name,
                     "description": tool.description,
-                    "inputSchema": tool.inputSchema,
+                    "inputSchema": tool.input_schema,
                 }
                 for tool in tools
             ],
@@ -622,14 +637,17 @@ def command_call(args) -> int:
     name, entry = server_entry(load_config(), args.server)
     entry["name"] = name
     arguments = read_arguments(args.arguments)
-    result = run_mcp(
-        entry,
-        lambda session: session.call_tool(
-            args.tool, arguments, read_timeout_seconds=CALL_TIMEOUT
+    result = require_call_result(
+        args.tool,
+        run_mcp(
+            entry,
+            lambda session: session.call_tool(
+                args.tool, arguments, read_timeout_seconds=CALL_TIMEOUT.total_seconds()
+            ),
         ),
     )
     print(render(result))
-    return 1 if result.isError else 0
+    return 1 if result.is_error else 0
 
 
 def main(argv: list[str]) -> int:

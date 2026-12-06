@@ -119,9 +119,10 @@ let
     pythonImportsCheck = [ "crawl4ai" ];
   };
 
-  # mcp is t3mcp.py's transport, and httpx the client it configures for it.
-  # t3mcp calls the current streamable_http_client, not the deprecated shim
-  # 1.26 still ships, so a later nixpkgs bump does not break it at import.
+  # mcp is t3mcp.py's transport, and httpx2 the client type its current
+  # streamable_http_client takes. Keep them paired so a nixpkgs bump cannot
+  # leave t3mcp building a timeout of the wrong type. The older httpx stays
+  # for discord.py and the tool tests that import it directly.
   # discordpy is discord watch's realtime transport: the gateway listener,
   # the DM history it catches up on, and the typing hint.
   pythonEnv = python.withPackages (_: [
@@ -130,6 +131,7 @@ let
     ps.trafilatura
     ps.mcp
     ps.httpx
+    ps.httpx2
   ]);
 
   # gwscli is the official Google Workspace CLI. It is not in nixpkgs, so
