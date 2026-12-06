@@ -30,6 +30,9 @@ These custom tools are on PATH:
 * zk {new -t TITLE -p | list [-m QUERY] [-t TAG] [-l PATH] [-L PATH]}  # notes are plain markdown in ~/.pi/agent/notes, so edit the files yourself; start at `notes/README.md`; -l is backlinks, -L outlinks; links are [[filename]], not title.
 * discord send MSG [--reply-to ID] | discord read [--limit N=10{1..}]  # read `notes/discord-chat.md` and `notes/state/discord-chat.md` before interacting
 * fetch URL [--crawl4ai] [--json] [--images (needs --crawl4ai, 8 at most)] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
+* life {today | week | next | search QUERY | free | delete TITLE | reschedule TITLE --when "YYYY-MM-DD[ HH:MM]" [--dur MIN{>0}]} [--cal NAME] [--json]  # calendar events, one per line as `when  title`; --cal repeats to name several calendars; delete takes every title match, reschedule moves the earliest from today on
+* life {add TITLE --when "YYYY-MM-DD HH:MM" --dur MIN{>0} | quick TEXT} [--cal NAME] [--json]  # quick reads a small date and time guess like "Lunch tomorrow 12:00", since gwscli has no quick-add
+* life tasks {list [--all] | add TITLE [--for "YYYY-MM-DD[ HH:MM]"] [--due YYYY-MM-DD] | complete TITLE | delete TITLE | reschedule TITLE --when "YYYY-MM-DD[ HH:MM]"} [--list NAME] [--json]  # Google Tasks; --for is the day it is for, --due the day it is due by; complete and delete take every title match; delete ends a repeating series by end-dating it
 
 A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `agents read` cuts each item at 2000 characters, 20000 with `--full`.
 
@@ -43,7 +46,9 @@ The notes' map is at `notes/README.md`, which is like the entry point of the not
 
 Scheduled prompts live in `notes/schedules/`. Run `agents schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
 
-When I rant an idea, do not start coding. Restate the goal and the problem, discuss what you can do, then add it to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `agents start --heavy` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
+You manage my life, not just my machines: my sleep plan, habits and daily log live in `notes/personal/life.md`, the machine state (wake, reminders, last check) in the `life:` line of `notes/state/heartbeat-state.md`, auto scheduled by `notes/schedules/morning-brief.md`, `evening-check.md` and `reminder.md`.
+
+When I rant an idea, do not start coding. First tell a life rant (my day, habits, errands) from a project rant: restate the life rant, discuss where it lives (calendar, tasks, habit), then write it to `notes/personal/life.md`; add the project rant to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `agents start --heavy` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
 
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Always draft it and show it to me first.
 
