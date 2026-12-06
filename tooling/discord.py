@@ -1,13 +1,20 @@
 """Bridge the user's Discord DM and the heartbeat thread.
 
-    discord send MSG [--reply-to ID]   post MSG to the DM, as a reply
+    discord send [MSG] [--reply-to ID] [--file PATH ...]
+    discord profile [--file PATH] [--name NAME]
     discord read [--limit N=10{1..}] [--before ID]
     discord watch
 
 `send` flashes the typing hint, then posts one message to the DM, as a
-reply when --reply-to names a Discord message id. `read` prints recent DM
-messages with ids, authors, times and reply refs, downloading image
-attachments and printing local paths, for agent context.
+reply when --reply-to names a Discord message id. Each --file PATH is
+uploaded with that one message, up to MAX_SEND_FILES of them, in a
+multipart body that keeps the text and the reply in payload_json.
+`read` prints recent DM messages with ids, authors, times and reply refs,
+downloading image attachments and printing local paths, for agent
+context. `profile` owns users/@me: with no flag it prints the bot's
+username and avatar hash from GET, with --file and --name it sets them in
+one PATCH and prints a line per field. `avatar --file PATH` is the older
+name of that same call.
 `watch` listens to the DM over the Discord gateway and forwards each new
 message authored by the user into the heartbeat thread with `agents send`,
 so the heartbeat answers back through `discord send`. The bot's own
@@ -40,13 +47,16 @@ or DISCORD_STATE elsewhere.
 
 import argparse
 import asyncio
+import base64
 import fcntl
 import json
 import logging
 import os
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from types import SimpleNamespace
 
 # This file is discord.py, so its own directory shadows the discord.py
@@ -76,6 +86,11 @@ HEARTBEAT_TITLE = "heartbeat"
 HEARTBEAT_PROJECT = "homelab agent"
 BIN = os.path.expanduser("~/.pi/agent/bin/agents")
 MAX_SEND_CHARS = 2000
+MAX_SEND_FILES = 10
+# Discord caps the avatar field at 10 MB of base64, four thirds the PNG, so a
+# PNG under 7 MB always fits and larger ones are refused before they are read.
+MAX_AVATAR_BYTES = 7 * 1024 * 1024
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_ATTEMPTS = 48
 RETRY_BASE_SECONDS = 30
 RETRY_MAX_SECONDS = 600
@@ -165,27 +180,61 @@ def client(token):
     )
 
 
+def field_error(node):
+    """The first message in Discord's nested field errors, or ""."""
+    if isinstance(node, dict):
+        if isinstance(node.get("message"), str):
+            return one_line(node["message"])
+        node = list(node.values())
+    if isinstance(node, list):
+        for value in node:
+            found = field_error(value)
+            if found:
+                return found
+    return ""
+
+
 def discord_error(response):
     try:
         body = response.json()
     except ValueError:
         detail = one_line(response.text)
     else:
-        detail = body.get("message") if isinstance(body, dict) else None
-        detail = detail or one_line(str(body))
-    return f"discord: HTTP {response.status_code} {detail}"[:300]
+        body = body if isinstance(body, dict) else {"message": body}
+        message = one_line(str(body.get("message") or ""))
+        detail = " ".join(filter(None, [message, field_error(body.get("errors"))]))
+    return f"discord: HTTP {response.status_code} {detail.strip()}"[:300]
+
+
+def read_file(path):
+    """The bytes of one file, or DiscordFailed naming it."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError as exc:
+        raise DiscordFailed(f"discord: cannot read {path}: {one_line(exc)}"[:300])
+
+
+def read_files(paths):
+    """[(filename, bytes)] for the --file paths, or raise DiscordFailed."""
+    return [(os.path.basename(path) or "file", read_file(path)) for path in paths]
 
 
 def command_send(args):
     token, user_id = read_keys()
     text = args.msg
-    if not text.strip():
-        print("discord: send needs a message", file=sys.stderr)
+    paths = args.file or []
+    if not text.strip() and not paths:
+        print("discord: send needs a message or a file", file=sys.stderr)
         return 1
     if len(text.encode("utf-16-le")) // 2 > MAX_SEND_CHARS:
         print(f"discord: message is {len(text)} characters, Discord takes {MAX_SEND_CHARS}", file=sys.stderr)
         return 1
+    if len(paths) > MAX_SEND_FILES:
+        print(f"discord: {len(paths)} files, Discord takes {MAX_SEND_FILES} with one message", file=sys.stderr)
+        return 1
     try:
+        uploads = read_files(paths)
         channel = open_dm_channel(token, user_id)
     except DiscordFailed as exc:
         print(str(exc), file=sys.stderr)
@@ -199,7 +248,13 @@ def command_send(args):
         except Exception:
             pass
         try:
-            response = http.post(f"/channels/{channel}/messages", json=payload)
+            if uploads:
+                form = {"payload_json": (None, json.dumps(payload))}
+                for index, upload in enumerate(uploads):
+                    form[f"files[{index}]"] = upload
+                response = http.post(f"/channels/{channel}/messages", files=form)
+            else:
+                response = http.post(f"/channels/{channel}/messages", json=payload)
         except httpx.HTTPError as exc:
             print(f"discord: {one_line(exc)}"[:300], file=sys.stderr)
             return 1
@@ -212,6 +267,129 @@ def command_send(args):
     except ValueError:
         msg_id = ""
     print(msg_id)
+    return 0
+
+
+ADAM7 = ((0, 0, 8, 8), (4, 0, 8, 8), (0, 4, 4, 8), (2, 0, 4, 4), (0, 2, 2, 4), (1, 0, 2, 2), (0, 1, 1, 2))
+CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+
+
+def raw_bytes(width, height, depth, colour, interlace):
+    """The length the image data unzips to under this header, or None.
+
+    One filter byte per row, then the row's samples packed to bytes. Adam7
+    splits the rows into seven passes when the header asks for it.
+    """
+    channels = CHANNELS.get(colour)
+    if channels is None:
+        return None
+    bits = channels * depth
+    total = 0
+    for x0, y0, dx, dy in ADAM7 if interlace else ((0, 0, 1, 1),):
+        wide = 0 if width <= x0 else (width - x0 + dx - 1) // dx
+        tall = 0 if height <= y0 else (height - y0 + dy - 1) // dy
+        if wide and tall:
+            total += tall * (1 + (wide * bits + 7) // 8)
+    return total
+
+
+def png_ok(blob):
+    """True for a PNG whose chunks check out and whose image data unzips.
+
+    Discord answers 200 and empties the avatar when the bytes carry the
+    signature but do not decode, so the check happens before the PATCH. The
+    header must come first with legal depths and methods, IEND must appear,
+    every chunk CRC must match, and the unzipped image data must be exactly as
+    long as the header promises, for every colour type and bit depth,
+    interlaced or not, and never more than that. Bytes after IEND are ignored,
+    as decoders do. `test-discord.py` covers each refusal.
+    """
+    if not blob.startswith(PNG_MAGIC):
+        return False
+    pos, image, expected, ended = len(PNG_MAGIC), b"", None, False
+    while pos + 8 <= len(blob):
+        length, tag = struct.unpack(">I4s", blob[pos:pos + 8])
+        data = blob[pos + 8:pos + 8 + length]
+        stop = pos + 12 + length
+        if stop > len(blob) or struct.unpack(">I", blob[stop - 4:stop])[0] != zlib.crc32(tag + data) & 0xFFFFFFFF:
+            return False
+        if pos == len(PNG_MAGIC) and tag != b"IHDR":
+            return False
+        if tag == b"IHDR":
+            if length != 13:
+                return False
+            width, height, depth, colour, compression, filtering, interlace = struct.unpack(">IIBBBBB", data)
+            if compression or filtering or interlace > 1 or depth not in DEPTHS.get(colour, ()):
+                return False
+            expected = raw_bytes(width, height, depth, colour, interlace) if width and height else None
+            if expected is None:
+                return False
+        elif tag == b"IDAT":
+            image += data
+        elif tag == b"IEND":
+            ended = True
+            pos = stop
+            break
+        pos = stop
+    if not ended or not image:
+        return False
+    try:
+        return len(zlib.decompressobj().decompress(image, expected + 1)) == expected
+    except zlib.error:
+        return False
+
+
+def command_profile(args):
+    token, _ = read_keys()
+    path = args.file
+    name = getattr(args, "name", None)
+    if name is not None and not name.strip():
+        print("discord: --name is empty", file=sys.stderr)
+        return 1
+    fields = {}
+    if name is not None:
+        fields["username"] = name
+    if path:
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            size = 0  # read_file below names the real failure
+        if size > MAX_AVATAR_BYTES:
+            print(f"discord: {path} is {size} bytes, over this tool's {MAX_AVATAR_BYTES} byte avatar limit", file=sys.stderr)
+            return 1
+        try:
+            blob = read_file(path)
+        except DiscordFailed as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not png_ok(blob):
+            print(f"discord: {path} is not a PNG that decodes", file=sys.stderr)
+            return 1
+        fields["avatar"] = "data:image/png;base64," + base64.b64encode(blob).decode("ascii")
+    with client(token) as http:
+        try:
+            response = http.patch("/users/@me", json=fields) if fields else http.get("/users/@me")
+        except httpx.HTTPError as exc:
+            print(f"discord: {one_line(exc)}"[:300], file=sys.stderr)
+            return 1
+    if response.status_code != 200:
+        print(discord_error(response), file=sys.stderr)
+        return 1
+    try:
+        body = response.json()
+    except ValueError:
+        body = {}
+    body = body if isinstance(body, dict) else {}
+    if "avatar" in fields and not body.get("avatar"):
+        print(f"discord: Discord did not take {path}, the avatar is now empty, set it again", file=sys.stderr)
+        return 1
+    wanted = set(fields) or {"username", "avatar"}
+    if "username" in wanted:
+        print(f"username {body.get('username') or 'unknown'}")
+    if "avatar" in wanted:
+        source = f" from {path}" if fields else ""
+        print(f"avatar {body.get('avatar') or 'none'}{source}")
     return 0
 
 
@@ -814,8 +992,18 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
 
     send = sub.add_parser("send", help="post a message to the DM")
-    send.add_argument("msg", help="the message text")
+    send.add_argument("msg", nargs="?", default="", help="the message text, may be left out when --file is given")
     send.add_argument("--reply-to", help="a Discord message id to reply to")
+    send.add_argument("--file", action="append", metavar="PATH",
+                      help=f"a file to upload with the message, repeatable, {MAX_SEND_FILES} at most")
+
+    profile = sub.add_parser("profile", help="print the bot's profile, or set its picture, username, or both")
+    profile.add_argument("--file", metavar="PATH", help="the PNG to set as the profile picture")
+    profile.add_argument("--name", metavar="NAME",
+                         help="the username to set, Discord allows about two changes an hour")
+
+    avatar = sub.add_parser("avatar", help="set the bot's profile picture, the older name of profile --file")
+    avatar.add_argument("--file", required=True, metavar="PATH", help="the PNG to set")
 
     read = sub.add_parser("read", help="print recent DM messages")
     read.add_argument("--limit", type=limit_of, default=10, help="messages wanted, 1 or more (default 10)")
@@ -827,6 +1015,10 @@ def main(argv=None):
     try:
         if args.command == "send":
             return command_send(args)
+        if args.command == "avatar":
+            args.command = "profile"
+        if args.command == "profile":
+            return command_profile(args)
         if args.command == "read":
             return command_read(args)
         return command_watch(args)
