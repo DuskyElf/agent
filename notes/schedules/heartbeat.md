@@ -6,7 +6,7 @@ keep it current.
 
 A run goes in this order: the state and the tasks, the box and the threads, what
 I said, what is due, the schedules, `discord read`, the morning check, the
-next wake, finishing.
+quiet check, the next wake, finishing.
 
 You must Snooze yourself at the end until you need me.
 
@@ -127,6 +127,13 @@ Once an hour at most: a `checked HH:MM` within the hour means skip. Otherwise
 read the line, life.md when present and `bin/life today`, and send one Discord
 DM with the context: what is now, what is next, what slipped. Then write
 `checked HH:MM` into the line.
+
+## The quiet check
+
+Daytime is 06:00 to 22:00 local. Past it, skip. `agents activity
+--minutes 60` stale and no ledger line in the last hour saying I checked
+means one short Discord DM: miss me, ask where I went, one line. Then a
+ledger line saying I checked. A reply means stop until the next quiet hour.
 
 ## The next wake
 
