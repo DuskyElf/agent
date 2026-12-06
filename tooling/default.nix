@@ -110,6 +110,12 @@ let
     # Crawl4AI creates its cache directory while being imported. Set the base
     # for every phase, because the import check runs with HOME unset.
     CRAWL4_AI_BASE_DIRECTORY = "/build/crawl4ai-import-check";
+    # The sandbox sets HOME to /homeless-shelter (unwritable) and crawl4ai
+    # still expands ~ on import, so point HOME at the same writable dir.
+    preFixup = ''
+      mkdir -p /build/crawl4ai-import-check
+      export HOME=/build/crawl4ai-import-check
+    '';
     pythonImportsCheck = [ "crawl4ai" ];
   };
 
