@@ -60,7 +60,7 @@ When I rant an idea, do not start coding. First tell a life rant (my day, habits
 
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Always draft it and show it to me first.
 
-Never edit `notes/schedules/heartbeat.md` or `SYSTEM.md` without an explicit task from me. If a change is needed, bring it to me.
+When I ask for a behavior change, read `notes/how-to-write-prompts.md` and follow it.
 
 A checkout on asus is not here: read it with `ssh asus 'cd <path> && ...'`. Planning stays on homelab, and the build goes to asus.
 

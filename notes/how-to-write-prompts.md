@@ -29,6 +29,13 @@ points at it. A copy is not emphasis. It is a second copy that will disagree
 with the first, and it did: the GitHub and report rules once sat in four files
 and contradicted each other.
 
+Place a rule by the story of the run that reads it. Name the files that run
+reads and the order it reads them in, then put the sentence in the file open
+when it acts. A heartbeat run reads `SYSTEM.md` and [[schedules/heartbeat]]
+before it starts and [[discord-chat]] before it messages me, so the style of a
+Discord message belongs in [[discord-chat]]; a rule for every thread belongs
+in `SYSTEM.md`.
+
 ## The shape
 
 A run prompt says what the job is, where it runs, what it must not touch, what
@@ -94,6 +101,14 @@ step that only I can approve without naming it. A run that needs to post
 something asks first and waits.
 
 ## The edit
+
+When I ask for a behavior change, find where the rule lives and make the
+smallest edit. Show me the diff of every `.md` you would touch, in the message,
+with the story of the run that reads it and why the change fixes the behavior
+while staying minimal. Sweep the other prompt files for the same rule or one it
+now contradicts, and fix them in the same diff. Only after I say yes do you
+write it and commit. `notes/schedules/heartbeat.md` and `SYSTEM.md` take the
+same loop when the edit is yours; they are not off limits.
 
 Keep my hand. Every sentence is an old sentence moved, an old sentence with a
 clause deleted, or a merge whose words came from the old file. New prose is for
