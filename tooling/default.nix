@@ -218,6 +218,8 @@ let
       variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
     };
     discord = mkTool { name = "discord"; };
+    # puck_pfp draws the Discord bot's profile pictures, standard library only.
+    puck_pfp = mkTool { name = "puck_pfp"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
     # a default, not an override: a notebook at or above cwd still wins.
