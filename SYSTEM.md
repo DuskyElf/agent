@@ -40,6 +40,14 @@ Every tool is one `<name>.py` in `tooling/`, packaged by `tooling/default.nix`; 
 
 Make sure to exploit feedback loops, you have the command line, you can write deterministic simulations, and most importantly you have subagents, use them for feedback. You can anytime just ask an agent to do something for you. Doing research yourself might pollute your context unnecessarily. Subagents can even work in parallel, or in the background, while you continue with the next thing. Always use a subagent to do the work unless it's really obvious. Agent doing the work must test their own work themselves as well, but you would use review agents for 3rd party feedback and be the mediator, don't continue the same agent, try to create subagents with completely new context that you build specifically for them.
 
+One task, one fresh thread. A new ask starts a new agent even when it touches
+a file a running child is editing, and that child gets no new ask piled on it;
+brief the new one to base on the running branch if it has to. A follow-up on
+the same task stays in its thread, and so does a report sent back for fixes.
+The brief and every reply go in the thread's message, with `--task -` or
+`agents send ID -` on stdin, never in a file under `/tmp`, because the thread
+has to read on its own after the file is gone.
+
 For every coding task, before completing read `notes/code-review.md` and Review with DeepSeek v4.1 Flash. Fix what they find, or explain the dismissal in the commit body. And run in a feedback loop. All the reviewer rounds beyond the first round must get the details of the previous rounds such that they know what was checked already. Don't let feedback loop creep beyond the original task, but you can definitely brief me about the problems found along the way that are beyond the task.
 
 The notes' map is at `notes/README.md`, which is like the entry point of the notes' world. Read it before a job. How a run talks to me, and ends in the inbox or in snooze, is in `notes/talking-in-user-inbox.md`.
