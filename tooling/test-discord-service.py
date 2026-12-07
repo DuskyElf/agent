@@ -325,6 +325,86 @@ def main():
             check("group ignores non-user", watcher.handle_group(stranger, "456"), [])
             check("group non-user sends nothing",
                   [c for c in _calls if c[0] == "send"], [])
+            bot_msg = _NS(id="8b", content="hello", attachments=[],
+                          reference=None, author=_NS(id=222, bot=True),
+                          webhook_id=None)
+            _calls.clear()
+            check("group ignores bot author", watcher.handle_group(bot_msg, "456"), [])
+            check("group bot author sends nothing",
+                  [c for c in _calls if c[0] == "send"], [])
+            hook_msg = _NS(id="8h", content="hello", attachments=[],
+                           reference=None, author=_NS(id=111), webhook_id="w1")
+            _calls.clear()
+            check("group ignores webhook", watcher.handle_group(hook_msg, "456"), [])
+            check("group webhook sends nothing",
+                  [c for c in _calls if c[0] == "send"], [])
+            _calls.clear()
+            before_activity = tool.load_last_activity()
+            check("group unknown channel ignored", watcher.handle_group(msg, "999"), [])
+            check("group unknown sends nothing",
+                  [c for c in _calls if c[0] == "send"], [])
+            check("group unknown records no activity",
+                  tool.load_last_activity(), before_activity)
+            check("group fan-out records activity", "456" in tool.load_last_activity(), True)
+            tool.save_routes({"channels": {"456": ["one", "one", "two"]},
+                              "bots": {"one": {"display_name": "One",
+                                               "project": "proj", "title": "t1",
+                                               "idle_seconds": 600},
+                                       "two": {"display_name": "Two",
+                                               "project": "proj", "title": "t2",
+                                               "idle_seconds": 600}}})
+            _calls.clear()
+            check("group dedupes bots",
+                  sorted(watcher.handle_group(msg, "456")), ["one", "two"])
+            check("group dedupe sends once per bot",
+                  sorted(c[1] for c in _calls if c[0] == "send"),
+                  ["thread:proj/t1", "thread:proj/t2"])
+            tool.save_routes({"channels": {"456": ["one", "two"]},
+                              "bots": {"one": {"display_name": "One",
+                                               "project": "proj", "title": "t1",
+                                               "idle_seconds": 600},
+                                       "two": {"display_name": "Two",
+                                               "project": "proj", "title": "t2",
+                                               "idle_seconds": 600}}})
+
+            def _fail_one(thread_id, message):
+                _calls.append(("send", thread_id, message))
+                if thread_id == "thread:proj/t1":
+                    raise RuntimeError("down")
+                return {"ok": True}
+
+            tool.agents.send_text = _fail_one
+            watcher.pending = []
+            if os.path.exists(retry_path):
+                os.remove(retry_path)
+            _calls.clear()
+            one_fail = _NS(id="20", content="hello", attachments=[],
+                           reference=None, author=_NS(id=111), webhook_id=None)
+            check("failing bot does not block other",
+                  watcher.handle_group(one_fail, "456"), ["two"])
+            check("failing bot still sends good bot",
+                  "thread:proj/t2" in [c[1] for c in _calls if c[0] == "send"], True)
+            spooled = tool.load_retry(retry_path)
+            check("failing bot spools one retry", len(spooled), 1)
+            check("failing bot spool keeps thread",
+                  (spooled[0].get("project"), spooled[0].get("title")), ("proj", "t1"))
+            check("failing bot spool text", spooled[0].get("text"), "hello")
+            tool.agents.send_text = _fake_send
+            watcher.pending = []
+            if os.path.exists(retry_path):
+                os.remove(retry_path)
+            dm_watcher = tool.Watcher(111, "dm1", "100", last_path, retry_path)
+            _calls.clear()
+            dm_watcher.handle_user(_NS(id="30", content="hi dm", attachments=[],
+                                       reference=None))
+            check("DM still resolves heartbeat",
+                  [c for c in _calls if c[0] == "resolve"],
+                  [("resolve", "homelab agent", "heartbeat")])
+            check("DM still sends forward text",
+                  [c for c in _calls if c[0] == "send"],
+                  [("send", "thread:homelab agent/heartbeat",
+                    "[message from discord][30][replied_to:none]: hi dm")])
+            check("DM advances baseline", tool.load_baseline(last_path), ("dm1", "30"))
             tool.record_activity("456", now=1000.0)
             check("idle inside window", tool.idle_exceeded("456", now=1599.0), False)
             check("idle boundary exact", tool.idle_exceeded("456", now=1600.0), False)

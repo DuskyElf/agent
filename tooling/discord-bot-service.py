@@ -782,8 +782,17 @@ class Watcher:
         self.advance(message)
 
     def handle_group(self, message, channel_id):
-        """Fan out one user message to each mapped bot thread. Returns thread ids."""
-        if getattr(getattr(message, "author", None), "id", None) != self.user_int:
+        """Fan out one user message to each mapped bot thread. Returns bot names."""
+        if getattr(message, "webhook_id", None) is not None:
+            return []
+        author = getattr(message, "author", None)
+        if getattr(author, "bot", False):
+            return []
+        if getattr(author, "id", None) != self.user_int:
+            return []
+        routes = load_routes()
+        names = routes["channels"].get(str(channel_id), [])
+        if not names:
             return []
         text = self.text_of(message)
         record_activity(str(channel_id))
@@ -791,10 +800,12 @@ class Watcher:
             return []
         ref = getattr(message, "reference", None)
         replied_to = getattr(ref, "message_id", None) or "none"
-        routes = load_routes()
-        names = routes["channels"].get(str(channel_id), [])
         delivered = []
+        seen = set()
         for name in names:
+            if name in seen:
+                continue
+            seen.add(name)
             config = routes["bots"].get(name)
             if config is None:
                 continue
@@ -931,14 +942,18 @@ class WatchClient(discord.Client):
             names = load_routes()["channels"].get(channel_id)
             if not names:
                 return
-            if self.user is not None and message.author.id == self.user.id:
+            if getattr(message, "webhook_id", None) is not None:
                 return
-            if message.author.id != watcher.user_int:
+            author_id = getattr(getattr(message, "author", None), "id", None)
+            if self.user is not None and author_id == self.user.id:
+                return
+            if author_id != watcher.user_int:
                 return
             snapshot = SimpleNamespace(id=message.id, content=message.content,
                                        attachments=message.attachments,
                                        reference=message.reference,
-                                       author=SimpleNamespace(id=message.author.id))
+                                       author=SimpleNamespace(id=author_id),
+                                       webhook_id=None)
             await self.guarded(watcher.handle_group, snapshot, channel_id)
             return
         if (watcher.last_id and watcher.last_id != "*"
