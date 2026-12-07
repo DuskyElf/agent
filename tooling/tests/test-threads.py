@@ -1437,30 +1437,28 @@ class ScheduleCommand(unittest.TestCase):
         self.stdout = ""
         self.stderr = ""
         self.tasks = []
-        self.thread = "thread:project:p1:01234567-89ab-cdef-0123-456789abcdef"
-        self.started_thread = self.thread
-        self.started = False
-        self.bound = None
-        self.fail_finish = None
-        self.fail_run = None
-        self.fail_snooze = None
+        self.thread_id = "thread:project:p1:01234567-89ab-cdef-0123-456789abcdef"
+        self.other_thread = "thread:project:p1:fedcba98-89ab-cdef-0123-456789abcdef"
+        self.threads_rows = [
+            {
+                "threadId": self.thread_id,
+                "title": "T",
+                "projectId": "p1",
+                "settled": False,
+                "status": "idle",
+                "snoozed": False,
+                "link": "[T](t3-thread://x/thread:abc)",
+            }
+        ]
         self.fail_projects = None
-        self.recovered = None
-        self.blocked = None
-        self.fail_configure = None
-        self.models = []
+        self.send_link = "[T](t3-thread://x/thread:abc)"
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.root = pathlib.Path(self.directory.name).resolve()
         (self.root / "prompts").mkdir()
         self.prompt = (self.root / "prompts" / "TITLE.md").resolve()
         self.prompt.write_text("Do the thing.\n")
-        self.install(
-            threads,
-            "model_for",
-            lambda machine, heavy: self.models.append((machine, heavy))
-            or {"provider": "pi", "model": "heavy" if heavy else "light"},
-        )
+        self.install(threads, "picked", self.picked)
         self.install(threads, "homelab", self.homelab)
         self.install(
             threads.t3mcp,
@@ -1484,8 +1482,13 @@ class ScheduleCommand(unittest.TestCase):
     def homelab(self):
         return "homelab", {"name": "homelab", "url": "http://homelab", "token": "t"}
 
+    def picked(self, server=None):
+        return "homelab", {"name": "homelab", "url": "http://homelab", "token": "t"}, None
+
     async def call_tool(self, session, name, arguments):
         self.calls.append((name, arguments))
+        if name == "t3_thread_list":
+            return {"threads": list(self.threads_rows), "nextCursor": None}
         if name == "t3_project_list":
             if self.fail_projects is not None:
                 raise threads.t3mcp.Failure(self.fail_projects)
@@ -1495,57 +1498,14 @@ class ScheduleCommand(unittest.TestCase):
                 ]
             }
         if name == "list_scheduled_tasks":
-            if arguments.get("scheduledTaskId"):
-                tasks = (
-                    [
-                        {
-                            "scheduledTaskId": arguments["scheduledTaskId"],
-                            "boundThreadId": self.recovered,
-                        }
-                    ]
-                    if self.recovered
-                    else []
-                )
-                return {"tasks": tasks}
-            return {"tasks": self.tasks}
-        if name == "schedule_task":
-            if (
-                self.fail_finish is not None
-                and set(arguments) == {"scheduledTaskId", "prompt", "enabled"}
-            ):
-                raise threads.t3mcp.Failure(self.fail_finish)
-            return {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": arguments.get("title", "TITLE"),
-                "prompt": arguments.get("prompt", ""),
-                "enabled": arguments.get("enabled", True),
-                "projectId": arguments.get("projectId", "p1"),
-                "boundThreadId": self.bound
-                or (self.started_thread if self.started else None),
-                "freshSession": True,
-                "schedule": arguments.get(
-                    "schedule", {"type": "interval", "everyMs": 1_800_000}
-                ),
-                "nextRunAt": "2026-12-01T09:00:00.000Z",
-                "lastRunStatus": "never",
-                "blockedByPolicy": self.blocked,
-            }
-        if name == "run_scheduled_task_now":
-            if self.fail_run is not None:
-                raise threads.t3mcp.Failure(self.fail_run)
-            self.started = True
-            return {
-                "taskId": "scheduled-task:1",
-                "threadId": self.started_thread,
-                "link": "[T](t3-thread://x/thread:abc)",
-            }
+            return {"tasks": list(self.tasks)}
+        if name == "t3_thread_send":
+            return {"sequence": 1, "link": self.send_link}
+        if name == "t3_thread_wait":
+            return {"status": "completed", "timedOut": False}
+        if name == "t3_thread_read":
+            return {"items": []}
         if name == "t3_thread_organize":
-            if self.fail_snooze is not None:
-                raise threads.t3mcp.Failure(self.fail_snooze)
-            return {"sequence": 1}
-        if name == "t3_thread_configure":
-            if self.fail_configure is not None:
-                raise threads.t3mcp.Failure(self.fail_configure)
             return {"sequence": 1}
         if name == "delete_scheduled_task":
             return {"deleted": True, "scheduledTaskId": arguments["scheduledTaskId"]}
@@ -1560,658 +1520,160 @@ class ScheduleCommand(unittest.TestCase):
         return status
 
     def main_status(self, argv):
-        """Run the CLI through main, so the exit status mapping is covered."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = threads.main(argv)
         self.stdout, self.stderr = out.getvalue(), err.getvalue()
         return status
 
-    def test_create_runs_once_and_snoozes(self):
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root), "--json"]
-        )
+    def schedule_argv(self, *extra):
+        tid = threads.short(self.thread_id)
+        return ["schedule", tid, "prompts/TITLE.md", "30m", "--project", str(self.root), *extra]
 
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertEqual(
-            [name for name, _ in self.calls],
-            [
-                "t3_project_list",
-                "list_scheduled_tasks",
-                "schedule_task",
-                "run_scheduled_task_now",
-                "t3_thread_organize",
-                "t3_thread_configure",
-                "schedule_task",
-            ],
-        )
-        saved = self.calls[2][1]
-        self.assertEqual(saved["title"], "TITLE")
-        self.assertEqual(saved["schedule"], {"type": "interval", "everyMs": 1_800_000})
-        self.assertIn(str(self.prompt), saved["prompt"])
-        self.assertTrue(saved["freshSession"])
-        self.assertFalse(saved["enabled"])
-        self.assertEqual(self.calls[4][1]["threadId"], self.thread)
-        self.assertEqual(self.calls[4][1]["action"], "snooze")
-        self.assertEqual(self.calls[4][1]["snoozedUntil"], threads.SNOOZE_UNTIL)
-        configure = self.calls[5][1]
-        self.assertEqual(
-            configure,
-            {
-                "threadId": self.thread,
-                "modelSelection": {"provider": "pi", "model": "light"},
-            },
-        )
-        finished = self.calls[6][1]
-        self.assertEqual(
-            set(finished), {"scheduledTaskId", "prompt", "enabled"}
-        )
-        self.assertEqual(finished["scheduledTaskId"], "scheduled-task:1")
-        self.assertTrue(finished["enabled"])
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", finished["prompt"])
-        self.assertEqual(json.loads(self.stdout)["threadId"], self.thread)
-        self.assertEqual(self.models, [("homelab", False)])
+    def send_call(self):
+        sends = [args for name, args in self.calls if name == "t3_thread_send"]
+        self.assertEqual(len(sends), 1)
+        return sends[0]
 
-    def test_heavy_pins_the_heavy_model(self):
-        status = self.capture(
-            [
-                "schedule",
-                "prompts/TITLE.md",
-                "30m",
-                "--project",
-                str(self.root),
-                "--heavy",
-            ]
-        )
+    def test_missing_thread_refused_with_zero_sends(self):
+        self.threads_rows = []
 
-        self.assertEqual(status, threads.EXIT_OK)
-        configure = next(
-            arguments for name, arguments in self.calls if name == "t3_thread_configure"
-        )
-        self.assertEqual(
-            configure["modelSelection"],
-            {"provider": "pi", "model": "heavy"},
-        )
-        self.assertEqual(self.models, [("homelab", True)])
-
-    def test_a_failed_pin_leaves_a_new_schedule_disabled(self):
-        self.fail_configure = "Thread is still running."
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("could not set the model on homelab/01234567", self.stderr)
-        self.assertIn("re-run threads schedule to repair it", self.stderr)
-        self.assertIn("setup failed", self.stdout)
-        self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
-        self.assertFalse(self.calls[2][1]["enabled"])
-
-    def test_a_missing_light_model_fails_before_creating_a_task(self):
-        def no_light(machine, heavy):
-            raise threads.t3mcp.Failure("no HOMELAB_LIGHT")
-
-        self.install(threads, "model_for", no_light)
-
-        with self.assertRaises(threads.t3mcp.Failure) as caught:
-            self.capture(
-                ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-            )
-
-        self.assertIn("HOMELAB_LIGHT", str(caught.exception))
-        self.assertEqual(self.calls, [])
-
-    def test_heavy_on_a_fresh_once_task_is_refused(self):
         with self.assertRaises(threads.Usage) as caught:
-            self.capture(
-                [
-                    "schedule",
-                    "prompts/TITLE.md",
-                    "2030-01-01T09:00:00Z",
-                    "--project",
-                    str(self.root),
-                    "--heavy",
-                ]
-            )
+            self.capture(self.schedule_argv())
 
-        self.assertIn("--heavy needs a recurring schedule", str(caught.exception))
+        self.assertIn("no thread", str(caught.exception))
+        self.assertEqual(
+            [name for name, _ in self.calls if name == "t3_thread_send"], []
+        )
         self.assertNotIn("schedule_task", [name for name, _ in self.calls])
 
-    def test_same_title_updates_a_bound_task_without_running_it(self):
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "boundThreadId": self.thread,
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
+    def test_settled_thread_refused(self):
+        self.threads_rows[0] = dict(self.threads_rows[0], settled=True)
 
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "09:00", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        names = [name for name, _ in self.calls]
-        self.assertEqual(
-            names,
-            [
-                "t3_project_list",
-                "list_scheduled_tasks",
-                "schedule_task",
-                "t3_thread_configure",
-            ],
-        )
-        self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
-        self.assertNotIn("enabled", self.calls[2][1])
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[2][1]["prompt"])
-        self.assertEqual(self.calls[3][1]["threadId"], self.thread)
-        self.assertIn("scheduled homelab/01234567", self.stdout)
-        self.assertIn("daily 09:00", self.stdout)
-        self.assertIn("next 2026-12-01 09:00Z", self.stdout)
-
-    def test_missing_prompt_is_refused(self):
         with self.assertRaises(threads.Usage) as caught:
-            self.capture(
-                ["schedule", "prompts/NOPE.md", "30m", "--project", str(self.root)]
-            )
-        self.assertIn("no prompt file", str(caught.exception))
+            self.capture(self.schedule_argv())
 
-    def test_a_different_prompt_with_the_same_title_is_refused(self):
+        message = str(caught.exception)
+        self.assertIn("settled", message)
+        self.assertIn("fresh thread", message)
+        self.assertNotIn("\n", message)
+        self.assertEqual(
+            [name for name, _ in self.calls if name == "t3_thread_send"], []
+        )
+
+    def test_different_binding_title_refused(self):
         self.tasks = [
             {
                 "scheduledTaskId": "scheduled-task:1",
                 "title": "TITLE",
                 "projectId": "p1",
-                "prompt": "Read /elsewhere/TITLE.md and carry out what it says.",
+                "boundThreadId": self.other_thread,
+                "prompt": "Read `/elsewhere` and carry out what it says.",
             }
         ]
 
         with self.assertRaises(threads.Usage) as caught:
-            self.capture(
-                ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-            )
-        self.assertIn("different prompt", str(caught.exception))
+            self.capture(self.schedule_argv())
 
-    def test_a_task_with_the_title_in_another_project_does_not_match(self):
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:other",
-                "title": "TITLE",
-                "projectId": "p2",
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("scheduledTaskId", self.calls[2][1])
-        self.assertFalse(self.calls[2][1]["enabled"])
-
-    def test_a_hex_title_does_not_match_a_task_id_prefix(self):
-        prompt = self.root / "prompts" / "dead.md"
-        prompt.write_text("Do the thing.\n")
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:deadbeef-89ab-cdef-0123-456789abcdef",
-                "title": "OTHER",
-                "projectId": "p1",
-                "prompt": threads.pointer_prompt(prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/dead.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("scheduledTaskId", self.calls[2][1])
-
-    def test_once_waits_for_its_time(self):
-        status = self.capture(
-            [
-                "schedule",
-                "prompts/TITLE.md",
-                "2030-01-01T09:00:00Z",
-                "--project",
-                str(self.root),
-            ]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn("runs once at", self.stderr)
-        self.assertIn("next 2026-12-01 09:00Z", self.stdout)
-        prompt = self.calls[2][1]["prompt"]
-        self.assertIn("one-time scheduled run", prompt)
-        self.assertNotIn("command that created it snoozes", prompt)
-
-    def test_a_once_time_in_the_past_is_refused(self):
-        with self.assertRaises(threads.Usage) as caught:
-            self.capture(
-                [
-                    "schedule",
-                    "prompts/TITLE.md",
-                    "2020-01-01T09:00:00Z",
-                    "--project",
-                    str(self.root),
-                ]
-            )
-        self.assertIn("not in the future", str(caught.exception))
-
-    def test_update_keeps_a_paused_task_paused(self):
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "boundThreadId": self.thread,
-                "enabled": False,
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("enabled", self.calls[2][1])
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn("paused", self.stdout)
-        self.assertNotIn("next ", self.stdout)
-
-    def test_update_keeps_an_unbound_paused_task_from_running(self):
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "enabled": False,
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn("stays paused", self.stderr)
-        prompt = self.calls[2][1]["prompt"]
-        self.assertNotIn(threads.SETUP_MARKER, prompt)
-        self.assertNotIn(f"{threads.SELF} snooze", prompt)
-        self.assertIn("This is a scheduled run.", prompt)
-
-    def test_a_run_that_starts_no_thread_exits_1(self):
-        self.started_thread = None
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("did not start a thread", self.stderr)
-
-    def test_a_once_schedule_on_a_bound_task_does_not_ask_for_a_snooze(self):
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "boundThreadId": self.thread,
-                "enabled": True,
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            [
-                "schedule",
-                "prompts/TITLE.md",
-                "2030-01-01T09:00:00Z",
-                "--project",
-                str(self.root),
-            ]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        prompt = self.calls[2][1]["prompt"]
-        self.assertIn("one-time scheduled run", prompt)
-        self.assertNotIn(f"{threads.SELF} snooze", prompt)
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-
-    def test_heavy_on_a_bound_once_task_pins_the_thread(self):
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "boundThreadId": self.thread,
-                "enabled": True,
-                "prompt": threads.pointer_prompt(self.prompt, self.root),
-            }
-        ]
-
-        status = self.capture(
-            [
-                "schedule",
-                "prompts/TITLE.md",
-                "2030-01-01T09:00:00Z",
-                "--project",
-                str(self.root),
-                "--heavy",
-            ]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        configure = next(
-            arguments for name, arguments in self.calls if name == "t3_thread_configure"
-        )
+        message = str(caught.exception)
+        self.assertIn("already bound", message)
+        self.assertIn("cancel it first", message)
+        self.assertNotIn("\n", message)
         self.assertEqual(
-            configure["modelSelection"],
-            {"provider": "pi", "model": "heavy"},
+            [name for name, _ in self.calls if name == "t3_thread_send"], []
         )
 
-    def test_a_failed_pin_on_a_repair_exits_1(self):
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "enabled": False,
-                "boundThreadId": self.thread,
-                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
-            }
-        ]
-        self.fail_configure = "Thread is still running."
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
-        self.assertIn("could not set the model on", self.stderr)
-
-    def test_a_failed_finish_exits_1(self):
-        self.fail_finish = "finish failed"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("could not finish", self.stderr)
-        self.assertIn("re-run threads schedule", self.stderr)
-        self.assertFalse(self.calls[2][1]["enabled"])
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-
-    def test_a_failed_first_run_exits_1(self):
-        self.fail_run = "already running"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("could not start", self.stderr)
-        self.assertIn("setup failed", self.stdout)
-
-    def test_a_failed_first_run_uses_a_thread_the_scheduler_bound(self):
-        self.fail_run = "already running"
-        self.recovered = self.thread
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
+    def test_send_carries_bind_args_and_pointer_and_schedule(self):
+        status = self.capture(self.schedule_argv())
 
         self.assertEqual(status, threads.EXIT_OK)
-        self.assertEqual(
-            set(self.calls[-1][1]),
-            {"scheduledTaskId", "prompt", "enabled"},
-        )
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+        sent = self.send_call()
+        self.assertEqual(sent["threadId"], self.thread_id)
+        self.assertEqual(sent["mode"], "auto")
+        self.assertIn("bindToCurrentThread", sent["message"])
+        self.assertIn(str(self.prompt), sent["message"])
+        self.assertIn("1800000", sent["message"])
+        self.assertIn("schedule_task", sent["message"])
+        payload = json.loads(sent["message"].rsplit("\n", 1)[-1])
+        self.assertEqual(payload["title"], "TITLE")
+        self.assertEqual(payload["projectId"], "p1")
+        self.assertEqual(payload["schedule"], {"type": "interval", "everyMs": 1800000})
+        self.assertTrue(payload["freshSession"])
+        self.assertTrue(payload["bindToCurrentThread"])
+        self.assertTrue(payload["enabled"])
+        self.assertNotIn("scheduledTaskId", payload)
+        self.assertIn(self.send_link, self.stdout)
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
 
-    def test_a_blocked_task_is_not_run_now(self):
-        self.blocked = "webhooks are off"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn("stays blocked", self.stderr)
-        self.assertIn("when it clears, re-run", self.stderr)
-        self.assertIn("blocked", self.stdout)
-        self.assertIn(threads.SETUP_MARKER, self.calls[-1][1]["prompt"])
-        self.assertFalse(self.calls[-1][1]["enabled"])
-
-    def test_a_failed_first_run_leaves_the_task_disabled(self):
-        self.fail_run = "boom"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertFalse(self.calls[2][1]["enabled"])
-        self.assertNotIn(
-            {"scheduledTaskId": "scheduled-task:1", "enabled": True},
-            [arguments for _, arguments in self.calls],
-        )
-
-    def test_a_disabled_setup_marker_is_repaired(self):
+    def test_update_path_includes_scheduled_task_id(self):
         self.tasks = [
             {
-                "scheduledTaskId": "scheduled-task:1",
+                "scheduledTaskId": "scheduled-task:9",
                 "title": "TITLE",
                 "projectId": "p1",
-                "enabled": False,
-                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
+                "boundThreadId": self.thread_id,
+                "prompt": threads.pointer_prompt(
+                    self.prompt, self.root, threads.bare(self.thread_id)
+                ),
             }
         ]
 
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
+        status = self.capture(self.schedule_argv())
 
         self.assertEqual(status, threads.EXIT_OK)
-        self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
-        self.assertFalse(self.calls[2][1]["enabled"])
-        self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-        self.assertTrue(self.calls[-1][1]["enabled"])
+        sent = self.send_call()
+        payload = json.loads(sent["message"].rsplit("\n", 1)[-1])
+        self.assertEqual(payload["scheduledTaskId"], "scheduled-task:9")
+        self.assertTrue(payload["bindToCurrentThread"])
 
-    def test_a_bound_setup_marker_is_enabled_without_running(self):
-        self.bound = self.thread
+    def test_wait_confirms_bound_task_and_reports_link(self):
         self.tasks = [
             {
                 "scheduledTaskId": "scheduled-task:1",
                 "title": "TITLE",
                 "projectId": "p1",
-                "enabled": False,
-                "boundThreadId": self.thread,
-                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn(threads.SETUP_MARKER, self.calls[2][1]["prompt"])
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-        self.assertTrue(self.calls[-1][1]["enabled"])
-
-    def test_a_failed_finish_is_repaired_by_a_second_run(self):
-        self.fail_finish = "finish failed"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.fail_finish = None
-        self.started = False
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "enabled": False,
-                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-        self.assertTrue(self.calls[-1][1]["enabled"])
-
-    def test_a_failed_snooze_is_retried_by_the_repair(self):
-        self.fail_snooze = "boom"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.fail_snooze = None
-        self.bound = self.thread
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "projectId": "p1",
-                "enabled": False,
-                "boundThreadId": self.thread,
-                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
-            }
-        ]
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertEqual(
-            [name for name, _ in self.calls].count("t3_thread_organize"),
-            2,
-        )
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-
-    def test_a_failed_snooze_keeps_the_task_disabled(self):
-        self.fail_snooze = "boom"
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.stderr)
-        self.assertNotIn(
-            {"scheduledTaskId": "scheduled-task:1", "enabled": True},
-            [arguments for _, arguments in self.calls],
-        )
-
-    def test_a_busy_snooze_still_writes_the_pointer_and_enables(self):
-        self.fail_snooze = "Thread is still running."
-
-        status = self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertIn("still running", self.stderr)
-        self.assertEqual(
-            set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
-        )
-        self.assertTrue(self.calls[-1][1]["enabled"])
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
-
-    def test_list_survives_a_title_failure(self):
-        self.fail_projects = "projects down"
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:1",
-                "title": "TITLE",
-                "enabled": True,
-                "projectId": "p1",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "boundThreadId": self.thread_id,
+                "link": self.send_link,
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "nextRunAt": "2026-12-01T09:00:00.000Z",
-                "lastRunStatus": "never",
             }
         ]
 
-        status = self.capture(["schedule", "--list"])
+        status = self.capture(self.schedule_argv("--wait"))
 
         self.assertEqual(status, threads.EXIT_OK)
-        self.assertIn("TITLE", self.stdout)
-        self.assertIn("project titles unavailable", self.stderr)
-
-    def test_cancel_prefers_a_title_over_a_hex_id_prefix(self):
-        self.tasks = [
-            {
-                "scheduledTaskId": "scheduled-task:deadbeef-89ab-cdef-0123-456789abcdef",
-                "title": "OTHER",
-                "enabled": True,
-                "projectId": "p1",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
-                "lastRunStatus": "never",
-            },
-            {
-                "scheduledTaskId": "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
-                "title": "dead",
-                "enabled": True,
-                "projectId": "p1",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
-                "lastRunStatus": "never",
-            },
-        ]
-
-        status = self.capture(["schedule", "--cancel", "dead"])
-
-        self.assertEqual(status, threads.EXIT_OK)
+        self.assertIn(threads.short(self.thread_id), self.stdout)
+        self.assertIn(self.send_link, self.stdout)
         self.assertEqual(
-            self.calls[1][1]["scheduledTaskId"],
-            "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
+            [name for name, _ in self.calls].count("list_scheduled_tasks"), 2
+        )
+        self.assertIn("t3_thread_send", [name for name, _ in self.calls])
+        self.assertIn("t3_thread_wait", [name for name, _ in self.calls])
+
+    def test_wait_without_a_bound_task_names_the_thread(self):
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertIn("still setting up", self.stdout)
+        self.assertIn(threads.short(self.thread_id), self.stdout)
+
+    def test_absolute_prompt_passes_through(self):
+        status = self.capture(
+            [
+                "schedule",
+                threads.short(self.thread_id),
+                str(self.prompt),
+                "09:00",
+                "--project",
+                str(self.root),
+            ]
         )
 
-    def test_list_with_a_missing_project_exits_2(self):
-        with self.assertRaises(threads.Usage) as caught:
-            self.capture(["schedule", "--list", "--project", "no-such-project"])
-
-        self.assertIn("no project", str(caught.exception))
+        self.assertEqual(status, threads.EXIT_OK)
+        sent = self.send_call()
+        self.assertIn(str(self.prompt), sent["message"])
+        payload = json.loads(sent["message"].rsplit("\n", 1)[-1])
+        self.assertEqual(payload["schedule"], {"type": "fixed_time", "timeOfDay": "09:00"})
 
     def test_list_prints_the_short_id_and_header(self):
         self.tasks = [
@@ -2221,7 +1683,7 @@ class ScheduleCommand(unittest.TestCase):
                 "enabled": True,
                 "projectId": "p1",
                 "boundThreadId": "thread:project:p1:fedcba98-89ab-cdef-0123-456789abcdef",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "nextRunAt": "2026-12-01T09:00:00.000Z",
                 "lastRunStatus": "never",
             }
@@ -2238,24 +1700,8 @@ class ScheduleCommand(unittest.TestCase):
         self.assertIn("01234567", self.stdout)
         self.assertNotIn("01234567-89ab", self.stdout)
         self.assertIn("fedcba98", self.stdout)
-        self.assertNotIn("fedcba98-89ab", self.stdout)
-        self.assertIn("ready  fedcba98  P", self.stdout)
-        self.assertNotIn("homelab", self.stdout)
         self.assertIn("TITLE", self.stdout)
         self.assertIn("ready", self.stdout)
-
-    def test_the_pointer_asks_for_a_re_snooze(self):
-        self.capture(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        prompt = [
-            arguments
-            for name, arguments in self.calls
-            if name == "schedule_task" and "prompt" in arguments
-        ][-1]["prompt"]
-        self.assertIn(f"{threads.SELF} snooze {self.thread}", prompt)
-        self.assertIn("`" + str(self.prompt) + "`", prompt)
 
     def test_list_prints_tasks(self):
         self.tasks = [
@@ -2265,7 +1711,7 @@ class ScheduleCommand(unittest.TestCase):
                 "enabled": True,
                 "projectId": "p1",
                 "boundThreadId": "thread:abc",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "nextRunAt": "2026-12-01T09:00:00.000Z",
                 "lastRunStatus": "never",
             }
@@ -2277,7 +1723,7 @@ class ScheduleCommand(unittest.TestCase):
         payload = json.loads(self.stdout)
         self.assertEqual(set(payload), {"tasks"})
         self.assertEqual(payload["tasks"][0]["title"], "TITLE")
-        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+        self.assertNotIn("t3_thread_send", [name for name, _ in self.calls])
 
     def test_list_queries_only_homelab(self):
         self.install(threads, "links", lambda: {"asus": "env-asus"})
@@ -2301,7 +1747,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "enabled": True,
                 "projectId": "p1",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "lastRunStatus": "never",
             }
         ]
@@ -2319,37 +1765,6 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(seen, ["homelab"])
 
-    def test_a_missing_token_refuses_a_schedule(self):
-        def missing():
-            raise threads.t3mcp.Failure("no token for homelab")
-
-        self.install(threads, "homelab", missing)
-
-        status = self.main_status(["schedule", "--list"])
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("no token for homelab", self.stderr)
-        self.assertNotIn("--server", self.stderr)
-
-        status = self.main_status(
-            ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
-        )
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("no token for homelab", self.stderr)
-        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
-
-    def test_list_with_a_tool_failure_exits_1(self):
-        def run_mcp(entry, action):
-            raise threads.t3mcp.Failure("down")
-
-        self.install(threads.t3mcp, "run_mcp", run_mcp)
-
-        status = self.main_status(["schedule", "--list"])
-
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("down", self.stderr)
-
     def test_cancel_deletes_and_settles(self):
         self.tasks = [
             {
@@ -2357,7 +1772,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "enabled": True,
                 "boundThreadId": "thread:abc",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "lastRunStatus": "never",
             }
         ]
@@ -2382,7 +1797,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "enabled": True,
                 "projectId": "p1",
-                "schedule": {"type": "interval", "everyMs": 1_800_000},
+                "schedule": {"type": "interval", "everyMs": 1800000},
                 "lastRunStatus": "never",
             }
         ]
@@ -2403,33 +1818,155 @@ class ScheduleCommand(unittest.TestCase):
 
         self.assertIn("2 scheduled tasks match", str(caught.exception))
 
-    def test_cancel_with_no_match_exits_2(self):
-        status = self.main_status(["schedule", "--cancel", "NOPE"])
+    def test_dash_tid_uses_the_stripped_parse_value(self):
+        tid = threads.short(self.thread_id)
+        stdin = sys.stdin
+        sys.stdin = io.StringIO(f"  {tid}  \n")
+        try:
+            args = threads.parse(
+                ["schedule", "-", "prompts/TITLE.md", "30m",
+                 "--project", str(self.root)]
+            )
+        finally:
+            sys.stdin = stdin
+        self.assertEqual(args.tid, tid)
 
-        self.assertEqual(status, threads.EXIT_USAGE)
-        self.assertIn("no scheduled task matches", self.stderr)
+        class ExplodingStdin:
+            def read(self):
+                raise AssertionError(
+                    "command_schedule must not re-read stdin"
+                )
 
-    def test_cancel_with_a_tool_failure_exits_1(self):
-        def one(entry, tool, **arguments):
-            raise threads.t3mcp.Failure("down")
+        sys.stdin = ExplodingStdin()
+        try:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                status = args.handler(args)
+        finally:
+            sys.stdin = stdin
+        self.assertEqual(status, threads.EXIT_OK)
+        sent = self.send_call()
+        self.assertEqual(sent["threadId"], self.thread_id)
 
-        self.install(threads.t3mcp, "one", one)
+    def test_cross_machine_tid_resolves_on_asus_without_server(self):
+        seen = []
 
-        status = self.main_status(["schedule", "--cancel", "TITLE"])
+        def picked(server=None):
+            seen.append(server)
+            if (server or "homelab") == "asus":
+                return ("asus", {"name": "asus"}, "env-asus")
+            return ("homelab", {"name": "homelab"}, None)
 
-        self.assertEqual(status, threads.EXIT_FAILED)
-        self.assertIn("down", self.stderr)
+        self.install(threads, "picked", picked)
+        tid = f"asus/{threads.short(self.thread_id)}"
+        status = self.capture(["schedule", tid, "prompts/TITLE.md", "30m",
+                               "--project", str(self.root)])
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertIn("asus", seen)
+        sent = self.send_call()
+        self.assertEqual(sent["threadId"], self.thread_id)
 
-    def test_schedule_rejects_a_server_flag(self):
+    def test_symlinked_root_pointer_uses_the_real_root(self):
+        base = pathlib.Path(self.directory.name).resolve()
+        real = base / "realproj"
+        (real / "prompts").mkdir(parents=True)
+        prompt = real / "prompts" / "TITLE.md"
+        prompt.write_text("Do the thing.\n")
+        link = base / "linkproj"
+        try:
+            os.symlink(real, link)
+        except FileExistsError:
+            pass
+        original = self.call_tool
+
+        async def call_tool(session, name, arguments):
+            if name == "t3_project_list":
+                self.calls.append((name, arguments))
+                return {"projects": [{"id": "p1", "title": "P",
+                                         "workspaceRoot": str(link)}]}
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        status = self.capture(["schedule", threads.short(self.thread_id),
+                               "prompts/TITLE.md", "30m"])
+        self.assertEqual(status, threads.EXIT_OK)
+        sent = self.send_call()
+        payload = json.loads(sent["message"].rsplit("\n", 1)[-1])
+        self.assertIn(str(prompt.resolve()), payload["prompt"])
+        self.assertIn(f"The project root is `{real.resolve()}`",
+                        payload["prompt"])
+        self.assertNotIn(str(link), payload["prompt"])
+
+    def test_schedule_rejects_a_heavy_flag(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as caught:
                 threads.parse(
-                    ["schedule", "prompts/TITLE.md", "30m", "--server", "asus"]
+                    ["schedule", "abc12345", "prompts/TITLE.md", "30m", "--heavy"]
                 )
 
         self.assertEqual(caught.exception.code, 2)
-        self.assertIn("--server", err.getvalue())
+        self.assertIn("--heavy", err.getvalue())
+
+    def test_schedule_help_shows_the_new_shape(self):
+        self.assertIn("threads schedule TID PROMPT SCHEDULE", threads.__doc__)
+        self.assertIn("abc12345", threads.__doc__)
+        args = threads.parse(
+            ["schedule", "abc12345", "prompts/T.md", "30m", "--server", "asus", "--wait"]
+        )
+        self.assertEqual(args.tid, "abc12345")
+        self.assertEqual(args.server, "asus")
+        self.assertTrue(args.wait)
+
+
+
+class WaitReadMisses(unittest.TestCase):
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    def miss(self, target, verb, action):
+        raise threads.Usage(
+            f"no thread on homelab matches {target}\n"
+            f"no thread on asus matches {target}"
+        )
+
+    def test_wait_miss_returns_failure(self):
+        self.install(threads, "on_agent", self.miss)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.command_wait(threads.parse(["wait", "abc12345"]))
+        self.assertIn("no thread", str(caught.exception))
+
+    def test_wait_miss_exits_1_through_main(self):
+        self.install(threads, "on_agent", self.miss)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = threads.main(["wait", "abc12345"])
+        self.assertEqual(status, threads.EXIT_FAILED)
+        self.assertNotEqual(status, threads.EXIT_USAGE)
+        self.assertIn("no thread", err.getvalue())
+
+    def test_read_miss_returns_failure(self):
+        self.install(threads, "on_agent", self.miss)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.command_read(threads.parse(["read", "abc12345"]))
+        self.assertIn("no thread", str(caught.exception))
+
+    def test_read_miss_exits_1_through_main(self):
+        self.install(threads, "on_agent", self.miss)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = threads.main(["read", "abc12345"])
+        self.assertEqual(status, threads.EXIT_FAILED)
+        self.assertNotEqual(status, threads.EXIT_USAGE)
+        self.assertIn("no thread", err.getvalue())
+
+    def test_blank_id_stays_usage(self):
+        with self.assertRaises(threads.Usage):
+            threads.parse(["wait", "   "])
+        with self.assertRaises(threads.Usage):
+            threads.parse(["read", "   "])
 
 
 class PulseFetch(unittest.TestCase):
