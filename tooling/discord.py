@@ -20,6 +20,7 @@ the unit that starts the service.
 """
 
 import argparse
+import base64
 import json
 import os
 import socket
@@ -120,6 +121,160 @@ def refused(answer, what):
     return answer.get("error") or f"discord: the service refused the {what}"
 
 
+def _send_request(text, reply_to, files, channel=None, bot=None):
+    """One send request through the service, returning its answer dict."""
+    request = {"op": "send", "text": text, "reply_to": reply_to,
+               "files": list(files)}
+    if channel is not None:
+        request["channel"] = channel
+    if bot is not None:
+        request["bot"] = bot
+    return exchange(request)
+
+
+def _read_request(limit, before, channel=None):
+    """One read request through the service, returning its answer dict."""
+    request = {"op": "read", "limit": limit, "before": before}
+    if channel is not None:
+        request["channel"] = channel
+    return exchange(request)
+
+
+def _provision(request):
+    """One provision request, returning the answer or raising its error."""
+    answer = exchange(request)
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, request.get("op") or "request"))
+    return answer
+
+
+def _encode_handle(channel_id, name):
+    raw = json.dumps([str(channel_id), str(name)], separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _split_handle(handle):
+    """(channel_id, name_or_None) for an opaque handle or plain channel id."""
+    if isinstance(handle, str) and handle.strip():
+        text = handle.strip()
+        if any(part.isspace() for part in text):
+            pass
+        elif text.isdigit():
+            return text, None
+        elif ":" not in text and "/" not in text:
+            pad = "=" * (-len(text) % 4)
+            try:
+                cid, name = json.loads(base64.urlsafe_b64decode(text + pad))
+                if isinstance(cid, str) and isinstance(name, str):
+                    if cid.strip().isdigit() and name.strip():
+                        return cid.strip(), name.strip()
+            except Exception:
+                pass
+    raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+
+
+def _avatar_b64(avatar):
+    if avatar is None:
+        return None
+    if not isinstance(avatar, (bytes, bytearray)):
+        raise RuntimeError("discord: avatar is not bytes")
+    return base64.b64encode(bytes(avatar)).decode("ascii")
+
+
+def create_channel(name, avatar=None):
+    """Provision a bot channel plus webhook, returning its opaque handle."""
+    avatar_b64 = _avatar_b64(avatar)
+    stripped = name.strip() if isinstance(name, str) else name
+    made = _provision({"op": "provision.create_channel",
+                       "name": name, "kind": "bot"})
+    cid = made.get("id")
+    if not isinstance(cid, str) or not cid.strip().isdigit():
+        raise RuntimeError("discord: the channel answer was malformed")
+    cid = cid.strip()
+    _provision({"op": "provision.ensure_webhook", "channel": cid,
+                "name": stripped, "avatar_b64": avatar_b64})
+    return _encode_handle(cid, stripped)
+
+
+def create_group(name):
+    """Provision a group channel, returning its opaque group id."""
+    made = _provision({"op": "provision.create_channel",
+                       "name": name, "kind": "group"})
+    cid = made.get("id")
+    if not isinstance(cid, str) or not cid.strip().isdigit():
+        raise RuntimeError("discord: the channel answer was malformed")
+    return cid.strip()
+
+
+def delete_channel(handle):
+    """Delete a bot channel and its webhook, tolerating what is already gone."""
+    cid, name = _split_handle(handle)
+    if name is not None:
+        _provision({"op": "provision.delete_webhook",
+                    "channel": cid, "name": name})
+    _provision({"op": "provision.delete_channel", "id": cid})
+    return None
+
+
+def delete_group(group):
+    """Delete a group channel, tolerating what is already gone."""
+    if not isinstance(group, str) or not group.strip():
+        raise RuntimeError("discord: channel needs an id")
+    _provision({"op": "provision.delete_channel", "id": group.strip()})
+    return None
+
+
+def group_add_bot(group, name, avatar=None):
+    """Ensure one group webhook, returning its opaque handle."""
+    if not isinstance(group, str) or not group.strip():
+        raise RuntimeError("discord: channel needs an id")
+    avatar_b64 = _avatar_b64(avatar)
+    stripped = name.strip() if isinstance(name, str) else name
+    _provision({"op": "provision.ensure_webhook", "channel": group.strip(),
+                "name": stripped, "avatar_b64": avatar_b64})
+    return _encode_handle(group.strip(), stripped)
+
+
+def group_remove_bot(group, handle):
+    """Remove one group webhook, tolerating what is already gone."""
+    if not isinstance(group, str) or not group.strip():
+        raise RuntimeError("discord: channel needs an id")
+    try:
+        _, name = _split_handle(handle)
+        bot = name if name is not None else handle
+    except RuntimeError:
+        text = handle.strip() if isinstance(handle, str) else ""
+        if not text or any(part.isspace() for part in text):
+            raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+        if ":" in text or "/" in text or text.isdigit():
+            raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+        bot = text
+    if not isinstance(bot, str) or not bot.strip():
+        raise RuntimeError("discord: bot needs a name")
+    _provision({"op": "provision.delete_webhook",
+                "channel": group.strip(), "name": bot.strip()})
+    return None
+
+
+def channel_send(handle, text, reply_to=None, file_paths=None):
+    """Post one message through a handle, returning the service answer."""
+    cid, name = _split_handle(handle)
+    files = [os.path.abspath(path) for path in (file_paths or [])]
+    answer = _send_request(text, reply_to, files, cid, name)
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, "send"))
+    return answer
+
+
+def channel_read(handle, limit=10, before=None):
+    """Read recent messages through a handle, returning the service answer."""
+    cid, _ = _split_handle(handle)
+    answer = _read_request(limit, before, cid)
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, "read"))
+    return answer
+
+
 def command_send(args):
     text = args.msg
     paths = args.file or []
@@ -136,14 +291,9 @@ def command_send(args):
         except OSError as exc:
             print(f"discord: cannot read {path}: {one_line(exc)}"[:300], file=sys.stderr)
             return 1
-    request = {"op": "send", "text": text, "reply_to": args.reply_to or None,
-               "files": [os.path.abspath(path) for path in paths]}
-    if channel is not None:
-        request["channel"] = channel
-    if bot is not None:
-        request["bot"] = bot
+    files = [os.path.abspath(path) for path in paths]
     try:
-        answer = exchange(request)
+        answer = _send_request(text, args.reply_to or None, files, channel, bot)
     except ServiceDown as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -156,11 +306,8 @@ def command_send(args):
 
 def command_read(args):
     channel = getattr(args, "channel", None)
-    request = {"op": "read", "limit": args.limit, "before": args.before or None}
-    if channel is not None:
-        request["channel"] = channel
     try:
-        answer = exchange(request)
+        answer = _read_request(args.limit, args.before or None, channel)
     except ServiceDown as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -475,6 +475,275 @@ def main():
             os.environ["DISCORD_STATE"] = _orig_state
         os.environ.pop("DISCORD_WEBHOOK_HELPER", None)
 
+    import base64 as _b64
+    import stat as _stat
+    _TINY = ("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ"
+             "AAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+    _tiny_bytes = _b64.b64decode(_TINY)
+    _tiny_b64 = _TINY
+
+    class _Resp:
+        def __init__(self, status=200, body=None):
+            self.status_code = status
+            self._body = body if body is not None else {}
+            self.text = json.dumps(self._body)
+
+        def json(self):
+            if isinstance(self._body, Exception):
+                raise ValueError("bad json")
+            return self._body
+
+    class _FakeHTTP:
+        calls = []
+        guild_channels = []
+        webhooks = {}
+        next_id = 5000
+        delete_404 = set()
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def _record(self, method, path, payload=None, params=None):
+            _FakeHTTP.calls.append((method, path, payload))
+
+        def get(self, path, params=None, json=None):
+            self._record("GET", path, None, params)
+            if path.startswith("/guilds/") and path.endswith("/channels"):
+                return _Resp(200, list(_FakeHTTP.guild_channels))
+            if path.startswith("/channels/") and path.endswith("/webhooks"):
+                cid = path.split("/")[2]
+                return _Resp(200, list(_FakeHTTP.webhooks.get(cid, [])))
+            return _Resp(404, {"message": "Not Found"})
+
+        def post(self, path, json=None, files=None):
+            self._record("POST", path, json)
+            if path.startswith("/guilds/") and path.endswith("/channels"):
+                assert isinstance(json, dict)
+                _FakeHTTP.next_id += 1
+                cid = str(_FakeHTTP.next_id)
+                entry = {"id": cid, "name": json.get("name", ""),
+                         "type": json.get("type", 0)}
+                if json.get("parent_id"):
+                    entry["parent_id"] = json["parent_id"]
+                if json.get("type") == 4:
+                    _FakeHTTP.guild_channels.append(entry)
+                return _Resp(201, {"id": cid, "name": json.get("name", "")})
+            if path.startswith("/channels/") and path.endswith("/webhooks"):
+                cid = path.split("/")[2]
+                _FakeHTTP.next_id += 1
+                wid = str(_FakeHTTP.next_id)
+                item = {"id": wid, "name": (json or {}).get("name", ""),
+                        "url": f"https://example.invalid/hook-{wid}"}
+                _FakeHTTP.webhooks.setdefault(cid, []).append(item)
+                return _Resp(201, dict(item))
+            if path.startswith("https://"):
+                return _Resp(200, {"id": "m1"})
+            return _Resp(404, {"message": "Not Found"})
+
+        def delete(self, path):
+            self._record("DELETE", path, None)
+            if path.startswith("/channels/"):
+                cid = path.split("/")[2]
+                if cid in self.delete_404:
+                    return _Resp(404, {"message": "Unknown Channel"})
+                return _Resp(204, {})
+            if path.startswith("/webhooks/"):
+                wid = path.split("/")[2]
+                if wid in self.delete_404:
+                    return _Resp(404, {"message": "Unknown Webhook"})
+                for items in _FakeHTTP.webhooks.values():
+                    for item in list(items):
+                        if str(item.get("id")) == wid:
+                            items.remove(item)
+                return _Resp(204, {})
+            return _Resp(404, {"message": "Not Found"})
+
+    with tempfile.TemporaryDirectory() as tmp:
+        state = os.path.join(tmp, "discord")
+        keys = os.path.join(tmp, "keys.env")
+        with open(keys, "w", encoding="utf-8") as handle:
+            handle.write("DISCORD_BOT_TOKEN=fake-token\nDISCORD_USER_ID=111\n")
+        os.environ["DISCORD_STATE"] = state
+        os.environ["DISCORD_KEYS"] = keys
+        os.environ["DISCORD_GUILD_ID"] = "999"
+        _orig_client = tool.httpx.Client
+        tool.httpx.Client = _FakeHTTP
+        try:
+            _FakeHTTP.calls = []
+            _FakeHTTP.guild_channels = [{"id": "10", "name": "Bots", "type": 4}]
+            _FakeHTTP.webhooks = {}
+            _FakeHTTP.next_id = 5000
+            _FakeHTTP.delete_404 = set()
+            reply = tool.handle_request({"op": "provision.ensure_category",
+                                         "name": "Bots"})
+            check("ensure_category finds existing", reply, {"ok": True, "id": "10"})
+            check("ensure_category find makes no POST",
+                  any(m == "POST" for m, _, _ in _FakeHTTP.calls), False)
+            _FakeHTTP.calls = []
+            reply = tool.handle_request({"op": "provision.ensure_category",
+                                         "name": "Groups"})
+            check("ensure_category creates missing", reply.get("ok"), True)
+            new_cat = reply.get("id")
+            check("ensure_category new id is digits", new_cat.isdigit(), True)
+            check("ensure_category posts guild channels",
+                  any(m == "POST" and p.startswith("/guilds/999/channels")
+                      for m, p, _ in _FakeHTTP.calls), True)
+            _FakeHTTP.calls = []
+            reply = tool.handle_request({"op": "provision.create_channel",
+                                         "name": "My Bot!!", "kind": "bot"})
+            check("create_channel ok", reply.get("ok"), True)
+            created = [p for m, p, j in _FakeHTTP.calls
+                       if m == "POST" and p.startswith("/guilds/")]
+            check("create_channel posts once", len(created), 1)
+            payload = [j for m, p, j in _FakeHTTP.calls if m == "POST"][-1]
+            check("create_channel slugifies lowercase", payload.get("name"), "my-bot")
+            check("create_channel maps bot kind to Bots", payload.get("parent_id"), "10")
+            _FakeHTTP.calls = []
+            _FakeHTTP.guild_channels = [{"id": "10", "name": "Bots", "type": 4},
+                                        {"id": "20", "name": "Groups", "type": 4}]
+            reply = tool.handle_request({"op": "provision.create_channel",
+                                         "name": "Team", "kind": "group"})
+            check("group kind ok", reply.get("ok"), True)
+            payload = [j for m, p, j in _FakeHTTP.calls if m == "POST"][-1]
+            check("create_channel maps group kind to Groups", payload.get("parent_id"), "20")
+            reply = tool.handle_request({"op": "provision.create_channel",
+                                         "name": "My Bot!!", "kind": "bogus"})
+            check("bad kind refused", reply,
+                  {"ok": False, "error": "discord: kind must be bot or group"})
+            reply = tool.handle_request({"op": "provision.create_channel",
+                                         "name": "My Bot!!"})
+            check("missing kind refused", reply,
+                  {"ok": False, "error": "discord: kind must be bot or group"})
+            reply = tool.handle_request({"op": "provision.create_channel",
+                                         "name": "  !!!  ", "kind": "bot"})
+            check("empty slug refused", reply,
+                  {"ok": False, "error": "discord: channel name is empty"})
+            check("slugify helper", tool.slugify("  My Bot!! "), "my-bot")
+            check("slugify empty", tool.slugify("!!!"), "")
+            _FakeHTTP.calls = []
+            reply = tool.handle_request({"op": "provision.ensure_webhook",
+                                         "channel": reply.get("id", "1") if False else "123",
+                                         "name": "helper",
+                                         "avatar_b64": "not-base64!!"})
+            check("bad avatar refused", reply,
+                  {"ok": False, "error": "discord: avatar is not a decodable PNG"})
+            check("bad avatar makes no HTTP", _FakeHTTP.calls, [])
+            try:
+                tool.decode_avatar(_b64.b64encode(
+                    b"\x89PNG\r\n\x1a\n" + b"\x00" * (7 * 1024 * 1024 + 1)).decode())
+                oversize = ""
+            except tool.DiscordFailed as exc:
+                oversize = str(exc)
+            check("7 MB cap names size", oversize,
+                  "discord: avatar is larger than 7 MB")
+            _FakeHTTP.calls = []
+            _FakeHTTP.webhooks = {}
+            reply = tool.handle_request({"op": "provision.ensure_webhook",
+                                         "channel": "123", "name": "helper",
+                                         "avatar_b64": _tiny_b64})
+            check("ensure_webhook ok", reply, {"ok": True})
+            hooks_path = os.path.join(state, "webhooks.json")
+            with open(hooks_path, encoding="utf-8") as handle:
+                stored = json.load(handle)
+            check("webhook URL stored service-side",
+                  stored.get("helper", "").startswith("https://example.invalid/"), True)
+            check("webhooks.json mode 0600",
+                  _stat.S_IMODE(os.stat(hooks_path).st_mode), 0o600)
+            check("webhook payload avatar is data URI",
+                  any(isinstance(j, dict) and str(j.get("avatar", "")).startswith(
+                      "data:image/png;base64,") for _, _, j in _FakeHTTP.calls
+                      if isinstance(j, dict)), True)
+            os.environ["DISCORD_WEBHOOK_HELPER"] = "https://example.invalid/env-hook"
+            check("env still overrides file",
+                  tool.webhook_url("helper"), "https://example.invalid/env-hook")
+            del os.environ["DISCORD_WEBHOOK_HELPER"]
+            check("file fallback after env", tool.webhook_url("helper"),
+                  stored.get("helper"))
+            reply = tool.handle_request({"op": "provision.delete_webhook",
+                                         "channel": "123", "name": "ghost"})
+            check("delete_webhook tolerates unknown", reply, {"ok": True})
+            reply = tool.handle_request({"op": "provision.delete_webhook",
+                                         "channel": "123", "name": "helper"})
+            check("delete_webhook ok", reply, {"ok": True})
+            with open(hooks_path, encoding="utf-8") as handle:
+                after = json.load(handle)
+            check("delete_webhook drops mapping", "helper" in after, False)
+            reply = tool.handle_request({"op": "provision.delete_channel",
+                                         "id": "999999"})
+            check("delete_channel ok", reply, {"ok": True})
+            _FakeHTTP.delete_404 = set()
+            tool.httpx.Client = _FakeHTTP
+            class _Gone(_FakeHTTP):
+                def delete(self, path):
+                    self._record("DELETE", path, None)
+                    return _Resp(404, {"message": "Unknown Channel"})
+            tool.httpx.Client = _Gone
+            reply = tool.handle_request({"op": "provision.delete_channel",
+                                         "id": "424242"})
+            check("delete_channel tolerates 404", reply, {"ok": True})
+            tool.httpx.Client = _FakeHTTP
+            reply = tool.handle_request({"op": "provision.bogus"})
+            check("unknown provision op keeps shape", reply,
+                  {"ok": False, "error": "discord: unknown op 'provision.bogus'"})
+            saved_guild = os.environ.pop("DISCORD_GUILD_ID")
+            try:
+                reply = tool.handle_request({"op": "provision.ensure_category",
+                                             "name": "Bots"})
+            finally:
+                os.environ["DISCORD_GUILD_ID"] = saved_guild
+            check("missing guild names env", "DISCORD_GUILD_ID" in reply.get("error", ""), True)
+            check("missing guild one line", len(reply.get("error", "").splitlines()), 1)
+            os.remove(keys)
+            reply = tool.handle_request({"op": "provision.ensure_category",
+                                         "name": "Bots"})
+            check("missing keys keeps one line", reply,
+                  {"ok": False, "error": f"discord: no secrets at {keys}"})
+            with open(keys, "w", encoding="utf-8") as handle:
+                handle.write("DISCORD_BOT_TOKEN=fake-token\nDISCORD_USER_ID=111\n")
+            with open(os.path.join(state, "routes.json"), "w", encoding="utf-8") as handle:
+                json.dump({"channels": {"123": ["helper"]},
+                           "bots": {"helper": {"display_name": "Helper",
+                                                "project": "homelab agent",
+                                                "title": "heartbeat",
+                                                "idle_seconds": 600}}}, handle)
+            check("old bare-list loads as bot",
+                  tool.load_routes()["channels"].get("123"),
+                  {"bots": ["helper"], "kind": "bot"})
+            tool.save_routes({"channels": {"123": {"bots": ["helper"], "kind": "bot"}},
+                              "bots": {"helper": {"display_name": "Helper",
+                                                 "project": "homelab agent",
+                                                 "title": "heartbeat",
+                                                 "idle_seconds": 600}}})
+            check("new shape roundtrips",
+                  tool.load_routes()["channels"].get("123"),
+                  {"bots": ["helper"], "kind": "bot"})
+            _s_orig_send = tool.agents.send_text
+            _s_orig_resolve = tool.agents.resolve_thread
+            seen_dm = []
+            tool.agents.resolve_thread = lambda p, t: seen_dm.append((p, t)) or "thr"
+            tool.agents.send_text = lambda tid, msg: seen_dm.append((tid, msg)) or {}
+            try:
+                tool.deliver("9", "none", "hi")
+            finally:
+                tool.agents.send_text = _s_orig_send
+                tool.agents.resolve_thread = _s_orig_resolve
+            check("DM default still heartbeat", seen_dm[0], ("homelab agent", "heartbeat"))
+        finally:
+            tool.httpx.Client = _orig_client
+            for key in ("DISCORD_STATE", "DISCORD_KEYS", "DISCORD_GUILD_ID",
+                        "DISCORD_WEBHOOK_HELPER"):
+                os.environ.pop(key, None)
+            if _orig_state is None:
+                pass
+            else:
+                os.environ["DISCORD_STATE"] = _orig_state
+
     failures = 0
     for name, got, wanted in checks:
         ok = got == wanted

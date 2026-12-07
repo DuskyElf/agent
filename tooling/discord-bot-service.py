@@ -38,15 +38,19 @@ dir: a second one exits naming the lock. State lives in
 
 import argparse
 import asyncio
+import base64
 import errno
 import fcntl
 import json
 import logging
 import os
+import re
 import socketserver
+import struct
 import sys
 import threading
 import time
+import zlib
 from types import SimpleNamespace
 
 # This file sits next to discord.py, which is the thin client, so its own
@@ -86,6 +90,9 @@ MAX_SEND_FILES = 10
 MAX_ATTEMPTS = 48
 RETRY_BASE_SECONDS = 30
 RETRY_MAX_SECONDS = 600
+AVATAR_MAX_BYTES = 7 * 1024 * 1024
+BOTS_CATEGORY = "Bots"
+GROUPS_CATEGORY = "Groups"
 
 
 class DiscordFailed(Exception):
@@ -642,6 +649,292 @@ def load_webhooks(path=None):
     return clean
 
 
+def save_webhooks(data, path=None):
+    """Store webhook URLs with mode 0600. Never logs the URL."""
+    path = path or webhooks_path()
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def guild_id():
+    value = (os.environ.get("DISCORD_GUILD_ID") or "").strip()
+    if not value:
+        raise DiscordFailed("discord: DISCORD_GUILD_ID is missing")
+    return value
+
+
+def slugify(name):
+    return re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
+
+
+def valid_png(data):
+    if len(data) < 8 or data[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    offset = 8
+    found_ihdr = False
+    found_iend = False
+    idat = b""
+    try:
+        while offset + 8 <= len(data):
+            (length,) = struct.unpack(">I", data[offset:offset + 4])
+            ctype = data[offset + 4:offset + 8]
+            offset += 8
+            if offset + length + 4 > len(data):
+                return False
+            chunk = data[offset:offset + length]
+            if ctype == b"IHDR":
+                if found_ihdr or length != 13:
+                    return False
+                width, height, depth, color, _, _, _ = struct.unpack(">IIBBBBB", chunk)
+                if width == 0 or height == 0:
+                    return False
+                if depth not in (1, 2, 4, 8, 16) or color not in (0, 2, 3, 4, 6):
+                    return False
+                found_ihdr = True
+            elif ctype == b"IDAT":
+                idat += chunk
+            elif ctype == b"IEND":
+                if length != 0:
+                    return False
+                found_iend = True
+                offset += length + 4
+                break
+            elif not found_ihdr:
+                return False
+            offset += length + 4
+    except (struct.error, ValueError):
+        return False
+    if not found_ihdr or not found_iend:
+        return False
+    if idat:
+        try:
+            zlib.decompress(idat)
+        except zlib.error:
+            return False
+    return True
+
+
+def decode_avatar(avatar_b64):
+    """Avatar bytes for a base64 webhook avatar, validated before any call."""
+    if avatar_b64 is None:
+        return None
+    if not isinstance(avatar_b64, str) or not avatar_b64.strip():
+        raise DiscordFailed("discord: avatar is not a decodable PNG")
+    try:
+        data = base64.b64decode(avatar_b64.strip(), validate=True)
+    except Exception:
+        raise DiscordFailed("discord: avatar is not a decodable PNG")
+    if len(data) > AVATAR_MAX_BYTES:
+        raise DiscordFailed("discord: avatar is larger than 7 MB")
+    if not valid_png(data):
+        raise DiscordFailed("discord: avatar is not a decodable PNG")
+    return data
+
+
+def list_guild_channels(token, guild):
+    with client(token) as http:
+        try:
+            response = http.get(f"/guilds/{guild}/channels")
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code != 200:
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        return []
+    if isinstance(body, dict) and isinstance(body.get("items"), list):
+        return body["items"]
+    if isinstance(body, list):
+        return body
+    return []
+
+
+def provision_ensure_category(token, guild, name):
+    if not isinstance(name, str) or not name.strip():
+        raise DiscordFailed("discord: category needs a name")
+    want = name.strip()
+    for item in list_guild_channels(token, guild):
+        if isinstance(item, dict) and item.get("type") == 4 and item.get("name") == want:
+            if str(item.get("id") or "").isdigit():
+                return str(item["id"])
+    with client(token) as http:
+        try:
+            response = http.post(f"/guilds/{guild}/channels",
+                                 json={"name": want, "type": 4})
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code not in (200, 201):
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        raise DiscordFailed("discord: the category answer was malformed")
+    cid = body.get("id") if isinstance(body, dict) else None
+    if not isinstance(cid, str) or not cid.isdigit():
+        if isinstance(cid, int):
+            return str(cid)
+        raise DiscordFailed("discord: the category answer was malformed")
+    return str(cid)
+
+
+def provision_create_channel(token, guild, name, category):
+    slug = slugify(name) if isinstance(name, str) else ""
+    if not slug:
+        raise DiscordFailed("discord: channel name is empty")
+    parent = category.strip() if isinstance(category, str) else ""
+    if not parent:
+        raise DiscordFailed("discord: category needs an id")
+    if not parent.isdigit():
+        parent = provision_ensure_category(token, guild, parent)
+    with client(token) as http:
+        try:
+            response = http.post(f"/guilds/{guild}/channels",
+                                 json={"name": slug, "type": 0, "parent_id": parent})
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code not in (200, 201):
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        raise DiscordFailed("discord: the channel answer was malformed")
+    cid = body.get("id") if isinstance(body, dict) else None
+    if isinstance(cid, int):
+        return str(cid)
+    if not isinstance(cid, str) or not cid.isdigit():
+        raise DiscordFailed("discord: the channel answer was malformed")
+    return str(cid)
+
+
+def _check_channel_id(cid):
+    if not isinstance(cid, str) or not cid.strip():
+        raise DiscordFailed("discord: channel needs an id")
+    if not cid.strip().isdigit():
+        raise DiscordFailed("discord: channel must be a channel id")
+    return cid.strip()
+
+
+def provision_delete_channel(token, cid):
+    want = _check_channel_id(cid)
+    with client(token) as http:
+        try:
+            response = http.delete(f"/channels/{want}")
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code == 404:
+        return
+    if response.status_code not in (200, 201, 204):
+        raise DiscordFailed(discord_error(response))
+
+
+def list_webhooks(token, channel):
+    with client(token) as http:
+        try:
+            response = http.get(f"/channels/{channel}/webhooks")
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code != 200:
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        return []
+    if isinstance(body, dict) and isinstance(body.get("items"), list):
+        return body["items"]
+    if isinstance(body, list):
+        return body
+    return []
+
+
+def provision_ensure_webhook(token, channel, wname, avatar_b64):
+    want_channel = _check_channel_id(channel)
+    if not isinstance(wname, str) or not wname.strip():
+        raise DiscordFailed("discord: webhook needs a name")
+    want = wname.strip()
+    avatar_data = decode_avatar(avatar_b64)
+    avatar_uri = None
+    if avatar_data is not None:
+        avatar_uri = "data:image/png;base64," + base64.b64encode(avatar_data).decode("ascii")
+    for item in list_webhooks(token, want_channel):
+        if isinstance(item, dict) and item.get("name") == want:
+            url = item.get("url") or ""
+            if not url and item.get("id") and item.get("token"):
+                url = f"https://discord.com/api/webhooks/{item['id']}/{item['token']}"
+            if url:
+                hooks = load_webhooks()
+                hooks[want] = url
+                save_webhooks(hooks)
+            return str(item.get("id") or "")
+    payload = {"name": want}
+    if avatar_uri:
+        payload["avatar"] = avatar_uri
+    with client(token) as http:
+        try:
+            response = http.post(f"/channels/{want_channel}/webhooks", json=payload)
+        except httpx.HTTPError as exc:
+            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code not in (200, 201):
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        raise DiscordFailed("discord: the webhook answer was malformed")
+    if not isinstance(body, dict):
+        raise DiscordFailed("discord: the webhook answer was malformed")
+    url = body.get("url") or ""
+    if not url and body.get("id") and body.get("token"):
+        url = f"https://discord.com/api/webhooks/{body['id']}/{body['token']}"
+    if not url:
+        raise DiscordFailed("discord: the webhook answer was malformed")
+    hooks = load_webhooks()
+    hooks[want] = url
+    save_webhooks(hooks)
+    return str(body.get("id") or "")
+
+
+def provision_delete_webhook(token, channel, wname):
+    want_channel = _check_channel_id(channel)
+    if not isinstance(wname, str) or not wname.strip():
+        raise DiscordFailed("discord: webhook needs a name")
+    want = wname.strip()
+    found = []
+    try:
+        items = list_webhooks(token, want_channel)
+    except DiscordFailed as exc:
+        if "HTTP 404" in str(exc):
+            items = []
+        else:
+            raise
+    for item in items:
+        if isinstance(item, dict) and item.get("name") == want:
+            wid = str(item.get("id") or "")
+            if wid.isdigit():
+                found.append(wid)
+    for wid in found:
+        with client(token) as http:
+            try:
+                response = http.delete(f"/webhooks/{wid}")
+            except httpx.HTTPError as exc:
+                raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+        if response.status_code == 404:
+            continue
+        if response.status_code not in (200, 201, 204):
+            raise DiscordFailed(discord_error(response))
+    hooks = load_webhooks()
+    if want in hooks:
+        del hooks[want]
+        save_webhooks(hooks)
+
+
 def channel_bots(routes, channel_id):
     """The bot list for one channel, old bare-list shape included."""
     entry = routes.get("channels", {}).get(str(channel_id))
@@ -1135,6 +1428,93 @@ def ipc_read(request):
         return {"ok": False, "error": str(exc)}
 
 
+def ipc_provision_ensure_category(request):
+    name = request.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return {"ok": False, "error": "discord: category needs a name"}
+    try:
+        token, _ = read_keys()
+        guild = guild_id()
+        return {"ok": True, "id": provision_ensure_category(token, guild, name.strip())}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def ipc_provision_create_channel(request):
+    name = request.get("name")
+    kind = request.get("kind")
+    if not isinstance(name, str) or not name.strip():
+        if not slugify(name if isinstance(name, str) else ""):
+            return {"ok": False, "error": "discord: channel name is empty"}
+        return {"ok": False, "error": "discord: channel name is empty"}
+    if kind not in ("bot", "group"):
+        return {"ok": False, "error": "discord: kind must be bot or group"}
+    try:
+        token, _ = read_keys()
+        guild = guild_id()
+        category = BOTS_CATEGORY if kind == "bot" else GROUPS_CATEGORY
+        category_id = provision_ensure_category(token, guild, category)
+        return {"ok": True,
+                "id": provision_create_channel(token, guild, name, category_id)}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def ipc_provision_delete_channel(request):
+    cid = request.get("id")
+    if not isinstance(cid, str) or not cid.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not cid.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    try:
+        token, _ = read_keys()
+        provision_delete_channel(token, cid.strip())
+        return {"ok": True}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def ipc_provision_ensure_webhook(request):
+    channel = request.get("channel")
+    wname = request.get("name")
+    avatar_b64 = request.get("avatar_b64")
+    if avatar_b64 is not None and not isinstance(avatar_b64, str):
+        return {"ok": False, "error": "discord: avatar is not a decodable PNG"}
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not channel.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(wname, str) or not wname.strip():
+        return {"ok": False, "error": "discord: webhook needs a name"}
+    try:
+        decode_avatar(avatar_b64)
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
+        token, _ = read_keys()
+        provision_ensure_webhook(token, channel.strip(), wname.strip(), avatar_b64)
+        return {"ok": True}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def ipc_provision_delete_webhook(request):
+    channel = request.get("channel")
+    wname = request.get("name")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not channel.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(wname, str) or not wname.strip():
+        return {"ok": False, "error": "discord: webhook needs a name"}
+    try:
+        token, _ = read_keys()
+        provision_delete_webhook(token, channel.strip(), wname.strip())
+        return {"ok": True}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def handle_request(request):
     """One reply for one request object, whatever goes wrong inside."""
     if not isinstance(request, dict):
@@ -1144,6 +1524,16 @@ def handle_request(request):
             return ipc_send(request)
         if request.get("op") == "read":
             return ipc_read(request)
+        if request.get("op") == "provision.ensure_category":
+            return ipc_provision_ensure_category(request)
+        if request.get("op") == "provision.create_channel":
+            return ipc_provision_create_channel(request)
+        if request.get("op") == "provision.delete_channel":
+            return ipc_provision_delete_channel(request)
+        if request.get("op") == "provision.ensure_webhook":
+            return ipc_provision_ensure_webhook(request)
+        if request.get("op") == "provision.delete_webhook":
+            return ipc_provision_delete_webhook(request)
         return {"ok": False, "error": f"discord: unknown op {one_line(request.get('op'))!r}"[:300]}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}

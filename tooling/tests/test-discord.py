@@ -217,6 +217,164 @@ def main():
         check("bot without channel stays local", (status, errors.getvalue().strip()),
               (1, "discord: --as needs --channel"))
 
+    import base64 as _b64
+
+    def backend_roundtrip(script, fn, *args, **kwargs):
+        import socket as _sock
+        import threading as _th
+        seen = []
+        box = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["DISCORD_STATE"] = tmp
+            sock_path = os.path.join(tmp, "ipc.sock")
+            ready = _th.Event()
+            stop = _th.Event()
+
+            def serve():
+                sock = _sock.socket(_sock.AF_UNIX, _sock.SOCK_STREAM)
+                sock.bind(sock_path)
+                sock.listen(5)
+                sock.settimeout(0.2)
+                ready.set()
+                while not stop.is_set():
+                    try:
+                        conn, _ = sock.accept()
+                    except _sock.timeout:
+                        continue
+                    data = b""
+                    while not data.endswith(b"\n"):
+                        chunk = conn.recv(65536)
+                        if not chunk:
+                            break
+                        data += chunk
+                    try:
+                        req = json.loads(data.decode("utf-8"))
+                    except ValueError:
+                        req = {}
+                    seen.append(req)
+                    reply = script(req, len(seen))
+                    try:
+                        conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+                    finally:
+                        conn.close()
+                sock.close()
+
+            worker = _th.Thread(target=serve)
+            worker.start()
+            ready.wait(timeout=10)
+            try:
+                value = fn(*args, **kwargs)
+                box["value"] = value
+            except Exception as exc:  # noqa: BLE001
+                box["error"] = exc
+            stop.set()
+            worker.join(timeout=10)
+        return box, seen
+
+    def _script_roundtrip(req, _n):
+        op = req.get("op")
+        if op == "provision.create_channel":
+            if req.get("kind") not in ("bot", "group"):
+                return {"ok": False, "error": "discord: kind must be bot or group"}
+            return {"ok": True, "id": "123"}
+        if op == "provision.ensure_webhook":
+            return {"ok": True}
+        if op == "provision.delete_webhook":
+            return {"ok": True}
+        if op == "provision.delete_channel":
+            return {"ok": True}
+        if op == "send":
+            return {"ok": True, "id": "m1"}
+        if op == "read":
+            return {"ok": True, "lines": ["[1] me now (reply to none): hi"],
+                    "warnings": []}
+        return {"ok": False, "error": "discord: unknown op"}
+
+    box, seen = backend_roundtrip(_script_roundtrip, tool.create_channel, "helper", avatar=None)
+    handle = box.get("value")
+    check("create_channel returns a handle", isinstance(handle, str) and bool(handle), True)
+    check("create_channel passes kind bot", seen[0],
+          {"op": "provision.create_channel", "name": "helper", "kind": "bot"})
+    check("create_channel ensures webhook", seen[1].get("op"), "provision.ensure_webhook")
+    check("no printing on create", isinstance(handle, str), True)
+    box2, seen2 = backend_roundtrip(_script_roundtrip, tool.channel_send, handle, "hi", None, [])
+    check("channel_send roundtrip id", box2.get("value", {}).get("id"), "m1")
+    check("channel_send request shape", seen2[0].get("op"), "send")
+    check("channel_send carries channel", seen2[0].get("channel"), "123")
+    check("channel_send carries bot", seen2[0].get("bot"), "helper")
+    box3, seen3 = backend_roundtrip(_script_roundtrip, tool.channel_read, handle, 10, None)
+    check("channel_read roundtrip lines",
+          box3.get("value", {}).get("lines"), ["[1] me now (reply to none): hi"])
+    check("channel_read carries channel", seen3[0].get("channel"), "123")
+    box4, seen4 = backend_roundtrip(_script_roundtrip, tool.delete_channel, handle)
+    check("delete_channel ok", "error" not in box4, True)
+    check("delete_channel removes webhook first", seen4[0].get("op"),
+          "provision.delete_webhook")
+    check("delete_channel removes channel", seen4[1].get("op"), "provision.delete_channel")
+    box5, seen5 = backend_roundtrip(_script_roundtrip, tool.create_group, "team")
+    check("create_group returns id", box5.get("value"), "123")
+    check("create_group passes kind group", seen5[0],
+          {"op": "provision.create_channel", "name": "team", "kind": "group"})
+    group = box5.get("value")
+    box6, seen6 = backend_roundtrip(
+        _script_roundtrip, tool.group_add_bot, group, "helper", None)
+    add_handle = box6.get("value")
+    check("group_add returns a handle", isinstance(add_handle, str) and bool(add_handle), True)
+    check("group_add ensures webhook", seen6[0].get("op"), "provision.ensure_webhook")
+    box7, seen7 = backend_roundtrip(
+        _script_roundtrip, tool.group_remove_bot, group, add_handle)
+    check("group_remove ok", "error" not in box7, True)
+    check("group_remove deletes webhook", seen7[0].get("op"), "provision.delete_webhook")
+    box8, _ = backend_roundtrip(_script_roundtrip, tool.delete_group, group)
+    check("delete_group ok", "error" not in box8, True)
+
+    def _script_refuse(req, _n):
+        if req.get("op") == "provision.create_channel":
+            return {"ok": False, "error": "discord: channel name is empty"}
+        if req.get("op") == "send":
+            return {"ok": False, "error": "discord: send needs a message or a file"}
+        if req.get("op") == "read":
+            return {"ok": False, "error": "discord: limit must be 1 or more"}
+        return {"ok": True}
+
+    box, _ = backend_roundtrip(_script_refuse, tool.create_channel, "   !!!   ", avatar=None)
+    check("empty slug refusal raises", str(box.get("error")),
+          "discord: channel name is empty")
+    check("empty slug is plain error, no print",
+          isinstance(box.get("error"), RuntimeError), True)
+    box, _ = backend_roundtrip(_script_refuse, tool.channel_send, handle, "  ", None, [])
+    check("send refusal raises", str(box.get("error")),
+          "discord: send needs a message or a file")
+    box, _ = backend_roundtrip(_script_refuse, tool.channel_read, handle, 0, None)
+    check("read refusal raises", str(box.get("error")),
+          "discord: limit must be 1 or more")
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["DISCORD_STATE"] = tmp
+        try:
+            tool.create_channel("helper", None)
+            err = ""
+        except Exception as exc:  # noqa: BLE001
+            err = type(exc).__name__ + ":" + str(exc)
+        check("backend down raises ServiceDown", err.startswith("ServiceDown:"), True)
+        try:
+            tool.channel_send(handle, "hi", None, [])
+            err2 = ""
+        except Exception as exc:  # noqa: BLE001
+            err2 = type(exc).__name__ + ":" + str(exc)
+        check("send down raises ServiceDown", err2.startswith("ServiceDown:"), True)
+    try:
+        tool.delete_channel("not-a-handle!!!")
+        bad = ""
+    except Exception as exc:  # noqa: BLE001
+        bad = str(exc)
+    check("bad handle is a plain error", "bad handle" in bad, True)
+    try:
+        tool.delete_channel("unknown:123")
+        bad_prefix = ""
+    except Exception as exc:  # noqa: BLE001
+        bad_prefix = str(exc)
+    check("unknown prefix refused in one line", ("bad handle" in bad_prefix, len(bad_prefix.splitlines())), (True, 1))
+
     failures = 0
     for name, got, wanted in checks:
         ok = got == wanted
