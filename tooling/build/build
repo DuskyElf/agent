@@ -3,8 +3,8 @@
 # store path. Pi adds that directory to the PATH of every command it runs, so a
 # rebuilt tool is callable by name with no other setup. Run after editing
 # anything here. A rebuild that changes nothing takes a few seconds. When the
-# fresh build moves the bridge wrapper, the unit restarts on it, so the live
-# gateway always matches the tree.
+# bridge's own interpreter or source changed, the unit restarts on it, so the
+# live gateway always matches the tree.
 #
 # The out-link is a GC root, and it has to be one: nix-collect-garbage runs
 # daily on this host and would delete wrappers that only an ordinary symlink
@@ -18,12 +18,18 @@ bin="$here/../../bin"
 manifest="$bin/.pi-tools"
 service_link="$bin/discord-bot-service"
 service_unit="discord-heartbeat-bridge.service"
-# What the bridge runs now. The unit restarts below only when the fresh
-# build points this somewhere new, so unrelated tool edits never flap the
-# gateway connection.
+# What the bridge runs now: its interpreter plus a hash of its source. Every
+# wrapper embeds the whole source dir, so comparing links would restart the
+# gateway on any tool edit. The unit restarts below only when this differs.
+service_fingerprint() {
+  line=$(sed -n 's/^exec //p' "$1" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || return 0
+  set -- $line
+  printf '%s %s' "$1" "$(sha256sum "$2" 2>/dev/null | cut -d' ' -f1)"
+}
 old_service=""
 if [ -L "$service_link" ]; then
-  old_service=$(readlink -f "$service_link")
+  old_service=$(service_fingerprint "$service_link")
 fi
 root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
 mkdir -p "$(dirname "$root")" "$bin"
@@ -46,7 +52,7 @@ for binary in "$built"/*; do
 done
 ls "$built" >"$manifest"
 
-new_service=$(readlink -f "$service_link")
+new_service=$(service_fingerprint "$service_link")
 if [ -n "$old_service" ] && [ "$old_service" != "$new_service" ] \
     && command -v systemctl >/dev/null 2>&1 \
     && systemctl --user is-active -q "$service_unit" 2>/dev/null; then
