@@ -46,7 +46,7 @@ A manager may use these and nothing else.
     discord unregister-mention
     discord registrations
 
-The discord CLI stays for the DM plus manager use.
+The discord CLI stays for manager use: provisioning, registration, and channel send and read.
 
 A worker may use these and nothing else.
 

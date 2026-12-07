@@ -13,10 +13,9 @@
 - when asked to do something that takes more than 10s, always use another agent and not block the current chat
 
 ## commands
-- `discord send MSG --file PATH` posts the text with up to 10 files in one
+- `discord send --channel ID [--as BOT] MSG [--file PATH ...]` posts the text through the mapped bot webhook, up to 10 files in one message. Text may be empty with a file. `--reply-to ID` is refused on bot channels, the library exposes no webhook reference.
   message; `--reply-to ID` keeps it a reply. Text may be empty with a file.
-- `discord read [--limit N] [--before ID]` prints recent DM messages with ids,
-  authors, times, reply refs, and a local path for every image attachment.
+- `discord read --channel ID [--limit N] [--before ID]` prints recent channel messages with ids, authors, times, reply refs, and a local path for every image attachment. Newest N first, chronological.
 - `bin/discord-bot-service` is the one long-lived Discord process.
   `discord-heartbeat-bridge.service` runs it. It keeps a single gateway
   connection, runs one registry bash command per user message, and answers
@@ -32,15 +31,13 @@
   service runs the channel command with the message text on stdin, then each
   named mention once, with `DISCORD_CHANNEL`, `DISCORD_MSG_ID`,
   `DISCORD_AUTHOR`, `DISCORD_REPLY_TO`, and `DISCORD_MENTION` in env. A failed
-  run logs one line. To point the DM at a thread by hand, read the id from
-  the `dm_channel` cache in the state dir, find the thread id with
-  `agents ps`, then register the notify command with the absolute wrapper
-  path, since the unit does not carry bin on its PATH:
-  `discord register-channel DMID '/home/duskyelf/.pi/agent/bin/bots notify --thread TID'`.
+  run logs one line. New channels get their rows from `bots create` and
+  `bots group create`, which register the notify wrapper path, since the
+  unit does not carry bin on its PATH.
 - `discord send --channel ID [--as BOT] MSG` posts to a group channel through
   a bot webhook, each bot under its own display name. `discord read --channel
   ID [--limit N] [--before ID]` prints recent channel messages with the same
-  shape as the DM read, ids, authors, times, reply refs, and a local path
+  shape everywhere, ids, authors, times, reply refs, and a local path
   for every image attachment.
 - Group routing lives in the state dir. `routes.json` maps channel ids to
   objects with a bots list plus kind bot or group, and holds each bot
@@ -74,12 +71,7 @@
 - In a group channel act once per turn, then stop and name one other bot to
   continue. Never take your own handoff, and never reply past one pass
   without a new message from me or another bot.
-- It reuses the old watch state, `last_id`, `retry.json`, `dm_channel` and the
-  `attachments/` cache, and it holds `watch.lock`, so two forwarders never run
-  at once: a second copy exits naming the lock. Never start a second copy
-  against the live state to test with; point `DISCORD_STATE` at a temp dir.
-- The bot shows no status dot in the DM: presences are per guild and this bot
-  shares none, so do not try to read homelab's health off it.
+- The service keeps `watch.lock` so two forwarders never run at once: a second copy exits naming the lock. State lives in the state dir: the lock, the `attachments/` cache, `routes.json`, and `webhooks.json`, with the registry at `notes/state/discord-commands.json`. Never start a second copy against the live state to test with; point `DISCORD_STATE` at a temp dir.
 
 The live chat state is in `notes/state/discord-chat.md`, kept at most two
 sentences. It is not published with the repo.
