@@ -29,15 +29,11 @@ def state_dir():
     return os.path.expanduser(os.environ.get("DISCORD_STATE") or "~/.pi/agent/.tmp/discord")
 
 
-def agent_root():
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-
 def bots_dir():
     override = os.environ.get("BOTS_DIR")
     if override:
         return os.path.expanduser(override)
-    return os.path.join(agent_root(), "notes", "state", "bots")
+    return os.path.expanduser(os.path.join("~", ".pi", "agent", "notes", "state", "bots"))
 
 
 def routes_path():
@@ -110,7 +106,7 @@ def save_routes(routes, path=None):
 
 
 def fail(message):
-    print(message, file=sys.stderr)
+    print(" ".join(str(message).split()), file=sys.stderr)
     return 1
 
 

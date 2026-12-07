@@ -124,6 +124,31 @@ def main():
             os.environ.pop("DISCORD_STATE", None)
             os.environ.pop("BOTS_DIR", None)
 
+    with tempfile.TemporaryDirectory() as tmp:
+        saved_state = os.environ.pop("DISCORD_STATE", None)
+        saved_bots = os.environ.pop("BOTS_DIR", None)
+        try:
+            isolated = os.path.join(tmp, "bots")
+            os.environ["BOTS_DIR"] = isolated
+            tool.seed_bot_file("regress")
+            check("regression override writes to BOTS_DIR",
+                  os.path.exists(os.path.join(isolated, "regress.md")), True)
+            del os.environ["BOTS_DIR"]
+            default = tool.bots_dir()
+            wanted = os.path.expanduser("~/.pi/agent/notes/state/bots")
+            check("regression default under agent home",
+                  default == wanted and os.path.isabs(default)
+                  and not default.startswith("/nix/store"), True)
+        finally:
+            if saved_state is not None:
+                os.environ["DISCORD_STATE"] = saved_state
+            else:
+                os.environ.pop("DISCORD_STATE", None)
+            if saved_bots is not None:
+                os.environ["BOTS_DIR"] = saved_bots
+            else:
+                os.environ.pop("BOTS_DIR", None)
+
     failures = 0
     for name, got, wanted in checks:
         ok = got == wanted
