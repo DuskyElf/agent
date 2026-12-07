@@ -16,6 +16,7 @@ secrets.
 """
 
 import base64
+import contextlib
 import importlib.util
 import io
 import json
@@ -336,19 +337,27 @@ def main():
             fakes.send_calls.clear()
             os.environ["DISCORD_MSG_ID"] = "m3"
             os.environ["DISCORD_REPLY_TO"] = "none"
-            code, out, err = run_cli(tool, ["notify", "--thread", "tid-direct"], fake, fakes, "direct hit")
-            check("notify thread ok", code, 0)
-            check("notify thread silent stdout", out, "")
-            check("notify thread silent stderr", err, "")
-            check("notify thread one send", len(fakes.send_calls), 1)
-            check("notify thread target", fakes.send_calls[0][0], "tid-direct")
-            check("notify thread forward line", fakes.send_calls[0][1],
-                  "[message from discord][m3][replied_to:none]: direct hit")
+            code, out, err = run_cli(tool, ["notify", "--mention", "helper"], fake, fakes, "hi mentioned")
+            check("notify mention ok", code, 0)
+            check("notify mention silent stdout", out, "")
+            check("notify mention silent stderr", err, "")
+            check("notify mention one send", len(fakes.send_calls), 1)
+            check("notify mention target", fakes.send_calls[0][0], "tid-helper")
+            check("notify mention forward line", fakes.send_calls[0][1],
+                  "[message from discord][m3][replied_to:none]: hi mentioned")
             before = len(fakes.send_calls)
-            code, _, err = run_cli(tool, ["notify", "--thread", "tid-direct", "--channel", group_cid], fake, fakes, "x")
-            check("notify thread plus channel refused", code, 1)
-            check("notify thread plus channel one line", len(err.strip().splitlines()), 1)
-            check("notify thread plus channel sends nothing", len(fakes.send_calls), before)
+            code, _, err = run_cli(tool, ["notify", "--mention", "helper", "--channel", group_cid], fake, fakes, "x")
+            check("notify mention plus channel refused", code, 1)
+            check("notify mention plus channel one line", len(err.strip().splitlines()), 1)
+            check("notify mention plus channel sends nothing", len(fakes.send_calls), before)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    tool.main(["notify", "--thread", "tid-direct"], fake, fakes)
+                thread_code = "no-exit"
+            except SystemExit as exc:
+                thread_code = exc.code
+            check("notify --thread rejected", thread_code, 2)
+            check("notify --thread gone from source", "--thread" in open(os.path.join(TOOLING, "bots.py"), encoding="utf-8").read(), False)
 
             before = len(fake.calls)
             code, _, err = run_cli(tool, ["notify", "--channel", "99999"], fake, fakes, "hi")

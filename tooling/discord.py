@@ -20,14 +20,14 @@ Handles are opaque strings. Store them and pass them back, never parse
 them. Unknown handles fail in one line. Service errors raise
 RuntimeError, a dead service raises ServiceDown. No function here prints.
 
-Talk to the user's Discord DM through the bot service.
+Talk to a channel through the bot service.
 
-    discord send [MSG] [--reply-to ID] [--file PATH ...]
-    discord read [--limit N=10{1..}] [--before ID]
+    discord send --channel CID [MSG] [--reply-to ID] [--file PATH ...]
+    discord read --channel CID [--limit N=10{1..}] [--before ID]
 
-`send` posts one message to the DM, as a reply when --reply-to names a
+`send` posts one message to the channel, as a reply when --reply-to names a
 Discord message id. Each --file PATH is uploaded with that one message,
-up to MAX_SEND_FILES of them. `read` prints recent DM messages with ids,
+up to MAX_SEND_FILES of them. `read` prints recent channel messages with ids,
 authors, times and reply refs, and local paths for image attachments.
 
 This command is a thin standard-library client. `discord-bot-service`
@@ -145,10 +145,9 @@ def refused(answer, what):
 
 def _send_request(text, reply_to, files, channel=None, bot=None):
     """One send request through the service, returning its answer dict."""
+    cid = _need_channel_id(channel)
     request = {"op": "send", "text": text, "reply_to": reply_to,
-               "files": list(files)}
-    if channel is not None:
-        request["channel"] = channel
+               "files": list(files), "channel": cid}
     if bot is not None:
         request["bot"] = bot
     return exchange(request)
@@ -156,9 +155,9 @@ def _send_request(text, reply_to, files, channel=None, bot=None):
 
 def _read_request(limit, before, channel=None):
     """One read request through the service, returning its answer dict."""
-    request = {"op": "read", "limit": limit, "before": before}
-    if channel is not None:
-        request["channel"] = channel
+    cid = _need_channel_id(channel)
+    request = {"op": "read", "limit": limit, "before": before,
+               "channel": cid}
     return exchange(request)
 
 
@@ -240,27 +239,24 @@ def delete_channel(handle):
 
 def delete_group(group):
     """Delete a group channel, tolerating what is already gone."""
-    if not isinstance(group, str) or not group.strip():
-        raise RuntimeError("discord: channel needs an id")
-    _provision({"op": "provision.delete_channel", "id": group.strip()})
+    group = _need_channel_id(group)
+    _provision({"op": "provision.delete_channel", "id": group})
     return None
 
 
 def group_add_bot(group, name, avatar=None):
     """Ensure one group webhook, returning its opaque handle."""
-    if not isinstance(group, str) or not group.strip():
-        raise RuntimeError("discord: channel needs an id")
+    group = _need_channel_id(group)
     avatar_b64 = _avatar_b64(avatar)
     stripped = name.strip() if isinstance(name, str) else name
-    _provision({"op": "provision.ensure_webhook", "channel": group.strip(),
+    _provision({"op": "provision.ensure_webhook", "channel": group,
                 "name": stripped, "avatar_b64": avatar_b64})
-    return _encode_handle(group.strip(), stripped)
+    return _encode_handle(group, stripped)
 
 
 def group_remove_bot(group, handle):
     """Remove one group webhook, tolerating what is already gone."""
-    if not isinstance(group, str) or not group.strip():
-        raise RuntimeError("discord: channel needs an id")
+    group = _need_channel_id(group)
     try:
         _, name = _split_handle(handle)
         bot = name if name is not None else handle
@@ -352,6 +348,8 @@ def list_registrations():
 
 def channel_send(handle, text, reply_to=None, file_paths=None):
     """Post one message through a handle, returning the service answer."""
+    if not isinstance(handle, str) or not handle.strip():
+        raise RuntimeError("discord: channel needs an id")
     cid, name = _split_handle(handle)
     files = [os.path.abspath(path) for path in (file_paths or [])]
     answer = _send_request(text, reply_to, files, cid, name)
@@ -362,6 +360,8 @@ def channel_send(handle, text, reply_to=None, file_paths=None):
 
 def channel_read(handle, limit=10, before=None):
     """Read recent messages through a handle, returning the service answer."""
+    if not isinstance(handle, str) or not handle.strip():
+        raise RuntimeError("discord: channel needs an id")
     cid, _ = _split_handle(handle)
     answer = _read_request(limit, before, cid)
     if not answer.get("ok"):
@@ -447,6 +447,9 @@ def command_send(args):
     paths = args.file or []
     channel = getattr(args, "channel", None)
     bot = getattr(args, "as_bot", None)
+    if channel is None and bot is None:
+        print("discord: channel needs an id", file=sys.stderr)
+        return 1
     problem = send_problem(text, paths, channel, bot)
     if problem:
         print(problem, file=sys.stderr)
@@ -464,6 +467,9 @@ def command_send(args):
     except ServiceDown as exc:
         print(str(exc), file=sys.stderr)
         return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
     if not answer.get("ok"):
         print(refused(answer, "send"), file=sys.stderr)
         return 1
@@ -473,10 +479,19 @@ def command_send(args):
 
 def command_read(args):
     channel = getattr(args, "channel", None)
+    if not isinstance(channel, str) or not channel.strip():
+        print("discord: channel needs an id", file=sys.stderr)
+        return 1
+    if not channel.strip().isdigit():
+        print("discord: channel must be a channel id", file=sys.stderr)
+        return 1
     try:
         answer = _read_request(args.limit, args.before or None, channel)
     except ServiceDown as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
         return 1
     if not answer.get("ok"):
         print(refused(answer, "read"), file=sys.stderr)
@@ -489,21 +504,21 @@ def command_read(args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="discord", description="Send to and read the user's Discord DM.")
+    parser = argparse.ArgumentParser(prog="discord", description="Send to and read a channel.")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    send = sub.add_parser("send", help="post a message to the DM")
+    send = sub.add_parser("send", help="post a message to the channel")
     send.add_argument("msg", nargs="?", default="", help="the message text, may be left out when --file is given")
     send.add_argument("--reply-to", help="a Discord message id to reply to")
-    send.add_argument("--channel", help="a channel id to post to instead of the DM")
+    send.add_argument("--channel", help="a channel id to post to")
     send.add_argument("--as", dest="as_bot", help="the bot name to post as with --channel")
     send.add_argument("--file", action="append", metavar="PATH",
                       help=f"a file to upload with the message, repeatable, {MAX_SEND_FILES} at most")
 
-    read = sub.add_parser("read", help="print recent DM messages")
+    read = sub.add_parser("read", help="print recent channel messages")
     read.add_argument("--limit", type=limit_of, default=10, help="messages wanted, 1 or more (default 10)")
     read.add_argument("--before", help="a Discord message id to read before")
-    read.add_argument("--channel", help="a channel id to read instead of the DM")
+    read.add_argument("--channel", help="a channel id to read")
 
     reg_channel = sub.add_parser("register-channel", help="run one channel with a bash command")
     reg_channel.add_argument("channel", help="a channel id to run")

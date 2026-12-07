@@ -100,9 +100,19 @@ def main():
               os.path.join(empty, "ipc.sock"))
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
-            status = tool.main(["read"])
+            status = tool.main(["read", "--channel", "123"])
         check("read without a service", (status, errors.getvalue().strip()),
               (1, SERVICE_DOWN))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["read"])
+        check("read without channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel needs an id"))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["send", "hello"])
+        check("send without channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel needs an id"))
         check("connect timeout is short",
               tool.CONNECT_TIMEOUT, 2)
     del os.environ["DISCORD_STATE"]
@@ -147,7 +157,7 @@ def main():
         ready.wait(timeout=10)
         out, errors = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
-            status = tool.main(["read", "--limit", "1"])
+            status = tool.main(["read", "--channel", "123", "--limit", "1"])
         worker.join(timeout=10)
         check("stub read exit", status, 0)
         check("stub read lines", out.getvalue().splitlines(), reply["lines"])
@@ -188,12 +198,49 @@ def main():
             worker.join(timeout=10)
             return status, out.getvalue(), errors.getvalue(), box.get("request")
 
-    status, out, _, request = roundtrip(["send", "hello"], {"ok": True, "id": "1"})
-    check("DM send passes through", (status, out.strip(), request),
-          (0, "1", {"op": "send", "text": "hello", "reply_to": None, "files": []}))
-    status, out, _, request = roundtrip(["read"], {"ok": True, "lines": [], "warnings": []})
-    check("DM read passes through", (status, request),
-          (0, {"op": "read", "limit": 10, "before": None}))
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["DISCORD_STATE"] = tmp
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["send", "hello"])
+        check("send without channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel needs an id"))
+        check("send without channel makes no socket", os.listdir(tmp), [])
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["read"])
+        check("read without channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel needs an id"))
+        check("read without channel makes no socket", os.listdir(tmp), [])
+        try:
+            tool._send_request("hello", None, [], None, None)
+            missing_send = ""
+        except Exception as exc:  # noqa: BLE001
+            missing_send = str(exc)
+        check("send request without channel refuses locally", missing_send,
+              "discord: channel needs an id")
+        try:
+            tool._read_request(10, None, None)
+            missing_read = ""
+        except Exception as exc:  # noqa: BLE001
+            missing_read = str(exc)
+        check("read request without channel refuses locally", missing_read,
+              "discord: channel needs an id")
+        try:
+            tool.channel_send("", "hi", None, [])
+            missing_backend_send = ""
+        except Exception as exc:  # noqa: BLE001
+            missing_backend_send = str(exc)
+        check("backend send without channel refuses locally", missing_backend_send,
+              "discord: channel needs an id")
+        try:
+            tool.channel_read("", 10, None)
+            missing_backend_read = ""
+        except Exception as exc:  # noqa: BLE001
+            missing_backend_read = str(exc)
+        check("backend read without channel refuses locally", missing_backend_read,
+              "discord: channel needs an id")
+        check("missing backend refuses make no socket", os.listdir(tmp), [])
     status, out, _, request = roundtrip(
         ["send", "hello", "--channel", "123", "--as", "helper"],
         {"ok": True, "id": "2"})
