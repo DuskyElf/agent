@@ -375,6 +375,157 @@ def main():
         bad_prefix = str(exc)
     check("unknown prefix refused in one line", ("bad handle" in bad_prefix, len(bad_prefix.splitlines())), (True, 1))
 
+    def _script_registry(req, _n):
+        if req.get("op") in ("registry.register_channel",
+                               "registry.unregister_channel",
+                               "registry.register_mention",
+                               "registry.unregister_mention"):
+            return {"ok": True}
+        if req.get("op") == "registry.list":
+            return {"ok": True, "channels": {"123": "echo hi"},
+                    "mentions": {"helper": "echo m"}}
+        return {"ok": False, "error": "discord: unknown op"}
+
+    box, seen = backend_roundtrip(_script_registry, tool.register_channel, "123", "echo hi")
+    check("register_channel ok", "error" not in box, True)
+    check("register_channel payload", seen[0],
+          {"op": "registry.register_channel", "channel": "123", "command": "echo hi"})
+    box, seen = backend_roundtrip(_script_registry, tool.register_channel, "123", "  echo hi  ")
+    check("register_channel command untouched", seen[0].get("command"), "  echo hi  ")
+    box, seen = backend_roundtrip(_script_registry, tool.unregister_channel, "123")
+    check("unregister_channel ok", "error" not in box, True)
+    check("unregister_channel payload", seen[0],
+          {"op": "registry.unregister_channel", "channel": "123"})
+    box, seen = backend_roundtrip(_script_registry, tool.register_mention, "helper", "echo m")
+    check("register_mention ok", "error" not in box, True)
+    check("register_mention payload", seen[0],
+          {"op": "registry.register_mention", "name": "helper", "command": "echo m"})
+    box, seen = backend_roundtrip(_script_registry, tool.register_mention, "helper", "  echo m  ")
+    check("register_mention command untouched", seen[0].get("command"), "  echo m  ")
+    box, seen = backend_roundtrip(_script_registry, tool.unregister_mention, "helper")
+    check("unregister_mention ok", "error" not in box, True)
+    check("unregister_mention payload", seen[0],
+          {"op": "registry.unregister_mention", "name": "helper"})
+    box, seen = backend_roundtrip(_script_registry, tool.list_registrations)
+    check("list payload", seen[0], {"op": "registry.list"})
+    check("list answer", box.get("value"),
+          {"ok": True, "channels": {"123": "echo hi"}, "mentions": {"helper": "echo m"}})
+    check("backend exposes five names",
+          all(hasattr(tool, n) for n in ("register_channel", "unregister_channel",
+                                         "register_mention", "unregister_mention",
+                                         "list_registrations")), True)
+
+    def _refused(fn, *args):
+        box, seen = backend_roundtrip(_script_registry, fn, *args)
+        err = box.get("error")
+        return (type(err).__name__, str(err), seen)
+
+    kind, msg, seen = _refused(tool.register_channel, "abc", "echo hi")
+    check("register bad channel refused", (kind, msg, seen),
+          ("RuntimeError", "discord: channel must be a channel id", []))
+    kind, msg, seen = _refused(tool.register_channel, "  ", "echo hi")
+    check("register empty channel refused", (kind, msg, seen),
+          ("RuntimeError", "discord: channel needs an id", []))
+    kind, msg, seen = _refused(tool.register_channel, "123", "   ")
+    check("register empty command refused", (kind, msg, seen),
+          ("RuntimeError", "discord: command needs a command", []))
+    kind, msg, seen = _refused(tool.unregister_channel, "general")
+    check("unregister bad channel refused", (kind, msg, seen),
+          ("RuntimeError", "discord: channel must be a channel id", []))
+    kind, msg, seen = _refused(tool.register_mention, "  ", "echo m")
+    check("register empty name refused", (kind, msg, seen),
+          ("RuntimeError", "discord: name needs a name", []))
+    kind, msg, seen = _refused(tool.register_mention, "helper", "")
+    check("register empty mention command refused", (kind, msg, seen),
+          ("RuntimeError", "discord: command needs a command", []))
+    kind, msg, seen = _refused(tool.unregister_mention, "")
+    check("unregister empty name refused", (kind, msg, seen),
+          ("RuntimeError", "discord: name needs a name", []))
+    check("refusals are one line", len(msg.splitlines()), 1)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["DISCORD_STATE"] = tmp
+        for fn, args in ((tool.register_channel, ("abc", "echo hi")),
+                         (tool.unregister_channel, ("",)),
+                         (tool.register_mention, ("  ", "echo m")),
+                         (tool.unregister_mention, ("",)),
+                         (tool.list_registrations, ())):
+            if fn is tool.list_registrations:
+                continue
+            try:
+                fn(*args)
+                local = "no-raise"
+            except RuntimeError as exc:
+                local = str(exc)
+            except Exception as exc:  # noqa: BLE001
+                local = type(exc).__name__ + ":" + str(exc)
+            check(f"local {fn.__name__} before any send", local.split(":")[0], "discord")
+        try:
+            tool.list_registrations()
+            down = ""
+        except Exception as exc:  # noqa: BLE001
+            down = type(exc).__name__ + ":" + str(exc)
+        check("list down raises ServiceDown", down.startswith("ServiceDown:"), True)
+        try:
+            tool.register_channel("123", "echo hi")
+            down2 = ""
+        except Exception as exc:  # noqa: BLE001
+            down2 = type(exc).__name__ + ":" + str(exc)
+        check("register down raises ServiceDown", down2.startswith("ServiceDown:"), True)
+
+    def _script_registry_refuse(req, _n):
+        return {"ok": False, "error": "discord: command needs a command"}
+
+    box, _ = backend_roundtrip(_script_registry_refuse, tool.register_channel, "123", "echo hi")
+    check("registry refusal raises", str(box.get("error")),
+          "discord: command needs a command")
+    check("registry refusal is RuntimeError",
+          isinstance(box.get("error"), RuntimeError), True)
+
+    status, out, _, request = roundtrip(["register-channel", "123", "echo", "hi"], {"ok": True})
+    check("cli register-channel passes through", (status, out.strip(), request),
+          (0, "", {"op": "registry.register_channel", "channel": "123", "command": "echo hi"}))
+    status, out, _, request = roundtrip(["unregister-channel", "123"], {"ok": True})
+    check("cli unregister-channel passes through", (status, request),
+          (0, {"op": "registry.unregister_channel", "channel": "123"}))
+    status, out, _, request = roundtrip(["register-mention", "helper", "echo", "m"], {"ok": True})
+    check("cli register-mention passes through", (status, request),
+          (0, {"op": "registry.register_mention", "name": "helper", "command": "echo m"}))
+    status, out, _, request = roundtrip(["unregister-mention", "helper"], {"ok": True})
+    check("cli unregister-mention passes through", (status, request),
+          (0, {"op": "registry.unregister_mention", "name": "helper"}))
+    status, out, _, request = roundtrip(
+        ["registrations"],
+        {"ok": True, "channels": {"200": "b-cmd", "123": "a-cmd"},
+         "mentions": {"zed": "m2", "amy": "m1"}})
+    check("cli registrations prints channels then mentions", (status, out.splitlines(), request),
+          (0, ["channel 123 a-cmd", "channel 200 b-cmd",
+                "mention amy m1", "mention zed m2"],
+           {"op": "registry.list"}))
+    status, out, _, request = roundtrip(["registrations"], {"ok": True, "channels": {}, "mentions": {}})
+    check("cli registrations empty prints nothing", (status, out), (0, ""))
+    status, _, err, _ = roundtrip(["register-channel", "123", "echo", "hi"],
+                                  {"ok": False, "error": "discord: command needs a command"})
+    check("cli registry refusal fails in one line", (status, err.strip(), err.strip().count("\n")),
+          (1, "discord: command needs a command", 0))
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["DISCORD_STATE"] = tmp
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["register-channel", "general", "echo", "hi"])
+        check("cli bad channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel must be a channel id"))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["register-mention", "helper", "  "])
+        check("cli blank command stays local", (status, errors.getvalue().strip()),
+              (1, "discord: command needs a command"))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["unregister-mention", "  "])
+        check("cli blank name stays local", (status, errors.getvalue().strip()),
+              (1, "discord: name needs a name"))
+
     failures = 0
     for name, got, wanted in checks:
         ok = got == wanted

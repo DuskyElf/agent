@@ -10,6 +10,11 @@ the same names with its own handles.
     group_remove_bot(group, handle)
     answer = channel_send(handle, text, reply_to=None, file_paths=None)
     answer = channel_read(handle, limit=10, before=None)
+    register_channel(channel, command)
+    unregister_channel(channel)
+    register_mention(name, command)
+    unregister_mention(name)
+    answer = list_registrations()
 
 Handles are opaque strings. Store them and pass them back, never parse
 them. Unknown handles fail in one line. Service errors raise
@@ -273,6 +278,78 @@ def group_remove_bot(group, handle):
     return None
 
 
+def _need_channel_id(channel):
+    """Stripped channel id, or raise the service's one-line refusal."""
+    if not isinstance(channel, str) or not channel.strip():
+        raise RuntimeError("discord: channel needs an id")
+    cid = channel.strip()
+    if not cid.isdigit():
+        raise RuntimeError("discord: channel must be a channel id")
+    return cid
+
+
+def _need_registry_command(command):
+    """The untouched command, or raise the service's one-line refusal."""
+    if not isinstance(command, str) or not command.strip():
+        raise RuntimeError("discord: command needs a command")
+    return command
+
+
+def _need_registry_name(name):
+    """Stripped mention name, one leading @ removed, or raise the service's one-line refusal."""
+    if not isinstance(name, str) or not name.strip():
+        raise RuntimeError("discord: name needs a name")
+    cleaned = name.strip()
+    if cleaned.startswith("@"):
+        cleaned = cleaned[1:].strip()
+    if not cleaned:
+        raise RuntimeError("discord: name needs a name")
+    return cleaned
+
+
+def register_channel(channel, command):
+    """Run channel messages with command, returning None."""
+    cid = _need_channel_id(channel)
+    _need_registry_command(command)
+    _provision({"op": "registry.register_channel",
+                "channel": cid, "command": command})
+    return None
+
+
+def unregister_channel(channel):
+    """Stop running channel messages, returning None."""
+    cid = _need_channel_id(channel)
+    _provision({"op": "registry.unregister_channel", "channel": cid})
+    return None
+
+
+def register_mention(name, command):
+    """Run @name mentions with command, returning None."""
+    clean = _need_registry_name(name)
+    _need_registry_command(command)
+    _provision({"op": "registry.register_mention",
+                "name": clean, "command": command})
+    return None
+
+
+def unregister_mention(name):
+    """Stop running @name mentions, returning None."""
+    clean = _need_registry_name(name)
+    _provision({"op": "registry.unregister_mention", "name": clean})
+    return None
+
+
+def list_registrations():
+    """The service's {ok, channels, mentions} answer."""
+    answer = exchange({"op": "registry.list"})
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, "registrations"))
+    if not isinstance(answer.get("channels"), dict) or not isinstance(
+            answer.get("mentions"), dict):
+        raise RuntimeError("discord: the registrations answer was malformed")
+    return answer
+
+
 def channel_send(handle, text, reply_to=None, file_paths=None):
     """Post one message through a handle, returning the service answer."""
     cid, name = _split_handle(handle)
@@ -290,6 +367,79 @@ def channel_read(handle, limit=10, before=None):
     if not answer.get("ok"):
         raise RuntimeError(refused(answer, "read"))
     return answer
+
+
+def command_register_channel(args):
+    command = " ".join(getattr(args, "cmd", None) or [])
+    try:
+        register_channel(args.channel, command)
+    except ServiceDown as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
+    return 0
+
+
+def command_unregister_channel(args):
+    try:
+        unregister_channel(args.channel)
+    except ServiceDown as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
+    return 0
+
+
+def command_register_mention(args):
+    command = " ".join(getattr(args, "cmd", None) or [])
+    try:
+        register_mention(args.name, command)
+    except ServiceDown as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
+    return 0
+
+
+def command_unregister_mention(args):
+    try:
+        unregister_mention(args.name)
+    except ServiceDown as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
+    return 0
+
+
+def command_registrations(_args):
+    try:
+        answer = list_registrations()
+    except ServiceDown as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        print(one_line(str(exc))[:300], file=sys.stderr)
+        return 1
+    channels = answer.get("channels") or {}
+    mentions = answer.get("mentions") or {}
+
+    def channel_key(cid):
+        if isinstance(cid, str) and cid.isdigit():
+            return (0, int(cid))
+        return (1, str(cid))
+    for cid in sorted(channels, key=channel_key):
+        print(f"channel {cid} {channels[cid]}")
+    for name in sorted(mentions):
+        print(f"mention {name} {mentions[name]}")
+    return 0
 
 
 def command_send(args):
@@ -355,10 +505,36 @@ def main(argv=None):
     read.add_argument("--before", help="a Discord message id to read before")
     read.add_argument("--channel", help="a channel id to read instead of the DM")
 
+    reg_channel = sub.add_parser("register-channel", help="run one channel with a bash command")
+    reg_channel.add_argument("channel", help="a channel id to run")
+    reg_channel.add_argument("cmd", nargs="+", metavar="COMMAND", help="the bash command for channel messages")
+
+    unreg_channel = sub.add_parser("unregister-channel", help="stop running one channel")
+    unreg_channel.add_argument("channel", help="a channel id to stop running")
+
+    reg_mention = sub.add_parser("register-mention", help="run one @name with a bash command")
+    reg_mention.add_argument("name", help="the mention name to run")
+    reg_mention.add_argument("cmd", nargs="+", metavar="COMMAND", help="the bash command for @name mentions")
+
+    unreg_mention = sub.add_parser("unregister-mention", help="stop running one @name")
+    unreg_mention.add_argument("name", help="the mention name to stop running")
+
+    sub.add_parser("registrations", help="print channel then mention commands")
+
     args = parser.parse_args(argv)
     if args.command == "send":
         return command_send(args)
-    return command_read(args)
+    if args.command == "read":
+        return command_read(args)
+    if args.command == "register-channel":
+        return command_register_channel(args)
+    if args.command == "unregister-channel":
+        return command_unregister_channel(args)
+    if args.command == "register-mention":
+        return command_register_mention(args)
+    if args.command == "unregister-mention":
+        return command_unregister_mention(args)
+    return command_registrations(args)
 
 
 if __name__ == "__main__":
