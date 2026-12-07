@@ -34,7 +34,7 @@
   display name, project, title, and idle seconds. `manager.json` names the
   project and title that own the DM. `last_activity.json` records the last
   user write per channel.
-- `bots list` prints each bot with its channels plus each group channel.
+- `bots.py` is transport-neutral local config calling an abstract backend, `discord.py` implements it over IPC. `bots list` prints each bot with its channels plus each group channel.
   `bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]`
   provisions the channel under Bots plus its webhook, project stays
   homelab agent, title stays NAME, and idle stays 600 unless set.
@@ -44,6 +44,7 @@
   deletes the group channel by id. `bots group ID --add BOT` and
   `--remove BOT` edit membership. Unknown bots and duplicate adds fail with
   one line, removing a non-member stays silent.
+- `bot-cli send HANDLE MSG [--reply-to ID] [--file PATH ...]` posts through one saved handle, `bot-cli read HANDLE [--limit N] [--before ID]` prints through it. Each bot runs these with its saved handles, handles live in bot files under `notes/state/bots`.
 - Provisioning finds the Bots and Groups categories by name in the guild and
   makes each one when missing. The guild comes from `DISCORD_GUILD_ID` at
   runtime. The token comes from the same keys file the service reads.

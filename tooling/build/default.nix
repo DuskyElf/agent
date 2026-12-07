@@ -8,6 +8,7 @@
 #   python3 ../tests/test-discord.py    the thin discord client's local checks, no service
 #   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
 #   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
+#   python3 ../tests/test-bot-cli.py    the bot handle CLI over a fake backend, no network
 #
 # This directory holds `build` and `default.nix`. The tools live one level up,
 # one `<name>.py` per Python tool, with the tests in `../tests` and the examples
@@ -232,6 +233,8 @@ let
     # bots is the channel mapping CLI: list, create, retire and group verbs
     # over routes.json, the file the service reads for group delivery.
     bots = mkTool { name = "bots"; };
+    # bot-cli is what each bot runs: send and read through one saved handle.
+    bot-cli = mkTool { name = "bot-cli"; };
     # puck_pfp draws the Discord bot's profile pictures, standard library only.
     puck_pfp = mkTool { name = "puck_pfp"; };
     t3mcp = mkTool { name = "t3mcp"; };
