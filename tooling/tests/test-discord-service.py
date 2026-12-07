@@ -313,6 +313,23 @@ def main():
             check("registry roundtrip", tool.load_registry(),
                   {"channels": {"123": "echo hi"},
                    "mentions": {"helper": "echo mention"}})
+            check("override registry keeps old name",
+                  tool.registry_path(),
+                  os.path.join(tmp, "commands.json"))
+            saved_home = os.environ.get("HOME")
+            del os.environ["DISCORD_STATE"]
+            try:
+                os.environ["HOME"] = tmp
+                check("default registry lives in notes/state",
+                      tool.registry_path(),
+                      os.path.join(tmp, ".pi/agent/notes/state",
+                                     "discord-commands.json"))
+            finally:
+                os.environ["DISCORD_STATE"] = tmp
+                if saved_home is None:
+                    del os.environ["HOME"]
+                else:
+                    os.environ["HOME"] = saved_home
             with open(os.path.join(tmp, "commands.json"), "w", encoding="utf-8") as handle:
                 handle.write("not json")
             check("corrupt registry loads empty", tool.load_registry(),

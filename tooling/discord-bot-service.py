@@ -46,7 +46,8 @@ secrets while its socket answers.
 
 The DM channel is opened through the gateway client and cached in the
 state dir; `send` and `read` use the cache, the gateway resolves it
-through the library instead, with fetch_user and create_dm. commands.json maps
+through the library instead, with fetch_user and create_dm. discord-commands.json
+in notes/state maps
 channel ids and mention names to bash commands; a corrupt file loads as
 empty and writes are atomic. A user message runs its channel command with
 `sh -c`, the message text on stdin, then each named mention once. A failed
@@ -522,7 +523,12 @@ def state_paths():
 
 
 def registry_path():
-    return os.path.join(state_dir(), "commands.json")
+    """The registry file: notes/state, or the DISCORD_STATE override."""
+    override = os.environ.get("DISCORD_STATE")
+    if override:
+        return os.path.join(state_dir(), "commands.json")
+    return os.path.join(os.path.expanduser("~/.pi/agent/notes/state"),
+                         "discord-commands.json")
 
 
 def load_registry(path=None):
