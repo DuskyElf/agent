@@ -1,4 +1,22 @@
-"""Keep the Discord DM and the heartbeat thread connected. This service stays on."
+"""IPC interface. One JSON object per line on ipc.sock, one reply object
+per line. Every reply carries ok True or False, failures add a one-line
+error. discord.py speaks this protocol; nothing else should have to.
+
+    {"op": "send", "text", "files", "reply_to", "channel", "bot"}
+        -> {"ok": True, "id"}
+    {"op": "read", "limit", "before", "channel"}
+        -> {"ok": True, "lines", "warnings"}
+    {"op": "provision.ensure_category", "name"} -> {"ok": True, "id"}
+    {"op": "provision.create_channel", "name", "kind"} -> {"ok": True, "id"}
+    {"op": "provision.delete_channel", "channel"} -> {"ok": True}
+    {"op": "provision.ensure_webhook", "channel", "name", "avatar_b64"}
+        -> {"ok": True}
+    {"op": "provision.delete_webhook", "channel", "name"} -> {"ok": True}
+
+kind is bot or group. channel is required for provision calls and for
+send and read outside the DM. Unknown ops fail naming the op.
+
+Keep the Discord DM and the heartbeat thread connected. This service stays on."
 
     discord-bot-service
 
