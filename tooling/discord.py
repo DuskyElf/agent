@@ -1,4 +1,21 @@
-"""Talk to the user's Discord DM through the bot service.
+"""Backend interface. bots.py and bot-cli.py import this module and call only
+these functions, never the transport underneath. A future backend speaks
+the same names with its own handles.
+
+    group = create_group(name)
+    handle = create_channel(name, avatar=None)
+    delete_group(group)
+    delete_channel(handle)
+    handle = group_add_bot(group, name, avatar=None)
+    group_remove_bot(group, handle)
+    answer = channel_send(handle, text, reply_to=None, file_paths=None)
+    answer = channel_read(handle, limit=10, before=None)
+
+Handles are opaque strings. Store them and pass them back, never parse
+them. Unknown handles fail in one line. Service errors raise
+RuntimeError, a dead service raises ServiceDown. No function here prints.
+
+Talk to the user's Discord DM through the bot service.
 
     discord send [MSG] [--reply-to ID] [--file PATH ...]
     discord read [--limit N=10{1..}] [--before ID]
