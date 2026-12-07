@@ -16,7 +16,7 @@ We create custom tools for yourself over time to abstract out work intuitively f
 These custom tools are on PATH: search, agents, t3mcp, zk, discord, fetch, life.
 Run `bin/<name> --help` for flags. Bots also read `notes/bots.md` for their allowlist.
 
-Every tool is one `<name>.py` in `tooling/`, packaged by `tooling/build/default.nix`; `tooling/build/build` rebuilds them into `bin/`.
+Every tool is one `<name>.py` in `tooling/`, packaged by `tooling/build/default.nix`; `tooling/build/build` rebuilds them into `bin/`, and restarts the bridge when its wrapper moved.
 
 Make sure to exploit feedback loops, you have the command line, you can write deterministic simulations, and most importantly you have subagents, use them for feedback. You can anytime just ask an agent to do something for you. Doing research yourself might pollute your context unnecessarily. Subagents can even work in parallel, or in the background, while you continue with the next thing. Always use a subagent to do the work unless it's really obvious. Agent doing the work must test their own work themselves as well, but you would use review agents for 3rd party feedback and be the mediator, don't continue the same agent, try to create subagents with completely new context that you build specifically for them.
 

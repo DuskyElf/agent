@@ -2,7 +2,9 @@
 # Rebuild every tool from default.nix and point ~/.pi/agent/bin/<name> at its
 # store path. Pi adds that directory to the PATH of every command it runs, so a
 # rebuilt tool is callable by name with no other setup. Run after editing
-# anything here. A rebuild that changes nothing takes a few seconds.
+# anything here. A rebuild that changes nothing takes a few seconds. When the
+# fresh build moves the bridge wrapper, the unit restarts on it, so the live
+# gateway always matches the tree.
 #
 # The out-link is a GC root, and it has to be one: nix-collect-garbage runs
 # daily on this host and would delete wrappers that only an ordinary symlink
@@ -14,6 +16,15 @@ cd -- "$here"
 
 bin="$here/../../bin"
 manifest="$bin/.pi-tools"
+service_link="$bin/discord-bot-service"
+service_unit="discord-heartbeat-bridge.service"
+# What the bridge runs now. The unit restarts below only when the fresh
+# build points this somewhere new, so unrelated tool edits never flap the
+# gateway connection.
+old_service=""
+if [ -L "$service_link" ]; then
+  old_service=$(readlink -f "$service_link")
+fi
 root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
 mkdir -p "$(dirname "$root")" "$bin"
 nix-build default.nix -A all -o "$root" >/dev/null
@@ -34,3 +45,22 @@ for binary in "$built"/*; do
   ln -sfn "$(readlink -f "$binary")" "$bin/$(basename "$binary")"
 done
 ls "$built" >"$manifest"
+
+new_service=$(readlink -f "$service_link")
+if [ -n "$old_service" ] && [ "$old_service" != "$new_service" ] \
+    && command -v systemctl >/dev/null 2>&1 \
+    && systemctl --user is-active -q "$service_unit" 2>/dev/null; then
+  systemctl --user restart "$service_unit"
+  sock="$HOME/.pi/agent/.tmp/discord/ipc.sock"
+  for _ in $(seq 1 30); do
+    if [ -S "$sock" ]; then
+      break
+    fi
+    sleep 1
+  done
+  if [ ! -S "$sock" ]; then
+    echo "build: bridge restarted but $sock is missing" >&2
+    exit 1
+  fi
+  echo "build: bridge restarted on the fresh wrapper"
+fi
