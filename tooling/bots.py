@@ -10,6 +10,7 @@
     bots group ID --remove BOT
     bots notify --channel CID
     bots notify --mention NAME
+    bots notify --thread TID
 
 `list` prints one line per bot plus one line per group channel.
 `create` resolves the thread id through agents, provisions one bot channel
@@ -26,7 +27,8 @@ membership through the backend and records each group handle in the bot
 file. `notify` is run by the service for one channel message: it reads the
 text on stdin and sends one forward line per thread. `--channel CID` fans
 out to every member of that channel, `--mention NAME` sends to the named
-bot with the channel read from DISCORD_CHANNEL at fire time. Both modes
+bot with the channel read from DISCORD_CHANNEL at fire time, `--thread TID`
+sends to one thread directly. All modes
 build the same forward line, and one failure never blocks the rest.
 Unknown bots and duplicate adds fail in one line, removing a non-member
 stays silent. Avatar files are read as bytes locally and handed to the
@@ -560,10 +562,13 @@ def command_notify(args, agents_mod=None, stdin=None):
     agents_mod = agents_mod if agents_mod is not None else agents_lib
     raw_channel = getattr(args, "channel", None)
     raw_mention = getattr(args, "mention", None)
+    raw_thread = getattr(args, "thread", None)
     cid = (raw_channel or "").strip() if isinstance(raw_channel, str) else ""
     mention = (raw_mention or "").strip() if isinstance(raw_mention, str) else ""
-    if bool(cid) == bool(mention):
-        return fail("bots: notify needs --channel CID or --mention NAME")
+    thread_id = (raw_thread or "").strip() if isinstance(raw_thread, str) else ""
+    picked = [value for value in (cid, mention, thread_id) if value]
+    if len(picked) != 1:
+        return fail("bots: notify needs --channel CID or --mention NAME or --thread TID")
     try:
         source = stdin if stdin is not None else sys.stdin
         text = source.read()
@@ -576,7 +581,11 @@ def command_notify(args, agents_mod=None, stdin=None):
     replied_to = (os.environ.get("DISCORD_REPLY_TO") or "none").strip() or "none"
     line = forward_line(text, msg_id, replied_to)
     routes = load_routes()
-    if cid:
+    direct = None
+    if thread_id:
+        members = None
+        direct = thread_id
+    elif cid:
         if not valid_channel(cid):
             return fail("bots: channel must be a channel id")
         if cid not in routes["channels"]:
@@ -590,6 +599,13 @@ def command_notify(args, agents_mod=None, stdin=None):
         _ = (os.environ.get("DISCORD_CHANNEL") or "").strip()
         members = [mention]
     failures = 0
+    if direct is not None:
+        try:
+            agents_mod.send_text(direct, line)
+        except Exception as exc:
+            print(f"bots: cannot notify thread: {one_line(exc)}"[:300], file=sys.stderr)
+            failures += 1
+        return 1 if failures else 0
     for member in members:
         config = routes["bots"].get(member)
         thread_id = config.get("thread_id") if isinstance(config, dict) else None
@@ -751,6 +767,7 @@ def main(argv=None, backend=None, agents_mod=None):
     notify = sub.add_parser("notify", help="service-run: fan out one channel message to member threads")
     notify.add_argument("--channel", required=False, default=None, help="a channel id to fan out")
     notify.add_argument("--mention", required=False, default=None, help="a bot name to send to")
+    notify.add_argument("--thread", required=False, default=None, help="a thread id to send to directly")
 
     args = parser.parse_args(argv)
     if args.command == "list":

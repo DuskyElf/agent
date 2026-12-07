@@ -333,6 +333,22 @@ def main():
             check("notify failure one line", len(err.strip().splitlines()), 1)
             check("notify failure names member", "picbot" in err, True)
             fakes.failures.clear()
+            fakes.send_calls.clear()
+            os.environ["DISCORD_MSG_ID"] = "m3"
+            os.environ["DISCORD_REPLY_TO"] = "none"
+            code, out, err = run_cli(tool, ["notify", "--thread", "tid-direct"], fake, fakes, "direct hit")
+            check("notify thread ok", code, 0)
+            check("notify thread silent stdout", out, "")
+            check("notify thread silent stderr", err, "")
+            check("notify thread one send", len(fakes.send_calls), 1)
+            check("notify thread target", fakes.send_calls[0][0], "tid-direct")
+            check("notify thread forward line", fakes.send_calls[0][1],
+                  "[message from discord][m3][replied_to:none]: direct hit")
+            before = len(fakes.send_calls)
+            code, _, err = run_cli(tool, ["notify", "--thread", "tid-direct", "--channel", group_cid], fake, fakes, "x")
+            check("notify thread plus channel refused", code, 1)
+            check("notify thread plus channel one line", len(err.strip().splitlines()), 1)
+            check("notify thread plus channel sends nothing", len(fakes.send_calls), before)
 
             before = len(fake.calls)
             code, _, err = run_cli(tool, ["notify", "--channel", "99999"], fake, fakes, "hi")
