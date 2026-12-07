@@ -2821,5 +2821,280 @@ class Routing(unittest.TestCase):
             self.assertTrue(tool)
 
 
+class LibraryHelpers(unittest.TestCase):
+    def setUp(self):
+        self.calls = []
+        self.projects = []
+        self.threads = []
+        self.fail_send = None
+
+    def install(self, owner, name, value):
+        original = getattr(owner, name)
+        setattr(owner, name, value)
+        self.addCleanup(setattr, owner, name, original)
+
+    async def call_tool(self, session, name, arguments):
+        self.calls.append((name, arguments))
+        if name == "t3_thread_send":
+            if self.fail_send is not None:
+                raise agents.t3mcp.Failure(self.fail_send)
+            return {"sequence": 7}
+        if name == "t3_project_list":
+            return {"projects": self.projects, "nextCursor": None}
+        if name == "t3_thread_list":
+            return {"threads": self.threads, "nextCursor": None}
+        return {"sequence": 1}
+
+    def send_with(self, thread, thread_id="thread-1", message="hello"):
+        seen = {}
+
+        def on_agent(target, verb, action):
+            seen["target"] = target
+            seen["verb"] = verb
+            return "homelab", thread, asyncio.run(
+                action(object(), None, "homelab", thread)
+            )
+
+        self.install(agents, "on_agent", on_agent)
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            result = agents.send_text(thread_id, message)
+        self.assertEqual(out.getvalue(), "")
+        return result, seen
+
+    def test_send_text_sends_and_restores_a_launch_snooze(self):
+        thread = {
+            "threadId": "thread-1",
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+
+        result, seen = self.send_with(thread)
+
+        self.assertEqual(result, {"sequence": 7})
+        self.assertEqual(seen, {"target": "thread-1", "verb": "send"})
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_thread_send",
+                    {"threadId": "thread-1", "message": "hello"},
+                ),
+                (
+                    "t3_thread_organize",
+                    {
+                        "threadId": "thread-1",
+                        "action": "snooze",
+                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                    },
+                ),
+            ],
+        )
+
+    def test_send_text_leaves_a_real_wake_time_alone(self):
+        thread = {
+            "threadId": "thread-1",
+            "snoozedUntil": "2030-01-02T03:04:05.000Z",
+        }
+
+        result, _ = self.send_with(thread)
+
+        self.assertEqual(result, {"sequence": 7})
+        self.assertEqual(
+            self.calls,
+            [("t3_thread_send", {"threadId": "thread-1", "message": "hello"})],
+        )
+
+    def test_send_text_rejects_blank_input(self):
+        thread = {"threadId": "thread-1"}
+        for thread_id, message in [
+            ("", "hello"),
+            ("   ", "hello"),
+            (None, "hello"),
+            ("thread-1", ""),
+            ("thread-1", "   "),
+            ("thread-1", None),
+        ]:
+            with self.subTest(thread_id=thread_id, message=message):
+                with self.assertRaises(agents.Usage):
+                    agents.send_text(thread_id, message)
+
+    def test_send_text_raises_when_the_send_fails(self):
+        self.fail_send = "no such thread"
+        thread = {"threadId": "thread-1"}
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.send_with(thread)
+        self.assertIn("no such thread", str(caught.exception))
+        self.assertEqual(self.calls[0][0], "t3_thread_send")
+
+    def resolve_with(self, projects, threads, project="P", thread="T"):
+        self.projects = projects
+        self.threads = threads
+        self.install(agents, "homelab", lambda: ("homelab", {"name": "homelab"}))
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        return agents.resolve_thread(project, thread)
+
+    def test_resolve_thread_returns_the_live_match(self):
+        projects = [
+            {"id": "p1", "title": "P"},
+            {"id": "p2", "title": "P", "archivedAt": "2026-01-01"},
+            {"id": "p3", "title": "P", "deletedAt": "2026-01-01"},
+        ]
+        threads = [
+            {"threadId": "live-1", "title": "T", "settled": False},
+            {"threadId": "old-1", "title": "T", "settled": True},
+            {"threadId": "other-1", "title": "Other", "settled": False},
+        ]
+
+        self.assertEqual(self.resolve_with(projects, threads), "live-1")
+        project_call = next(
+            args for name, args in self.calls if name == "t3_project_list"
+        )
+        thread_call = next(
+            args for name, args in self.calls if name == "t3_thread_list"
+        )
+        self.assertEqual(thread_call["projectId"], "p1")
+        self.assertFalse(thread_call["includeSubagents"])
+        self.assertNotIn("cursor", project_call)
+
+    def test_resolve_thread_wants_one_project(self):
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.resolve_with([], [])
+        self.assertIn("0 projects", str(caught.exception))
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.resolve_with(
+                [{"id": "p1", "title": "P"}, {"id": "p2", "title": "P"}],
+                [],
+            )
+        self.assertIn("2 projects", str(caught.exception))
+
+    def test_resolve_thread_wants_one_live_thread(self):
+        projects = [{"id": "p1", "title": "P"}]
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.resolve_with(projects, [])
+        self.assertIn("0 threads", str(caught.exception))
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.resolve_with(
+                projects,
+                [{"threadId": "old-1", "title": "T", "settled": True}],
+            )
+        self.assertIn("0 threads", str(caught.exception))
+
+        with self.assertRaises(agents.t3mcp.Failure) as caught:
+            self.resolve_with(
+                projects,
+                [
+                    {"threadId": "a-1", "title": "T", "settled": False},
+                    {"threadId": "b-1", "title": "T", "settled": False},
+                ],
+            )
+        self.assertIn("2 threads", str(caught.exception))
+
+    def test_send_text_passes_dash_literally_to_the_transport(self):
+        thread = {
+            "threadId": "thread-1",
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+
+        result, _ = self.send_with(thread, message="-")
+
+        self.assertEqual(result, {"sequence": 7})
+        self.assertEqual(
+            self.calls[0],
+            ("t3_thread_send", {"threadId": "thread-1", "message": "-"}),
+        )
+
+    def test_send_text_failed_resnooze_leaves_stdout_and_stderr_empty(self):
+        thread = {
+            "threadId": "thread-1",
+            "snoozedUntil": agents.SNOOZE_UNTIL,
+        }
+        attempted = []
+
+        async def failing_snooze(session, thread_id, env=None):
+            attempted.append(thread_id)
+            raise agents.t3mcp.Failure("busy")
+
+        def on_agent(target, verb, action):
+            return "homelab", thread, asyncio.run(
+                action(object(), None, "homelab", thread)
+            )
+
+        self.install(agents, "snooze", failing_snooze)
+        self.install(agents, "on_agent", on_agent)
+        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            result = agents.send_text("thread-1", "hello")
+        self.assertEqual(result, {"sequence": 7})
+        self.assertEqual(attempted, ["thread-1"])
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(
+            self.calls,
+            [("t3_thread_send", {"threadId": "thread-1", "message": "hello"})],
+        )
+
+    def test_resolve_thread_merges_two_stubbed_pages(self):
+        pages = [
+            {
+                "threads": [
+                    {"threadId": "other-1", "title": "Other", "settled": False}
+                ],
+                "nextCursor": "next",
+            },
+            {
+                "threads": [
+                    {"threadId": "live-2", "title": "T", "settled": False}
+                ],
+                "nextCursor": None,
+            },
+        ]
+
+        async def call_tool(session, name, arguments):
+            self.calls.append((name, arguments))
+            if name == "t3_project_list":
+                return {"projects": [{"id": "p1", "title": "P"}], "nextCursor": None}
+            if name == "t3_thread_list":
+                return pages.pop(0)
+            raise AssertionError(f"unexpected tool {name}")
+
+        self.install(agents, "homelab", lambda: ("homelab", {"name": "homelab"}))
+        self.install(
+            agents.t3mcp,
+            "run_mcp",
+            lambda entry, action: asyncio.run(action(object())),
+        )
+        self.install(agents.t3mcp, "call_tool", call_tool)
+        self.assertEqual(agents.resolve_thread("P", "T"), "live-2")
+        self.assertEqual(pages, [])
+        thread_calls = [
+            args for name, args in self.calls if name == "t3_thread_list"
+        ]
+        self.assertEqual(len(thread_calls), 2)
+        self.assertIn("cursor", thread_calls[1])
+
+    def test_resolve_thread_rejects_blank_titles(self):
+        for project, thread in [
+            ("", "T"),
+            ("   ", "T"),
+            (None, "T"),
+            ("P", ""),
+            ("P", "   "),
+            ("P", None),
+        ]:
+            with self.subTest(project=project, thread=thread):
+                with self.assertRaises(agents.Usage):
+                    agents.resolve_thread(project, thread)
+
+
 if __name__ == "__main__":
     unittest.main()

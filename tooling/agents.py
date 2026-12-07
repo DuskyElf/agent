@@ -1649,6 +1649,93 @@ def command_read(args) -> int:
     return EXIT_OK
 
 
+def send_text(thread_id: str, message: str) -> dict:
+    """Deliver one message through the same path as `command_send`.
+
+    No flag parsing, no printing, no waiting: on_agent resolves the id to
+    its machine and thread, then the action sends through t3_thread_send and
+    restores the launch's own indefinite snooze, as the command does. "-" stays
+    a literal message here, never stdin. A failed re-snooze stays silent because
+    the message is already delivered; the command only warns there too, and a
+    library call has nowhere to warn. A failed send, or an unknown id, raises
+    t3mcp.Failure.
+    """
+    if not isinstance(thread_id, str) or not thread_id.strip():
+        raise Usage("send_text needs a thread id")
+    if not isinstance(message, str) or not message.strip():
+        raise Usage("send_text needs a message; it read nothing")
+
+    async def action(session, env, machine, thread):
+        sent = await call(
+            session,
+            "t3_thread_send",
+            {"threadId": thread["threadId"], "message": message},
+            env,
+        )
+        if thread.get("snoozedUntil") == SNOOZE_UNTIL:
+            try:
+                await snooze(session, thread["threadId"], env)
+            except t3mcp.Failure:
+                pass
+        return sent
+
+    _, _, sent = on_agent(thread_id, "send", action)
+    return sent
+
+
+def resolve_thread(project_title: str, thread_title: str) -> str:
+    """The thread id for an exact project plus title match, on homelab only.
+
+    The agents-module version of discord-bot-service's resolve_heartbeat:
+    homelab's entry opens the session, projects_on and threads_of page the
+    lists, and anything but one live match raises. Only live projects count
+    (not deleted, not archived) and only unsettled threads count. A blank title
+    is Usage; zero or repeat matches for the project or the thread raise
+    t3mcp.Failure.
+    """
+    if not isinstance(project_title, str) or not project_title.strip():
+        raise Usage("resolve_thread needs a project title")
+    if not isinstance(thread_title, str) or not thread_title.strip():
+        raise Usage("resolve_thread needs a thread title")
+    _, entry = homelab()
+
+    def lookup(session):
+        async def run():
+            projects = [
+                project
+                for project in await projects_on(session)
+                if not project.get("deletedAt") and not project.get("archivedAt")
+            ]
+            matches = [p for p in projects if p.get("title") == project_title]
+            if len(matches) != 1:
+                raise t3mcp.Failure(
+                    f"found {len(matches)} projects titled {project_title!r}, want 1"
+                )
+            page = await threads_of(
+                session,
+                {
+                    "projectId": matches[0]["id"],
+                    "includeSubagents": False,
+                    "limit": 100,
+                },
+            )
+            threads = [
+                thread
+                for thread in page.get("threads") or []
+                if thread.get("title") == thread_title and not thread.get("settled")
+            ]
+            if len(threads) != 1:
+                raise t3mcp.Failure(
+                    f"found {len(threads)} threads titled {thread_title!r} "
+                    f"in project {project_title!r}, want 1"
+                )
+            return threads[0]["threadId"]
+
+        return run()
+
+    return t3mcp.run_mcp(entry, lookup)
+
+
 def command_send(args) -> int:
     if args.message is None and sys.stdin.isatty():
         raise Usage("send needs a message: pass MSG, or - to read stdin")
