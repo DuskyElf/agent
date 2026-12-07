@@ -131,6 +131,9 @@ READ_ITEMS = 100
 # find the last user message without walking a whole server.
 ACTIVITY_THREADS = 3
 ACTIVITY_ITEMS = 10
+# Pages per thread the activity probe walks back before giving up. A busy
+# thread can push a user message past one page, and one page was the bug.
+ACTIVITY_PAGES = 5
 # The activity item types that T3's work log treats as hideable tool calls.
 # A subagent stays out: its item carries the delegate's answer.
 TOOL_TYPES = {
@@ -1078,9 +1081,11 @@ async def last_activity(session, thread_id: str, env: str | None = None) -> list
 async def newest_user_item(session, env: str | None = None) -> dict | None:
     """This server's newest user message, from its newest three top-level threads.
 
-    An activity page runs oldest to newest, so scan from its end; ten items per
-    thread is the cap. A subagent is left out, as it is in the inbox: its parent
-    thread carries the work that matters.
+    A page runs oldest to newest, so scan it from its end. A busy thread can
+    push the newest user message past one page of agent items, so walk back
+    up to ACTIVITY_PAGES pages, stopping at the first user item. A subagent is
+    left out, as it is in the inbox: its parent thread carries the work that
+    matters.
     """
     page = await call(
         session,
@@ -1090,31 +1095,45 @@ async def newest_user_item(session, env: str | None = None) -> dict | None:
     )
     newest = None
     for thread in (page.get("threads") or [])[:ACTIVITY_THREADS]:
+        item = await newest_user_in_thread(session, thread["threadId"], env)
+        if item is None:
+            continue
+        when = moment(item.get("updatedAt"))
+        if when is not None and (newest is None or when > newest["when"]):
+            newest = {
+                "threadId": thread["threadId"],
+                "itemId": item.get("itemId"),
+                "at": item.get("updatedAt"),
+                "when": when,
+            }
+    return newest
+
+
+async def newest_user_in_thread(session, thread_id: str, env: str | None = None):
+    """One thread's newest user item, walking back a bounded number of pages."""
+    position = END
+    for _ in range(ACTIVITY_PAGES):
         payload = await call(
             session,
             "t3_thread_read",
             {
-                "threadId": thread["threadId"],
+                "threadId": thread_id,
                 "view": "activity",
                 "limit": ACTIVITY_ITEMS,
                 "maxCharsPerItem": 1,
-                "beforePosition": END,
+                "beforePosition": position,
             },
             env,
         )
-        for item in reversed((payload.get("items") or [])[-ACTIVITY_ITEMS:]):
-            if item.get("createdBy") != "user":
-                continue
-            when = moment(item.get("updatedAt"))
-            if when is not None and (newest is None or when > newest["when"]):
-                newest = {
-                    "threadId": thread["threadId"],
-                    "itemId": item.get("itemId"),
-                    "at": item.get("updatedAt"),
-                    "when": when,
-                }
-            break
-    return newest
+        items = payload.get("items") or []
+        for item in reversed(items):
+            if item.get("createdBy") == "user":
+                return item
+        earlier = payload.get("earlierPosition")
+        if earlier is None or earlier == position or not items:
+            return None
+        position = earlier
+    return None
 
 
 async def wait_run(session, thread_id: str, seconds: float, env: str | None = None):

@@ -997,6 +997,7 @@ class Activity(unittest.TestCase):
         self.now = datetime.now(timezone.utc)
         self.threads = {"homelab": [], "asus": []}
         self.items = {}
+        self.pages = {}
         self.calls = []
         self.down = set()
         self.stdout = ""
@@ -1024,7 +1025,14 @@ class Activity(unittest.TestCase):
         if name == "t3_thread_list":
             return {"threads": self.threads[machine]}
         if name == "t3_thread_read":
-            return {"items": self.items[arguments["threadId"]]}
+            thread_id = arguments["threadId"]
+            if thread_id in self.pages:
+                pages = self.pages[thread_id]
+                taken = len([c for c in self.calls if c[1] == "t3_thread_read" and c[2]["threadId"] == thread_id]) - 1
+                page_items = pages[min(taken, len(pages) - 1)]
+                earlier = arguments["beforePosition"] - 1 if taken + 1 < len(pages) else None
+                return {"items": page_items, "earlierPosition": earlier}
+            return {"items": self.items[thread_id]}
         raise AssertionError(f"unexpected tool {name}")
 
     def ago(self, minutes):
@@ -1041,6 +1049,10 @@ class Activity(unittest.TestCase):
     def thread(self, thread_id, machine="homelab", items=()):
         self.threads[machine].append({"threadId": thread_id})
         self.items[thread_id] = list(items)
+
+    def paged(self, thread_id, pages, machine="homelab"):
+        self.threads[machine].append({"threadId": thread_id})
+        self.pages[thread_id] = [list(page) for page in pages]
 
     def capture(self, argv):
         args = threads.parse(argv)
@@ -1096,7 +1108,7 @@ class Activity(unittest.TestCase):
         reads = [call for call in self.calls if call[1] == "t3_thread_read"]
         self.assertEqual(len(reads), 3)
 
-    def test_reads_the_tail_of_ten_items(self):
+    def test_sees_a_user_item_older_than_a_page_of_agent_items(self):
         self.thread(
             "5835a98d",
             items=[self.item("user", 40)]
@@ -1106,7 +1118,49 @@ class Activity(unittest.TestCase):
         status = self.capture(["activity"])
 
         self.assertEqual(status, threads.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("40m homelab/5835a98d "), self.stdout)
+
+    def test_walks_back_to_a_user_item_past_a_full_page(self):
+        self.paged(
+            "5835a98d",
+            [[self.item("agent", 10 - minute) for minute in range(10)],
+             [self.item("agent", 21), self.item("user", 25)]],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("25m homelab/5835a98d "), self.stdout)
+        reads = [c for c in self.calls if c[1] == "t3_thread_read"]
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[1][2]["beforePosition"], threads.END - 1)
+
+    def test_stops_walking_at_the_first_user_item(self):
+        self.paged(
+            "5835a98d",
+            [[self.item("agent", 2), self.item("user", 3)],
+             [self.item("user", 50)]],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertTrue(self.stdout.startswith("3m homelab/5835a98d "), self.stdout)
+        reads = [c for c in self.calls if c[1] == "t3_thread_read"]
+        self.assertEqual(len(reads), 1)
+
+    def test_walking_back_is_capped(self):
+        self.paged(
+            "5835a98d",
+            [[self.item("agent", 10 - minute)] for minute in range(threads.ACTIVITY_PAGES + 5)],
+        )
+
+        status = self.capture(["activity"])
+
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.stdout, "unknown\n")
+        reads = [c for c in self.calls if c[1] == "t3_thread_read"]
+        self.assertEqual(len(reads), threads.ACTIVITY_PAGES)
 
     def test_requests_three_threads_and_their_newest_ten_items(self):
         self.thread("5835a98d", items=[self.item("user", 5)])
