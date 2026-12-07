@@ -21,6 +21,7 @@ work there.
     threads settle ID [--reopen]
     threads snooze ID
     threads inbox ID
+    threads delete ID
 
 A value reads N=10 for its default, {1..100} for the range the tool accepts,
 {1..} for no upper bound, {>0} for above zero, * for the default choice of a
@@ -1879,6 +1880,23 @@ def command_inbox(args) -> int:
     return EXIT_OK
 
 
+def command_delete(args) -> int:
+    async def action(session, env, machine, thread):
+        return await call(
+            session,
+            "t3_thread_organize",
+            {"threadId": thread["threadId"], "action": "archive"},
+            env,
+        )
+
+    machine, thread, payload = on_agent(args.id, "delete", action)
+    if args.json:
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    print(f"archived {label(machine, thread['threadId'])}")
+    return EXIT_OK
+
+
 def command_schedule(args) -> int:
     """Create or update a scheduled task from a prompt file, or list or cancel."""
     if args.list and args.cancel is not None:
@@ -2661,6 +2679,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     inbox_parser.add_argument("id")
     inbox_parser.set_defaults(handler=command_inbox)
+
+    delete_parser = commands.add_parser(
+        "delete",
+        parents=[common],
+        help="archive a thread; T3 has no hard delete, so archive is the removal",
+        description="Archive a thread, removing it from the list. T3 has no hard "
+        "delete, so archive is the removal; the thread stays archived on the server.",
+    )
+    delete_parser.add_argument("id")
+    delete_parser.set_defaults(handler=command_delete)
 
     return parser
 

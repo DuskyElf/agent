@@ -33,6 +33,7 @@ A manager may use these and nothing else.
     threads settle
     threads snooze
     threads inbox
+    threads delete
     bots list
     bots create
     bots retire

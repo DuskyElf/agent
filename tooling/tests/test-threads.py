@@ -324,6 +324,45 @@ class CommandWiring(unittest.TestCase):
             ],
         )
 
+    def test_delete_archives_the_resolved_thread(self):
+        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
+
+        status = self.on_thread(thread, threads.command_delete, ["delete", "thread-1"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "t3_thread_organize",
+                    {"threadId": "thread-1", "action": "archive"},
+                )
+            ],
+        )
+        self.assertIn("archived homelab/thread-1", self.stdout)
+
+    def test_delete_refuses_a_blank_id_without_a_call(self):
+        with self.assertRaises(threads.Usage):
+            threads.parse(["delete", "   "])
+
+        self.assertEqual(self.calls, [])
+
+    def test_delete_surfaces_a_server_failure(self):
+        self.fail_organize = "no such thread"
+        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
+
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            self.on_thread(thread, threads.command_delete, ["delete", "thread-1"])
+
+        self.assertIn("no such thread", str(caught.exception))
+        self.assertEqual(self.stdout, "")
+
+    def test_delete_help_names_archive(self):
+        self.assertIn("archive", threads.build_parser().format_help())
+
+    def test_delete_takes_one_id(self):
+        self.assertEqual(threads.parse(["delete", "abc12345"]).id, "abc12345")
+
     def test_send_keeps_a_launched_thread_snoozed(self):
         thread = {
             "threadId": "thread-1",
