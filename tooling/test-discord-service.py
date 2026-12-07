@@ -126,15 +126,58 @@ def main():
         {"ok": False, "error": "discord: channel 123 not configured"})
     check("route_send stub", tool.route_send("123", "helper", "hi", []),
         {"ok": False, "error": "discord: channel 123 not configured"})
-    check("channel read is a stub", tool.handle_request(
-        {"op": "read", "limit": 10, "channel": "123"}),
-        {"ok": False, "error": "discord: channel 123 not configured"})
     check("read bad channel", tool.handle_request(
         {"op": "read", "limit": 10, "channel": "general"}),
         {"ok": False, "error": "discord: channel must be a channel id"})
     check("read numeric channel", tool.handle_request(
         {"op": "read", "limit": 10, "channel": 5})["ok"],
         False)
+    _orig_read_keys = tool.read_keys
+    _orig_fetch_messages = tool.fetch_messages
+    _orig_attachments_dir = tool.attachments_dir
+    _orig_local_paths = tool.local_image_paths
+    try:
+        item = {"id": "5", "author": {"username": "dusky"},
+                "timestamp": "2026-12-07T00:00:00+00:00",
+                "content": "hello", "attachments": []}
+        seen = {}
+
+        def _fake_fetch(token, channel, limit, before=None, after=None):
+            seen["channel"] = channel
+            seen["limit"] = limit
+            seen["before"] = before
+            assert token == "tok"
+            return [item]
+
+        tool.read_keys = lambda: ("tok", "111")
+        tool.fetch_messages = _fake_fetch
+        tool.attachments_dir = lambda: "/tmp/attach"
+        tool.local_image_paths = lambda token, entry, directory, warn: []
+        reply = tool.handle_request({"op": "read", "limit": 10, "channel": "123"})
+        check("channel read uses given id", seen.get("channel"), "123")
+        check("channel read formats like DM", reply,
+              {"ok": True, "lines": [tool.format_message(item)], "warnings": []})
+        with_image = {"id": "6", "author": {"username": "dusky"},
+                      "timestamp": "2026-12-07T00:01:00+00:00",
+                      "content": "pic",
+                      "attachments": [{"filename": "a.png"}]}
+
+        def _fake_fetch_image(token, channel, limit, before=None, after=None):
+            assert channel == "123"
+            return [with_image]
+
+        tool.fetch_messages = _fake_fetch_image
+        tool.local_image_paths = lambda token, entry, directory, warn: ["/tmp/attach/6-0-a.png"]
+        reply = tool.handle_request({"op": "read", "limit": 10, "channel": "123"})
+        check("channel read appends image paths", reply,
+              {"ok": True,
+               "lines": [tool.format_message(with_image), "  image: /tmp/attach/6-0-a.png"],
+               "warnings": []})
+    finally:
+        tool.read_keys = _orig_read_keys
+        tool.fetch_messages = _orig_fetch_messages
+        tool.attachments_dir = _orig_attachments_dir
+        tool.local_image_paths = _orig_local_paths
 
     thin_path = os.path.join(HERE, "discord.py")
     thin_spec = importlib.util.spec_from_file_location("discord_thin_tool", thin_path)

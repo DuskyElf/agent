@@ -7,6 +7,7 @@
 #   python3 test-agents.py             the agents state, launch, schedule and flag tests, no server
 #   python3 test-discord.py            the thin discord client's local checks, no service
 #   python3 test-discord-service.py    the service helpers and request routing, no network
+#   python3 test-bots.py                the bots channel mapping CLI, temp state only, no network
 #
 # This directory holds this file, `build`, and one `<name>.py` per Python tool.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
@@ -223,6 +224,9 @@ let
     # discord-bot-service is the one long-lived Discord process: the gateway
     # forwarder plus the send/read socket the `discord` client talks to.
     discord-bot-service = mkTool { name = "discord-bot-service"; };
+    # bots is the channel mapping CLI: list, create, retire and group verbs
+    # over routes.json, the file the service reads for group delivery.
+    bots = mkTool { name = "bots"; };
     # puck_pfp draws the Discord bot's profile pictures, standard library only.
     puck_pfp = mkTool { name = "puck_pfp"; };
     t3mcp = mkTool { name = "t3mcp"; };

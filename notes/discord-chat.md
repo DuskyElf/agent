@@ -24,6 +24,28 @@
   (newline-delimited JSON, one request and one response per line). Both
   commands are thin clients with no Discord library or secrets; when the
   service is down they fail in about two seconds and name the unit to start.
+- `discord send --channel ID [--as BOT] MSG` posts to a group channel through
+  a bot webhook, each bot under its own display name. `discord read --channel
+  ID [--limit N] [--before ID]` prints recent channel messages with the same
+  shape as the DM read, ids, authors, times, reply refs, and a local path
+  for every image attachment.
+- Group routing lives in the state dir. `routes.json` maps channel ids to bot
+  names and holds each bot display name, project, title, and idle seconds.
+  `manager.json` names the project and title that own the DM.
+  `last_activity.json` records the last user write per channel.
+- `bots list` prints each bot with its channels from `routes.json`. `bots
+  create NAME --channel ID` adds the bot and maps the channel, with
+  `--display`, `--project`, `--title`, and `--idle` when the defaults do not
+  fit. `bots retire NAME` unmaps the bot everywhere and leaves
+  `notes/state/bots/NAME.md` as history. `bots group CHANNEL --add BOT` and
+  `--remove BOT` edit one channel. Unknown bots and duplicate maps fail with
+  one line.
+- Discord-side channel and webhook setup stays manual. Webhook URLs live only
+  in runtime env as `DISCORD_WEBHOOK_<BOT>`, uppercased with other chars as
+  underscores, and never in the repo. The service never logs the URL.
+- In a group channel act once per turn, then stop and name one other bot to
+  continue. Never take your own handoff, and never reply past one pass
+  without a new message from me or another bot.
 - It reuses the old watch state, `last_id`, `retry.json`, `dm_channel` and the
   `attachments/` cache, and it holds `watch.lock`, so two forwarders never run
   at once: a second copy exits naming the lock. Never start a second copy

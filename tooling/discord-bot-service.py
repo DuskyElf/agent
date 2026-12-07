@@ -421,14 +421,8 @@ def fetch_messages(token, channel, limit, before=None, after=None):
     return sorted(items, key=lambda item: int(item.get("id") or 0))
 
 
-def read_lines(limit, before):
-    """(lines, warnings) for `discord read`: message lines plus image paths.
-
-    Warnings are the one-line errors the old read printed to the caller;
-    the thin client prints them to its own stderr."""
-    token, user_id = read_keys()
-    channel = open_dm_channel(token, user_id)
-    items = fetch_messages(token, channel, limit, before=before)
+def render_lines(token, items):
+    """(lines, warnings) for fetched messages: one line plus image paths."""
     warnings = []
     try:
         directory = attachments_dir()
@@ -443,6 +437,24 @@ def read_lines(limit, before):
         for path in local_image_paths(token, item, directory, warnings):
             lines.append(f"  image: {path}")
     return lines, warnings
+
+
+def read_lines(limit, before):
+    """(lines, warnings) for `discord read`: message lines plus image paths.
+
+    Warnings are the one-line errors the old read printed to the caller;
+    the thin client prints them to its own stderr."""
+    token, user_id = read_keys()
+    channel = open_dm_channel(token, user_id)
+    items = fetch_messages(token, channel, limit, before=before)
+    return render_lines(token, items)
+
+
+def read_channel_lines(channel_id, limit, before):
+    """(lines, warnings) for `discord read --channel`: same shape as the DM read."""
+    token, _ = read_keys()
+    items = fetch_messages(token, channel_id, limit, before=before)
+    return render_lines(token, items)
 
 
 def state_paths():
@@ -1039,7 +1051,11 @@ def ipc_read(request):
     if limit < 1:
         return {"ok": False, "error": "discord: limit must be 1 or more"}
     if channel is not None:
-        return {"ok": False, "error": f"discord: channel {channel.strip()} not configured"}
+        try:
+            lines, warnings = read_channel_lines(channel.strip(), limit, before)
+            return {"ok": True, "lines": lines, "warnings": warnings}
+        except DiscordFailed as exc:
+            return {"ok": False, "error": str(exc)}
     try:
         lines, warnings = read_lines(limit, before)
         return {"ok": True, "lines": lines, "warnings": warnings}
