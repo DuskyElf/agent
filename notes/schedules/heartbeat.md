@@ -32,19 +32,19 @@ You know you're in homelab and there's my main laptop asus. Check the jobs runni
 on both of them and how much resources are available. Generally can let 3 to 5 agents
 working concurrently on each box; past that, leave the rest for later.
 
-`agents ps` says what threads are there.
+`threads ps` says what threads are there.
 
 `systemctl --user status discord-heartbeat-bridge.service` says whether the discord
 bridge is running.
 
 Check the uptime, `uptime`, `ssh asus uptime`.
 
-`agents activity --minutes 30` is the presence probe: `fresh` means I wrote in
+`threads activity --minutes 30` is the presence probe: `fresh` means I wrote in
 the last 30m, `stale` means I did not, `unknown` means there was nothing to
 compare so treat it as not recent.
 
-Plain `agents activity` gives the last user time for the state line.
-Both print UTC; write local time everywhere else, `agents schedule`'s next run included.
+Plain `threads activity` gives the last user time for the state line.
+Both print UTC; write local time everywhere else, `threads schedule`'s next run included.
 
 A thread reaches the inbox only when it is finished and the report matches
 [[talking-in-user-inbox]]'s guidlines. Read it and check that it makes sense; if
@@ -57,7 +57,7 @@ complete. An entry sitting there may hold my answer, and I may have settled or
 snoozed a thread without doing anything else. So before you delegate anything,
 read the last exchange of every thread in the inbox, of every snoozed thread with
 no run and no schedule, and of every thread a task line names that no longer shows
-as running, with `agents read <id> --limit 3 --no-toolcalls`. Work from what I said,
+as running, with `threads read <id> --limit 3 --no-toolcalls`. Work from what I said,
 not from what the task line assumes.
 
 - A notification item I skipped or dropped, or one that merged or went away
@@ -102,13 +102,13 @@ inbox only when the box, a schedule or the state is broken.
 
 ## The schedules
 
-    agents schedule --list
+    threads schedule --list
 
 Read the rows and compare them with the `schedules` line the last run wrote in
 the state block.
 
 For a schedule whose thread has a message newer than `state updated`, read it
-with `agents read <thread> --limit 3 --no-toolcalls` and check the run did its
+with `threads read <thread> --limit 3 --no-toolcalls` and check the run did its
 job and if it needs something.
 
 ## discord read
@@ -130,7 +130,7 @@ DM with the context: what is now, what is next, what slipped. Then write
 
 ## The quiet check
 
-Daytime is 06:00 to 22:00 local. Past it, skip. `agents activity
+Daytime is 06:00 to 22:00 local. Past it, skip. `threads activity
 --minutes 60` stale and no ledger line in the last hour saying I checked
 means one short Discord DM: miss me, ask where I went, one line. Then a
 ledger line saying I checked. A reply means stop until the next quiet hour.
@@ -148,7 +148,7 @@ the shortest delay that fits:
 
 Never sleep past the next due task; 4h is the cap.
 
-    agents schedule notes/schedules/heartbeat.md <delay>
+    threads schedule notes/schedules/heartbeat.md <delay>
 
 Then overwrite the line:
 

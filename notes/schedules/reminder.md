@@ -17,4 +17,4 @@ reschedule.
 ## The next
 
 Drop the sent reminder from the line. Reminders left means arm the next one:
-`agents schedule notes/schedules/reminder.md HH:MM`. None left means stop.
+`threads schedule notes/schedules/reminder.md HH:MM`. None left means stop.

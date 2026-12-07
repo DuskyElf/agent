@@ -283,7 +283,7 @@ def main():
     def check(name, got, wanted):
         checks.append((name, got, wanted))
 
-    check("no agents import", hasattr(tool, "agents"), False)
+    check("no threads import", hasattr(tool, "threads"), False)
     check("no t3mcp import", hasattr(tool, "t3mcp"), False)
     check("no httpx import", hasattr(tool, "httpx"), False)
     check("no hand-built client", hasattr(tool, "client"), False)

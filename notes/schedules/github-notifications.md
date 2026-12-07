@@ -1,6 +1,6 @@
 # github-notifications
 
-Its own schedule: `agents schedule notes/schedules/github-notifications.md 8h`.
+Its own schedule: `threads schedule notes/schedules/github-notifications.md 8h`.
 
 It has no fixed run time, so do not reason about the time of day. It is its own
 scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:

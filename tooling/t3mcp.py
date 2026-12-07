@@ -42,10 +42,10 @@ from mcp.types import CallToolResult, PaginatedRequestParams
 DEFAULT_URL = "http://localhost:3773"
 # The one server this client opens; every other machine answers through it.
 HOME = "homelab"
-# One line for every "not linked" error, so agents.py reuses it instead of
-# copying the sentence. t3mcp.link_ids parses the payload; agents.links
+# One line for every "not linked" error, so threads.py reuses it instead of
+# copying the sentence. t3mcp.link_ids parses the payload; threads.links
 # caches it. CLI injection lives here (resolve plus command_call); library
-# injection lives in agents.args_for plus agents.call. Keep it that way.
+# injection lives in threads.args_for plus threads.call. Keep it that way.
 LINK_HELP = "turn Linked environments on in T3 Settings, under Labs, then retry"
 # Tools that take no environment id, probed live on 2026-12-06: every
 # thread, project and schedule tool takes one, and these do not. A call for
@@ -73,8 +73,8 @@ CALL_TIMEOUT = datetime.timedelta(minutes=10)
 CONNECT_TIMEOUT = 30
 
 
-# Library interface. agents.py imports this module and uses these names, so a
-# change to one may mean editing agents.py too:
+# Library interface. threads.py imports this module and uses these names, so a
+# change to one may mean editing threads.py too:
 #   Failure         a problem printed as-is, exit status 1
 #   LINK_HELP       the shared "not linked" hint
 #   NO_ENV_TOOLS    tools that take no environment id

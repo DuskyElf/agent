@@ -4,7 +4,7 @@
     python3 tooling/tests/test-bots.py
 
 Every case points DISCORD_STATE and BOTS_DIR at temp dirs and injects a fake
-backend plus fake agents recording calls and returning canned answers. Covers
+backend plus fake threads recording calls and returning canned answers. Covers
 create resolving then provisioning then registering both commands plus routes
 plus file plus ids, resolve failure before any backend call, avatar bytes
 handed through, retire unregistering both with the file kept, group create
@@ -30,7 +30,7 @@ TOOLING = os.path.dirname(HERE)
 sys.path.insert(0, TOOLING)
 
 
-class FakeAgents:
+class FakeThreads:
     """Canned thread ids, every send recorded, named threads fail."""
 
     def __init__(self):
@@ -51,13 +51,13 @@ class FakeAgents:
     def send_text(self, thread_id, message):
         self.send_calls.append((thread_id, message))
         if thread_id in self.failures:
-            raise RuntimeError("agents: the send was refused")
+            raise RuntimeError("threads: the send was refused")
         return {"ok": True}
 
 
-def load(fake_agents=None):
-    if fake_agents is not None:
-        sys.modules["agents"] = fake_agents
+def load(fake_threads=None):
+    if fake_threads is not None:
+        sys.modules["threads"] = fake_threads
     path = os.path.join(TOOLING, "bots.py")
     spec = importlib.util.spec_from_file_location("bots_tool", path)
     module = importlib.util.module_from_spec(spec)
@@ -65,7 +65,7 @@ def load(fake_agents=None):
     return module
 
 
-def run_cli(tool, argv, backend, agents_mod=None, stdin_text=None):
+def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None):
     out = io.StringIO()
     err = io.StringIO()
     saved_out, saved_err, saved_stdin = sys.stdout, sys.stderr, sys.stdin
@@ -74,9 +74,9 @@ def run_cli(tool, argv, backend, agents_mod=None, stdin_text=None):
         sys.stdin = io.StringIO(stdin_text)
     try:
         if stdin_text is not None and argv and argv[0] == "notify":
-            code = tool.main(argv, backend, agents_mod)
-        elif agents_mod is not None:
-            code = tool.main(argv, backend, agents_mod)
+            code = tool.main(argv, backend, threads_mod)
+        elif threads_mod is not None:
+            code = tool.main(argv, backend, threads_mod)
         else:
             code = tool.main(argv, backend)
     finally:
@@ -155,7 +155,7 @@ class FakeBackend:
 
 
 def main():
-    fakes = FakeAgents()
+    fakes = FakeThreads()
     tool = load(fakes)
     checks = []
 
@@ -171,7 +171,7 @@ def main():
         except OSError:
             text = ""
         check(f"bots.py names no {word}", word.lower() in text, False)
-    check("agents used for threads", "resolve_thread" in text, True)
+    check("threads used for threads", "resolve_thread" in text, True)
     check("notify verb exists", "notify" in text, True)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -482,7 +482,7 @@ def main():
             for key in ("DISCORD_STATE", "BOTS_DIR", "DISCORD_KEYS", "DISCORD_GUILD_ID",
                         "DISCORD_MSG_ID", "DISCORD_REPLY_TO", "DISCORD_MENTION"):
                 os.environ.pop(key, None)
-            sys.modules.pop("agents", None)
+            sys.modules.pop("threads", None)
 
     failures = 0
     for name, got, wanted in checks:

@@ -5,7 +5,7 @@ inbox: none
 context: nothing read yet; the first run fills this in.
 working: none
 snoozed: none
-schedules: none, run `agents schedule --list` and write the rows here
+schedules: none, run `threads schedule --list` and write the rows here
 need: none
 pending-reboot: false
 boxes-status: not checked yet

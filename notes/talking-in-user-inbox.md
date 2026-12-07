@@ -48,8 +48,8 @@ line and let the heartbeat clear it.
 
 ## The end
 
-`agents ps` finds your thread by its title. `agents snooze <id>` when the run
-asks nothing of me, `agents inbox <id>` when it waits on me. Every run ends with
+`threads ps` finds your thread by its title. `threads snooze <id>` when the run
+asks nothing of me, `threads inbox <id>` when it waits on me. Every run ends with
 a report and one of these, except the verify run that reboots.
 
 An inbox entry is a request, so end with the one thing you need from me, in one

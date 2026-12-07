@@ -1,26 +1,26 @@
-"""Orchestrate T3 Code agents through homelab's one MCP session.
+"""Orchestrate T3 Code threads through homelab's one MCP session.
 
 Homelab is the single entry point. asus answers through its linked
 environment id, so homelab needs only its own token; pass --server asus to
 work there.
 
-    agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
-    agents activity [--minutes N{1..}]
-    agents projects [list]
-    agents projects add PATH [--title T] [--create] [--server homelab*|asus]
-    agents projects remove PROJECT [--force] [--server homelab*|asus]
-    agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
+    threads ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
+    threads activity [--minutes N{1..}]
+    threads projects [list]
+    threads projects add PATH [--title T] [--create] [--server homelab*|asus]
+    threads projects remove PROJECT [--force] [--server homelab*|asus]
+    threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
-    agents schedule PROMPT SCHEDULE [--project P] [--heavy]
-    agents schedule --list [--project P]
-    agents schedule --cancel TASK
-    agents wait ID [--timeout S=120{>0}]
-    agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
-    agents send ID [MSG|-] [--fresh] [--wait]
-    agents stop ID [--reason R]
-    agents settle ID [--reopen]
-    agents snooze ID
-    agents inbox ID
+    threads schedule PROMPT SCHEDULE [--project P] [--heavy]
+    threads schedule --list [--project P]
+    threads schedule --cancel TASK
+    threads wait ID [--timeout S=120{>0}]
+    threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
+    threads send ID [MSG|-] [--fresh] [--wait]
+    threads stop ID [--reason R]
+    threads settle ID [--reopen]
+    threads snooze ID
+    threads inbox ID
 
 A value reads N=10 for its default, {1..100} for the range the tool accepts,
 {1..} for no upper bound, {>0} for above zero, * for the default choice of a
@@ -32,7 +32,7 @@ machine/prefix, or a t3-thread:// link. A prefix without a machine is tried on
 homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the models each machine lists in
-~/.pi/user/agents/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
+~/.pi/user/threads/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
 with --heavy. tooling/examples/models.example explains the file.
 
 `activity` prints the newest user-authored item across homelab and asus: its age,
@@ -71,11 +71,11 @@ every task with its short id, and --cancel TITLE, a short id, or a full id
 deletes one and settles its thread.
 
 Every launch asks T3 to snooze the thread, so it stays out of the user's inbox
-until `agents inbox` wakes it. T3 still surfaces a pending approval. ps reads a
+until `threads inbox` wakes it. T3 still surfaces a pending approval. ps reads a
 live run as working even while snoozed, and send restores a launch's own snooze
 after the run is dispatched when T3 permits it. `snooze` does the same for any
-thread. A scheduled run's pointer names its thread and asks the agent to run
-`agents snooze ID` when it finishes, because T3 wakes a thread on each scheduled
+thread. A scheduled run's pointer names its thread and asks the thread to run
+`threads snooze ID` when it finishes, because T3 wakes a thread on each scheduled
 message.
 
 Every verb takes --json for its tool payloads. Exit status is 0 when the work
@@ -113,9 +113,9 @@ MACHINES = ("homelab", "asus")
 DEFAULT_MACHINE = "homelab"
 WAIT_SECONDS = 120
 TAIL_CHARS = 2000
-# T3 has no snooze without a wake time, so a launched agent asks for a date no
-# run will outlast. `agents inbox` wakes it early. The date also blocks T3's
-# usage-limit auto-resume: a launched agent that hits a limit waits for an
+# T3 has no snooze without a wake time, so a launched thread asks for a date no
+# run will outlast. `threads inbox` wakes it early. The date also blocks T3's
+# usage-limit auto-resume: a launched thread that hits a limit waits for an
 # inbox call, not for the reset.
 SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z"
 # The read schema's maximum, the size T3 cuts a tool result at.
@@ -145,8 +145,8 @@ SHORT = 8
 # from __file__, because this file runs from a store path and the path a person
 # can type is the symlink in ~/.pi/agent/bin.
 BIN = "~/.pi/agent/bin"
-SELF = BIN + "/agents"
-MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
+SELF = BIN + "/threads"
+MODELS_FILE = Path.home() / ".pi" / "user" / "threads" / "models.env"
 # Sources, not binaries: the example files stay in the working tree.
 MODELS_EXAMPLE = "~/.pi/agent/tooling/examples/models.example"
 # T3's own floor for an interval schedule.
@@ -167,9 +167,9 @@ SCHEDULE_HELP = (
     "weekdays, or 2026-12-01T09:00:00+05:30 for one run"
 )
 # A task that is created disabled while its first run binds a thread carries
-# this phrase in its pointer. A later agents schedule sees it and repairs the
+# this phrase in its pointer. A later threads schedule sees it and repairs the
 # setup even though the task is disabled.
-SETUP_MARKER = "agents schedule is still setting up this task"
+SETUP_MARKER = "threads schedule is still setting up this task"
 
 
 class Usage(Exception):
@@ -263,7 +263,7 @@ def picked(server: str | None) -> tuple[str, dict, str | None]:
     homelab does not list is not reachable at all.
     """
     if server is not None and server not in MACHINES:
-        raise Usage(f"{server} is not a machine agents drives; use homelab or asus")
+        raise Usage(f"{server} is not a machine threads drives; use homelab or asus")
     name = server or DEFAULT_MACHINE
     _, entry = homelab()
     if name == DEFAULT_MACHINE:
@@ -621,7 +621,7 @@ def schedule_cell(task: dict | None) -> str:
 def repo_root(path: Path) -> Path | None:
     """The main checkout a path belongs to, following a worktree's .git file.
 
-    T3 runs a scheduled agent in a worktree, so the current directory is often
+    T3 runs a scheduled thread in a worktree, so the current directory is often
     not under the project root. The worktree's .git file names the main
     checkout's .git directory, which gives the project root back.
     """
@@ -710,7 +710,7 @@ def pointer_prompt(
         )
     elif setup:
         text += (
-            " This is a scheduled run; agents schedule is still setting up this "
+            " This is a scheduled run; threads schedule is still setting up this "
             "task and snoozes the thread."
         )
     else:
@@ -819,7 +819,7 @@ def model_for(machine: str, heavy: bool) -> dict:
 
     start reads MACHINE_LIGHT, or MACHINE_HEAVY with --heavy.
     """
-    path = Path(os.environ.get("AGENTS_MODELS") or MODELS_FILE).expanduser()
+    path = Path(os.environ.get("THREADS_MODELS") or MODELS_FILE).expanduser()
     key = f"{machine.upper()}_{'HEAVY' if heavy else 'LIGHT'}"
     value = read_models(path).get(key)
     if value is None:
@@ -875,7 +875,7 @@ def route(target: str) -> tuple[list[tuple[str, dict, str | None, str]], bool]:
             return [(machine, entry, env, prefix)], True
         if machine in MACHINES:
             raise t3mcp.not_linked(machine)
-        raise Usage(f"{machine} is not a machine agents drives; use homelab or asus")
+        raise Usage(f"{machine} is not a machine threads drives; use homelab or asus")
     return [(name, entry, env, target) for name, entry, env in entries], False
 
 
@@ -888,7 +888,7 @@ def ambiguous(machine: str, prefix: str, matches: list[dict], verb: str) -> str:
     ):
         width += 1
     candidates = [short(thread["threadId"], width) for thread in matches]
-    lines = [f"{len(matches)} agents on {machine} match {prefix}:"]
+    lines = [f"{len(matches)} threads on {machine} match {prefix}:"]
     lines += [
         f"  {machine}/{candidate}  {thread.get('title') or '(untitled)'}"
         for candidate, thread in zip(candidates[:10], matches[:10])
@@ -1023,7 +1023,7 @@ def on_agent(target: str, verb: str, action) -> tuple[str, dict, object]:
         if isinstance(answer, Problem):
             raise Usage(answer.message)
         if isinstance(answer, Miss):
-            problems.append(f"no agent on {machine} matches {prefix}")
+            problems.append(f"no thread on {machine} matches {prefix}")
             continue
         thread, value = answer
         return machine, thread, value
@@ -1105,7 +1105,7 @@ async def wait_run(session, thread_id: str, seconds: float, env: str | None = No
     not for another wait.
 
     A run still open shows its last activity item, so a timeout says what the
-    agent is doing. A finished run shows its last answer, or its last activity
+    thread is doing. A finished run shows its last answer, or its last activity
     item when it gave none, so a failed or stopped run still shows why.
     """
     deadline = time.monotonic() + seconds
@@ -1257,12 +1257,12 @@ def command_ps(args) -> int:
         payload[name] = page
         if page.get("projectError"):
             print(
-                f"agents: {name}: project titles unavailable: {page['projectError']}",
+                f"threads: {name}: project titles unavailable: {page['projectError']}",
                 file=sys.stderr,
             )
         if page.get("scheduledError"):
             print(
-                f"agents: {name}: schedules unavailable: {page['scheduledError']}",
+                f"threads: {name}: schedules unavailable: {page['scheduledError']}",
                 file=sys.stderr,
             )
         for task in page.get("scheduledTasks") or []:
@@ -1299,13 +1299,13 @@ def command_ps(args) -> int:
         return EXIT_OK if answered else EXIT_FAILED
     for name, answer in answers:
         if isinstance(answer, Problem):
-            print(f"agents: {answer.message}", file=sys.stderr)
+            print(f"threads: {answer.message}", file=sys.stderr)
         elif isinstance(answer, t3mcp.Failure):
-            print(f"agents: {answer}", file=sys.stderr)
+            print(f"threads: {answer}", file=sys.stderr)
     for line in table(rows):
         print(line)
     if not found and answered:
-        empty = "no agents" if args.include_settled else "no unsettled agents"
+        empty = "no threads" if args.include_settled else "no unsettled threads"
         print(f"{empty} in {args.project}" if args.project else empty)
     return EXIT_OK if answered else EXIT_FAILED
 
@@ -1349,7 +1349,7 @@ def command_activity(args) -> int:
 
     for name, message in failures:
         where = "" if name in message else f"{name}: "
-        print(f"agents: {where}{message}", file=sys.stderr)
+        print(f"threads: {where}{message}", file=sys.stderr)
     if newest is None:
         print("unknown")
         return EXIT_OK
@@ -1380,7 +1380,7 @@ def command_projects(args) -> int:
     for name, answer in answers:
         if isinstance(answer, t3mcp.Failure):
             payload[name] = {"error": str(answer)}
-            print(f"agents: {answer}", file=sys.stderr)
+            print(f"threads: {answer}", file=sys.stderr)
             continue
         projects = projects_of({"projects": answer})
         payload[name] = {"projects": projects}
@@ -1399,7 +1399,7 @@ def command_projects(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK if answered else EXIT_FAILED
     for note in notes:
-        print(f"agents: {note}", file=sys.stderr)
+        print(f"threads: {note}", file=sys.stderr)
     for line in table(rows):
         print(line)
     for name in empty:
@@ -1509,7 +1509,7 @@ def started_line(machine: str, started: dict) -> str:
 
 
 async def snooze(session, thread_id: str, env: str | None = None) -> dict:
-    """Hide a thread from the user until `agents inbox` wakes it."""
+    """Hide a thread from the user until `threads inbox` wakes it."""
     return await call(
         session,
         "t3_thread_organize",
@@ -1590,9 +1590,9 @@ def command_start(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
     if warning is not None:
-        print(f"agents: {warning}", file=sys.stderr)
+        print(f"threads: {warning}", file=sys.stderr)
     if error is not None:
-        print(f"agents: {error}", file=sys.stderr)
+        print(f"threads: {error}", file=sys.stderr)
         return EXIT_FAILED
     if not args.wait:
         return EXIT_OK
@@ -1686,7 +1686,7 @@ def send_text(thread_id: str, message: str) -> dict:
 def resolve_thread(project_title: str, thread_title: str) -> str:
     """The thread id for an exact project plus title match, on homelab only.
 
-    The agents-module version of discord-bot-service's resolve_heartbeat:
+    The threads-module version of discord-bot-service's resolve_heartbeat:
     homelab's entry opens the session, projects_on and threads_of page the
     lists, and anything but one live match raises. Only live projects count
     (not deleted, not archived) and only unsettled threads count. A blank title
@@ -1796,9 +1796,9 @@ def command_send(args) -> int:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_of(waited, error)
     if warning is not None:
-        print(f"agents: {warning}", file=sys.stderr)
+        print(f"threads: {warning}", file=sys.stderr)
     if error is not None:
-        print(f"agents: {error}", file=sys.stderr)
+        print(f"threads: {error}", file=sys.stderr)
         return EXIT_FAILED
     if not args.wait:
         return EXIT_OK
@@ -1991,7 +1991,7 @@ def command_schedule(args) -> int:
                 # cannot run. A re-run after the policy clears does both.
                 warnings.append(
                     f"{title!r} stays blocked by policy; when it clears, re-run "
-                    "agents schedule to enable it and pin its thread"
+                    "threads schedule to enable it and pin its thread"
                 )
 
         async def bound_now() -> str | None:
@@ -2046,7 +2046,7 @@ def command_schedule(args) -> int:
                 task["boundThreadId"] = thread
             except t3mcp.Failure as error:
                 warnings.append(
-                    f"could not finish {title!r}: {error}; re-run agents "
+                    f"could not finish {title!r}: {error}; re-run threads "
                     "schedule to repair it"
                 )
                 return True
@@ -2078,7 +2078,7 @@ def command_schedule(args) -> int:
                 started_now = thread_id is not None
                 if not started_now:
                     warnings.append(
-                        f"could not start {title!r} now: {error}; re-run agents "
+                        f"could not start {title!r} now: {error}; re-run threads "
                         "schedule to repair it"
                     )
                     fatal = True
@@ -2091,7 +2091,7 @@ def command_schedule(args) -> int:
                     started_now = thread_id is not None
                 if not started_now:
                     warnings.append(
-                        f"{title!r} did not start a thread; re-run agents "
+                        f"{title!r} did not start a thread; re-run threads "
                         "schedule to repair it"
                     )
                     fatal = True
@@ -2117,7 +2117,7 @@ def command_schedule(args) -> int:
                 fatal = True
                 warnings.append(
                     f"could not set the model on {label(machine, thread_id)}: "
-                    f"{error}; re-run agents schedule to repair it"
+                    f"{error}; re-run threads schedule to repair it"
                 )
         if (started_now or (repair and thread_id)) and not fatal:
             fatal = await finish(thread_id) or fatal
@@ -2163,7 +2163,7 @@ def command_schedule(args) -> int:
     if link:
         print(link)
     for warning in warnings:
-        print(f"agents: {warning}", file=sys.stderr)
+        print(f"threads: {warning}", file=sys.stderr)
     return EXIT_FAILED if fatal else EXIT_OK
 
 
@@ -2210,7 +2210,7 @@ def command_schedule_list(args) -> int:
     tasks, titles, title_error = answer
     if title_error:
         print(
-            f"agents: project titles unavailable: {title_error}", file=sys.stderr
+            f"threads: project titles unavailable: {title_error}", file=sys.stderr
         )
     rows = []
     for task in sorted(
@@ -2316,7 +2316,7 @@ def command_schedule_cancel(args) -> int:
         f"cancelled {task.get('scheduledTaskId')}  {task.get('title') or ''}".rstrip()
     )
     for warning in warnings:
-        print(f"agents: {warning}", file=sys.stderr)
+        print(f"threads: {warning}", file=sys.stderr)
     return EXIT_OK
 
 
@@ -2390,8 +2390,8 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="agents",
-        description="Orchestrate T3 Code agents through homelab's one MCP "
+        prog="threads",
+        description="Orchestrate T3 Code threads through homelab's one MCP "
         "session, which reaches asus through its link.",
         epilog="Exit status is 0 when the work finished, 1 when the command "
         "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
@@ -2414,8 +2414,8 @@ def build_parser() -> argparse.ArgumentParser:
     ps_parser = commands.add_parser(
         "ps",
         parents=[common],
-        help="unsettled agents on both machines, newest update first",
-        description="Unsettled top-level agents on homelab and asus, newest update "
+        help="unsettled threads on both machines, newest update first",
+        description="Unsettled top-level threads on homelab and asus, newest update "
         "first, with the project each one is in. A row reads working while its "
         "run is live, snoozed when the thread is snoozed, and inbox otherwise. "
         "A schedule column shows a bound task's cadence and next run. "
@@ -2423,11 +2423,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ps_parser.add_argument("--project", help="only this project, by name or path")
     ps_parser.add_argument(
-        "--limit", type=positive, help="show only this many agents; all by default"
+        "--limit", type=positive, help="show only this many threads; all by default"
     )
     ps_parser.add_argument("--search", help="only titles containing this text")
     ps_parser.add_argument(
-        "--include-settled", action="store_true", help="include settled agents"
+        "--include-settled", action="store_true", help="include settled threads"
     )
     ps_parser.set_defaults(handler=command_ps)
 
@@ -2510,9 +2510,9 @@ def build_parser() -> argparse.ArgumentParser:
     start_parser = commands.add_parser(
         "start",
         parents=[common],
-        help="start an agent that asks to be snoozed and print its id",
-        description="Start an agent and print its id. It asks T3 to snooze it, "
-        "out of the user's inbox, until `agents inbox` wakes it. T3 still "
+        help="start a thread that asks to be snoozed and print its id",
+        description="Start a thread and print its id. It asks T3 to snooze it, "
+        "out of the user's inbox, until `threads inbox` wakes it. T3 still "
         "surfaces a pending approval. It uses the light model unless --heavy.",
     )
     add_launch_options(start_parser)
@@ -2521,7 +2521,7 @@ def build_parser() -> argparse.ArgumentParser:
     schedule_parser = commands.add_parser(
         "schedule",
         parents=[common],
-        help="run a prompt file on a schedule as a snoozed agent",
+        help="run a prompt file on a schedule as a snoozed thread",
         description="Turn the file at PROMPT into a T3 scheduled task on homelab, "
         "titled by the file stem. T3 runs the task in a worktree from the default "
         "branch, not the project checkout. A new recurring task runs once now so its "
@@ -2571,8 +2571,8 @@ def build_parser() -> argparse.ArgumentParser:
     wait_parser = commands.add_parser(
         "wait",
         parents=[common],
-        help="wait for an agent and print its answer",
-        description="Wait for an agent's run to finish, then print its last "
+        help="wait for a thread and print its answer",
+        description="Wait for a thread's run to finish, then print its last "
         "answer. A timeout prints the last activity item instead and exits 3.",
     )
     wait_parser.add_argument("id")
@@ -2587,7 +2587,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_parser = commands.add_parser(
         "read",
         parents=[common],
-        help="print an agent's activity, oldest first",
+        help="print a thread's activity, oldest first",
         description="Print a thread's activity trail, oldest first, with its "
         "messages, reasoning, commands and the rest. --no-toolcalls leaves out "
         "commands and other tool calls.",
@@ -2618,7 +2618,7 @@ def build_parser() -> argparse.ArgumentParser:
     read_parser.set_defaults(handler=command_read)
 
     send_parser = commands.add_parser(
-        "send", parents=[common], help="give an agent more work"
+        "send", parents=[common], help="give a thread more work"
     )
     send_parser.add_argument("id")
     send_parser.add_argument("message", nargs="?", help="text, or - for stdin")
@@ -2627,14 +2627,14 @@ def build_parser() -> argparse.ArgumentParser:
     send_parser.set_defaults(handler=command_send)
 
     stop_parser = commands.add_parser(
-        "stop", parents=[common], help="stop an agent's running turn"
+        "stop", parents=[common], help="stop a thread's running turn"
     )
     stop_parser.add_argument("id")
     stop_parser.add_argument("--reason", help="why it stopped")
     stop_parser.set_defaults(handler=command_stop)
 
     settle_parser = commands.add_parser(
-        "settle", parents=[common], help="take a finished agent off the list"
+        "settle", parents=[common], help="take a finished thread off the list"
     )
     settle_parser.add_argument("id")
     settle_parser.add_argument("--reopen", action="store_true", help="put it back")
@@ -2643,8 +2643,8 @@ def build_parser() -> argparse.ArgumentParser:
     snooze_parser = commands.add_parser(
         "snooze",
         parents=[common],
-        help="hide an agent from the inbox until `agents inbox` wakes it",
-        description="Snooze an agent with the far-future wake time a launch uses. "
+        help="hide a thread from the inbox until `threads inbox` wakes it",
+        description="Snooze a thread with the far-future wake time a launch uses. "
         "A scheduled run's pointer asks it to run this at the end, because T3 "
         "wakes a thread on each scheduled message.",
     )
@@ -2654,9 +2654,9 @@ def build_parser() -> argparse.ArgumentParser:
     inbox_parser = commands.add_parser(
         "inbox",
         parents=[common],
-        help="wake an agent into the user's inbox",
-        description="Unsnooze an agent, reopening it if settled, so it shows in "
-        "the user's inbox. Launches start snoozed; this is how an agent asks for "
+        help="wake a thread into the user's inbox",
+        description="Unsnooze a thread, reopening it if settled, so it shows in "
+        "the user's inbox. Launches start snoozed; this is how a thread asks for "
         "the user's attention.",
     )
     inbox_parser.add_argument("id")
@@ -2674,10 +2674,10 @@ def main(argv: list[str]) -> int:
         sys.stdout.flush()
         return status
     except Usage as error:
-        print(f"agents: {error}", file=sys.stderr)
+        print(f"threads: {error}", file=sys.stderr)
         return EXIT_USAGE
     except t3mcp.Failure as error:
-        print(f"agents: {error}", file=sys.stderr)
+        print(f"threads: {error}", file=sys.stderr)
         return EXIT_FAILED
     except BrokenPipeError:
         # The reader closed the pipe, as head does; say nothing more.

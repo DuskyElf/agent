@@ -19,7 +19,7 @@ mkdir -p notes/state
 for f in notes/state-template/*.example; do
   cp "$f" "notes/state/$(basename "$f" .example)"
 done
-agents schedule notes/schedules/heartbeat.md 30m
+threads schedule notes/schedules/heartbeat.md 30m
 ```
 
 Secrets are read at run time from `~/.pi/user/<tool>/keys.env`, never from the

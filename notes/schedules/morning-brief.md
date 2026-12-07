@@ -1,7 +1,7 @@
 # morning-brief
 
 Its own schedule: none fixed. The evening check sets it nightly to the planned
-wake: `agents schedule notes/schedules/morning-brief.md 2026-12-07T06:50:00+05:30`.
+wake: `threads schedule notes/schedules/morning-brief.md 2026-12-07T06:50:00+05:30`.
 Re-running the same title updates the task.
 
 Brief me for the day over Discord DM. Work in the live project root,
@@ -31,5 +31,5 @@ order stands. Writes wait for my explicit yes.
 
 Write the day's nudges into the `life:` line as
 `reminders: HH:MM text; HH:MM text`, then arm the first:
-`agents schedule notes/schedules/reminder.md HH:MM`. One nudge per block that
+`threads schedule notes/schedules/reminder.md HH:MM`. One nudge per block that
 has a start time. No blocks means no reminders.

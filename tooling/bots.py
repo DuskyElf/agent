@@ -1,5 +1,5 @@
 """Bot and group channel provisioning over the abstract backend. Uses owned
-    sibling imports agents and discord, no third-party code.
+    sibling imports threads and discord, no third-party code.
 
     bots list
     bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]
@@ -12,7 +12,7 @@
     bots notify --mention NAME
 
 `list` prints one line per bot plus one line per group channel.
-`create` resolves the thread id through agents, provisions one bot channel
+`create` resolves the thread id through threads, provisions one bot channel
 through the backend, registers `bots notify --channel CID` for the channel
 plus `bots notify --mention NAME` for the bot mention, then maps its channel id in routes.json and seeds
 notes/state/bots/NAME.md when missing. The seed file also records the
@@ -30,7 +30,7 @@ bot with the channel read from DISCORD_CHANNEL at fire time. Both modes
 build the same forward line, and one failure never blocks the rest.
 Unknown bots and duplicate adds fail in one line, removing a non-member
 stays silent. Avatar files are read as bytes locally and handed to the
-backend. Uses owned siblings agents and discord, no third-party code.
+backend. Uses owned siblings threads and discord, no third-party code.
 """
 
 import argparse
@@ -40,7 +40,7 @@ import os
 import re
 import sys
 
-import agents as agents_lib
+import threads as threads_lib
 
 import discord as discord_backend
 
@@ -359,10 +359,10 @@ def notify_mention_command(name):
     return f"{os.path.expanduser('~/.pi/agent/bin/bots')} notify --mention {name.strip()}"
 
 
-def resolve_thread_id(project, title, agents_mod=None):
-    agents_mod = agents_mod if agents_mod is not None else agents_lib
+def resolve_thread_id(project, title, threads_mod=None):
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
     try:
-        thread_id = agents_mod.resolve_thread(project, title)
+        thread_id = threads_mod.resolve_thread(project, title)
     except Exception as exc:
         raise BotsFailed(f"bots: cannot resolve thread: {one_line(exc)}"[:300])
     if not isinstance(thread_id, str) or not thread_id.strip():
@@ -397,9 +397,9 @@ def command_list(_args, backend=None):
     return 0
 
 
-def command_create(args, backend=None, agents_mod=None):
+def command_create(args, backend=None, threads_mod=None):
     backend = backend if backend is not None else discord_backend
-    agents_mod = agents_mod if agents_mod is not None else agents_lib
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
     name = (args.name or "").strip()
     slug = slugify(name)
     if not slug:
@@ -418,7 +418,7 @@ def command_create(args, backend=None, agents_mod=None):
     if name in routes["bots"]:
         return fail(f"bots: bot {name!r} already exists")
     try:
-        thread_id = resolve_thread_id(project, title, agents_mod)
+        thread_id = resolve_thread_id(project, title, threads_mod)
     except BotsFailed as exc:
         return fail(str(exc))
     avatar = None
@@ -491,9 +491,9 @@ def command_create(args, backend=None, agents_mod=None):
     return 0
 
 
-def command_retire(args, backend=None, agents_mod=None):
+def command_retire(args, backend=None, threads_mod=None):
     backend = backend if backend is not None else discord_backend
-    _ = agents_mod if agents_mod is not None else agents_lib
+    _ = threads_mod if threads_mod is not None else threads_lib
     name = (args.name or "").strip()
     if not valid_name(name):
         return fail("bots: bot needs a name")
@@ -556,8 +556,8 @@ def forward_line(text, msg_id, replied_to):
     return f"[message from discord][{msg_id}][replied_to:{replied_to}]: {text}"
 
 
-def command_notify(args, agents_mod=None, stdin=None):
-    agents_mod = agents_mod if agents_mod is not None else agents_lib
+def command_notify(args, threads_mod=None, stdin=None):
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
     raw_channel = getattr(args, "channel", None)
     raw_mention = getattr(args, "mention", None)
     cid = (raw_channel or "").strip() if isinstance(raw_channel, str) else ""
@@ -599,7 +599,7 @@ def command_notify(args, agents_mod=None, stdin=None):
             failures += 1
             continue
         try:
-            agents_mod.send_text(thread_id.strip(), line)
+            threads_mod.send_text(thread_id.strip(), line)
         except Exception as exc:
             print(f"bots: cannot notify {member!r}: {one_line(exc)}"[:300], file=sys.stderr)
             failures += 1
@@ -725,9 +725,9 @@ def group_retire(cid, backend=None):
     return 0
 
 
-def main(argv=None, backend=None, agents_mod=None):
+def main(argv=None, backend=None, threads_mod=None):
     backend = backend if backend is not None else discord_backend
-    agents_mod = agents_mod if agents_mod is not None else agents_lib
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
     parser = argparse.ArgumentParser(prog="bots", description="Provision bots and group channels.")
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -757,11 +757,11 @@ def main(argv=None, backend=None, agents_mod=None):
     if args.command == "list":
         return command_list(args, backend)
     if args.command == "create":
-        return command_create(args, backend, agents_mod)
+        return command_create(args, backend, threads_mod)
     if args.command == "retire":
-        return command_retire(args, backend, agents_mod)
+        return command_retire(args, backend, threads_mod)
     if args.command == "notify":
-        return command_notify(args, agents_mod)
+        return command_notify(args, threads_mod)
     return command_group(args, backend)
 
 

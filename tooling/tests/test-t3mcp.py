@@ -69,17 +69,17 @@ from mcp.types import CallToolResult, TextContent  # noqa: E402
 HOME_ENTRY = {"name": "homelab", "url": "http://homelab:3773", "token": "test-token"}
 
 
-def load_agents():
-    """agents.py, imported next to t3mcp so its route helpers can be tested."""
+def load_threads():
+    """threads.py, imported next to t3mcp so its route helpers can be tested."""
     spec = importlib.util.spec_from_file_location(
-        "agents_tool", os.path.join(TOOLING, "agents.py")
+        "threads_tool", os.path.join(TOOLING, "threads.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-agents = load_agents()
+threads = load_threads()
 
 
 class Installs(unittest.TestCase):
@@ -370,13 +370,13 @@ class CommandCall(Installs):
 
 class NoEnvTools(Installs):
 
-    def test_agents_never_add_an_environment_id(self):
+    def test_threads_never_add_an_environment_id(self):
         for tool in t3mcp.NO_ENV_TOOLS:
-            self.assertEqual(agents.args_for("env-asus", tool, {}), {})
-            arguments = agents.args_for("env-asus", tool, {"limit": 1})
+            self.assertEqual(threads.args_for("env-asus", tool, {}), {})
+            arguments = threads.args_for("env-asus", tool, {"limit": 1})
             self.assertEqual(arguments, {"limit": 1})
 
-    def test_agents_call_sends_none(self):
+    def test_threads_call_sends_none(self):
         seen = []
 
         async def call_tool(session, name, arguments):
@@ -385,7 +385,7 @@ class NoEnvTools(Installs):
 
         self.install(t3mcp, "call_tool", call_tool)
         for tool in sorted(t3mcp.NO_ENV_TOOLS):
-            asyncio.run(agents.call(object(), tool, {"limit": 1}, "env-asus"))
+            asyncio.run(threads.call(object(), tool, {"limit": 1}, "env-asus"))
 
         self.assertEqual(seen, [(tool, {"limit": 1}) for tool in sorted(t3mcp.NO_ENV_TOOLS)])
 

@@ -17,22 +17,22 @@ Send one short message with your handle.
 
 Keep `--reply-to ID` when you answer a message. Keep messages short and plain. Send files with `--file PATH` only when asked for a file.
 
-Snooze yourself with `agents snooze ID` when your run asks nothing of me.
-Move yourself to inbox with `agents inbox ID` when you wait on me. End with the one thing I must approve, in one line.
-Settle yourself with `agents settle ID` only when the job is done and the thread must close. Never settle a thread that waits on me.
+Snooze yourself with `threads snooze ID` when your run asks nothing of me.
+Move yourself to inbox with `threads inbox ID` when you wait on me. End with the one thing I must approve, in one line.
+Settle yourself with `threads settle ID` only when the job is done and the thread must close. Never settle a thread that waits on me.
 
 In a group channel, act once per turn, then stop. Name one other bot by name to continue. Never take your own handoff. Never reply past one pass without a new message from me or another bot.
 
 A manager may use these and nothing else.
 
-    agents ps
-    agents read
-    agents start
-    agents send
-    agents wait
-    agents settle
-    agents snooze
-    agents inbox
+    threads ps
+    threads read
+    threads start
+    threads send
+    threads wait
+    threads settle
+    threads snooze
+    threads inbox
     bots list
     bots create
     bots retire
@@ -50,11 +50,11 @@ The discord CLI stays for manager use: provisioning, registration, and channel s
 
 A worker may use these and nothing else.
 
-    agents read
-    agents snooze
-    agents inbox
-    agents settle
+    threads read
+    threads snooze
+    threads inbox
+    threads settle
     bot-cli send
     bot-cli read
 
-Bash exists on the box, and that changes nothing. Use only your listed subcommands. Never call `agents` through bash, python, or node to reach a subcommand outside your list.
+Bash exists on the box, and that changes nothing. Use only your listed subcommands. Never call `threads` through bash, python, or node to reach a subcommand outside your list.

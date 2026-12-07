@@ -1,10 +1,10 @@
-# Two keys per machine. `agents start` reads MACHINE_LIGHT, or MACHINE_HEAVY
+# Two keys per machine. `threads start` reads MACHINE_LIGHT, or MACHINE_HEAVY
 # with --heavy. Each value is provider/model, split at the first slash.
-# agents reads this file on every launch, so a new model only needs an edit
+# threads reads this file on every launch, so a new model only needs an edit
 # here.
 #
-# Copy this to ~/.pi/user/agents/models.env and keep it out of a repository.
-# Set AGENTS_MODELS to read another file. A model id comes from
+# Copy this to ~/.pi/user/threads/models.env and keep it out of a repository.
+# Set THREADS_MODELS to read another file. A model id comes from
 # `t3mcp call orchestrator_capabilities '{"search":"NAME"}'` with
 # `--server homelab` or `--server asus`.
 HOMELAB_LIGHT=pi/opencode-go/deepseek-v4.1-flash

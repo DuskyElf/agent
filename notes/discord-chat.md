@@ -44,7 +44,7 @@
   display name, project, title, idle seconds, and thread id.
 - `bots.py` is transport-neutral local config calling an abstract backend, `discord.py` implements it over IPC. `bots list` prints each bot with its channels plus each group channel.
   `bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]`
-  resolves the thread id through `agents`, provisions the channel under Bots
+  resolves the thread id through `threads`, provisions the channel under Bots
   plus its webhook, registers `bin/bots notify --channel CID` for the
   channel plus `bin/bots notify --mention NAME` for the bot mention, then writes routes plus the bot file with thread id, channel
   id, and handles. Project stays homelab agent, title stays NAME, and idle

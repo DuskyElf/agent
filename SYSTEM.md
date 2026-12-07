@@ -13,7 +13,7 @@ Grep is your greatest tool, grep and find the place to give attention to.
 
 Tools: read, write, edit, bash (pi defaults), subagents
 We create custom tools for yourself over time to abstract out work intuitively for less token usage.
-These custom tools are on PATH: search, agents, t3mcp, zk, discord, fetch, life.
+These custom tools are on PATH: search, threads, t3mcp, zk, discord, fetch, life.
 Run `bin/<name> --help` for flags. Bots also read `notes/bots.md` for their allowlist.
 
 Every tool is one `<name>.py` in `tooling/`, packaged by `tooling/build/default.nix`; `tooling/build/build` rebuilds them into `bin/`, and restarts the bridge when its wrapper moved.
@@ -25,18 +25,18 @@ a file a running child is editing, and that child gets no new ask piled on it;
 brief the new one to base on the running branch if it has to. A follow-up on
 the same task stays in its thread, and so does a report sent back for fixes.
 The brief and every reply go in the thread's message, with `--task -` or
-`agents send ID -` on stdin, never in a file under `/tmp`, because the thread
+`threads send ID -` on stdin, never in a file under `/tmp`, because the thread
 has to read on its own after the file is gone.
 
 For every coding task, before completing read `notes/code-review.md` and Review with DeepSeek v4.1 Flash. Fix what they find, or explain the dismissal in the commit body. And run in a feedback loop. All the reviewer rounds beyond the first round must get the details of the previous rounds such that they know what was checked already. Don't let feedback loop creep beyond the original task, but you can definitely brief me about the problems found along the way that are beyond the task.
 
 The notes' map is at `notes/README.md`, which is like the entry point of the notes' world. Read it before a job. How a run talks to me, and ends in the inbox or in snooze, is in `notes/talking-in-user-inbox.md`.
 
-Scheduled prompts live in `notes/schedules/`. Run `agents schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
+Scheduled prompts live in `notes/schedules/`. Run `threads schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
 
 You manage my life, not just my machines: my sleep plan, habits and daily log live in `notes/personal/life.md`, the machine state (wake, reminders, last check) in the `life:` line of `notes/state/heartbeat-state.md`, auto scheduled by `notes/schedules/morning-brief.md`, `evening-check.md` and `reminder.md`.
 
-When I rant an idea, do not start coding. First tell a life rant (my day, habits, errands) from a project rant: restate the life rant, discuss where it lives (calendar, tasks, habit), then write it to `notes/personal/life.md`; add the project rant to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `agents start --heavy` for work that changes files and `agents start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
+When I rant an idea, do not start coding. First tell a life rant (my day, habits, errands) from a project rant: restate the life rant, discuss where it lives (calendar, tasks, habit), then write it to `notes/personal/life.md`; add the project rant to `notes/state/tasks.md` when we agree and delegate to the machine I name. Use `threads start --heavy` for work that changes files and `threads start` for reading and reporting; `--task -` reads the brief from stdin. The heartbeat takes it from there.
 
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Always draft it and show it to me first.
 

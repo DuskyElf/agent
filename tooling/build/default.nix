@@ -4,7 +4,7 @@
 #   nix-build . -A fetch --no-out-link builds one Python tool without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 ../tests/test-fetch.py      the fetch tests, against local servers
-#   python3 ../tests/test-agents.py     the agents state, launch, schedule and flag tests, no server
+#   python3 ../tests/test-threads.py     the threads state, launch, schedule and flag tests, no server
 #   python3 ../tests/test-discord.py    the thin discord client's local checks, no service
 #   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
 #   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
@@ -192,7 +192,7 @@ let
   # name the browser that ships with playwright-driver instead of downloading
   # one. The wrapper stays a plain file with an `exec` line, because
   # test-fetch*.py read this line to find the interpreter and the sources;
-  # test-agents.py reads it for the interpreter.
+  # test-threads.py reads it for the interpreter.
   mkTool =
     {
       name,
@@ -219,7 +219,7 @@ let
       };
     };
     search = mkTool { name = "search"; };
-    agents = mkTool { name = "agents"; };
+    threads = mkTool { name = "threads"; };
     # life is the only Google Workspace tool: calendar events and to-dos in
     # one command, on the pinned gwscli.
     life = mkTool {

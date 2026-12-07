@@ -7,7 +7,7 @@ of workflows might be nested (would need to be quite a workflow).
 
 ## Jobs and references
 
-- [[talking-in-user-inbox]]: use before going into agents' inbox
+- [[talking-in-user-inbox]]: use before going into threads' inbox
 - [[discord-chat]]: use before iterating me over discord
 - [[bots]]: use for bot threads
 - [[how-to-write-prompts]]: use before writing or editing a schedule prompt or a

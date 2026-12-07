@@ -61,7 +61,7 @@ A job with its own schedule gets its own file. The heartbeat used to also be the
 clock: it decided which daily job was due, ran two of them itself, and wrote a
 ledger line per slot. That coupled three jobs and made time arithmetic the first
 thing every run had to get right. Keep the clock out of a prompt. Read
-`agents schedule --list`, compare it with the state block, and let each job own
+`threads schedule --list`, compare it with the state block, and let each job own
 its steps.
 
 ## The rules

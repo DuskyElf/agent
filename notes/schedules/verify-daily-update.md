@@ -1,6 +1,6 @@
 # verify-daily-update
 
-Its own schedule: `agents schedule notes/schedules/verify-daily-update.md 04:00`.
+Its own schedule: `threads schedule notes/schedules/verify-daily-update.md 04:00`.
 
 It is its own scheduled thread, not a job for the heartbeat: a few commands
 and one decision, not a job for a child. The box is the homelab, where the daily

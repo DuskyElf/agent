@@ -1,6 +1,6 @@
 # evening-check
 
-Its own schedule: `agents schedule notes/schedules/evening-check.md 22:00`.
+Its own schedule: `threads schedule notes/schedules/evening-check.md 22:00`.
 
 Close the day over Discord DM and set tomorrow's wake. Work in the live
 project root, `~/.pi/agent`, on the default branch when the job edits notes
@@ -27,6 +27,6 @@ routine starts in 10 minutes, asleep 40 after that, awake 8 hours later.
 
 Write the wake time into life.md and the `life:` line, then move the morning
 brief to it:
-`agents schedule notes/schedules/morning-brief.md <tomorrow>T<wake>+05:30`.
+`threads schedule notes/schedules/morning-brief.md <tomorrow>T<wake>+05:30`.
 A different time from me wins: the main thread moves the brief and writes
 life.md.

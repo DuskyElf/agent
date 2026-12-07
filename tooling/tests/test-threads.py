@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Tests for agents.py that need no T3 server and no network.
+"""Tests for threads.py that need no T3 server and no network.
 
-    python3 tooling/tests/test-agents.py
+    python3 tooling/tests/test-threads.py
 
 Pins the reported state the three views read, the command wiring that keeps a
 launch snoozed, the launch surface with the models.env keys it reads, and the schedule grammar, project and task identity, and
 create/list/cancel calls. The launch itself is a T3 call, so it is tested by
-running `agents start TITLE --server asus --wait` against the real server.
+running `threads start TITLE --server asus --wait` against the real server.
 
-agents.py imports t3mcp, which needs httpx, so this re-executes itself under
+threads.py imports t3mcp, which needs httpx, so this re-executes itself under
 the built wrapper's interpreter when the one it started with cannot. Build the
 wrapper first (`build`); without it the script stops with an import error.
 """
@@ -30,7 +30,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLING = os.path.dirname(HERE)
 sys.path.insert(0, TOOLING)
-WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "agents")
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "threads")
 
 
 def wrapper_python():
@@ -46,7 +46,7 @@ def wrapper_python():
 
 def reexec_as_wrapper_python():
     """Re-run under the wrapper's interpreter when httpx is missing."""
-    if os.environ.get("AGENTS_TEST_REEXEC"):
+    if os.environ.get("THREADS_TEST_REEXEC"):
         return
     try:
         import httpx  # noqa: F401
@@ -56,7 +56,7 @@ def reexec_as_wrapper_python():
         pass
     python = wrapper_python()
     if python:
-        os.environ["AGENTS_TEST_REEXEC"] = "1"
+        os.environ["THREADS_TEST_REEXEC"] = "1"
         os.execv(python, [python, os.path.abspath(__file__), *sys.argv[1:]])
     sys.exit("build the wrapper first: tooling/build/build")
 
@@ -65,10 +65,10 @@ reexec_as_wrapper_python()
 import httpx  # noqa: E402,F401  (the wrapper's interpreter provides it)
 
 SPEC = importlib.util.spec_from_file_location(
-    "agents_tool", os.path.join(TOOLING, "agents.py")
+    "threads_tool", os.path.join(TOOLING, "threads.py")
 )
-agents = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(agents)
+threads = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(threads)
 
 
 class ThreadState(unittest.TestCase):
@@ -76,35 +76,35 @@ class ThreadState(unittest.TestCase):
         return {"settled": False, "status": "idle", "snoozed": False, **fields}
 
     def test_live_run_is_working(self):
-        for status in agents.WORKING_STATUSES:
-            self.assertEqual(agents.state_of(self.thread(status=status)), "working")
+        for status in threads.WORKING_STATUSES:
+            self.assertEqual(threads.state_of(self.thread(status=status)), "working")
 
     def test_idle_snoozed_thread_is_snoozed(self):
-        self.assertEqual(agents.state_of(self.thread(snoozed=True)), "snoozed")
+        self.assertEqual(threads.state_of(self.thread(snoozed=True)), "snoozed")
 
     def test_working_wins_over_snoozed(self):
         self.assertEqual(
-            agents.state_of(self.thread(status="running", snoozed=True)), "working"
+            threads.state_of(self.thread(status="running", snoozed=True)), "working"
         )
 
     def test_idle_unsnoozed_thread_is_inbox(self):
-        self.assertEqual(agents.state_of(self.thread()), "inbox")
+        self.assertEqual(threads.state_of(self.thread()), "inbox")
 
     def test_settled_wins_over_snoozed(self):
         self.assertEqual(
-            agents.state_of(self.thread(settled=True, snoozed=True)), "settled"
+            threads.state_of(self.thread(settled=True, snoozed=True)), "settled"
         )
 
     def test_settled_wins_over_working(self):
         self.assertEqual(
-            agents.state_of(self.thread(settled=True, status="running")), "settled"
+            threads.state_of(self.thread(settled=True, status="running")), "settled"
         )
 
 
 class Snooze(unittest.TestCase):
     def test_the_wake_time_is_the_literal_t3_round_trips(self):
         # T3 stores and returns this exact string; the send restore compares it.
-        self.assertEqual(agents.SNOOZE_UNTIL, "9999-12-31T23:59:59.000Z")
+        self.assertEqual(threads.SNOOZE_UNTIL, "9999-12-31T23:59:59.000Z")
 
     def test_snooze_asks_for_the_organize_action_and_a_future_wake_time(self):
         calls = []
@@ -113,11 +113,11 @@ class Snooze(unittest.TestCase):
             calls.append((name, arguments))
             return {"sequence": 1}
 
-        original = agents.t3mcp.call_tool
-        agents.t3mcp.call_tool = fake
-        self.addCleanup(setattr, agents.t3mcp, "call_tool", original)
+        original = threads.t3mcp.call_tool
+        threads.t3mcp.call_tool = fake
+        self.addCleanup(setattr, threads.t3mcp, "call_tool", original)
 
-        asyncio.run(agents.snooze(object(), "thread-1"))
+        asyncio.run(threads.snooze(object(), "thread-1"))
 
         self.assertEqual(
             calls,
@@ -127,13 +127,13 @@ class Snooze(unittest.TestCase):
                     {
                         "threadId": "thread-1",
                         "action": "snooze",
-                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                        "snoozedUntil": threads.SNOOZE_UNTIL,
                     },
                 )
             ],
         )
         self.assertGreater(
-            datetime.fromisoformat(agents.SNOOZE_UNTIL.replace("Z", "+00:00")),
+            datetime.fromisoformat(threads.SNOOZE_UNTIL.replace("Z", "+00:00")),
             datetime.now(timezone.utc),
         )
 
@@ -165,13 +165,13 @@ class CommandWiring(unittest.TestCase):
                 ]
             }
         if name == "t3_thread_organize" and self.fail_organize is not None:
-            raise agents.t3mcp.Failure(self.fail_organize)
+            raise threads.t3mcp.Failure(self.fail_organize)
         return {"sequence": 1}
 
     def capture(self, command, argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = command(agents.parse(argv))
+            status = command(threads.parse(argv))
         self.stdout, self.stderr = out.getvalue(), err.getvalue()
         return status
 
@@ -181,13 +181,13 @@ class CommandWiring(unittest.TestCase):
                 action(object(), None, "homelab", thread)
             )
 
-        self.install(agents, "on_agent", on_agent)
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads, "on_agent", on_agent)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
         return self.capture(command, argv)
 
     def start(self, argv):
         self.install(
-            agents,
+            threads,
             "picked",
             lambda server: ("homelab", {"name": "homelab"}, None),
         )
@@ -195,14 +195,14 @@ class CommandWiring(unittest.TestCase):
             self.models.append((machine, heavy))
             return {"provider": "pi", "model": "m"}
 
-        self.install(agents, "model_for", model_for)
+        self.install(threads, "model_for", model_for)
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
-        return self.capture(agents.command_start, argv)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
+        return self.capture(threads.command_start, argv)
 
     def test_start_uses_the_heavy_model_with_heavy(self):
         self.start(["start", "T", "--scratch", "--heavy", "--json"])
@@ -223,7 +223,7 @@ class CommandWiring(unittest.TestCase):
 
         status = self.start(["start", "T", "--project", "P2", "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.project_pages, [])
         launch = next(args for name, args in self.calls if name == "t3_thread_launch")
         self.assertEqual(launch["projectId"], "p2")
@@ -231,7 +231,7 @@ class CommandWiring(unittest.TestCase):
     def test_each_launch_is_snoozed(self):
         status = self.start(["start", "T", "--scratch", "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls],
             ["t3_thread_launch", "t3_thread_organize"],
@@ -241,7 +241,7 @@ class CommandWiring(unittest.TestCase):
             {
                 "threadId": "thread-1",
                 "action": "snooze",
-                "snoozedUntil": agents.SNOOZE_UNTIL,
+                "snoozedUntil": threads.SNOOZE_UNTIL,
             },
         )
 
@@ -250,7 +250,7 @@ class CommandWiring(unittest.TestCase):
 
         status = self.start(["start", "T", "--scratch"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("started homelab/thread-1", self.stdout)
         self.assertIn("could not snooze homelab/thread-1", self.stderr)
 
@@ -260,7 +260,7 @@ class CommandWiring(unittest.TestCase):
         status = self.start(["start", "T", "--scratch", "--json"])
 
         payload = json.loads(self.stdout)
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             payload["snoozeError"],
             "could not snooze homelab/thread-1: Thread is still running.",
@@ -271,9 +271,9 @@ class CommandWiring(unittest.TestCase):
         # unsnoozed already; unsnooze stays harmless.
         thread = {"threadId": "thread-1", "settled": True, "snoozed": False}
 
-        status = self.on_thread(thread, agents.command_inbox, ["inbox", "thread-1"])
+        status = self.on_thread(thread, threads.command_inbox, ["inbox", "thread-1"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls,
             [
@@ -291,9 +291,9 @@ class CommandWiring(unittest.TestCase):
     def test_inbox_on_an_active_thread_only_unsnoozes(self):
         thread = {"threadId": "thread-1", "settled": False, "snoozed": True}
 
-        status = self.on_thread(thread, agents.command_inbox, ["inbox", "thread-1"])
+        status = self.on_thread(thread, threads.command_inbox, ["inbox", "thread-1"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls,
             [
@@ -307,9 +307,9 @@ class CommandWiring(unittest.TestCase):
     def test_snooze_organizes_the_thread_with_the_far_future_time(self):
         thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
 
-        status = self.on_thread(thread, agents.command_snooze, ["snooze", "thread-1"])
+        status = self.on_thread(thread, threads.command_snooze, ["snooze", "thread-1"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls,
             [
@@ -318,7 +318,7 @@ class CommandWiring(unittest.TestCase):
                     {
                         "threadId": "thread-1",
                         "action": "snooze",
-                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                        "snoozedUntil": threads.SNOOZE_UNTIL,
                     },
                 )
             ],
@@ -329,14 +329,14 @@ class CommandWiring(unittest.TestCase):
             "threadId": "thread-1",
             "settled": False,
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
 
         status = self.on_thread(
-            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+            thread, threads.command_send, ["send", "thread-1", "more", "--json"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls], ["t3_thread_send", "t3_thread_organize"]
         )
@@ -351,20 +351,20 @@ class CommandWiring(unittest.TestCase):
         }
 
         status = self.on_thread(
-            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+            thread, threads.command_send, ["send", "thread-1", "more", "--json"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual([name for name, _ in self.calls], ["t3_thread_send"])
 
     def test_send_leaves_an_inbox_thread_alone(self):
         thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
 
         status = self.on_thread(
-            thread, agents.command_send, ["send", "thread-1", "more", "--json"]
+            thread, threads.command_send, ["send", "thread-1", "more", "--json"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual([name for name, _ in self.calls], ["t3_thread_send"])
 
     def test_start_warns_but_still_waits_when_snooze_fails(self):
@@ -373,11 +373,11 @@ class CommandWiring(unittest.TestCase):
         async def wait_run(session, thread_id, seconds, env=None):
             return {"status": "completed"}, []
 
-        self.install(agents, "wait_run", wait_run)
+        self.install(threads, "wait_run", wait_run)
         status = self.start(["start", "T", "--scratch", "--json", "--wait"])
 
         payload = json.loads(self.stdout)
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(payload["wait"]["status"], "completed")
         self.assertIn("could not snooze homelab/thread-1", payload["snoozeError"])
 
@@ -385,13 +385,13 @@ class CommandWiring(unittest.TestCase):
         self.fail_organize = "Thread has a queued run."
 
         async def wait_run(session, thread_id, seconds, env=None):
-            raise agents.t3mcp.Failure("no answer")
+            raise threads.t3mcp.Failure("no answer")
 
-        self.install(agents, "wait_run", wait_run)
+        self.install(threads, "wait_run", wait_run)
         status = self.start(["start", "T", "--scratch", "--json", "--wait"])
 
         payload = json.loads(self.stdout)
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("snoozeError", payload)
         self.assertEqual(payload["error"], "wait failed: no answer")
 
@@ -400,22 +400,22 @@ class CommandWiring(unittest.TestCase):
             "threadId": "thread-1",
             "settled": False,
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         self.fail_organize = "Thread has a queued run."
 
         async def wait_run(session, thread_id, seconds, env=None):
             return {"status": "completed"}, []
 
-        self.install(agents, "wait_run", wait_run)
+        self.install(threads, "wait_run", wait_run)
         status = self.on_thread(
             thread,
-            agents.command_send,
+            threads.command_send,
             ["send", "thread-1", "more", "--json", "--wait"],
         )
 
         payload = json.loads(self.stdout)
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(payload["wait"]["status"], "completed")
         self.assertIn("could not snooze it", payload["snoozeError"])
 
@@ -424,15 +424,15 @@ class CommandWiring(unittest.TestCase):
             "threadId": "thread-1",
             "settled": False,
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         self.fail_organize = "Thread has a queued run."
 
         status = self.on_thread(
-            thread, agents.command_send, ["send", "thread-1", "more"]
+            thread, threads.command_send, ["send", "thread-1", "more"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("sent homelab/thread-1", self.stdout)
         self.assertIn("could not snooze it", self.stderr)
 
@@ -441,33 +441,33 @@ class CommandWiring(unittest.TestCase):
             "threadId": "thread-1",
             "settled": False,
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         self.fail_organize = "Thread has a queued run."
 
         async def wait_run(session, thread_id, seconds, env=None):
-            raise agents.t3mcp.Failure("no answer")
+            raise threads.t3mcp.Failure("no answer")
 
-        self.install(agents, "wait_run", wait_run)
+        self.install(threads, "wait_run", wait_run)
         status = self.on_thread(
             thread,
-            agents.command_send,
+            threads.command_send,
             ["send", "thread-1", "more", "--json", "--wait"],
         )
 
         payload = json.loads(self.stdout)
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("snoozeError", payload)
         self.assertEqual(payload["error"], "wait failed: no answer")
 
 
 class LaunchFlags(unittest.TestCase):
     def test_start_defaults_to_the_light_model_and_takes_heavy(self):
-        self.assertFalse(agents.parse(["start", "T"]).heavy)
-        self.assertTrue(agents.parse(["start", "T", "--heavy"]).heavy)
+        self.assertFalse(threads.parse(["start", "T"]).heavy)
+        self.assertTrue(threads.parse(["start", "T", "--heavy"]).heavy)
 
     def test_start_takes_the_shared_flags(self):
-        args = agents.parse(
+        args = threads.parse(
             [
                 "start",
                 "T",
@@ -491,38 +491,38 @@ class LaunchFlags(unittest.TestCase):
         self.assertTrue(args.json)
 
     def test_no_mode_flag_leaves_the_default(self):
-        self.assertIsNone(agents.parse(["start", "T"]).mode)
+        self.assertIsNone(threads.parse(["start", "T"]).mode)
 
     def test_json_works_before_and_after_the_verb(self):
-        self.assertTrue(agents.parse(["start", "T", "--json"]).json)
-        self.assertTrue(agents.parse(["--json", "start", "T"]).json)
+        self.assertTrue(threads.parse(["start", "T", "--json"]).json)
+        self.assertTrue(threads.parse(["--json", "start", "T"]).json)
 
     def test_inbox_takes_one_id(self):
-        self.assertEqual(agents.parse(["inbox", "abc12345"]).id, "abc12345")
+        self.assertEqual(threads.parse(["inbox", "abc12345"]).id, "abc12345")
 
 
 class AccessMode(unittest.TestCase):
     def test_default_is_full_access(self):
-        self.assertEqual(agents.access_mode(None), "full-access")
+        self.assertEqual(threads.access_mode(None), "full-access")
 
     def test_explicit_mode_may_go_lower(self):
         self.assertEqual(
-            agents.access_mode("approval-required"),
+            threads.access_mode("approval-required"),
             "approval-required",
         )
 
     def test_any_listed_mode_runs(self):
         self.assertEqual(
-            agents.access_mode("full-access"), "full-access"
+            threads.access_mode("full-access"), "full-access"
         )
 
     def test_unknown_mode_is_refused(self):
-        with self.assertRaises(agents.Usage):
-            agents.access_mode("turbo")
+        with self.assertRaises(threads.Usage):
+            threads.access_mode("turbo")
 
     def test_read_only_is_not_launchable(self):
-        with self.assertRaises(agents.Usage):
-            agents.access_mode("read-only")
+        with self.assertRaises(threads.Usage):
+            threads.access_mode("read-only")
 
 
 class ModelsFile(unittest.TestCase):
@@ -530,15 +530,15 @@ class ModelsFile(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.path = pathlib.Path(directory.name, "models.env")
-        self.previous = os.environ.get("AGENTS_MODELS")
-        os.environ["AGENTS_MODELS"] = str(self.path)
+        self.previous = os.environ.get("THREADS_MODELS")
+        os.environ["THREADS_MODELS"] = str(self.path)
         self.addCleanup(self.restore)
 
     def restore(self):
         if self.previous is None:
-            os.environ.pop("AGENTS_MODELS", None)
+            os.environ.pop("THREADS_MODELS", None)
         else:
-            os.environ["AGENTS_MODELS"] = self.previous
+            os.environ["THREADS_MODELS"] = self.previous
 
     def write(self, text):
         self.path.write_text(text)
@@ -549,34 +549,34 @@ class ModelsFile(unittest.TestCase):
             "HOMELAB_HEAVY=pi/heavy\n"
         )
         self.assertEqual(
-            agents.model_for("homelab", False), {"provider": "pi", "model": "light"}
+            threads.model_for("homelab", False), {"provider": "pi", "model": "light"}
         )
         self.assertEqual(
-            agents.model_for("homelab", True), {"provider": "pi", "model": "heavy"}
+            threads.model_for("homelab", True), {"provider": "pi", "model": "heavy"}
         )
 
     def test_missing_heavy_key_is_named(self):
         self.write("HOMELAB_LIGHT=pi/light\n")
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", True)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.model_for("homelab", True)
         self.assertIn("HOMELAB_HEAVY", str(caught.exception))
 
     def test_empty_heavy_key_is_refused(self):
         self.write("HOMELAB_HEAVY=\n")
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", True)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.model_for("homelab", True)
         self.assertIn("is empty", str(caught.exception))
 
     def test_bad_shape_is_refused(self):
         self.write("HOMELAB_LIGHT=nobar\n")
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.model_for("homelab", False)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.model_for("homelab", False)
         self.assertIn("is not provider/model", str(caught.exception))
 
     def test_start_accepts_any_provider(self):
         self.write("HOMELAB_LIGHT=pi/light\n")
         self.assertEqual(
-            agents.model_for("homelab", False), {"provider": "pi", "model": "light"}
+            threads.model_for("homelab", False), {"provider": "pi", "model": "light"}
         )
 
 
@@ -592,7 +592,7 @@ class ProjectResolution(unittest.TestCase):
     def test_a_subdirectory_resolves_to_its_project(self):
         main = self.base / "main"
         (main / "tooling").mkdir(parents=True)
-        project, problem = agents.project_by_cwd(
+        project, problem = threads.project_by_cwd(
             [self.project(main)], main / "tooling", "homelab"
         )
         self.assertIsNone(problem)
@@ -604,12 +604,12 @@ class ProjectResolution(unittest.TestCase):
         parent = {"id": "p1", "title": "dotfiles", "workspaceRoot": str(main)}
         nested = {"id": "p2", "title": "nested", "workspaceRoot": str(child)}
 
-        project, problem = agents.pick_project([parent, nested], str(main), "asus")
+        project, problem = threads.pick_project([parent, nested], str(main), "asus")
 
         self.assertIsNone(problem)
         self.assertEqual(project["id"], "p1")
 
-        project, problem = agents.pick_project(
+        project, problem = threads.pick_project(
             [parent, nested], str(main) + "/", "asus"
         )
 
@@ -624,7 +624,7 @@ class ProjectResolution(unittest.TestCase):
         (worktree / ".git").write_text(
             f"gitdir: {main / '.git' / 'worktrees' / 't3-x'}\n"
         )
-        project, problem = agents.project_by_cwd(
+        project, problem = threads.project_by_cwd(
             [self.project(main)], worktree, "homelab"
         )
         self.assertIsNone(problem)
@@ -638,7 +638,7 @@ class ProjectResolution(unittest.TestCase):
         (worktree / ".git").write_text(
             "gitdir: ../../main/.git/worktrees/t3-x\n"
         )
-        project, problem = agents.project_by_cwd(
+        project, problem = threads.project_by_cwd(
             [self.project(main)], worktree, "homelab"
         )
         self.assertIsNone(problem)
@@ -649,7 +649,7 @@ class ProjectResolution(unittest.TestCase):
         main.mkdir()
         elsewhere = self.base / "elsewhere"
         elsewhere.mkdir()
-        project, problem = agents.project_by_cwd(
+        project, problem = threads.project_by_cwd(
             [self.project(main)], elsewhere, "homelab"
         )
         self.assertIsNone(project)
@@ -664,18 +664,18 @@ class ProjectCommands(unittest.TestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.base = pathlib.Path(self.directory.name).resolve()
-        self.install(agents, "local_machine", lambda: "homelab")
+        self.install(threads, "local_machine", lambda: "homelab")
         self.install(
-            agents, "picked", lambda server: ("homelab", {"name": "homelab"}, None)
+            threads, "picked", lambda server: ("homelab", {"name": "homelab"}, None)
         )
-        self.install(agents.t3mcp, "home_entry", self.home_entry)
-        self.install(agents.t3mcp, "one", self.one)
+        self.install(threads.t3mcp, "home_entry", self.home_entry)
+        self.install(threads.t3mcp, "one", self.one)
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
 
     def install(self, owner, name, value):
         original = getattr(owner, name)
@@ -711,7 +711,7 @@ class ProjectCommands(unittest.TestCase):
         raise AssertionError(f"unexpected tool {name}")
 
     def capture(self, argv):
-        args = agents.parse(argv)
+        args = threads.parse(argv)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = args.handler(args)
@@ -724,7 +724,7 @@ class ProjectCommands(unittest.TestCase):
 
         status = self.capture(["projects", "add", str(folder), "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls,
             [
@@ -749,7 +749,7 @@ class ProjectCommands(unittest.TestCase):
 
         status = self.capture(["projects", "add", str(folder), "--create"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls[0][1],
             {
@@ -761,7 +761,7 @@ class ProjectCommands(unittest.TestCase):
         self.assertIn(f"added homelab project new-app  {folder}", self.stdout)
 
     def test_add_refuses_a_missing_directory_without_create(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["projects", "add", str(self.base / "nope")])
 
         self.assertIn("--create", str(caught.exception))
@@ -780,23 +780,23 @@ class ProjectCommands(unittest.TestCase):
 
     def test_add_on_another_machine_uses_the_path_as_given(self):
         self.install(
-            agents, "picked", lambda server: ("asus", {"name": "asus"}, None)
+            threads, "picked", lambda server: ("asus", {"name": "asus"}, None)
         )
 
         status = self.capture(
             ["projects", "add", "/srv/remote-app", "--server", "asus"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls[0][1],
             {"title": "remote-app", "workspaceRoot": "/srv/remote-app"},
         )
 
     def test_an_unknown_host_treats_the_target_as_remote(self):
-        self.install(agents, "local_machine", lambda: None)
+        self.install(threads, "local_machine", lambda: None)
 
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["projects", "add", "rel-app"])
 
         self.assertIn("must be absolute", str(caught.exception))
@@ -805,10 +805,10 @@ class ProjectCommands(unittest.TestCase):
 
     def test_add_on_another_machine_needs_an_absolute_path(self):
         self.install(
-            agents, "picked", lambda server: ("asus", {"name": "asus"}, None)
+            threads, "picked", lambda server: ("asus", {"name": "asus"}, None)
         )
 
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["projects", "add", "rel-app", "--server", "asus"])
 
         self.assertIn("must be absolute", str(caught.exception))
@@ -818,7 +818,7 @@ class ProjectCommands(unittest.TestCase):
         folder = self.base / "my-app"
         folder.mkdir()
 
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["projects", "add", str(folder), "--title", "  "])
 
         self.assertIn("--title is empty", str(caught.exception))
@@ -827,7 +827,7 @@ class ProjectCommands(unittest.TestCase):
     def test_remove_picks_by_name_and_passes_force(self):
         status = self.capture(["projects", "remove", "P", "--force", "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls],
             ["t3_project_list", "t3_project_delete"],
@@ -838,7 +838,7 @@ class ProjectCommands(unittest.TestCase):
         self.assertEqual(json.loads(self.stdout)["id"], "p1")
 
     def test_remove_refuses_an_unknown_project(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["projects", "remove", "nope"])
 
         self.assertIn("no project on homelab matches", str(caught.exception))
@@ -858,11 +858,11 @@ class ProjectCommands(unittest.TestCase):
                 return {"projects": [archived]}
             return dict(archived, deletedAt="2026-11-28T00:00:00Z")
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
+        self.install(threads.t3mcp, "call_tool", call_tool)
 
         status = self.capture(["projects", "remove", "Old"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.calls[-1][1], {"projectId": "p2"})
 
     def test_projects_on_follows_the_cursor(self):
@@ -875,14 +875,14 @@ class ProjectCommands(unittest.TestCase):
             self.assertEqual(name, "t3_project_list")
             return pages[arguments.get("cursor")]
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
+        self.install(threads.t3mcp, "call_tool", call_tool)
 
-        projects = asyncio.run(agents.projects_on(object()))
+        projects = asyncio.run(threads.projects_on(object()))
 
         self.assertEqual([project["id"] for project in projects], ["p1", "p2"])
 
     def test_plain_projects_lists_both_machines(self):
-        self.install(agents, "links", lambda: {"asus": "env-asus"})
+        self.install(threads, "links", lambda: {"asus": "env-asus"})
 
         async def call_tool(session, name, arguments):
             machine = "asus" if arguments.get("environmentId") else "homelab"
@@ -898,11 +898,11 @@ class ProjectCommands(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected tool {name}")
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
+        self.install(threads.t3mcp, "call_tool", call_tool)
 
         status = self.capture(["projects"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         rows = [line.split() for line in self.stdout.splitlines()]
         self.assertEqual(
             rows,
@@ -913,7 +913,7 @@ class ProjectCommands(unittest.TestCase):
         )
 
     def test_projects_json_omits_archived_projects(self):
-        self.install(agents, "links", lambda: {})
+        self.install(threads, "links", lambda: {})
 
         async def call_tool(session, name, arguments):
             if name == "t3_project_list":
@@ -930,27 +930,27 @@ class ProjectCommands(unittest.TestCase):
                 }
             raise AssertionError(f"unexpected tool {name}")
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
+        self.install(threads.t3mcp, "call_tool", call_tool)
 
         status = self.capture(["projects", "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         payload = json.loads(self.stdout)
         self.assertEqual(
             [project["id"] for project in payload["homelab"]["projects"]], ["p1"]
         )
 
     def test_projects_subcommands_parse(self):
-        self.assertIs(agents.parse(["projects"]).handler, agents.command_projects)
-        self.assertIs(agents.parse(["projects", "list"]).handler, agents.command_projects)
-        self.assertEqual(agents.parse(["projects", "add", "x"]).project_command, "add")
+        self.assertIs(threads.parse(["projects"]).handler, threads.command_projects)
+        self.assertIs(threads.parse(["projects", "list"]).handler, threads.command_projects)
+        self.assertEqual(threads.parse(["projects", "add", "x"]).project_command, "add")
         self.assertEqual(
-            agents.parse(["projects", "remove", "x"]).project_command, "remove"
+            threads.parse(["projects", "remove", "x"]).project_command, "remove"
         )
 
     def test_json_works_before_and_after_a_nested_subcommand(self):
-        self.assertTrue(agents.parse(["projects", "--json", "add", "x"]).json)
-        self.assertTrue(agents.parse(["projects", "add", "x", "--json"]).json)
+        self.assertTrue(threads.parse(["projects", "--json", "add", "x"]).json)
+        self.assertTrue(threads.parse(["projects", "add", "x", "--json"]).json)
 
 
 class Activity(unittest.TestCase):
@@ -962,10 +962,10 @@ class Activity(unittest.TestCase):
         self.down = set()
         self.stdout = ""
         self.stderr = ""
-        self.install(agents.t3mcp, "home_entry", self.home_entry)
-        self.install(agents, "links", lambda: {"asus": "env-asus"})
-        self.install(agents.t3mcp, "run_mcp", self.run_mcp)
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads.t3mcp, "home_entry", self.home_entry)
+        self.install(threads, "links", lambda: {"asus": "env-asus"})
+        self.install(threads.t3mcp, "run_mcp", self.run_mcp)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
 
     def install(self, owner, name, value):
         original = getattr(owner, name)
@@ -977,7 +977,7 @@ class Activity(unittest.TestCase):
 
     def run_mcp(self, entry, action):
         if entry["name"] in self.down:
-            raise agents.t3mcp.Failure(f"{entry['name']} MCP call failed: offline")
+            raise threads.t3mcp.Failure(f"{entry['name']} MCP call failed: offline")
         return asyncio.run(action(entry["name"]))
 
     async def call_tool(self, machine, name, arguments):
@@ -1004,7 +1004,7 @@ class Activity(unittest.TestCase):
         self.items[thread_id] = list(items)
 
     def capture(self, argv):
-        args = agents.parse(argv)
+        args = threads.parse(argv)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = args.handler(args)
@@ -1023,7 +1023,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
         self.assertIn(self.ago(5), self.stdout)
 
@@ -1033,7 +1033,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("4m homelab/597775ba "), self.stdout)
 
     def test_a_newer_agent_only_thread_does_not_hide_a_user_thread(self):
@@ -1042,7 +1042,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
 
     def test_reads_at_most_three_threads(self):
@@ -1052,7 +1052,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.stdout, "unknown\n")
         reads = [call for call in self.calls if call[1] == "t3_thread_read"]
         self.assertEqual(len(reads), 3)
@@ -1066,7 +1066,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.stdout, "unknown\n")
 
     def test_requests_three_threads_and_their_newest_ten_items(self):
@@ -1106,7 +1106,7 @@ class Activity(unittest.TestCase):
                         "view": "activity",
                         "limit": 10,
                         "maxCharsPerItem": 1,
-                        "beforePosition": agents.END,
+                        "beforePosition": threads.END,
                     },
                 )
             ],
@@ -1122,7 +1122,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("4m asus/397ba14a "), self.stdout)
 
     def test_minutes_prints_fresh_within_the_window(self):
@@ -1130,7 +1130,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity", "--minutes", "30"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(
             self.stdout.startswith("fresh homelab/5835a98d "), self.stdout
         )
@@ -1140,7 +1140,7 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity", "--minutes", "5"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(
             self.stdout.startswith("stale homelab/5835a98d "), self.stdout
         )
@@ -1151,16 +1151,16 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("20m homelab/5835a98d "), self.stdout)
-        self.assertIn("agents: asus MCP call failed: offline", self.stderr)
+        self.assertIn("threads: asus MCP call failed: offline", self.stderr)
 
     def test_no_user_item_is_unknown_and_still_succeeds(self):
         self.thread("5835a98d", items=[self.item("agent", 3)])
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.stdout, "unknown\n")
 
     def test_both_machines_unreachable_is_unknown(self):
@@ -1168,67 +1168,67 @@ class Activity(unittest.TestCase):
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.stdout, "unknown\n")
         self.assertIn("homelab MCP call failed", self.stderr)
         self.assertIn("asus MCP call failed", self.stderr)
 
     def test_an_unlinked_machine_is_named_and_the_other_answers(self):
-        self.install(agents, "links", lambda: {})
+        self.install(threads, "links", lambda: {})
         self.thread("5835a98d", items=[self.item("user", 5)])
 
         status = self.capture(["activity"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertTrue(self.stdout.startswith("5m homelab/5835a98d "), self.stdout)
         self.assertIn("asus is not linked", self.stderr)
 
     def test_a_homelab_link_failure_is_not_blamed_on_asus(self):
         def offline():
-            raise agents.t3mcp.Failure("homelab MCP call failed: offline")
+            raise threads.t3mcp.Failure("homelab MCP call failed: offline")
 
-        self.install(agents, "links", offline)
+        self.install(threads, "links", offline)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = agents.main(["activity"])
+            status = threads.main(["activity"])
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("homelab MCP call failed", err.getvalue())
         self.assertNotIn("asus", err.getvalue())
-        self.assertNotIn(agents.t3mcp.LINK_HELP, err.getvalue())
+        self.assertNotIn(threads.t3mcp.LINK_HELP, err.getvalue())
 
 
 class ScheduleFormat(unittest.TestCase):
     def test_intervals(self):
         self.assertEqual(
-            agents.parse_schedule("30m"), {"type": "interval", "everyMs": 1_800_000}
+            threads.parse_schedule("30m"), {"type": "interval", "everyMs": 1_800_000}
         )
         self.assertEqual(
-            agents.parse_schedule("1h30m"), {"type": "interval", "everyMs": 5_400_000}
+            threads.parse_schedule("1h30m"), {"type": "interval", "everyMs": 5_400_000}
         )
         self.assertEqual(
-            agents.parse_schedule("2d"), {"type": "interval", "everyMs": 172_800_000}
+            threads.parse_schedule("2d"), {"type": "interval", "everyMs": 172_800_000}
         )
 
     def test_interval_floor_is_a_minute(self):
-        with self.assertRaises(agents.Usage):
-            agents.parse_schedule("59s")
-        with self.assertRaises(agents.Usage):
-            agents.parse_schedule("0m")
+        with self.assertRaises(threads.Usage):
+            threads.parse_schedule("59s")
+        with self.assertRaises(threads.Usage):
+            threads.parse_schedule("0m")
 
     def test_daily_clock(self):
         self.assertEqual(
-            agents.parse_schedule("09:00"),
+            threads.parse_schedule("09:00"),
             {"type": "fixed_time", "timeOfDay": "09:00"},
         )
         self.assertEqual(
-            agents.parse_schedule("9:05"),
+            threads.parse_schedule("9:05"),
             {"type": "fixed_time", "timeOfDay": "09:05"},
         )
 
     def test_weekdays(self):
         self.assertEqual(
-            agents.parse_schedule("mon-fri@09:00"),
+            threads.parse_schedule("mon-fri@09:00"),
             {
                 "type": "fixed_time",
                 "timeOfDay": "09:00",
@@ -1236,7 +1236,7 @@ class ScheduleFormat(unittest.TestCase):
             },
         )
         self.assertEqual(
-            agents.parse_schedule("mon,wed,fri@18:00"),
+            threads.parse_schedule("mon,wed,fri@18:00"),
             {
                 "type": "fixed_time",
                 "timeOfDay": "18:00",
@@ -1244,27 +1244,27 @@ class ScheduleFormat(unittest.TestCase):
             },
         )
         self.assertEqual(
-            agents.parse_schedule("weekends@10:00"),
+            threads.parse_schedule("weekends@10:00"),
             {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 6]},
         )
         self.assertEqual(
-            agents.parse_schedule("sun-mon@10:00"),
+            threads.parse_schedule("sun-mon@10:00"),
             {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 1]},
         )
 
     def test_every_day_omits_weekdays(self):
         self.assertEqual(
-            agents.parse_schedule("daily@09:00"),
+            threads.parse_schedule("daily@09:00"),
             {"type": "fixed_time", "timeOfDay": "09:00"},
         )
 
     def test_once(self):
         self.assertEqual(
-            agents.parse_schedule("2026-12-01T09:00:00+05:30"),
+            threads.parse_schedule("2026-12-01T09:00:00+05:30"),
             {"type": "once", "runAt": "2026-12-01T09:00:00+05:30"},
         )
         self.assertEqual(
-            agents.parse_schedule("once@2026-12-01T09:00:00Z"),
+            threads.parse_schedule("once@2026-12-01T09:00:00Z"),
             {"type": "once", "runAt": "2026-12-01T09:00:00+00:00"},
         )
 
@@ -1278,46 +1278,46 @@ class ScheduleFormat(unittest.TestCase):
             "every 30m",
         ):
             with self.subTest(text=text):
-                with self.assertRaises(agents.Usage):
-                    agents.parse_schedule(text)
+                with self.assertRaises(threads.Usage):
+                    threads.parse_schedule(text)
 
 
 class ScheduleLabels(unittest.TestCase):
     def test_interval_labels(self):
         self.assertEqual(
-            agents.schedule_text({"type": "interval", "everyMs": 1_800_000}),
+            threads.schedule_text({"type": "interval", "everyMs": 1_800_000}),
             "every 30m",
         )
         self.assertEqual(
-            agents.schedule_text({"type": "interval", "everyMs": 5_400_000}),
+            threads.schedule_text({"type": "interval", "everyMs": 5_400_000}),
             "every 1h30m",
         )
 
     def test_fixed_time_labels(self):
         self.assertEqual(
-            agents.schedule_text({"type": "fixed_time", "timeOfDay": "09:00"}),
+            threads.schedule_text({"type": "fixed_time", "timeOfDay": "09:00"}),
             "daily 09:00",
         )
         self.assertEqual(
-            agents.schedule_text(
+            threads.schedule_text(
                 {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [1, 2, 3, 4, 5]}
             ),
             "weekdays 09:00",
         )
         self.assertEqual(
-            agents.schedule_text(
+            threads.schedule_text(
                 {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [0, 6]}
             ),
             "weekends 10:00",
         )
         self.assertEqual(
-            agents.schedule_text(
+            threads.schedule_text(
                 {"type": "fixed_time", "timeOfDay": "10:00", "weekdays": [1, 3, 5]}
             ),
             "mon,wed,fri 10:00",
         )
         self.assertEqual(
-            agents.schedule_text(
+            threads.schedule_text(
                 {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [4, 5, 6]}
             ),
             "thu-sat 09:00",
@@ -1325,7 +1325,7 @@ class ScheduleLabels(unittest.TestCase):
 
     def test_once_label(self):
         self.assertEqual(
-            agents.schedule_text(
+            threads.schedule_text(
                 {"type": "once", "runAt": "2026-12-01T09:00:00+05:30"}
             ),
             "once 2026-12-01T09:00:00+05:30",
@@ -1334,17 +1334,17 @@ class ScheduleLabels(unittest.TestCase):
     def test_cell_marks_paused_and_failed(self):
         schedule = {"type": "interval", "everyMs": 1_800_000}
         self.assertEqual(
-            agents.schedule_cell({"enabled": False, "schedule": schedule}),
+            threads.schedule_cell({"enabled": False, "schedule": schedule}),
             "every 30m (paused)",
         )
         self.assertEqual(
-            agents.schedule_cell(
+            threads.schedule_cell(
                 {"enabled": True, "lastRunStatus": "failed", "schedule": schedule}
             ),
             "every 30m (failed)",
         )
         self.assertTrue(
-            agents.schedule_cell(
+            threads.schedule_cell(
                 {
                     "enabled": True,
                     "lastRunStatus": "never",
@@ -1354,7 +1354,7 @@ class ScheduleLabels(unittest.TestCase):
             ).startswith("every 30m (in ")
         )
         self.assertTrue(
-            agents.schedule_cell(
+            threads.schedule_cell(
                 {
                     "enabled": True,
                     "lastRunStatus": "failed",
@@ -1366,7 +1366,7 @@ class ScheduleLabels(unittest.TestCase):
 
     def test_a_blocked_task_is_marked(self):
         self.assertEqual(
-            agents.schedule_cell(
+            threads.schedule_cell(
                 {
                     "enabled": True,
                     "blockedByPolicy": "webhooks are off",
@@ -1378,10 +1378,10 @@ class ScheduleLabels(unittest.TestCase):
 
     def test_a_setup_marker_is_marked_for_repair(self):
         self.assertEqual(
-            agents.schedule_cell(
+            threads.schedule_cell(
                 {
                     "enabled": False,
-                    "prompt": agents.SETUP_MARKER,
+                    "prompt": threads.SETUP_MARKER,
                     "schedule": {"type": "interval", "everyMs": 1_800_000},
                 }
             ),
@@ -1389,7 +1389,7 @@ class ScheduleLabels(unittest.TestCase):
         )
 
     def test_an_unscheduled_thread_has_no_cell(self):
-        self.assertEqual(agents.schedule_cell(None), "-")
+        self.assertEqual(threads.schedule_cell(None), "-")
 
 
 class ScheduleCommand(unittest.TestCase):
@@ -1417,25 +1417,25 @@ class ScheduleCommand(unittest.TestCase):
         self.prompt = (self.root / "prompts" / "TITLE.md").resolve()
         self.prompt.write_text("Do the thing.\n")
         self.install(
-            agents,
+            threads,
             "model_for",
             lambda machine, heavy: self.models.append((machine, heavy))
             or {"provider": "pi", "model": "heavy" if heavy else "light"},
         )
-        self.install(agents, "homelab", self.homelab)
+        self.install(threads, "homelab", self.homelab)
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "one",
             lambda entry, tool, **arguments: asyncio.run(
                 self.call_tool(object(), tool, arguments)
             ),
         )
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
 
     def install(self, owner, name, value):
         original = getattr(owner, name)
@@ -1449,7 +1449,7 @@ class ScheduleCommand(unittest.TestCase):
         self.calls.append((name, arguments))
         if name == "t3_project_list":
             if self.fail_projects is not None:
-                raise agents.t3mcp.Failure(self.fail_projects)
+                raise threads.t3mcp.Failure(self.fail_projects)
             return {
                 "projects": [
                     {"id": "p1", "title": "P", "workspaceRoot": str(self.root)}
@@ -1474,7 +1474,7 @@ class ScheduleCommand(unittest.TestCase):
                 self.fail_finish is not None
                 and set(arguments) == {"scheduledTaskId", "prompt", "enabled"}
             ):
-                raise agents.t3mcp.Failure(self.fail_finish)
+                raise threads.t3mcp.Failure(self.fail_finish)
             return {
                 "scheduledTaskId": "scheduled-task:1",
                 "title": arguments.get("title", "TITLE"),
@@ -1493,7 +1493,7 @@ class ScheduleCommand(unittest.TestCase):
             }
         if name == "run_scheduled_task_now":
             if self.fail_run is not None:
-                raise agents.t3mcp.Failure(self.fail_run)
+                raise threads.t3mcp.Failure(self.fail_run)
             self.started = True
             return {
                 "taskId": "scheduled-task:1",
@@ -1502,18 +1502,18 @@ class ScheduleCommand(unittest.TestCase):
             }
         if name == "t3_thread_organize":
             if self.fail_snooze is not None:
-                raise agents.t3mcp.Failure(self.fail_snooze)
+                raise threads.t3mcp.Failure(self.fail_snooze)
             return {"sequence": 1}
         if name == "t3_thread_configure":
             if self.fail_configure is not None:
-                raise agents.t3mcp.Failure(self.fail_configure)
+                raise threads.t3mcp.Failure(self.fail_configure)
             return {"sequence": 1}
         if name == "delete_scheduled_task":
             return {"deleted": True, "scheduledTaskId": arguments["scheduledTaskId"]}
         raise AssertionError(f"unexpected tool {name}")
 
     def capture(self, argv):
-        args = agents.parse(argv)
+        args = threads.parse(argv)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status = args.handler(args)
@@ -1524,7 +1524,7 @@ class ScheduleCommand(unittest.TestCase):
         """Run the CLI through main, so the exit status mapping is covered."""
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = agents.main(argv)
+            status = threads.main(argv)
         self.stdout, self.stderr = out.getvalue(), err.getvalue()
         return status
 
@@ -1533,7 +1533,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root), "--json"]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls],
             [
@@ -1554,7 +1554,7 @@ class ScheduleCommand(unittest.TestCase):
         self.assertFalse(saved["enabled"])
         self.assertEqual(self.calls[4][1]["threadId"], self.thread)
         self.assertEqual(self.calls[4][1]["action"], "snooze")
-        self.assertEqual(self.calls[4][1]["snoozedUntil"], agents.SNOOZE_UNTIL)
+        self.assertEqual(self.calls[4][1]["snoozedUntil"], threads.SNOOZE_UNTIL)
         configure = self.calls[5][1]
         self.assertEqual(
             configure,
@@ -1569,7 +1569,7 @@ class ScheduleCommand(unittest.TestCase):
         )
         self.assertEqual(finished["scheduledTaskId"], "scheduled-task:1")
         self.assertTrue(finished["enabled"])
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", finished["prompt"])
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", finished["prompt"])
         self.assertEqual(json.loads(self.stdout)["threadId"], self.thread)
         self.assertEqual(self.models, [("homelab", False)])
 
@@ -1585,7 +1585,7 @@ class ScheduleCommand(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         configure = next(
             arguments for name, arguments in self.calls if name == "t3_thread_configure"
         )
@@ -1602,20 +1602,20 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("could not set the model on homelab/01234567", self.stderr)
-        self.assertIn("re-run agents schedule to repair it", self.stderr)
+        self.assertIn("re-run threads schedule to repair it", self.stderr)
         self.assertIn("setup failed", self.stdout)
         self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
         self.assertFalse(self.calls[2][1]["enabled"])
 
     def test_a_missing_light_model_fails_before_creating_a_task(self):
         def no_light(machine, heavy):
-            raise agents.t3mcp.Failure("no HOMELAB_LIGHT")
+            raise threads.t3mcp.Failure("no HOMELAB_LIGHT")
 
-        self.install(agents, "model_for", no_light)
+        self.install(threads, "model_for", no_light)
 
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.capture(
                 ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
             )
@@ -1624,7 +1624,7 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_heavy_on_a_fresh_once_task_is_refused(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(
                 [
                     "schedule",
@@ -1647,7 +1647,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "projectId": "p1",
                 "boundThreadId": self.thread,
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1655,7 +1655,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "09:00", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         names = [name for name, _ in self.calls]
         self.assertEqual(
             names,
@@ -1668,14 +1668,14 @@ class ScheduleCommand(unittest.TestCase):
         )
         self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
         self.assertNotIn("enabled", self.calls[2][1])
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[2][1]["prompt"])
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[2][1]["prompt"])
         self.assertEqual(self.calls[3][1]["threadId"], self.thread)
         self.assertIn("scheduled homelab/01234567", self.stdout)
         self.assertIn("daily 09:00", self.stdout)
         self.assertIn("next 2026-12-01 09:00Z", self.stdout)
 
     def test_missing_prompt_is_refused(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(
                 ["schedule", "prompts/NOPE.md", "30m", "--project", str(self.root)]
             )
@@ -1691,7 +1691,7 @@ class ScheduleCommand(unittest.TestCase):
             }
         ]
 
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(
                 ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
             )
@@ -1703,7 +1703,7 @@ class ScheduleCommand(unittest.TestCase):
                 "scheduledTaskId": "scheduled-task:other",
                 "title": "TITLE",
                 "projectId": "p2",
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1711,7 +1711,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("scheduledTaskId", self.calls[2][1])
         self.assertFalse(self.calls[2][1]["enabled"])
 
@@ -1723,7 +1723,7 @@ class ScheduleCommand(unittest.TestCase):
                 "scheduledTaskId": "scheduled-task:deadbeef-89ab-cdef-0123-456789abcdef",
                 "title": "OTHER",
                 "projectId": "p1",
-                "prompt": agents.pointer_prompt(prompt, self.root),
+                "prompt": threads.pointer_prompt(prompt, self.root),
             }
         ]
 
@@ -1731,7 +1731,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/dead.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("scheduledTaskId", self.calls[2][1])
 
     def test_once_waits_for_its_time(self):
@@ -1745,7 +1745,7 @@ class ScheduleCommand(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertIn("runs once at", self.stderr)
         self.assertIn("next 2026-12-01 09:00Z", self.stdout)
@@ -1754,7 +1754,7 @@ class ScheduleCommand(unittest.TestCase):
         self.assertNotIn("command that created it snoozes", prompt)
 
     def test_a_once_time_in_the_past_is_refused(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(
                 [
                     "schedule",
@@ -1775,7 +1775,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "boundThreadId": self.thread,
                 "enabled": False,
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1783,7 +1783,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("enabled", self.calls[2][1])
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertIn("paused", self.stdout)
@@ -1796,7 +1796,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "projectId": "p1",
                 "enabled": False,
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1804,12 +1804,12 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertIn("stays paused", self.stderr)
         prompt = self.calls[2][1]["prompt"]
-        self.assertNotIn(agents.SETUP_MARKER, prompt)
-        self.assertNotIn(f"{agents.SELF} snooze", prompt)
+        self.assertNotIn(threads.SETUP_MARKER, prompt)
+        self.assertNotIn(f"{threads.SELF} snooze", prompt)
         self.assertIn("This is a scheduled run.", prompt)
 
     def test_a_run_that_starts_no_thread_exits_1(self):
@@ -1819,7 +1819,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("did not start a thread", self.stderr)
 
     def test_a_once_schedule_on_a_bound_task_does_not_ask_for_a_snooze(self):
@@ -1831,7 +1831,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "boundThreadId": self.thread,
                 "enabled": True,
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1845,10 +1845,10 @@ class ScheduleCommand(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         prompt = self.calls[2][1]["prompt"]
         self.assertIn("one-time scheduled run", prompt)
-        self.assertNotIn(f"{agents.SELF} snooze", prompt)
+        self.assertNotIn(f"{threads.SELF} snooze", prompt)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
 
     def test_heavy_on_a_bound_once_task_pins_the_thread(self):
@@ -1860,7 +1860,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "boundThreadId": self.thread,
                 "enabled": True,
-                "prompt": agents.pointer_prompt(self.prompt, self.root),
+                "prompt": threads.pointer_prompt(self.prompt, self.root),
             }
         ]
 
@@ -1875,7 +1875,7 @@ class ScheduleCommand(unittest.TestCase):
             ]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         configure = next(
             arguments for name, arguments in self.calls if name == "t3_thread_configure"
         )
@@ -1893,7 +1893,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "enabled": False,
                 "boundThreadId": self.thread,
-                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
             }
         ]
         self.fail_configure = "Thread is still running."
@@ -1902,7 +1902,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertEqual([name for name, _ in self.calls].count("schedule_task"), 1)
         self.assertIn("could not set the model on", self.stderr)
 
@@ -1913,9 +1913,9 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("could not finish", self.stderr)
-        self.assertIn("re-run agents schedule", self.stderr)
+        self.assertIn("re-run threads schedule", self.stderr)
         self.assertFalse(self.calls[2][1]["enabled"])
         self.assertEqual(
             set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
@@ -1928,7 +1928,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("could not start", self.stderr)
         self.assertIn("setup failed", self.stdout)
 
@@ -1940,12 +1940,12 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             set(self.calls[-1][1]),
             {"scheduledTaskId", "prompt", "enabled"},
         )
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
 
     def test_a_blocked_task_is_not_run_now(self):
         self.blocked = "webhooks are off"
@@ -1954,12 +1954,12 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertIn("stays blocked", self.stderr)
         self.assertIn("when it clears, re-run", self.stderr)
         self.assertIn("blocked", self.stdout)
-        self.assertIn(agents.SETUP_MARKER, self.calls[-1][1]["prompt"])
+        self.assertIn(threads.SETUP_MARKER, self.calls[-1][1]["prompt"])
         self.assertFalse(self.calls[-1][1]["enabled"])
 
     def test_a_failed_first_run_leaves_the_task_disabled(self):
@@ -1969,7 +1969,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertFalse(self.calls[2][1]["enabled"])
         self.assertNotIn(
             {"scheduledTaskId": "scheduled-task:1", "enabled": True},
@@ -1983,7 +1983,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "projectId": "p1",
                 "enabled": False,
-                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
             }
         ]
 
@@ -1991,7 +1991,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.calls[2][1]["scheduledTaskId"], "scheduled-task:1")
         self.assertFalse(self.calls[2][1]["enabled"])
         self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
@@ -2009,7 +2009,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "enabled": False,
                 "boundThreadId": self.thread,
-                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
             }
         ]
 
@@ -2017,10 +2017,10 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertNotIn("run_scheduled_task_now", [name for name, _ in self.calls])
-        self.assertIn(agents.SETUP_MARKER, self.calls[2][1]["prompt"])
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+        self.assertIn(threads.SETUP_MARKER, self.calls[2][1]["prompt"])
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
         self.assertEqual(
             set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
         )
@@ -2033,7 +2033,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.fail_finish = None
         self.started = False
         self.tasks = [
@@ -2042,7 +2042,7 @@ class ScheduleCommand(unittest.TestCase):
                 "title": "TITLE",
                 "projectId": "p1",
                 "enabled": False,
-                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
             }
         ]
 
@@ -2050,7 +2050,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("run_scheduled_task_now", [name for name, _ in self.calls])
         self.assertEqual(
             set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
@@ -2064,7 +2064,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.fail_snooze = None
         self.bound = self.thread
         self.tasks = [
@@ -2074,7 +2074,7 @@ class ScheduleCommand(unittest.TestCase):
                 "projectId": "p1",
                 "enabled": False,
                 "boundThreadId": self.thread,
-                "prompt": agents.pointer_prompt(self.prompt, self.root, setup=True),
+                "prompt": threads.pointer_prompt(self.prompt, self.root, setup=True),
             }
         ]
 
@@ -2082,7 +2082,7 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls].count("t3_thread_organize"),
             2,
@@ -2098,8 +2098,8 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.stderr)
+        self.assertEqual(status, threads.EXIT_FAILED)
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.stderr)
         self.assertNotIn(
             {"scheduledTaskId": "scheduled-task:1", "enabled": True},
             [arguments for _, arguments in self.calls],
@@ -2112,13 +2112,13 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("still running", self.stderr)
         self.assertEqual(
             set(self.calls[-1][1]), {"scheduledTaskId", "prompt", "enabled"}
         )
         self.assertTrue(self.calls[-1][1]["enabled"])
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", self.calls[-1][1]["prompt"])
 
     def test_list_survives_a_title_failure(self):
         self.fail_projects = "projects down"
@@ -2136,7 +2136,7 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--list"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("TITLE", self.stdout)
         self.assertIn("project titles unavailable", self.stderr)
 
@@ -2162,14 +2162,14 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--cancel", "dead"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             self.calls[1][1]["scheduledTaskId"],
             "scheduled-task:01234567-89ab-cdef-0123-456789abcdef",
         )
 
     def test_list_with_a_missing_project_exits_2(self):
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["schedule", "--list", "--project", "no-such-project"])
 
         self.assertIn("no project", str(caught.exception))
@@ -2190,7 +2190,7 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--list"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         header = self.stdout.splitlines()[0].split()
         self.assertEqual(
             header,
@@ -2215,7 +2215,7 @@ class ScheduleCommand(unittest.TestCase):
             for name, arguments in self.calls
             if name == "schedule_task" and "prompt" in arguments
         ][-1]["prompt"]
-        self.assertIn(f"{agents.SELF} snooze {self.thread}", prompt)
+        self.assertIn(f"{threads.SELF} snooze {self.thread}", prompt)
         self.assertIn("`" + str(self.prompt) + "`", prompt)
 
     def test_list_prints_tasks(self):
@@ -2234,25 +2234,25 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--list", "--json"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         payload = json.loads(self.stdout)
         self.assertEqual(set(payload), {"tasks"})
         self.assertEqual(payload["tasks"][0]["title"], "TITLE")
         self.assertNotIn("schedule_task", [name for name, _ in self.calls])
 
     def test_list_queries_only_homelab(self):
-        self.install(agents, "links", lambda: {"asus": "env-asus"})
+        self.install(threads, "links", lambda: {"asus": "env-asus"})
         seen = []
 
         def run_mcp(entry, action):
             seen.append(entry["name"])
             return asyncio.run(action(object()))
 
-        self.install(agents.t3mcp, "run_mcp", run_mcp)
+        self.install(threads.t3mcp, "run_mcp", run_mcp)
 
         status = self.capture(["schedule", "--list"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(seen, ["homelab"])
 
     def test_cancel_queries_only_homelab(self):
@@ -2266,29 +2266,29 @@ class ScheduleCommand(unittest.TestCase):
                 "lastRunStatus": "never",
             }
         ]
-        self.install(agents, "links", lambda: {"asus": "env-asus"})
+        self.install(threads, "links", lambda: {"asus": "env-asus"})
         seen = []
 
         def one(entry, tool, **arguments):
             seen.append(entry["name"])
             return asyncio.run(self.call_tool(object(), tool, arguments))
 
-        self.install(agents.t3mcp, "one", one)
+        self.install(threads.t3mcp, "one", one)
 
         status = self.capture(["schedule", "--cancel", "TITLE"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(seen, ["homelab"])
 
     def test_a_missing_token_refuses_a_schedule(self):
         def missing():
-            raise agents.t3mcp.Failure("no token for homelab")
+            raise threads.t3mcp.Failure("no token for homelab")
 
-        self.install(agents, "homelab", missing)
+        self.install(threads, "homelab", missing)
 
         status = self.main_status(["schedule", "--list"])
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("no token for homelab", self.stderr)
         self.assertNotIn("--server", self.stderr)
 
@@ -2296,19 +2296,19 @@ class ScheduleCommand(unittest.TestCase):
             ["schedule", "prompts/TITLE.md", "30m", "--project", str(self.root)]
         )
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("no token for homelab", self.stderr)
         self.assertNotIn("schedule_task", [name for name, _ in self.calls])
 
     def test_list_with_a_tool_failure_exits_1(self):
         def run_mcp(entry, action):
-            raise agents.t3mcp.Failure("down")
+            raise threads.t3mcp.Failure("down")
 
-        self.install(agents.t3mcp, "run_mcp", run_mcp)
+        self.install(threads.t3mcp, "run_mcp", run_mcp)
 
         status = self.main_status(["schedule", "--list"])
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("down", self.stderr)
 
     def test_cancel_deletes_and_settles(self):
@@ -2325,7 +2325,7 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--cancel", "TITLE"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls],
             ["list_scheduled_tasks", "delete_scheduled_task", "t3_thread_organize"],
@@ -2350,7 +2350,7 @@ class ScheduleCommand(unittest.TestCase):
 
         status = self.capture(["schedule", "--cancel", "01234567"])
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(self.calls[1][1], {"scheduledTaskId": task_id})
 
     def test_cancel_refuses_two_titles(self):
@@ -2359,7 +2359,7 @@ class ScheduleCommand(unittest.TestCase):
             {"scheduledTaskId": "scheduled-task:b", "title": "dup"},
         ]
 
-        with self.assertRaises(agents.Usage) as caught:
+        with self.assertRaises(threads.Usage) as caught:
             self.capture(["schedule", "--cancel", "dup"])
 
         self.assertIn("2 scheduled tasks match", str(caught.exception))
@@ -2367,25 +2367,25 @@ class ScheduleCommand(unittest.TestCase):
     def test_cancel_with_no_match_exits_2(self):
         status = self.main_status(["schedule", "--cancel", "NOPE"])
 
-        self.assertEqual(status, agents.EXIT_USAGE)
+        self.assertEqual(status, threads.EXIT_USAGE)
         self.assertIn("no scheduled task matches", self.stderr)
 
     def test_cancel_with_a_tool_failure_exits_1(self):
         def one(entry, tool, **arguments):
-            raise agents.t3mcp.Failure("down")
+            raise threads.t3mcp.Failure("down")
 
-        self.install(agents.t3mcp, "one", one)
+        self.install(threads.t3mcp, "one", one)
 
         status = self.main_status(["schedule", "--cancel", "TITLE"])
 
-        self.assertEqual(status, agents.EXIT_FAILED)
+        self.assertEqual(status, threads.EXIT_FAILED)
         self.assertIn("down", self.stderr)
 
     def test_schedule_rejects_a_server_flag(self):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             with self.assertRaises(SystemExit) as caught:
-                agents.parse(
+                threads.parse(
                     ["schedule", "prompts/TITLE.md", "30m", "--server", "asus"]
                 )
 
@@ -2396,11 +2396,11 @@ class ScheduleCommand(unittest.TestCase):
 class PulseFetch(unittest.TestCase):
     def setUp(self):
         self.entry = {"name": "homelab"}
-        self.args = agents.parse(["ps"])
-        self.install(agents, "threads_of", self.threads_of)
-        self.install(agents, "projects_on", self.projects_on)
+        self.args = threads.parse(["ps"])
+        self.install(threads, "threads_of", self.threads_of)
+        self.install(threads, "projects_on", self.projects_on)
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
@@ -2436,24 +2436,24 @@ class PulseFetch(unittest.TestCase):
             self.assertEqual(arguments, {})
             return {"tasks": [task]}
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        page, _ = threads.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [task])
         self.assertNotIn("scheduledError", page)
 
     def test_fetch_threads_warns_when_the_tool_is_missing(self):
         async def call_tool(session, name, arguments):
-            raise agents.t3mcp.Failure("unknown tool")
+            raise threads.t3mcp.Failure("unknown tool")
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        page, _ = threads.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [])
         self.assertEqual(page["scheduledError"], "unknown tool")
 
     def test_a_project_filter_is_sent_to_the_task_list(self):
-        self.args = agents.parse(["ps", "--project", "P"])
+        self.args = threads.parse(["ps", "--project", "P"])
 
         async def projects(session, env=None):
             return [{"id": "p1", "title": "P", "workspaceRoot": "/x"}]
@@ -2463,9 +2463,9 @@ class PulseFetch(unittest.TestCase):
             self.assertEqual(arguments, {"projectId": "p1"})
             return {"tasks": []}
 
-        self.install(agents, "projects_on", projects)
-        self.install(agents.t3mcp, "call_tool", call_tool)
-        page, _ = agents.fetch_threads("homelab", self.entry, None, self.args)
+        self.install(threads, "projects_on", projects)
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        page, _ = threads.fetch_threads("homelab", self.entry, None, self.args)
 
         self.assertEqual(page["scheduledTasks"], [])
 
@@ -2474,7 +2474,7 @@ class PulseSchedule(unittest.TestCase):
     def setUp(self):
         self.entry = {"name": "homelab", "access": "full-access"}
         self.install(
-            agents,
+            threads,
             "routed_entries",
             lambda: [("homelab", self.entry, None)],
         )
@@ -2493,7 +2493,7 @@ class PulseSchedule(unittest.TestCase):
             "settled": False,
             "status": "idle",
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         task = {
             "scheduledTaskId": "scheduled-task:1",
@@ -2508,12 +2508,12 @@ class PulseSchedule(unittest.TestCase):
         def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
-        self.install(agents, "fetch_threads", fetch)
+        self.install(threads, "fetch_threads", fetch)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            status = agents.command_ps(agents.parse(["ps"]))
+            status = threads.command_ps(threads.parse(["ps"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("every 30m", out.getvalue())
         self.assertIn("Nightly", out.getvalue())
 
@@ -2534,12 +2534,12 @@ class PulseSchedule(unittest.TestCase):
                 "scheduledError": "list_scheduled_tasks: unknown tool",
             }, {"p1": "P"}
 
-        self.install(agents, "fetch_threads", fetch)
+        self.install(threads, "fetch_threads", fetch)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = agents.command_ps(agents.parse(["ps"]))
+            status = threads.command_ps(threads.parse(["ps"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("schedules unavailable", err.getvalue())
         self.assertIn("Nightly", out.getvalue())
 
@@ -2559,9 +2559,9 @@ class PulseSchedule(unittest.TestCase):
                 ]
             }, {"p1": "P"}
 
-        self.install(agents, "fetch_threads", fetch)
+        self.install(threads, "fetch_threads", fetch)
         self.install(
-            agents,
+            threads,
             "routed_entries",
             lambda: [
                 ("homelab", self.entry, None),
@@ -2570,30 +2570,30 @@ class PulseSchedule(unittest.TestCase):
         )
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            status = agents.command_ps(agents.parse(["ps"]))
+            status = threads.command_ps(threads.parse(["ps"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("homelab/", out.getvalue())
         self.assertIn("asus/", out.getvalue())
 
     def test_ps_marks_an_unlinked_machine(self):
         self.install(
-            agents,
+            threads,
             "routed_entries",
             lambda: [("homelab", self.entry, None), ("asus", None, None)],
         )
         self.install(
-            agents,
+            threads,
             "fetch_threads",
             lambda name, entry, env, args: ({"threads": []}, {}),
         )
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = agents.command_ps(agents.parse(["ps"]))
+            status = threads.command_ps(threads.parse(["ps"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("not linked", out.getvalue())
-        self.assertIn(agents.t3mcp.LINK_HELP, out.getvalue())
+        self.assertIn(threads.t3mcp.LINK_HELP, out.getvalue())
 
     def test_ps_joins_a_bound_id_with_an_mcp_prefix(self):
         thread = {
@@ -2604,7 +2604,7 @@ class PulseSchedule(unittest.TestCase):
             "settled": False,
             "status": "idle",
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         task = {
             "scheduledTaskId": "scheduled-task:1",
@@ -2619,12 +2619,12 @@ class PulseSchedule(unittest.TestCase):
         def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
-        self.install(agents, "fetch_threads", fetch)
+        self.install(threads, "fetch_threads", fetch)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            status = agents.command_ps(agents.parse(["ps"]))
+            status = threads.command_ps(threads.parse(["ps"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("every 30m", out.getvalue())
 
     def test_ps_json_carries_the_scheduled_tasks(self):
@@ -2636,7 +2636,7 @@ class PulseSchedule(unittest.TestCase):
             "settled": False,
             "status": "idle",
             "snoozed": True,
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         task = {
             "scheduledTaskId": "scheduled-task:1",
@@ -2651,20 +2651,20 @@ class PulseSchedule(unittest.TestCase):
         def fetch(name, entry, env, args):
             return {"threads": [thread], "scheduledTasks": [task]}, {"p1": "P"}
 
-        self.install(agents, "fetch_threads", fetch)
+        self.install(threads, "fetch_threads", fetch)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            status = agents.command_ps(agents.parse(["ps", "--json"]))
+            status = threads.command_ps(threads.parse(["ps", "--json"]))
 
-        self.assertEqual(status, agents.EXIT_OK)
+        self.assertEqual(status, threads.EXIT_OK)
         payload = json.loads(out.getvalue())
         self.assertEqual(payload["homelab"]["scheduledTasks"][0]["title"], "Nightly")
 
 
 class Routing(unittest.TestCase):
     def setUp(self):
-        agents._LINKS = None
-        self.addCleanup(setattr, agents, "_LINKS", None)
+        threads._LINKS = None
+        self.addCleanup(setattr, threads, "_LINKS", None)
 
     def install(self, owner, name, value):
         original = getattr(owner, name)
@@ -2672,19 +2672,19 @@ class Routing(unittest.TestCase):
         self.addCleanup(setattr, owner, name, original)
 
     def test_args_for_injects_the_route_env(self):
-        arguments = agents.args_for("env-asus", "t3_thread_list", {"limit": 1})
+        arguments = threads.args_for("env-asus", "t3_thread_list", {"limit": 1})
         self.assertEqual(arguments, {"limit": 1, "environmentId": "env-asus"})
 
     def test_args_for_never_overwrites_a_user_value(self):
-        arguments = agents.args_for(
+        arguments = threads.args_for(
             "env-route", "t3_thread_list", {"environmentId": "env-user"}
         )
         self.assertEqual(arguments["environmentId"], "env-user")
 
     def test_args_for_skips_tools_without_an_environment(self):
-        for tool in agents.t3mcp.NO_ENV_TOOLS:
+        for tool in threads.t3mcp.NO_ENV_TOOLS:
             self.assertEqual(
-                agents.args_for("env-asus", tool, {}), {}
+                threads.args_for("env-asus", tool, {}), {}
             )
 
     def test_call_adds_the_env_once(self):
@@ -2694,34 +2694,34 @@ class Routing(unittest.TestCase):
             seen.update(arguments)
             return {}
 
-        self.install(agents.t3mcp, "call_tool", call_tool)
-        asyncio.run(agents.call(object(), "t3_thread_list", {}, "env-asus"))
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        asyncio.run(threads.call(object(), "t3_thread_list", {}, "env-asus"))
         self.assertEqual(seen, {"environmentId": "env-asus"})
 
     def test_links_caches_one_lookup(self):
         lookups = []
         home = {"name": "homelab", "url": "http://h", "token": "t"}
-        self.install(agents, "homelab", lambda: ("homelab", home))
+        self.install(threads, "homelab", lambda: ("homelab", home))
 
         async def fake_call_tool(session, name, arguments):
             lookups.append(name)
             return {"links": [{"label": "asus", "environmentId": "env-a"}]}
 
-        self.install(agents.t3mcp, "call_tool", fake_call_tool)
+        self.install(threads.t3mcp, "call_tool", fake_call_tool)
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
-        self.assertEqual(agents.links(), {"asus": "env-a"})
-        self.assertEqual(agents.links(), {"asus": "env-a"})
+        self.assertEqual(threads.links(), {"asus": "env-a"})
+        self.assertEqual(threads.links(), {"asus": "env-a"})
         self.assertEqual(lookups, ["t3_environment_links"])
 
     def test_routed_entries_routes_asus_through_the_link(self):
         home = {"name": "homelab", "url": "http://h", "token": "t"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
-        self.install(agents, "links", lambda: {"asus": "env-link"})
-        states = agents.routed_entries()
+        self.install(threads.t3mcp, "home_entry", lambda: home)
+        self.install(threads, "links", lambda: {"asus": "env-link"})
+        states = threads.routed_entries()
         self.assertEqual(
             states,
             [
@@ -2732,79 +2732,79 @@ class Routing(unittest.TestCase):
 
     def test_routed_entries_leaves_asus_without_an_entry_when_unlinked(self):
         home = {"name": "homelab"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
-        self.install(agents, "links", lambda: {})
+        self.install(threads.t3mcp, "home_entry", lambda: home)
+        self.install(threads, "links", lambda: {})
         self.assertEqual(
-            agents.routed_entries(),
+            threads.routed_entries(),
             [("homelab", home, None), ("asus", None, None)],
         )
 
     def test_a_homelab_failure_is_homelabs_own_error(self):
         home = {"name": "homelab"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
+        self.install(threads.t3mcp, "home_entry", lambda: home)
 
         def offline():
-            raise agents.t3mcp.Failure("homelab MCP call failed: offline")
+            raise threads.t3mcp.Failure("homelab MCP call failed: offline")
 
-        self.install(agents, "links", offline)
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.routed_entries()
+        self.install(threads, "links", offline)
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.routed_entries()
 
         message = str(caught.exception)
         self.assertIn("homelab MCP call failed", message)
         self.assertNotIn("asus", message)
-        self.assertNotIn(agents.t3mcp.LINK_HELP, message)
+        self.assertNotIn(threads.t3mcp.LINK_HELP, message)
 
     def test_routed_entries_lets_an_unexpected_error_through(self):
         home = {"name": "homelab"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
+        self.install(threads.t3mcp, "home_entry", lambda: home)
 
         def boom():
             raise ValueError("bug")
 
-        self.install(agents, "links", boom)
+        self.install(threads, "links", boom)
         with self.assertRaises(ValueError):
-            agents.routed_entries()
+            threads.routed_entries()
 
     def test_picked_routes_asus_through_homelab(self):
         home = {"name": "homelab", "url": "http://h", "token": "t"}
-        self.install(agents, "homelab", lambda: ("homelab", home))
-        self.install(agents, "links", lambda: {"asus": "env-link"})
+        self.install(threads, "homelab", lambda: ("homelab", home))
+        self.install(threads, "links", lambda: {"asus": "env-link"})
         self.assertEqual(
-            agents.picked("asus"), ("asus", dict(home, name="asus"), "env-link")
+            threads.picked("asus"), ("asus", dict(home, name="asus"), "env-link")
         )
 
     def test_picked_rejects_an_unknown_server(self):
-        self.install(agents, "homelab", lambda: ("homelab", {"name": "x"}))
-        with self.assertRaises(agents.Usage):
-            agents.picked("nope")
+        self.install(threads, "homelab", lambda: ("homelab", {"name": "x"}))
+        with self.assertRaises(threads.Usage):
+            threads.picked("nope")
 
     def test_picked_reports_not_linked_with_the_shared_hint(self):
         home = {"name": "homelab"}
-        self.install(agents, "homelab", lambda: ("homelab", home))
-        self.install(agents, "links", lambda: {})
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
-            agents.picked("asus")
-        self.assertIn(agents.t3mcp.LINK_HELP, str(caught.exception))
+        self.install(threads, "homelab", lambda: ("homelab", home))
+        self.install(threads, "links", lambda: {})
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            threads.picked("asus")
+        self.assertIn(threads.t3mcp.LINK_HELP, str(caught.exception))
 
     def test_resolve_routes_a_link_through_homelab(self):
         home = {"name": "homelab", "url": "http://h", "token": "t"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
+        self.install(threads.t3mcp, "home_entry", lambda: home)
 
         def one(entry, tool, **arguments):
             self.assertEqual(tool, "t3_environment_links")
             return {"links": [{"label": "asus", "environmentId": "env-link"}]}
 
-        self.install(agents.t3mcp, "one", one)
-        name, entry, env = agents.t3mcp.resolve("asus")
+        self.install(threads.t3mcp, "one", one)
+        name, entry, env = threads.t3mcp.resolve("asus")
         self.assertEqual(name, "asus")
         self.assertEqual(entry["url"], "http://h")
         self.assertEqual(env, "env-link")
 
     def test_resolve_keeps_homelab_local(self):
         home = {"name": "homelab", "url": "http://h", "token": "t"}
-        self.install(agents.t3mcp, "home_entry", lambda: home)
-        self.assertEqual(agents.t3mcp.resolve(None), ("homelab", home, None))
+        self.install(threads.t3mcp, "home_entry", lambda: home)
+        self.assertEqual(threads.t3mcp.resolve(None), ("homelab", home, None))
 
     def test_command_call_keeps_a_user_environment_id(self):
         arguments = {"environmentId": "env-user"}
@@ -2814,7 +2814,7 @@ class Routing(unittest.TestCase):
         self.assertEqual(merged["environmentId"], "env-user")
 
     def test_no_env_tools_shape(self):
-        tools = agents.t3mcp.NO_ENV_TOOLS
+        tools = threads.t3mcp.NO_ENV_TOOLS
         self.assertIsInstance(tools, frozenset)
         self.assertIn("t3_environment_links", tools)
         self.assertTrue(tools)
@@ -2839,7 +2839,7 @@ class LibraryHelpers(unittest.TestCase):
         self.calls.append((name, arguments))
         if name == "t3_thread_send":
             if self.fail_send is not None:
-                raise agents.t3mcp.Failure(self.fail_send)
+                raise threads.t3mcp.Failure(self.fail_send)
             return {"sequence": 7}
         if name == "t3_project_list":
             return {"projects": self.projects, "nextCursor": None}
@@ -2857,18 +2857,18 @@ class LibraryHelpers(unittest.TestCase):
                 action(object(), None, "homelab", thread)
             )
 
-        self.install(agents, "on_agent", on_agent)
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads, "on_agent", on_agent)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            result = agents.send_text(thread_id, message)
+            result = threads.send_text(thread_id, message)
         self.assertEqual(out.getvalue(), "")
         return result, seen
 
     def test_send_text_sends_and_restores_a_launch_snooze(self):
         thread = {
             "threadId": "thread-1",
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
 
         result, seen = self.send_with(thread)
@@ -2887,7 +2887,7 @@ class LibraryHelpers(unittest.TestCase):
                     {
                         "threadId": "thread-1",
                         "action": "snooze",
-                        "snoozedUntil": agents.SNOOZE_UNTIL,
+                        "snoozedUntil": threads.SNOOZE_UNTIL,
                     },
                 ),
             ],
@@ -2918,29 +2918,29 @@ class LibraryHelpers(unittest.TestCase):
             ("thread-1", None),
         ]:
             with self.subTest(thread_id=thread_id, message=message):
-                with self.assertRaises(agents.Usage):
-                    agents.send_text(thread_id, message)
+                with self.assertRaises(threads.Usage):
+                    threads.send_text(thread_id, message)
 
     def test_send_text_raises_when_the_send_fails(self):
         self.fail_send = "no such thread"
         thread = {"threadId": "thread-1"}
 
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.send_with(thread)
         self.assertIn("no such thread", str(caught.exception))
         self.assertEqual(self.calls[0][0], "t3_thread_send")
 
-    def resolve_with(self, projects, threads, project="P", thread="T"):
+    def resolve_with(self, projects, rows, project="P", thread="T"):
         self.projects = projects
-        self.threads = threads
-        self.install(agents, "homelab", lambda: ("homelab", {"name": "homelab"}))
+        self.threads = rows
+        self.install(threads, "homelab", lambda: ("homelab", {"name": "homelab"}))
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
-        return agents.resolve_thread(project, thread)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
+        return threads.resolve_thread(project, thread)
 
     def test_resolve_thread_returns_the_live_match(self):
         projects = [
@@ -2948,13 +2948,13 @@ class LibraryHelpers(unittest.TestCase):
             {"id": "p2", "title": "P", "archivedAt": "2026-01-01"},
             {"id": "p3", "title": "P", "deletedAt": "2026-01-01"},
         ]
-        threads = [
+        rows = [
             {"threadId": "live-1", "title": "T", "settled": False},
             {"threadId": "old-1", "title": "T", "settled": True},
             {"threadId": "other-1", "title": "Other", "settled": False},
         ]
 
-        self.assertEqual(self.resolve_with(projects, threads), "live-1")
+        self.assertEqual(self.resolve_with(projects, rows), "live-1")
         project_call = next(
             args for name, args in self.calls if name == "t3_project_list"
         )
@@ -2966,11 +2966,11 @@ class LibraryHelpers(unittest.TestCase):
         self.assertNotIn("cursor", project_call)
 
     def test_resolve_thread_wants_one_project(self):
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.resolve_with([], [])
         self.assertIn("0 projects", str(caught.exception))
 
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.resolve_with(
                 [{"id": "p1", "title": "P"}, {"id": "p2", "title": "P"}],
                 [],
@@ -2979,18 +2979,18 @@ class LibraryHelpers(unittest.TestCase):
 
     def test_resolve_thread_wants_one_live_thread(self):
         projects = [{"id": "p1", "title": "P"}]
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.resolve_with(projects, [])
         self.assertIn("0 threads", str(caught.exception))
 
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.resolve_with(
                 projects,
                 [{"threadId": "old-1", "title": "T", "settled": True}],
             )
         self.assertIn("0 threads", str(caught.exception))
 
-        with self.assertRaises(agents.t3mcp.Failure) as caught:
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
             self.resolve_with(
                 projects,
                 [
@@ -3003,7 +3003,7 @@ class LibraryHelpers(unittest.TestCase):
     def test_send_text_passes_dash_literally_to_the_transport(self):
         thread = {
             "threadId": "thread-1",
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
 
         result, _ = self.send_with(thread, message="-")
@@ -3017,25 +3017,25 @@ class LibraryHelpers(unittest.TestCase):
     def test_send_text_failed_resnooze_leaves_stdout_and_stderr_empty(self):
         thread = {
             "threadId": "thread-1",
-            "snoozedUntil": agents.SNOOZE_UNTIL,
+            "snoozedUntil": threads.SNOOZE_UNTIL,
         }
         attempted = []
 
         async def failing_snooze(session, thread_id, env=None):
             attempted.append(thread_id)
-            raise agents.t3mcp.Failure("busy")
+            raise threads.t3mcp.Failure("busy")
 
         def on_agent(target, verb, action):
             return "homelab", thread, asyncio.run(
                 action(object(), None, "homelab", thread)
             )
 
-        self.install(agents, "snooze", failing_snooze)
-        self.install(agents, "on_agent", on_agent)
-        self.install(agents.t3mcp, "call_tool", self.call_tool)
+        self.install(threads, "snooze", failing_snooze)
+        self.install(threads, "on_agent", on_agent)
+        self.install(threads.t3mcp, "call_tool", self.call_tool)
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            result = agents.send_text("thread-1", "hello")
+            result = threads.send_text("thread-1", "hello")
         self.assertEqual(result, {"sequence": 7})
         self.assertEqual(attempted, ["thread-1"])
         self.assertEqual(out.getvalue(), "")
@@ -3069,14 +3069,14 @@ class LibraryHelpers(unittest.TestCase):
                 return pages.pop(0)
             raise AssertionError(f"unexpected tool {name}")
 
-        self.install(agents, "homelab", lambda: ("homelab", {"name": "homelab"}))
+        self.install(threads, "homelab", lambda: ("homelab", {"name": "homelab"}))
         self.install(
-            agents.t3mcp,
+            threads.t3mcp,
             "run_mcp",
             lambda entry, action: asyncio.run(action(object())),
         )
-        self.install(agents.t3mcp, "call_tool", call_tool)
-        self.assertEqual(agents.resolve_thread("P", "T"), "live-2")
+        self.install(threads.t3mcp, "call_tool", call_tool)
+        self.assertEqual(threads.resolve_thread("P", "T"), "live-2")
         self.assertEqual(pages, [])
         thread_calls = [
             args for name, args in self.calls if name == "t3_thread_list"
@@ -3094,8 +3094,8 @@ class LibraryHelpers(unittest.TestCase):
             ("P", None),
         ]:
             with self.subTest(project=project, thread=thread):
-                with self.assertRaises(agents.Usage):
-                    agents.resolve_thread(project, thread)
+                with self.assertRaises(threads.Usage):
+                    threads.resolve_thread(project, thread)
 
 
 if __name__ == "__main__":
