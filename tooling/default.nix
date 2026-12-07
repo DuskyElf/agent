@@ -5,6 +5,8 @@
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 test-fetch.py              the fetch tests, against local servers
 #   python3 test-agents.py             the agents state, launch, schedule and flag tests, no server
+#   python3 test-discord.py            the thin discord client's local checks, no service
+#   python3 test-discord-service.py    the service helpers and request routing, no network
 #
 # This directory holds this file, `build`, and one `<name>.py` per Python tool.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
@@ -121,10 +123,10 @@ let
 
   # mcp is t3mcp.py's transport, and httpx2 the client type its current
   # streamable_http_client takes. Keep them paired so a nixpkgs bump cannot
-  # leave t3mcp building a timeout of the wrong type. The older httpx stays
-  # for discord.py and the tool tests that import it directly.
-  # discordpy is discord watch's realtime transport: the gateway listener,
-  # the DM history it catches up on, and the typing hint.
+  # leave t3mcp building a timeout of the wrong type. httpx is the Discord
+  # HTTP client in discord-bot-service, and the tool tests that import one
+  # directly. discordpy is discord-bot-service's realtime transport: the
+  # gateway listener, the DM history it catches up on, and the typing hint.
   pythonEnv = python.withPackages (_: [
     crawl4ai
     ps.discordpy
@@ -218,6 +220,9 @@ let
       variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
     };
     discord = mkTool { name = "discord"; };
+    # discord-bot-service is the one long-lived Discord process: the gateway
+    # forwarder plus the send/read socket the `discord` client talks to.
+    discord-bot-service = mkTool { name = "discord-bot-service"; };
     # puck_pfp draws the Discord bot's profile pictures, standard library only.
     puck_pfp = mkTool { name = "puck_pfp"; };
     t3mcp = mkTool { name = "t3mcp"; };
