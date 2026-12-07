@@ -681,9 +681,9 @@ def main(argv=None):
     retire = sub.add_parser("retire", help="delete the bot channel, keep its file")
     retire.add_argument("name", help="the bot name")
 
-    group = sub.add_parser("group", help="create, retire, or edit a group channel")
-    group.add_argument("target", help="create, retire, or a channel id")
-    group.add_argument("value", nargs="?", help="name for create, id for retire")
+    group = sub.add_parser("group", help="group create NAME, group retire ID, group ID --add BOT, group ID --remove BOT")
+    group.add_argument("target", help="create, retire, or a channel id", metavar="ID|create|retire")
+    group.add_argument("value", nargs="?", help="NAME for create, channel id for retire", metavar="NAME|ID")
     group.add_argument("--add", help="a bot name to add")
     group.add_argument("--remove", help="a bot name to remove")
 
