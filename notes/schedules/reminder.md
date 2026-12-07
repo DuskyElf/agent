@@ -17,4 +17,5 @@ reschedule.
 ## The next
 
 Drop the sent reminder from the line. Reminders left means arm the next one:
-`threads schedule notes/schedules/reminder.md HH:MM`. None left means stop.
+find own id via `threads ps --search reminder`, then
+`threads schedule <id> notes/schedules/reminder.md HH:MM`. None left means stop.

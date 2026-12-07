@@ -32,7 +32,7 @@ For every coding task, before completing read `notes/code-review.md` and Review 
 
 The notes' map is at `notes/README.md`, which is like the entry point of the notes' world. Read it before a job. How a run talks to me, and ends in the inbox or in snooze, is in `notes/talking-in-user-inbox.md`.
 
-Scheduled prompts live in `notes/schedules/`. Run `threads schedule notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent`, and it titles the task by the file stem.
+Scheduled prompts live in `notes/schedules/`. Run `threads schedule TID notes/schedules/NAME.md SCHEDULE` from `~/.pi/agent` with an existing thread id, and it titles the task by the file stem.
 
 You manage my life, not just my machines: my sleep plan, habits and daily log live in `notes/personal/life.md`, the machine state (wake, reminders, last check) in the `life:` line of `notes/state/heartbeat-state.md`, auto scheduled by `notes/schedules/morning-brief.md`, `evening-check.md` and `reminder.md`.
 

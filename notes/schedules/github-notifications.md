@@ -1,6 +1,6 @@
 # github-notifications
 
-Its own schedule: `threads schedule notes/schedules/github-notifications.md 8h`.
+Its own schedule: find id via `threads ps --search github-notifications`, then `threads schedule <id> notes/schedules/github-notifications.md 8h`. If none, `threads start github-notifications` with a one-line snooze-until-woken brief first, then schedule onto it.
 
 It has no fixed run time, so do not reason about the time of day. It is its own
 scheduled thread, not a job for the heartbeat. Its whole job is bookkeeping:

@@ -148,7 +148,8 @@ the shortest delay that fits:
 
 Never sleep past the next due task; 4h is the cap.
 
-    threads schedule notes/schedules/heartbeat.md <delay>
+    threads ps --search heartbeat  # own id
+    threads schedule <id> notes/schedules/heartbeat.md <delay>
 
 Then overwrite the line:
 

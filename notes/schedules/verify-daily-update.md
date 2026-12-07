@@ -1,6 +1,6 @@
 # verify-daily-update
 
-Its own schedule: `threads schedule notes/schedules/verify-daily-update.md 04:00`.
+Its own schedule: find id via `threads ps --search verify-daily-update`, then `threads schedule <id> notes/schedules/verify-daily-update.md 04:00`. If none, `threads start verify-daily-update` with a one-line snooze-until-woken brief first, then schedule onto it.
 
 It is its own scheduled thread, not a job for the heartbeat: a few commands
 and one decision, not a job for a child. The box is the homelab, where the daily

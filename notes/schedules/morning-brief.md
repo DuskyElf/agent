@@ -1,7 +1,7 @@
 # morning-brief
 
 Its own schedule: none fixed. The evening check sets it nightly to the planned
-wake: `threads schedule notes/schedules/morning-brief.md 2026-12-07T06:50:00+05:30`.
+wake: find id via `threads ps --search morning-brief`, then `threads schedule <id> notes/schedules/morning-brief.md 2026-12-07T06:50:00+05:30`. If none, `threads start morning-brief` with a one-line snooze-until-woken brief first, then schedule onto it.
 Re-running the same title updates the task.
 
 Brief me for the day over Discord DM. Work in the live project root,
@@ -30,6 +30,8 @@ order stands. Writes wait for my explicit yes.
 ## The reminders
 
 Write the day's nudges into the `life:` line as
-`reminders: HH:MM text; HH:MM text`, then arm the first:
-`threads schedule notes/schedules/reminder.md HH:MM`. One nudge per block that
+`reminders: HH:MM text; HH:MM text`, then arm the first: find id via `threads ps --search reminder`, then
+`threads schedule <id> notes/schedules/reminder.md HH:MM`. If none,
+`threads start reminder` with a one-line snooze-until-woken brief first,
+then schedule onto it. One nudge per block that
 has a start time. No blocks means no reminders.
