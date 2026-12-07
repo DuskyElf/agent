@@ -211,8 +211,18 @@ def read_files(paths):
     return [(os.path.basename(path) or "file", read_file(path)) for path in paths]
 
 
-def send_problem(text, paths):
+def send_problem(text, paths, channel=None, bot=None):
     """The one-line refusal for this send, or "" when it may go."""
+    if channel is not None:
+        if not isinstance(channel, str) or not channel.strip():
+            return "discord: channel needs an id"
+        if not channel.strip().isdigit():
+            return "discord: channel must be a channel id"
+    if bot is not None:
+        if not isinstance(bot, str) or not bot.strip():
+            return "discord: --as needs a bot name"
+    if bot is not None and channel is None:
+        return "discord: --as needs --channel"
     if not text.strip() and not paths:
         return "discord: send needs a message or a file"
     if len(text.encode("utf-16-le")) // 2 > MAX_SEND_CHARS:
@@ -770,17 +780,27 @@ class WatchClient(discord.Client):
         await self.guarded(watcher.advance, message)
 
 
+def route_send(channel, bot, text, files):
+    """Channel send stub until slice 2b wires routing."""
+    return {"ok": False, "error": f"discord: channel {channel} not configured"}
+
+
 def ipc_send(request):
     """Post one message for the thin client, answering with its id."""
     text = request.get("text") or ""
     paths = request.get("files") or []
     reply_to = request.get("reply_to") or None
+    channel = request.get("channel")
+    bot = request.get("bot")
     if (not isinstance(text, str) or not isinstance(paths, list)
             or not all(isinstance(path, str) for path in paths)):
         return {"ok": False, "error": "discord: the send request was malformed"}
-    problem = send_problem(text, paths)
+    problem = send_problem(text, paths, channel, bot)
     if problem:
         return {"ok": False, "error": problem}
+    if channel is not None:
+        name = bot.strip() if isinstance(bot, str) else bot
+        return route_send(channel.strip(), name, text, paths)
     try:
         token, user_id = read_keys()
         uploads = read_files(paths)
@@ -793,12 +813,20 @@ def ipc_send(request):
 def ipc_read(request):
     """The lines `discord read` prints, for the thin client."""
     before = request.get("before") or None
+    channel = request.get("channel")
+    if channel is not None:
+        if not isinstance(channel, str) or not channel.strip():
+            return {"ok": False, "error": "discord: channel needs an id"}
+        if not channel.strip().isdigit():
+            return {"ok": False, "error": "discord: channel must be a channel id"}
     try:
         limit = int(request.get("limit", 10))
     except (TypeError, ValueError):
         return {"ok": False, "error": "discord: limit must be a whole number"}
     if limit < 1:
         return {"ok": False, "error": "discord: limit must be 1 or more"}
+    if channel is not None:
+        return {"ok": False, "error": f"discord: channel {channel.strip()} not configured"}
     try:
         lines, warnings = read_lines(limit, before)
         return {"ok": True, "lines": lines, "warnings": warnings}

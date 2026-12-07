@@ -71,6 +71,20 @@ def main():
     check("10 files", tool.send_problem("", [f"/tmp/{n}" for n in range(10)]), "")
     check("11 files", tool.send_problem("", [f"/tmp/{n}" for n in range(11)]),
           "discord: 11 files, Discord takes 10 with one message")
+    check("channel send ok", tool.send_problem("hi", [], "123", None), "")
+    check("channel and bot ok", tool.send_problem("hi", [], "123", "helper"), "")
+    check("empty channel", tool.send_problem("hi", [], "", None),
+          "discord: channel needs an id")
+    check("non-numeric channel", tool.send_problem("hi", [], "general", None),
+          "discord: channel must be a channel id")
+    check("numeric channel type", tool.send_problem("hi", [], 123, None),
+          "discord: channel needs an id")
+    check("empty bot", tool.send_problem("hi", [], "123", "  "),
+          "discord: --as needs a bot name")
+    check("numeric bot type", tool.send_problem("hi", [], "123", 7),
+          "discord: --as needs a bot name")
+    check("bot without channel", tool.send_problem("hi", [], None, "helper"),
+          "discord: --as needs --channel")
 
     check("limit 5", tool.limit_of("5"), 5)
     check("limit 1", tool.limit_of("1"), 1)
@@ -136,6 +150,70 @@ def main():
         check("stub read exit", status, 0)
         check("stub read lines", out.getvalue().splitlines(), reply["lines"])
         check("stub read warnings", errors.getvalue().splitlines(), reply["warnings"])
+
+    def roundtrip(argv, reply):
+        import socket as round_socket
+        import threading as round_threading
+        box = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["DISCORD_STATE"] = tmp
+            sock_path = os.path.join(tmp, "ipc.sock")
+            ready = round_threading.Event()
+
+            def serve_once():
+                sock = round_socket.socket(round_socket.AF_UNIX, round_socket.SOCK_STREAM)
+                sock.bind(sock_path)
+                sock.listen(1)
+                ready.set()
+                conn, _ = sock.accept()
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                box["request"] = json.loads(data.decode("utf-8"))
+                conn.sendall((json.dumps(reply) + "\n").encode("utf-8"))
+                conn.close()
+                sock.close()
+
+            worker = round_threading.Thread(target=serve_once)
+            worker.start()
+            ready.wait(timeout=10)
+            out, errors = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errors):
+                status = tool.main(argv)
+            worker.join(timeout=10)
+            return status, out.getvalue(), errors.getvalue(), box.get("request")
+
+    status, out, _, request = roundtrip(["send", "hello"], {"ok": True, "id": "1"})
+    check("DM send passes through", (status, out.strip(), request),
+          (0, "1", {"op": "send", "text": "hello", "reply_to": None, "files": []}))
+    status, out, _, request = roundtrip(["read"], {"ok": True, "lines": [], "warnings": []})
+    check("DM read passes through", (status, request),
+          (0, {"op": "read", "limit": 10, "before": None}))
+    status, out, _, request = roundtrip(
+        ["send", "hello", "--channel", "123", "--as", "helper"],
+        {"ok": True, "id": "2"})
+    check("channel send passes through", (status, out.strip(), request),
+          (0, "2", {"op": "send", "text": "hello", "reply_to": None,
+                       "files": [], "channel": "123", "bot": "helper"}))
+    status, _, _, request = roundtrip(
+        ["read", "--channel", "123"], {"ok": True, "lines": [], "warnings": []})
+    check("channel read passes through", (status, request),
+          (0, {"op": "read", "limit": 10, "before": None, "channel": "123"}))
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ["DISCORD_STATE"] = tmp
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["send", "hi", "--channel", "general"])
+        check("bad channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: channel must be a channel id"))
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = tool.main(["send", "hi", "--as", "helper"])
+        check("bot without channel stays local", (status, errors.getvalue().strip()),
+              (1, "discord: --as needs --channel"))
 
     failures = 0
     for name, got, wanted in checks:

@@ -107,6 +107,34 @@ def main():
     check("send needs text or file", tool.handle_request(
         {"op": "send", "text": "  ", "files": []}),
         {"ok": False, "error": "discord: send needs a message or a file"})
+    check("bad channel id", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [], "channel": "general"}),
+        {"ok": False, "error": "discord: channel must be a channel id"})
+    check("numeric channel type", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [], "channel": 123})["ok"],
+        False)
+    check("numeric bot type", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [],
+         "channel": "123", "bot": 7})["ok"],
+        False)
+    check("bot without channel", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [], "bot": "helper"}),
+        {"ok": False, "error": "discord: --as needs --channel"})
+    check("channel send is a stub", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [],
+         "channel": "123", "bot": "helper"}),
+        {"ok": False, "error": "discord: channel 123 not configured"})
+    check("route_send stub", tool.route_send("123", "helper", "hi", []),
+        {"ok": False, "error": "discord: channel 123 not configured"})
+    check("channel read is a stub", tool.handle_request(
+        {"op": "read", "limit": 10, "channel": "123"}),
+        {"ok": False, "error": "discord: channel 123 not configured"})
+    check("read bad channel", tool.handle_request(
+        {"op": "read", "limit": 10, "channel": "general"}),
+        {"ok": False, "error": "discord: channel must be a channel id"})
+    check("read numeric channel", tool.handle_request(
+        {"op": "read", "limit": 10, "channel": 5})["ok"],
+        False)
 
     thin_path = os.path.join(HERE, "discord.py")
     thin_spec = importlib.util.spec_from_file_location("discord_thin_tool", thin_path)
@@ -118,6 +146,11 @@ def main():
     for text, paths in [("", []), ("hi", []), ("x" * 2001, []), ("", ["a"] * 11)]:
         check(f"send check agrees on {text[:4]!r}/{len(paths)} files",
               thin.send_problem(text, paths), tool.send_problem(text, paths))
+    for channel, bot in [(None, None), ("123", None), ("123", "helper"),
+                          ("general", None), ("", None), ("123", "  "), (None, "helper")]:
+        check(f"channel check agrees on {channel!r}/{bot!r}",
+              thin.send_problem("hi", [], channel, bot),
+              tool.send_problem("hi", [], channel, bot))
 
     warn = []
     item = {"id": "9", "attachments": [{"filename": "a.png"}]}

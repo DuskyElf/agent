@@ -49,12 +49,22 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
-def send_problem(text, paths):
+def send_problem(text, paths, channel=None, bot=None):
     """The one-line refusal for this send, or "" when it may go.
 
     The service runs the same checks again; this one keeps the error fast
     and identical whether or not the service is up.
     """
+    if channel is not None:
+        if not isinstance(channel, str) or not channel.strip():
+            return "discord: channel needs an id"
+        if not channel.strip().isdigit():
+            return "discord: channel must be a channel id"
+    if bot is not None:
+        if not isinstance(bot, str) or not bot.strip():
+            return "discord: --as needs a bot name"
+    if bot is not None and channel is None:
+        return "discord: --as needs --channel"
     if not text.strip() and not paths:
         return "discord: send needs a message or a file"
     if len(text.encode("utf-16-le")) // 2 > MAX_SEND_CHARS:
@@ -113,7 +123,9 @@ def refused(answer, what):
 def command_send(args):
     text = args.msg
     paths = args.file or []
-    problem = send_problem(text, paths)
+    channel = getattr(args, "channel", None)
+    bot = getattr(args, "as_bot", None)
+    problem = send_problem(text, paths, channel, bot)
     if problem:
         print(problem, file=sys.stderr)
         return 1
@@ -126,6 +138,10 @@ def command_send(args):
             return 1
     request = {"op": "send", "text": text, "reply_to": args.reply_to or None,
                "files": [os.path.abspath(path) for path in paths]}
+    if channel is not None:
+        request["channel"] = channel
+    if bot is not None:
+        request["bot"] = bot
     try:
         answer = exchange(request)
     except ServiceDown as exc:
@@ -139,7 +155,10 @@ def command_send(args):
 
 
 def command_read(args):
+    channel = getattr(args, "channel", None)
     request = {"op": "read", "limit": args.limit, "before": args.before or None}
+    if channel is not None:
+        request["channel"] = channel
     try:
         answer = exchange(request)
     except ServiceDown as exc:
@@ -162,12 +181,15 @@ def main(argv=None):
     send = sub.add_parser("send", help="post a message to the DM")
     send.add_argument("msg", nargs="?", default="", help="the message text, may be left out when --file is given")
     send.add_argument("--reply-to", help="a Discord message id to reply to")
+    send.add_argument("--channel", help="a channel id to post to instead of the DM")
+    send.add_argument("--as", dest="as_bot", help="the bot name to post as with --channel")
     send.add_argument("--file", action="append", metavar="PATH",
                       help=f"a file to upload with the message, repeatable, {MAX_SEND_FILES} at most")
 
     read = sub.add_parser("read", help="print recent DM messages")
     read.add_argument("--limit", type=limit_of, default=10, help="messages wanted, 1 or more (default 10)")
     read.add_argument("--before", help="a Discord message id to read before")
+    read.add_argument("--channel", help="a channel id to read instead of the DM")
 
     args = parser.parse_args(argv)
     if args.command == "send":
