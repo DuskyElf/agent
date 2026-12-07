@@ -1,8 +1,8 @@
-"""Orchestrate T3 Code agents through one homelab pairing.
+"""Orchestrate T3 Code agents through homelab's one MCP session.
 
 Homelab is the single entry point. asus answers through its linked
-environment id, so only homelab must be paired; pass --server asus to work
-there.
+environment id, so homelab needs only its own token; pass --server asus to
+work there.
 
     agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
     agents activity [--minutes N{1..}]
@@ -146,7 +146,6 @@ SHORT = 8
 # can type is the symlink in ~/.pi/agent/bin.
 BIN = "~/.pi/agent/bin"
 SELF = BIN + "/agents"
-T3MCP = BIN + "/t3mcp"
 MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
 # Sources, not binaries: the example files stay in the working tree.
 MODELS_EXAMPLE = "~/.pi/agent/tooling/models.example"
@@ -195,34 +194,6 @@ class Problem:
         self.message = message
 
 
-def machine_states() -> list[tuple[str, dict | None]]:
-    """Both fixed machines in order, each with its pairing entry or None.
-
-    Names in the t3mcp config that are neither homelab nor asus are ignored,
-    because those two are the only machines this script drives.
-    """
-    servers = t3mcp.load_config().get("servers", {})
-    return [
-        (name, dict(servers[name], name=name) if name in servers else None)
-        for name in MACHINES
-    ]
-
-
-def unpaired() -> t3mcp.Failure:
-    """The failure when neither fixed machine is paired."""
-    return t3mcp.Failure(
-        f"no machines are paired yet; run `{T3MCP} pair NAME --url URL` first"
-    )
-
-
-def pairings() -> list[tuple[str, dict]]:
-    """The paired machines among the two fixed names, homelab first."""
-    entries = [(name, entry) for name, entry in machine_states() if entry is not None]
-    if not entries:
-        raise unpaired()
-    return entries
-
-
 _LINKS: dict[str, str] | None = None
 
 
@@ -242,26 +213,26 @@ def links() -> dict[str, str]:
 def routed_entries() -> list[tuple[str, dict | None, str | None]]:
     """Both machines as (name, entry, env) triples.
 
-    Entry is always a pairing and env carries the link, never hidden inside
-    the entry. When homelab is paired, asus rides homelab plus its link even
-    when a direct asus pairing exists, which then stays unused. Without
-    homelab, fall back to the config truth. A link lookup that fails leaves
-    asus without an entry so errors stay readable; only t3mcp.Failure is
-    caught here.
+    Entry is always the session a call opens on and env carries the link,
+    never hidden inside the entry. Homelab is the only session there is, so
+    asus rides it plus its own environment id. A lookup that fails is
+    homelab failing, so its error propagates as homelab's own; only an
+    answer that names no asus link leaves asus without an entry.
     """
-    states = machine_states()
-    known = dict(states)
-    home = known.get(DEFAULT_MACHINE)
-    if home is None:
-        return [(name, entry, None) for name, entry in states]
-    try:
-        labels = links()
-    except t3mcp.Failure:
-        return [(DEFAULT_MACHINE, home, None), ("asus", None, None)]
-    env = labels.get("asus")
+    home = t3mcp.home_entry()
+    env = links().get("asus")
     if not env:
         return [(DEFAULT_MACHINE, home, None), ("asus", None, None)]
     return [(DEFAULT_MACHINE, home, None), ("asus", dict(home, name="asus"), env)]
+
+
+def unlinked(states: list[tuple[str, dict | None, str | None]]) -> list[tuple[str, str]]:
+    """The machines links() did not name, each with its not-linked text."""
+    return [
+        (name, str(t3mcp.not_linked(name)))
+        for name, entry, _ in states
+        if entry is None
+    ]
 
 
 def args_for(env: str | None, tool: str, arguments: dict) -> dict:
@@ -287,47 +258,25 @@ async def call(session, tool: str, arguments: dict, env: str | None = None):
 def picked(server: str | None) -> tuple[str, dict, str | None]:
     """The one machine a verb works on as (name, entry, env).
 
-    Entry is the pairing the session opens on; env is the link it routes
-    with. asus rides the homelab pairing through its linked environment id,
-    so only homelab must be paired. A direct asus pairing stays unused while
-    homelab is paired. Without homelab, fall back to a direct pairing.
+    Entry is the session it opens on; env is the link it routes with. asus
+    rides homelab's session through its linked environment id, so a label
+    homelab does not list is not reachable at all.
     """
     if server is not None and server not in MACHINES:
         raise Usage(f"{server} is not a machine agents drives; use homelab or asus")
     name = server or DEFAULT_MACHINE
+    _, entry = homelab()
     if name == DEFAULT_MACHINE:
-        machine, entry = homelab()
-        return machine, entry, None
-    home = dict(pairings()).get(DEFAULT_MACHINE)
-    if home is not None:
-        try:
-            labels = links()
-        except t3mcp.Failure as error:
-            raise t3mcp.Failure(
-                f"{name} is not paired and homelab did not answer its links: {error}"
-            )
-        if labels.get(name):
-            return name, dict(home, name=name), labels[name]
+        return DEFAULT_MACHINE, entry, None
+    env = links().get(name)
+    if not env:
         raise t3mcp.not_linked(name)
-    known = dict(pairings())
-    if not known:
-        raise unpaired()
-    if name in known:
-        return name, known[name], None
-    raise t3mcp.Failure(
-        f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
-    )
+    return name, dict(entry, name=name), env
 
 
 def homelab() -> tuple[str, dict]:
-    """The homelab pairing; the schedule verbs run only there."""
-    entry = dict(pairings()).get(DEFAULT_MACHINE)
-    if entry is None:
-        raise t3mcp.Failure(
-            f"{DEFAULT_MACHINE} is not paired; run "
-            f"`{T3MCP} pair {DEFAULT_MACHINE} --url URL` first"
-        )
-    return DEFAULT_MACHINE, entry
+    """The homelab entry every call opens on; the schedule verbs only use it."""
+    return DEFAULT_MACHINE, t3mcp.home_entry()
 
 
 def spread(action, routes: list[tuple[str, dict, str | None]]) -> list:
@@ -918,8 +867,6 @@ def route(target: str) -> tuple[list[tuple[str, dict, str | None, str]], bool]:
         # The printed link is markdown, so drop the closing paren too.
         target = target.split("t3-thread://", 1)[1].rstrip("/)").rsplit("/", 1)[-1]
     entries = [(name, entry, env) for name, entry, env in routed_entries() if entry is not None]
-    if not entries:
-        raise unpaired()
     machine, separator, prefix = target.partition("/")
     known = {name: (entry, env) for name, entry, env in entries}
     if separator:
@@ -1292,8 +1239,6 @@ def command_ps(args) -> int:
         raise Usage("--project needs a name or path")
     states = routed_entries()
     routes = [(name, entry, env) for name, entry, env in states if entry is not None]
-    if not routes:
-        raise unpaired()
     answers = spread(lambda name, entry, env: fetch_threads(name, entry, env, args), routes)
     found, problems, payload, misses = [], [], {}, []
     scheduled = {}
@@ -1326,15 +1271,9 @@ def command_ps(args) -> int:
         answered = True
         for thread in page.get("threads") or []:
             found.append((thread.get("updatedAt") or "", name, thread, titles))
-    for name, entry, env in states:
-        if entry is None:
-            if name != DEFAULT_MACHINE and {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None:
-                message = str(t3mcp.not_linked(name))
-                problems.append((name, "not linked", "-", "", "", t3mcp.LINK_HELP))
-            else:
-                message = f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
-                problems.append((name, "not paired", "-", "", "", message))
-            payload[name] = {"error": message}
+    for name, message in unlinked(states):
+        problems.append((name, "not linked", "-", "", "", t3mcp.LINK_HELP))
+        payload[name] = {"error": message}
     found.sort(key=lambda row: row[0], reverse=True)
     rows = [
         (
@@ -1372,21 +1311,10 @@ def command_ps(args) -> int:
 
 
 def command_activity(args) -> int:
-    routes = []
-    failures = []
-    payload = {}
     states = routed_entries()
-    home_present = {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None
-    for name, entry, env in states:
-        if entry is None:
-            if name != DEFAULT_MACHINE and home_present:
-                message = str(t3mcp.not_linked(name))
-            else:
-                message = f"{name} is not paired; run `{T3MCP} pair {name} --url URL` first"
-            failures.append((name, message))
-            payload[name] = {"error": message}
-        else:
-            routes.append((name, entry, env))
+    routes = [(name, entry, env) for name, entry, env in states if entry is not None]
+    failures = unlinked(states)
+    payload = {name: {"error": message} for name, message in failures}
 
     def check(name, entry, env):
 
@@ -1438,8 +1366,6 @@ def command_activity(args) -> int:
 def command_projects(args) -> int:
     states = routed_entries()
     routes = [(name, entry, env) for name, entry, env in states if entry is not None]
-    if not routes:
-        raise unpaired()
 
     def check(name, entry, env):
 
@@ -1466,14 +1392,9 @@ def command_projects(args) -> int:
             (name, project.get("title") or "", project.get("workspaceRoot") or "")
             for project in projects
         ]
-    for name, entry, env in states:
-        if entry is None:
-            if name != DEFAULT_MACHINE and {n: e for n, e, _ in states}.get(DEFAULT_MACHINE) is not None:
-                message = str(t3mcp.not_linked(name))
-            else:
-                message = f"{name} is not paired"
-            payload[name] = {"error": message}
-            notes.append(message)
+    for name, message in unlinked(states):
+        payload[name] = {"error": message}
+        notes.append(message)
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         return EXIT_OK if answered else EXIT_FAILED
@@ -2383,7 +2304,8 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agents",
-        description="Orchestrate T3 Code agents through one homelab pairing.",
+        description="Orchestrate T3 Code agents through homelab's one MCP "
+        "session, which reaches asus through its link.",
         epilog="Exit status is 0 when the work finished, 1 when the command "
         "failed or a waited run did not finish, 2 for a usage mistake, and 3 "
         "when a waited thread is still running. A snooze warning after a "

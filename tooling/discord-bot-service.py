@@ -498,11 +498,7 @@ def save_baseline(path, channel, value):
 
 def resolve_heartbeat():
     """The heartbeat thread id by exact title match, or raise DiscordFailed."""
-    config = t3mcp.load_config()
-    entry = (config.get("servers") or {}).get("homelab")
-    if entry is None:
-        raise DiscordFailed("discord: homelab is not paired")
-    entry = dict(entry, name="homelab")
+    entry = t3mcp.home_entry()
 
     def lookup(session):
         async def run():
