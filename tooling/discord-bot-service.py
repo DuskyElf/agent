@@ -12,17 +12,22 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "provision.ensure_webhook", "channel", "name", "avatar_b64"}
         -> {"ok": True}
     {"op": "provision.delete_webhook", "channel", "name"} -> {"ok": True}
+    {"op": "registry.register_channel", "channel", "command"} -> {"ok": True}
+    {"op": "registry.unregister_channel", "channel"} -> {"ok": True}
+    {"op": "registry.register_mention", "name", "command"} -> {"ok": True}
+    {"op": "registry.unregister_mention", "name"} -> {"ok": True}
+    {"op": "registry.list"} -> {"ok": True, "channels", "mentions"}
 
 kind is bot or group. channel is required for provision calls and for
 send and read outside the DM. Unknown ops fail naming the op.
 
-Keep the Discord DM and the heartbeat thread connected. This service stays on."
+Keep the Discord DM gateway connected. This service stays on."
 
     discord-bot-service
 
-One process owns one gateway connection: it forwards each new DM message
-authored by the user into the heartbeat thread with `agents send`, and
-the bot's own messages are ignored. It never posts T3 text to Discord.
+One process owns one gateway connection: it runs a registry bash command
+for each new message authored by the user, and the bot's own messages
+are ignored. It never posts command output to Discord.
 It also answers the `discord` client over a unix socket in the state dir
 (ipc.sock, newline-delimited JSON, one request and one response per
 line): `send` posts one message to the DM, `read` prints recent messages
@@ -41,15 +46,15 @@ secrets while its socket answers.
 
 The DM channel is opened with POST users/@me/channels and cached in the
 state dir; `send` and `read` use the cache, the gateway resolves it through
-the library instead, with fetch_user and create_dm. The heartbeat thread
-is resolved on every forward by exact title match (`heartbeat`) in the
-homelab agent project, never a similar name. A message is recorded only
-after T3 accepts the send; a refused send is spooled to a retry file and
-retried with backoff, dropped with one log line after 48 tries. A dropped
+the library instead, with fetch_user and create_dm. commands.json maps
+channel ids and mention names to bash commands; a corrupt file loads as
+empty and writes are atomic. A user message runs its channel command with
+`sh -c`, the message text on stdin, then each named mention once. A failed
+run logs one line and the baseline still advances. A dropped
 gateway connection resumes or re-identifies, then fills the gap from the
 DM history, so nothing is missed or doubled: delivery is keyed on last_id.
-The first successful read only records the newest id, so old DM history is
-never injected into the thread. One forwarder runs at a time per state
+The first successful read only records the newest id, so old DM history
+never runs a command. One forwarder runs at a time per state
 dir: a second one exits naming the lock. State lives in
 ~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere.
 """
@@ -79,14 +84,12 @@ _saved_path = sys.path[:]
 sys.path[:] = [entry for entry in _saved_path if os.path.abspath(entry or ".") != _here]
 try:
     import discord
-    from discord.ext import tasks
 finally:
     sys.path[:] = _saved_path
 
 import httpx
 
-import agents
-import t3mcp
+import subprocess
 
 def keys_file():
     return os.path.expanduser(os.environ.get("DISCORD_KEYS") or "~/.pi/user/discord/keys.env")
@@ -99,15 +102,9 @@ def state_dir():
 def ipc_path():
     return os.path.join(state_dir(), "ipc.sock")
 API = "https://discord.com/api/v10"
-HEARTBEAT_TITLE = "heartbeat"
-HEARTBEAT_PROJECT = "homelab agent"
-IDLE_TIMEOUT = 600
 IDLE_DEFAULT_SECONDS = 600
 MAX_SEND_CHARS = 2000
 MAX_SEND_FILES = 10
-MAX_ATTEMPTS = 48
-RETRY_BASE_SECONDS = 30
-RETRY_MAX_SECONDS = 600
 AVATAR_MAX_BYTES = 7 * 1024 * 1024
 BOTS_CATEGORY = "Bots"
 GROUPS_CATEGORY = "Groups"
@@ -485,44 +482,57 @@ def read_channel_lines(channel_id, limit, before):
 def state_paths():
     directory = state_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    return (os.path.join(directory, "watch.lock"), os.path.join(directory, "last_id"),
-            os.path.join(directory, "retry.json"))
+    return (os.path.join(directory, "watch.lock"), os.path.join(directory, "last_id"))
 
 
-def load_retry(path):
-    """Pending spooled sends, skipping corrupt entries instead of crashing."""
+def registry_path():
+    return os.path.join(state_dir(), "commands.json")
+
+
+def load_registry(path=None):
+    """({"channels": {channel: command}, "mentions": {name: command}})."""
+    path = path or registry_path()
     try:
         with open(path, encoding="utf-8") as handle:
-            pending = json.load(handle)
+            raw = json.load(handle)
     except (OSError, ValueError, UnicodeDecodeError):
-        return []
-    if not isinstance(pending, list):
-        return []
-    clean = []
-    for item in pending:
-        if not isinstance(item, dict) or not item.get("id"):
-            continue
-        try:
-            attempts = int(item.get("attempts", 0))
-            next_try = float(item.get("next_try", 0))
-        except (TypeError, ValueError):
-            continue
-        entry = {"id": str(item["id"]), "replied_to": str(item.get("replied_to", "none")),
-                 "text": str(item.get("text", "")), "attempts": max(0, attempts),
-                 "next_try": next_try}
-        project = item.get("project")
-        title = item.get("title")
-        if isinstance(project, str) and project.strip() and isinstance(title, str) and title.strip():
-            entry["project"] = project.strip()
-            entry["title"] = title.strip()
-        clean.append(entry)
-    return clean
+        return {"channels": {}, "mentions": {}}
+    if not isinstance(raw, dict):
+        return {"channels": {}, "mentions": {}}
+    raw_channels = raw.get("channels")
+    channels = {}
+    if isinstance(raw_channels, dict):
+        for channel, command in raw_channels.items():
+            if not isinstance(channel, str) or not channel.strip().isdigit():
+                continue
+            if not isinstance(command, str) or not command.strip():
+                continue
+            channels[channel.strip()] = command
+    raw_mentions = raw.get("mentions")
+    mentions = {}
+    if isinstance(raw_mentions, dict):
+        for name, command in raw_mentions.items():
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if not isinstance(command, str) or not command.strip():
+                continue
+            cleaned = name.strip()
+            if cleaned.startswith("@"):
+                cleaned = cleaned[1:].strip()
+            if not cleaned:
+                continue
+            if len(cleaned.split()) != 1:
+                continue
+            mentions[cleaned] = command
+    return {"channels": channels, "mentions": mentions}
 
 
-def save_retry(path, pending):
+def save_registry(data, path=None):
+    path = path or registry_path()
+    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(pending, handle)
+        json.dump(data, handle)
     os.replace(tmp, path)
 
 
@@ -552,14 +562,6 @@ def save_baseline(path, channel, value):
 
 def routes_path():
     return os.path.join(state_dir(), "routes.json")
-
-
-def manager_path():
-    return os.path.join(state_dir(), "manager.json")
-
-
-def last_activity_path():
-    return os.path.join(state_dir(), "last_activity.json")
 
 
 def load_routes(path=None):
@@ -967,115 +969,32 @@ def channel_bots(routes, channel_id):
     return []
 
 
-def load_manager(path=None):
-    """{"project": ..., "title": ...} for the DM, defaults keep today working."""
-    path = path or manager_path()
-    try:
-        with open(path, encoding="utf-8") as handle:
-            raw = json.load(handle)
-    except (OSError, ValueError, UnicodeDecodeError):
-        return {"project": HEARTBEAT_PROJECT, "title": HEARTBEAT_TITLE}
-    if not isinstance(raw, dict):
-        return {"project": HEARTBEAT_PROJECT, "title": HEARTBEAT_TITLE}
-    project = raw.get("project")
-    title = raw.get("title")
-    if not isinstance(project, str) or not project.strip():
-        project = HEARTBEAT_PROJECT
-    if not isinstance(title, str) or not title.strip():
-        title = HEARTBEAT_TITLE
-    return {"project": project.strip(), "title": title.strip()}
+COMMAND_TIMEOUT = 120
+MENTION_TRAILING = ",.!?:;)]}>"
+MENTION_LEADING = "([{<'"
 
 
-def load_last_activity(path=None):
-    """{channel: timestamp}, skipping corrupt entries instead of crashing."""
-    path = path or last_activity_path()
-    try:
-        with open(path, encoding="utf-8") as handle:
-            raw = json.load(handle)
-    except (OSError, ValueError, UnicodeDecodeError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    for channel, when in raw.items():
-        if not isinstance(channel, str) or not channel.strip():
-            continue
-        try:
-            clean[channel.strip()] = float(when)
-        except (TypeError, ValueError):
-            continue
-    return clean
-
-
-def save_last_activity(data, path=None):
-    path = path or last_activity_path()
-    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        json.dump(data, handle)
-    os.replace(tmp, path)
-
-
-def record_activity(channel_id, now=None, path=None):
-    data = load_last_activity(path)
-    stamp = now if now is not None else time.time()
-    data[str(channel_id)] = float(stamp)
-    save_last_activity(data, path)
-    return float(stamp)
-
-
-def idle_exceeded(channel_id, now=None, timeout=IDLE_TIMEOUT, path=None):
-    """True when the channel stayed quiet longer than timeout seconds."""
-    data = load_last_activity(path)
-    last = data.get(str(channel_id))
-    if last is None:
-        return False
-    stamp = now if now is not None else time.time()
-    return (float(stamp) - float(last)) > timeout
-
-
-def resolve_heartbeat(project=None, title=None):
-    """The DM thread id by exact project plus title match, or raise DiscordFailed."""
-    manager = load_manager()
-    want_project = project or manager["project"]
-    want_title = title or manager["title"]
-    try:
-        return agents.resolve_thread(want_project, want_title)
-    except DiscordFailed:
-        raise
-    except Exception as exc:
-        raise DiscordFailed(f"discord: cannot reach the heartbeat thread: {one_line(exc)}"[:300])
-
-
-def forward_text(msg_id, replied_to, text):
-    return f"[message from discord][{msg_id}][replied_to:{replied_to}]: {text}"
-
-
-def deliver(msg_id, replied_to, text, project=None, title=None):
-    """Send one message to the DM thread (or a bot thread). Raise DiscordFailed."""
-    manager = load_manager()
-    want_project = project or manager["project"]
-    want_title = title or manager["title"]
-    try:
-        thread_id = agents.resolve_thread(want_project, want_title)
-    except DiscordFailed:
-        raise
-    except Exception as exc:
-        raise DiscordFailed(f"discord: cannot reach the heartbeat thread: {one_line(exc)}"[:300])
-    try:
-        agents.send_text(thread_id, forward_text(msg_id, replied_to, text))
-    except DiscordFailed:
-        raise
-    except Exception as exc:
-        raise DiscordFailed(f"discord: agents send failed: {one_line(exc)}"[:300])
-
-
-def backoff(attempts):
-    return min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * 2**attempts)
+def mention_names(text, mentions):
+    """Mention names in first-seen order, deduped, for one message."""
+    found = []
+    seen = set()
+    for token in (text or "").split():
+        stripped = token.lstrip(MENTION_LEADING)
+        for idx, char in enumerate(stripped):
+            if char != "@":
+                continue
+            if idx > 0 and stripped[idx - 1].isalnum():
+                continue
+            core = stripped[idx + 1:].split("@")[0].rstrip(MENTION_TRAILING)
+            if not core or core in seen:
+                continue
+            if core in mentions:
+                seen.add(core)
+                found.append(core)
+    return found
 
 
 GATEWAY_WAIT = 15
-DRAIN_EVERY = 30
 
 
 def dm_intents():
@@ -1085,20 +1004,18 @@ def dm_intents():
 
 
 class Watcher:
-    """Delivery state for one watch run: baseline and spool.
+    """Delivery state for one watch run: baseline plus registry runner.
 
-    Blocking IO (T3 sends, baseline and spool files) stays in sync
+    Blocking IO (command runs, baseline files) stays in sync
     methods, which run in worker threads; the gateway client holds the
     async glue.
     """
 
-    def __init__(self, user_id, channel_id, last_id, last_path, retry_path):
+    def __init__(self, user_id, channel_id, last_id, last_path):
         self.user_int = int(user_id)
         self.channel_id = channel_id or ""
         self.last_id = last_id
         self.last_path = last_path
-        self.retry_path = retry_path
-        self.pending = load_retry(retry_path)
         self.listening = False
         self.dm_error = None
         self.log_prefix = "discord: service"
@@ -1127,26 +1044,32 @@ class Watcher:
             return "[attachments: %s]" % ", ".join(names[:5])
         return ""
 
-    def handle_user(self, message):
-        """File one DM user message."""
-        text = self.text_of(message)
-        if not text:
-            self.advance(message)
-            return
-        ref = getattr(message, "reference", None)
-        replied_to = getattr(ref, "message_id", None) or "none"
+    def run_one(self, command, text, channel_id, msg_id, author, replied_to, mention=""):
+        """Run one registry command. Never raises; failures log one line."""
+        env = dict(os.environ)
+        env.update({"DISCORD_CHANNEL": str(channel_id),
+                    "DISCORD_MSG_ID": str(msg_id),
+                    "DISCORD_AUTHOR": str(author),
+                    "DISCORD_REPLY_TO": str(replied_to or "none"),
+                    "DISCORD_MENTION": mention or ""})
         try:
-            deliver(str(message.id), str(replied_to), text)
-        except DiscordFailed as exc:
-            print(f"{self.log_prefix}: {exc}", file=sys.stderr)
-            self.pending.append({"id": str(message.id), "replied_to": str(replied_to),
-                                 "text": text, "attempts": 0,
-                                 "next_try": time.time() + backoff(0)})
-            save_retry(self.retry_path, self.pending)
-        self.advance(message)
+            proc = subprocess.run(["sh", "-c", command],
+                                  input=text.encode("utf-8"), env=env,
+                                  timeout=COMMAND_TIMEOUT,
+                                  stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL)
+        except Exception as exc:
+            print(f"{self.log_prefix}: command failed for {channel_id}: {one_line(exc)}",
+                  file=sys.stderr)
+            return False
+        if proc.returncode != 0:
+            print(f"{self.log_prefix}: command failed for {channel_id} "
+                  f"with exit {proc.returncode}", file=sys.stderr)
+            return False
+        return True
 
-    def handle_group(self, message, channel_id):
-        """Fan out one user message to each mapped bot thread. Returns bot names."""
+    def run_for(self, message, channel_id):
+        """Run the channel command plus any mention commands. Returns fired tags."""
         if getattr(message, "webhook_id", None) is not None:
             return []
         author = getattr(message, "author", None)
@@ -1154,68 +1077,37 @@ class Watcher:
             return []
         if getattr(author, "id", None) != self.user_int:
             return []
-        routes = load_routes()
-        names = channel_bots(routes, str(channel_id))
-        if not names:
-            return []
         text = self.text_of(message)
-        record_activity(str(channel_id))
         if not text:
             return []
         ref = getattr(message, "reference", None)
         replied_to = getattr(ref, "message_id", None) or "none"
-        delivered = []
-        seen = set()
-        for name in names:
-            if name in seen:
+        registry = load_registry()
+        fired = []
+        channel_cmd = registry.get("channels", {}).get(str(channel_id))
+        if channel_cmd:
+            self.run_one(channel_cmd, text, str(channel_id), str(message.id),
+                         self.user_int, str(replied_to), "")
+            fired.append(f"channel:{channel_id}")
+        for name in mention_names(text, registry.get("mentions", {})):
+            cmd = registry["mentions"].get(name)
+            if not cmd:
                 continue
-            seen.add(name)
-            config = routes["bots"].get(name)
-            if config is None:
-                continue
-            try:
-                deliver(str(message.id), str(replied_to), text,
-                        config["project"], config["title"])
-            except DiscordFailed as exc:
-                print(f"{self.log_prefix}: {exc}", file=sys.stderr)
-                self.pending.append({"id": str(message.id),
-                                     "replied_to": str(replied_to),
-                                     "text": text, "attempts": 0,
-                                     "next_try": time.time() + backoff(0),
-                                     "project": config["project"],
-                                     "title": config["title"]})
-                save_retry(self.retry_path, self.pending)
-                continue
-            delivered.append(name)
-        return delivered
+            self.run_one(cmd, text, str(channel_id), str(message.id),
+                         self.user_int, str(replied_to), name)
+            fired.append(f"mention:{name}")
+        return fired
 
-    def drain(self):
-        """Retry spooled sends. Needs no Discord secrets, only T3."""
-        now = time.time()
-        due = [item for item in self.pending if item.get("next_try", 0) <= now]
-        self.pending = [item for item in self.pending if item.get("next_try", 0) > now]
-        for item in due:
-            try:
-                deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""),
-                        item.get("project"), item.get("title"))
-            except DiscordFailed as exc:
-                print(f"{self.log_prefix}: {exc}", file=sys.stderr)
-                item["attempts"] = item.get("attempts", 0) + 1
-                if item["attempts"] >= MAX_ATTEMPTS:
-                    print(f"{self.log_prefix}: drops {item['id']} after {MAX_ATTEMPTS} tries",
-                          file=sys.stderr)
-                else:
-                    item["next_try"] = time.time() + backoff(item["attempts"])
-                    self.pending.append(item)
-            else:
-                print(f"{self.log_prefix}: retried {item['id']}", file=sys.stderr)
-        if self.pending:
-            save_retry(self.retry_path, self.pending)
-        elif os.path.exists(self.retry_path):
-            try:
-                os.remove(self.retry_path)
-            except OSError:
-                pass
+    def handle_user(self, message):
+        """Run one DM user message, advancing the baseline either way."""
+        try:
+            return self.run_for(message, self.channel_id)
+        finally:
+            self.advance(message)
+
+    def handle_group(self, message, channel_id):
+        """Run one user message from any other channel. No baseline here."""
+        return self.run_for(message, str(channel_id))
 
 
 class WatchClient(discord.Client):
@@ -1225,10 +1117,6 @@ class WatchClient(discord.Client):
         super().__init__(intents=dm_intents())
         self.watcher = watcher
 
-    async def setup_hook(self):
-        self.drain_loop.start()
-        await self.guarded(self.watcher.drain)
-
     async def guarded(self, fn, *arg):
         """Run blocking watcher IO one at a time across the event loop."""
         lock = getattr(self, "_io_lock", None)
@@ -1237,10 +1125,6 @@ class WatchClient(discord.Client):
             self._io_lock = lock
         async with lock:
             return await asyncio.to_thread(fn, *arg)
-
-    @tasks.loop(seconds=DRAIN_EVERY)
-    async def drain_loop(self):
-        await self.guarded(self.watcher.drain)
 
     async def on_ready(self):
         watcher = self.watcher
@@ -1266,12 +1150,12 @@ class WatchClient(discord.Client):
         watcher.listening = True
 
     async def catch_up(self, channel):
-        """Baseline on first run, else deliver what arrived while away."""
+        """Baseline on first run, else run what arrived while away."""
         watcher = self.watcher
         if watcher.last_id is None:
-            # Baseline: record the newest id without delivering, so history
-            # already in the DM never reaches the thread. An empty
-            # DM records "*", so the next read delivers what arrived.
+            # Baseline: record the newest id without running, so history
+            # already in the DM never runs a command. An empty
+            # DM records "*", so the next read runs what arrived.
             recent = [message async for message in channel.history(limit=10)]
             newest = max((int(message.id) for message in recent), default=None)
             await self.guarded(watcher.record_baseline, newest)
@@ -1303,21 +1187,17 @@ class WatchClient(discord.Client):
         if not message.id or not channel_id:
             return
         if channel_id != watcher.channel_id:
-            names = channel_bots(load_routes(), channel_id)
-            if not names:
-                return
-            if getattr(message, "webhook_id", None) is not None:
-                return
-            author_id = getattr(getattr(message, "author", None), "id", None)
+            author = getattr(message, "author", None)
+            author_id = getattr(author, "id", None)
             if self.user is not None and author_id == self.user.id:
-                return
-            if author_id != watcher.user_int:
                 return
             snapshot = SimpleNamespace(id=message.id, content=message.content,
                                        attachments=message.attachments,
                                        reference=message.reference,
-                                       author=SimpleNamespace(id=author_id),
-                                       webhook_id=None)
+                                       author=SimpleNamespace(
+                                           id=author_id,
+                                           bot=getattr(author, "bot", False)),
+                                       webhook_id=getattr(message, "webhook_id", None))
             await self.guarded(watcher.handle_group, snapshot, channel_id)
             return
         if (watcher.last_id and watcher.last_id != "*"
@@ -1326,13 +1206,14 @@ class WatchClient(discord.Client):
         if self.user is not None and message.author.id == self.user.id:
             await self.guarded(watcher.advance, message)
             return
-        if message.author.id == watcher.user_int:
-            snapshot = SimpleNamespace(id=message.id, content=message.content,
-                                       attachments=message.attachments,
-                                       reference=message.reference)
-            await self.guarded(watcher.handle_user, snapshot)
-            return
-        await self.guarded(watcher.advance, message)
+        snapshot = SimpleNamespace(id=message.id, content=message.content,
+                                   attachments=message.attachments,
+                                   reference=message.reference,
+                                   author=SimpleNamespace(
+                                       id=getattr(message.author, "id", None),
+                                       bot=getattr(message.author, "bot", False)),
+                                   webhook_id=getattr(message, "webhook_id", None))
+        await self.guarded(watcher.handle_user, snapshot)
 
 
 def webhook_env_key(bot_name):
@@ -1533,6 +1414,80 @@ def ipc_provision_delete_webhook(request):
         return {"ok": False, "error": str(exc)}
 
 
+def clean_registry_name(value):
+    """Stripped mention name, or "" for a blank or malformed value."""
+    if not isinstance(value, str):
+        return ""
+    cleaned = value.strip()
+    if cleaned.startswith("@"):
+        cleaned = cleaned[1:].strip()
+    if not cleaned or len(cleaned.split()) != 1:
+        return ""
+    return cleaned
+
+
+def ipc_registry_register_channel(request):
+    channel = request.get("channel")
+    command = request.get("command")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    cid = channel.strip()
+    if not cid.isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(command, str) or not command.strip():
+        return {"ok": False, "error": "discord: command needs a command"}
+    registry = load_registry()
+    registry["channels"][cid] = command.strip()
+    save_registry(registry)
+    return {"ok": True}
+
+
+def ipc_registry_unregister_channel(request):
+    channel = request.get("channel")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    cid = channel.strip()
+    if not cid.isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    registry = load_registry()
+    registry["channels"].pop(cid, None)
+    save_registry(registry)
+    return {"ok": True}
+
+
+def ipc_registry_register_mention(request):
+    name = clean_registry_name(request.get("name"))
+    command = request.get("command")
+    if not name:
+        if not isinstance(request.get("name"), str) or not str(request.get("name")).strip():
+            return {"ok": False, "error": "discord: name needs a name"}
+        return {"ok": False, "error": "discord: name must be a single word"}
+    if not isinstance(command, str) or not command.strip():
+        return {"ok": False, "error": "discord: command needs a command"}
+    registry = load_registry()
+    registry["mentions"][name] = command.strip()
+    save_registry(registry)
+    return {"ok": True}
+
+
+def ipc_registry_unregister_mention(request):
+    name = clean_registry_name(request.get("name"))
+    if not name:
+        if not isinstance(request.get("name"), str) or not str(request.get("name")).strip():
+            return {"ok": False, "error": "discord: name needs a name"}
+        return {"ok": False, "error": "discord: name must be a single word"}
+    registry = load_registry()
+    registry["mentions"].pop(name, None)
+    save_registry(registry)
+    return {"ok": True}
+
+
+def ipc_registry_list(request):
+    registry = load_registry()
+    return {"ok": True, "channels": dict(registry.get("channels", {})),
+            "mentions": dict(registry.get("mentions", {}))}
+
+
 def handle_request(request):
     """One reply for one request object, whatever goes wrong inside."""
     if not isinstance(request, dict):
@@ -1542,6 +1497,16 @@ def handle_request(request):
             return ipc_send(request)
         if request.get("op") == "read":
             return ipc_read(request)
+        if request.get("op") == "registry.register_channel":
+            return ipc_registry_register_channel(request)
+        if request.get("op") == "registry.unregister_channel":
+            return ipc_registry_unregister_channel(request)
+        if request.get("op") == "registry.register_mention":
+            return ipc_registry_register_mention(request)
+        if request.get("op") == "registry.unregister_mention":
+            return ipc_registry_unregister_mention(request)
+        if request.get("op") == "registry.list":
+            return ipc_registry_list(request)
         if request.get("op") == "provision.ensure_category":
             return ipc_provision_ensure_category(request)
         if request.get("op") == "provision.create_channel":
@@ -1594,7 +1559,7 @@ class IpcServer:
 
 def command_service():
     logging.getLogger("discord").setLevel(logging.WARNING)
-    lock_path, last_path, retry_path = state_paths()
+    lock_path, last_path = state_paths()
     try:
         lock = open(lock_path, "a")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1635,7 +1600,7 @@ def command_service():
             time.sleep(GATEWAY_WAIT)
             continue
         secrets_logged = False
-        watcher = Watcher(user_int, saved_channel, last_id, last_path, retry_path)
+        watcher = Watcher(user_int, saved_channel, last_id, last_path)
         try:
             WatchClient(watcher).run(token)
         except discord.LoginFailure:
