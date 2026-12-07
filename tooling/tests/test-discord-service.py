@@ -165,13 +165,8 @@ class FakeChannel:
 
 
 class FakeUser:
-    def __init__(self, id, dm_channel=None):
+    def __init__(self, id):
         self.id = id
-        self.dm_channel = dm_channel
-
-    async def create_dm(self):
-        self.dm_channel = FakeChannel(999)
-        return self.dm_channel
 
 
 class FakeGuild:
@@ -214,7 +209,14 @@ class FakeWebhook:
         self.deleted = True
 
     async def send(self, content=None, *, username=None, wait=False, **kwargs):
-        self.sent.append({"content": content, "username": username})
+        payload = []
+        for item in kwargs.get("files", []):
+            try:
+                item.fp.seek(0)
+                payload.append((item.filename, item.fp.read()))
+            except Exception:
+                payload.append((getattr(item, "filename", "?"), b""))
+        self.sent.append({"content": content, "username": username, "files": payload})
         if wait:
             return FakeMessage(800, content=content or "")
         return None
@@ -296,6 +298,21 @@ def main():
     check("no backoff", hasattr(tool, "backoff"), False)
     check("no forward_text", hasattr(tool, "forward_text"), False)
     check("no load_manager", hasattr(tool, "load_manager"), False)
+    check("no DM open", hasattr(tool, "open_dm_channel"), False)
+    check("no DM cache", hasattr(tool, "dm_channel_path"), False)
+    check("no DM fetch", hasattr(tool, "fetch_dm_channel_id"), False)
+    check("no baseline load", hasattr(tool, "load_baseline"), False)
+    check("no baseline save", hasattr(tool, "save_baseline"), False)
+    check("no DM intents", hasattr(tool, "dm_intents"), False)
+    check("guild intents present", hasattr(tool, "guild_intents"), True)
+    check("no state paths", hasattr(tool, "state_paths"), False)
+    check("lock path present", hasattr(tool, "lock_path"), True)
+    check("no DM read", hasattr(tool, "read_lines"), False)
+    intents = tool.guild_intents()
+    check("guild intent guilds", bool(intents.guilds), True)
+    check("guild intent messages", bool(intents.guild_messages), True)
+    check("guild intent content", bool(intents.message_content), True)
+    check("no DM messages intent", bool(intents.dm_messages), False)
     check("command timeout is 120", tool.COMMAND_TIMEOUT, 120)
     check("call timeout is 30", tool.CALL_TIMEOUT, 30)
 
@@ -380,13 +397,17 @@ def main():
                 return _NS(returncode=0)
 
             tool.subprocess.run = _fake_run
-            last_path = os.path.join(tmp, "last_id")
-            watcher = tool.Watcher(111, "123", None, last_path)
+            watcher = tool.Watcher(111)
+            check("watcher has no DM state", hasattr(watcher, "last_id"), False)
+            check("watcher has no DM error", hasattr(watcher, "dm_error"), False)
+            check("watcher has no handle_user", hasattr(watcher, "handle_user"), False)
             msg = _NS(id="7", content="hello", attachments=[],
                       reference=None, author=_NS(id=111, bot=False),
                       webhook_id=None)
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": {"helper": "echo mention"}})
             calls.clear()
-            fired = watcher.handle_user(msg)
+            fired = watcher.handle_group(msg, "123")
             check("user message runs channel", fired, ["channel:123"])
             check("channel cmd", calls[0]["cmd"], ["sh", "-c", "echo chan"])
             check("channel stdin", calls[0]["input"], b"hello")
@@ -397,14 +418,12 @@ def main():
                                   calls[0]["env"].get("DISCORD_MENTION")),
                   ("123", "7", "111", "none", ""))
             check("channel timeout", calls[0]["timeout"], 120)
-            check("channel advances baseline", tool.load_baseline(last_path),
-                  ("123", "7"))
 
             ref_msg = _NS(id="8", content="hi", attachments=[],
                           reference=_NS(message_id="99"),
                           author=_NS(id=111, bot=False), webhook_id=None)
             calls.clear()
-            watcher.handle_user(ref_msg)
+            watcher.handle_group(ref_msg, "123")
             check("reply_to passes through",
                   calls[0]["env"].get("DISCORD_REPLY_TO"), "99")
 
@@ -420,7 +439,7 @@ def main():
                                  webhook_id=None)),
             ]:
                 calls.clear()
-                watcher.handle_user(bad)
+                watcher.handle_group(bad, "123")
                 check(f"{label} never triggers", list(calls), [])
 
             tool.save_registry({"channels": {}, "mentions": {}})
@@ -447,18 +466,16 @@ def main():
 
             tool.save_registry({"channels": {},
                                 "mentions": {"one": "echo one", "two": "echo two"}})
-            dm_watcher = tool.Watcher(111, "123", None,
-                                      os.path.join(tmp, "last_dm"))
             calls.clear()
-            dm_fired = dm_watcher.handle_user(_NS(id="14", content="@one hi",
+            first_fired = watcher.handle_group(_NS(id="14", content="@one hi",
                                                   attachments=[], reference=None,
                                                   author=_NS(id=111, bot=False),
-                                                  webhook_id=None))
+                                                  webhook_id=None), "111")
             group_fired = watcher.handle_group(_NS(id="15", content="@two hi",
                                                     attachments=[], reference=None,
                                                     author=_NS(id=111, bot=False),
                                                     webhook_id=None), "456")
-            check("mention fires in DM", dm_fired, ["mention:one"])
+            check("mention fires in one channel", first_fired, ["mention:one"])
             check("mention fires in any channel", group_fired, ["mention:two"])
 
             tool.save_registry({"channels": {"123": "echo fail"},
@@ -470,40 +487,34 @@ def main():
                 return _NS(returncode=1)
 
             tool.subprocess.run = _fail_run
-            fail_path = os.path.join(tmp, "last_fail")
-            fail_watcher = tool.Watcher(111, "123", None, fail_path)
+            fail_watcher = tool.Watcher(111)
             calls.clear()
             buf = io.StringIO()
             with contextlib.redirect_stderr(buf):
-                fired = fail_watcher.handle_user(
+                fired = fail_watcher.handle_group(
                     _NS(id="20", content="@helper hi", attachments=[],
                         reference=None, author=_NS(id=111, bot=False),
-                        webhook_id=None))
+                        webhook_id=None), "123")
             logged = buf.getvalue()
             check("failing run logs one line",
                   ("command failed" in logged and len(logged.strip().splitlines()) >= 1),
                   True)
             check("failing run still tries mention", len(calls), 2)
-            check("failing run advances baseline",
-                  tool.load_baseline(fail_path), ("123", "20"))
 
             def _boom(cmd, input=None, env=None, timeout=None,
                       stdout=None, stderr=None):
                 raise TimeoutError("timed out")
 
             tool.subprocess.run = _boom
-            boom_path = os.path.join(tmp, "last_boom")
-            boom_watcher = tool.Watcher(111, "123", None, boom_path)
+            boom_watcher = tool.Watcher(111)
             buf = io.StringIO()
             with contextlib.redirect_stderr(buf):
-                boom_watcher.handle_user(_NS(id="21", content="hi", attachments=[],
+                boom_watcher.handle_group(_NS(id="21", content="hi", attachments=[],
                                              reference=None,
                                              author=_NS(id=111, bot=False),
-                                             webhook_id=None))
+                                             webhook_id=None), "123")
             check("timeout logs one line",
                   "command failed" in buf.getvalue(), True)
-            check("timeout advances baseline",
-                  tool.load_baseline(boom_path), ("123", "21"))
             tool.subprocess.run = _fake_run
 
             check("register channel ok",
@@ -594,50 +605,67 @@ def main():
             def use_fake(client):
                 tool.run_gateway = lambda make_coro: asyncio.run(make_coro(client))
 
-            dm_channel = FakeChannel(999)
-            fake = FakeClient(users={111: FakeUser(111, dm_channel=dm_channel)},
-                              channels={"999": dm_channel})
+            fake = FakeClient(channels={})
             use_fake(fake)
 
-            check("DM channel resolves without cache", tool.open_dm_channel("111"), "999")
-            with open(os.path.join(tmp, "dm_channel"), encoding="utf-8") as handle:
-                check("DM channel caches the answer", handle.read(), "111 999\n")
-            check("DM channel reuses the cache", tool.open_dm_channel("111"), "999")
-            check("DM channel cache skips the gateway",
-                  list(fake.calls), [("fetch_user", 111)])
+            check("send without channel refused", tool.handle_request(
+                {"op": "send", "text": "hi", "files": []}),
+                {"ok": False, "error": "discord: channel needs an id"})
+            check("read without channel refused", tool.handle_request(
+                {"op": "read", "limit": 10}),
+                {"ok": False, "error": "discord: channel needs an id"})
+            check("no baseline file written", any(
+                name in ("last_id", "dm_channel") for name in os.listdir(tmp)),
+                False)
+            check("no DM helpers on watcher",
+                  hasattr(tool.Watcher(111), "handle_user"), False)
 
-            reply = tool.handle_request({"op": "send", "text": "hi", "files": []})
-            check("DM send posts to the cached DM", reply, {"ok": True, "id": "901"})
-            check("DM send text", dm_channel.sent[0]["content"], "hi")
-            check("DM send default has no reference",
-                  "reference" in dm_channel.sent[0], False)
+            watcher = tool.Watcher(111)
+            client = tool.WatchClient(watcher)
+            check("watch client has no catch_up",
+                  hasattr(client, "catch_up"), False)
+            called = []
+            async def _fail_fetch(user_id):
+                called.append(user_id)
+                raise AssertionError("must not resolve the user")
+            client.fetch_user = _fail_fetch
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                asyncio.run(client.on_ready())
+            check("ready marks listening", watcher.listening, True)
+            check("ready resolves nobody", list(called), [])
+            check("ready announces guilds", "guilds" in buf.getvalue(), True)
 
-            reply = tool.handle_request({"op": "send", "text": "yo", "files": [],
-                                         "reply_to": "55"})
-            check("DM send answers with the id", reply, {"ok": True, "id": "902"})
-            check("DM send passes reply_to",
-                  (dm_channel.sent[1]["reference"].message_id,
-                   dm_channel.sent[1]["reference"].channel_id), (55, 999))
-
-            with tempfile.TemporaryDirectory() as up:
-                first = os.path.join(up, "a.txt")
-                second = os.path.join(up, "b.bin")
-                with open(first, "wb") as handle:
-                    handle.write(b"one")
-                with open(second, "wb") as handle:
-                    handle.write(b"two")
-                reply = tool.handle_request({"op": "send", "text": "", "files": [first, second]})
-                check("DM send with files answers", reply, {"ok": True, "id": "903"})
-                sent_files = dm_channel.sent[2]["files"]
-                check("DM send uploads names",
-                      [item.filename for item in sent_files], ["a.txt", "b.bin"])
-                check("DM send uploads bytes",
-                      [item.fp.read() for item in sent_files], [b"one", b"two"])
-
-            dm_channel.typing_error = RuntimeError("typing down")
-            reply = tool.handle_request({"op": "send", "text": "hi", "files": []})
-            check("DM send survives typing errors", reply, {"ok": True, "id": "904"})
-            dm_channel.typing_error = None
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": {} })
+            ran = []
+            orig_run_one = tool.Watcher.run_one
+            def _record(self, command, text, channel_id, *rest, **kw):
+                ran.append((command, text, str(channel_id)))
+                return True
+            tool.Watcher.run_one = _record
+            guild_watcher = tool.Watcher(111)
+            guild_client = tool.WatchClient(guild_watcher)
+            async def _direct(fn, *arg):
+                return fn(*arg)
+            guild_client.guarded = _direct
+            guild_client._connection = _NS(user=None)
+            good = _NS(id="77", content="hello",
+                        channel=_NS(id="123"), attachments=[],
+                        reference=None, author=_NS(id=111, bot=False),
+                        webhook_id=None)
+            asyncio.run(guild_client.route_message(good))
+            check("guild message dispatches to run_for", list(ran),
+                  [("echo chan", "hello", "123")])
+            ran.clear()
+            guild_client._connection = _NS(user=_NS(id=999))
+            own = _NS(id="78", content="hello",
+                       channel=_NS(id="123"), attachments=[],
+                       reference=None, author=_NS(id=999, bot=False),
+                       webhook_id=None)
+            asyncio.run(guild_client.route_message(own))
+            check("own message never dispatches", list(ran), [])
+            tool.Watcher.run_one = orig_run_one
 
             other = FakeChannel(123, messages=[
                 FakeMessage(6, content="second"),
@@ -646,9 +674,6 @@ def main():
                                          FakeAttachment("note.txt", "text/plain", b"x")]),
             ])
             fake.channels["123"] = other
-            reply = tool.handle_request({"op": "read", "limit": 10})
-            check("DM read uses the cached channel",
-                  dm_channel.history_kwargs is not None, True)
             reply = tool.handle_request({"op": "read", "limit": 10, "channel": "123"})
             check("channel read uses the given id",
                   other.history_kwargs is not None, True)
@@ -700,24 +725,6 @@ def main():
                   {"ok": True,
                    "lines": ["[7] dusky 2026-12-07T00:00:00+00:00 (reply to none): with broken image"],
                    "warnings": ["discord: cannot save image for message 7: boom"]})
-
-            try:
-                check("bad user id names the keys file",
-                      asyncio.run(tool.fetch_dm_channel_id(fake, "abc")),
-                      "unreachable")
-            except tool.DiscordFailed as exc:
-                check("bad user id names the keys file", str(exc),
-                      f"discord: DISCORD_USER_ID is not a user id in {tool.keys_file()}")
-
-            through = FakeChannel(999)
-            fake2 = FakeClient(users={111: FakeUser(111, dm_channel=None)},
-                               channels={"999": through})
-            use_fake(fake2)
-            os.remove(os.path.join(tmp, "dm_channel"))
-            check("DM channel opens through create_dm",
-                  tool.open_dm_channel("111"), "999")
-            check("DM channel create_dm ran",
-                  fake2.users[111].dm_channel.id, 999)
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway
@@ -850,9 +857,6 @@ def main():
             check("unknown channel not configured",
                   tool.route_send("999", None, "hi", []),
                   {"ok": False, "error": "discord: channel 999 not configured"})
-            check("files need the DM",
-                  tool.route_send("123", None, "hi", ["a.txt"]),
-                  {"ok": False, "error": "discord: files need the DM"})
             check("bot outside the channel refused",
                   tool.route_send("123", "other", "hi", []),
                   {"ok": False, "error": "discord: channel 123 not configured"})
@@ -877,12 +881,50 @@ def main():
                                              "channel": "123"})
                 check("routed send answers with the id", reply, {"ok": True, "id": "800"})
                 check("routed send overrides the username",
-                      list(sent_hook.sent), [{"content": "hi", "username": "Helper"}])
+                      list(sent_hook.sent), [{"content": "hi", "username": "Helper", "files": []}])
                 check("direct webhook send answers",
                       tool.post_webhook("https://discord.com/api/webhooks/1/abc",
                                         "", "yo"), "800")
                 check("direct webhook send keeps no username",
-                      sent_hook.sent[-1], {"content": "yo", "username": None})
+                      sent_hook.sent[-1], {"content": "yo", "username": None, "files": []})
+                with open(os.path.join(tmp, "a.txt"), "wb") as handle:
+                    handle.write(b"hello-one")
+                with open(os.path.join(tmp, "b.bin"), "wb") as handle:
+                    handle.write(b"hello-two")
+                sent_hook.sent.clear()
+                reply = tool.route_send("123", None, "hi",
+                                          [os.path.join(tmp, "a.txt")])
+                check("webhook send with one file answers", reply, {"ok": True, "id": "800"})
+                check("webhook send with one file posts name and bytes",
+                      sent_hook.sent[-1]["files"], [("a.txt", b"hello-one")])
+                sent_hook.sent.clear()
+                reply = tool.route_send("123", None, "hi",
+                                          [os.path.join(tmp, "a.txt"),
+                                           os.path.join(tmp, "b.bin")])
+                check("webhook send with two files answers", reply, {"ok": True, "id": "800"})
+                check("webhook send with two files posts names and bytes",
+                      sent_hook.sent[-1]["files"],
+                      [("a.txt", b"hello-one"), ("b.bin", b"hello-two")])
+                gateway_calls = []
+                counting_run = tool.run_gateway
+                def _counting(make_coro):
+                    gateway_calls.append(True)
+                    return counting_run(make_coro)
+                tool.run_gateway = _counting
+                try:
+                    missing = os.path.join(tmp, "nope.txt")
+                    reply = tool.route_send("123", None, "hi", [missing])
+                finally:
+                    tool.run_gateway = counting_run
+                check("missing file refuses", reply["ok"], False)
+                check("missing file names the path", missing in reply["error"], True)
+                check("missing file is one line", "\n" not in reply["error"], True)
+                check("missing file makes no gateway call", gateway_calls, [])
+                sent_hook.sent.clear()
+                reply = tool.route_send("123", None, "hi", [])
+                check("text-only webhook send answers", reply, {"ok": True, "id": "800"})
+                check("text-only webhook sends unchanged",
+                      sent_hook.sent[-1], {"content": "hi", "username": "Helper", "files": []})
             finally:
                 discord.Webhook.from_url = orig_from_url
             check("corrupt webhooks load empty",

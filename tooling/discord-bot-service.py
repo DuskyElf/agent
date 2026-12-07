@@ -19,9 +19,9 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "registry.list"} -> {"ok": True, "channels", "mentions"}
 
 kind is bot or group. channel is required for provision calls and for
-send and read outside the DM. Unknown ops fail naming the op.
+send and read. Unknown ops fail naming the op.
 
-Keep the Discord DM gateway connected. This service stays on."
+Keep the Discord guild gateway connected. This service stays on."
 
     discord-bot-service
 
@@ -30,10 +30,11 @@ for each new message authored by the user, and the bot's own messages
 are ignored. It never posts command output to Discord.
 It also answers the `discord` client over a unix socket in the state dir
 (ipc.sock, newline-delimited JSON, one request and one response per
-line): `send` posts one message to the DM, `read` prints recent messages
-with ids, authors, times, reply refs and local image paths.
+line): `send` posts one message through the channel bot webhook, `read`
+prints recent messages with ids, authors, times, reply refs and local
+image paths.
 
-The bot talks to one user in a DM. Secrets live in
+The bot watches guild channels for one user. Secrets live in
 ~/.pi/user/discord/keys.env, read on every request:
 
     DISCORD_BOT_TOKEN=...
@@ -44,18 +45,11 @@ empty value, fails with one line naming the file. The gateway loop instead
 logs that line and retries, so the service waits for the user to add
 secrets while its socket answers.
 
-The DM channel is opened through the gateway client and cached in the
-state dir; `send` and `read` use the cache, the gateway resolves it
-through the library instead, with fetch_user and create_dm. discord-commands.json
-in notes/state maps
+discord-commands.json in notes/state maps
 channel ids and mention names to bash commands; a corrupt file loads as
 empty and writes are atomic. A user message runs its channel command with
 `sh -c`, the message text on stdin, then each named mention once. A failed
-run logs one line and the baseline still advances. A dropped
-gateway connection resumes or re-identifies, then fills the gap from the
-DM history, so nothing is missed or doubled: delivery is keyed on last_id.
-The first successful read only records the newest id, so old DM history
-never runs a command. One forwarder runs at a time per state
+run logs one line. One forwarder runs at a time per state
 dir: a second one exits naming the lock. State lives in
 ~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere.
 """
@@ -138,40 +132,6 @@ def read_keys():
     return token, user_id
 
 
-def dm_channel_path():
-    try:
-        directory = state_dir()
-        os.makedirs(directory, mode=0o700, exist_ok=True)
-    except OSError as exc:
-        raise DiscordFailed(f"discord: cannot use the state dir: {one_line(exc)}"[:300])
-    return os.path.join(directory, "dm_channel")
-
-
-def open_dm_channel(user_id):
-    """The DM channel id with the user, cached in the state dir.
-
-    Reads the cached id when it names this user, else opens the DM
-    through the gateway client and caches the answer.
-    """
-    path = dm_channel_path()
-    try:
-        with open(path, encoding="utf-8") as handle:
-            parts = handle.read().split()
-        if len(parts) == 2 and parts[0] == user_id and parts[1].isdigit():
-            return parts[1]
-    except (OSError, UnicodeDecodeError):
-        pass
-    channel = run_gateway(lambda client: fetch_dm_channel_id(client, user_id))
-    try:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as handle:
-            handle.write(f"{user_id} {channel}\n")
-        os.replace(tmp, path)
-    except OSError as exc:
-        raise DiscordFailed(f"discord: cannot cache the DM channel: {one_line(exc)}"[:300])
-    return channel
-
-
 CALL_TIMEOUT = 30
 
 _gateway = {"client": None, "loop": None}
@@ -243,19 +203,6 @@ def run_gateway(make_coro):
         raise library_refusal(exc)
 
 
-async def fetch_dm_channel_id(client, user_id):
-    """The DM channel id with the user over the gateway connection."""
-    try:
-        wanted = int(user_id)
-    except (TypeError, ValueError):
-        raise DiscordFailed(f"discord: DISCORD_USER_ID is not a user id in {keys_file()}")
-    user = await client.fetch_user(wanted)
-    channel = user.dm_channel
-    if channel is None:
-        channel = await user.create_dm()
-    return str(channel.id)
-
-
 def read_file(path):
     """The bytes of one file, or DiscordFailed naming it."""
     try:
@@ -289,42 +236,6 @@ def send_problem(text, paths, channel=None, bot=None):
     if len(paths) > MAX_SEND_FILES:
         return f"discord: {len(paths)} files, Discord takes {MAX_SEND_FILES} with one message"
     return ""
-
-
-async def send_channel_message(client, channel, text, reply_to, uploads):
-    """Post one message through the gateway client, returns its id."""
-    target = await client.fetch_channel(int(channel))
-    kwargs = {}
-    if uploads:
-        kwargs["files"] = [discord.File(io.BytesIO(data), filename=name)
-                            for name, data in uploads]
-    if reply_to:
-        kwargs["reference"] = discord.MessageReference(
-            message_id=int(reply_to), channel_id=int(target.id))
-    try:
-        typing_cm = target.typing()
-    except Exception:
-        message = await target.send(text, **kwargs)
-        return str(message.id)
-    try:
-        await typing_cm.__aenter__()
-    except Exception:
-        message = await target.send(text, **kwargs)
-        return str(message.id)
-    try:
-        message = await target.send(text, **kwargs)
-    finally:
-        try:
-            await typing_cm.__aexit__(None, None, None)
-        except Exception:
-            pass
-    return str(message.id)
-
-
-def post_message(channel, text, reply_to, uploads):
-    """Post one DM message, returns its id. Raise DiscordFailed when refused."""
-    return run_gateway(lambda client: send_channel_message(
-        client, channel, text, reply_to, uploads))
 
 
 def format_message(message):
@@ -498,28 +409,17 @@ def render_lines(items):
     return lines, warnings
 
 
-def read_lines(limit, before):
-    """(lines, warnings) for `discord read`: message lines plus image paths.
-
-    Warnings are the one-line errors the old read printed to the caller;
-    the thin client prints them to its own stderr."""
-    _, user_id = read_keys()
-    channel = open_dm_channel(user_id)
-    items = fetch_messages(channel, limit, before=before)
-    return render_lines(items)
-
-
 def read_channel_lines(channel_id, limit, before):
-    """(lines, warnings) for `discord read --channel`: same shape as the DM read."""
+    """(lines, warnings) for `discord read --channel`."""
     read_keys()
     items = fetch_messages(channel_id, limit, before=before)
     return render_lines(items)
 
 
-def state_paths():
+def lock_path():
     directory = state_dir()
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    return (os.path.join(directory, "watch.lock"), os.path.join(directory, "last_id"))
+    return os.path.join(directory, "watch.lock")
 
 
 def registry_path():
@@ -575,30 +475,6 @@ def save_registry(data, path=None):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(data, handle)
-    os.replace(tmp, path)
-
-
-def load_baseline(path):
-    """(dm_channel, last_id) of the newest delivered message, or (None, None).
-
-    `last_id` is a snowflake, or "*" when a baseline read found an empty
-    DM: the next read delivers everything it sees. A corrupt file or a
-    bad id resets to none, which baselines again instead of failing requests.
-    """
-    try:
-        with open(path, encoding="utf-8") as handle:
-            parts = handle.read().split()
-    except (OSError, UnicodeDecodeError):
-        return None, None
-    if len(parts) != 2 or not parts[0] or (parts[1] != "*" and not parts[1].isdigit()):
-        return None, None
-    return parts[0], parts[1]
-
-
-def save_baseline(path, channel, value):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as handle:
-        handle.write(f"{channel} {value}\n")
     os.replace(tmp, path)
 
 
@@ -981,43 +857,25 @@ def mention_names(text, mentions):
 GATEWAY_WAIT = 15
 
 
-def dm_intents():
+def guild_intents():
     intents = discord.Intents.none()
-    intents.dm_messages = True
+    intents.guilds = True
+    intents.guild_messages = True
+    intents.message_content = True
     return intents
 
 
 class Watcher:
-    """Delivery state for one watch run: baseline plus registry runner.
+    """Registry runner for guild messages.
 
-    Blocking IO (command runs, baseline files) stays in sync
-    methods, which run in worker threads; the gateway client holds the
-    async glue.
+    Blocking command runs stay in sync methods, which run in worker
+    threads; the gateway client holds the async glue.
     """
 
-    def __init__(self, user_id, channel_id, last_id, last_path):
+    def __init__(self, user_id):
         self.user_int = int(user_id)
-        self.channel_id = channel_id or ""
-        self.last_id = last_id
-        self.last_path = last_path
         self.listening = False
-        self.dm_error = None
         self.log_prefix = "discord: service"
-
-    def use_channel(self, channel_id):
-        """Track the resolved DM, re-baselining when it changed."""
-        if channel_id != self.channel_id:
-            self.channel_id = channel_id
-            self.last_id = None
-
-    def advance(self, message):
-        self.last_id = str(message.id)
-        save_baseline(self.last_path, self.channel_id, self.last_id)
-
-    def record_baseline(self, newest):
-        save_baseline(self.last_path, self.channel_id,
-                      str(newest) if newest is not None else "*")
-        self.last_id = load_baseline(self.last_path)[1]
 
     def text_of(self, message):
         text = (message.content or "").strip()
@@ -1082,15 +940,8 @@ class Watcher:
             fired.append(f"mention:{name}")
         return fired
 
-    def handle_user(self, message):
-        """Run one DM user message, advancing the baseline either way."""
-        try:
-            return self.run_for(message, self.channel_id)
-        finally:
-            self.advance(message)
-
     def handle_group(self, message, channel_id):
-        """Run one user message from any other channel. No baseline here."""
+        """Run one user message from a guild channel."""
         return self.run_for(message, str(channel_id))
 
 
@@ -1098,7 +949,7 @@ class WatchClient(discord.Client):
     """The gateway listener: user messages in, nothing else."""
 
     def __init__(self, watcher):
-        super().__init__(intents=dm_intents())
+        super().__init__(intents=guild_intents())
         self.watcher = watcher
 
     async def guarded(self, fn, *arg):
@@ -1115,92 +966,30 @@ class WatchClient(discord.Client):
 
     async def on_ready(self):
         watcher = self.watcher
-        try:
-            user = await self.fetch_user(watcher.user_int)
-            channel = user.dm_channel or await user.create_dm()
-        except discord.NotFound:
-            watcher.dm_error = "cannot find that user"
-            await self.close()
-            return
-        except discord.HTTPException as exc:
-            watcher.dm_error = f"cannot open the DM: {one_line(exc)}"[:200]
-            await self.close()
-            return
-        watcher.use_channel(str(channel.id))
-        try:
-            await self.catch_up(channel)
-        except (discord.HTTPException, OSError) as exc:
-            watcher.dm_error = f"cannot read the DM: {one_line(exc)}"[:200]
-            await self.close()
-            return
-        print(f"{watcher.log_prefix}: listens to the DM", file=sys.stderr)
+        print(f"{watcher.log_prefix}: listens to guilds", file=sys.stderr)
         watcher.listening = True
-
-    async def catch_up(self, channel):
-        """Baseline on first run, else run what arrived while away."""
-        watcher = self.watcher
-        if watcher.last_id is None:
-            # Baseline: record the newest id without running, so history
-            # already in the DM never runs a command. An empty
-            # DM records "*", so the next read runs what arrived.
-            recent = [message async for message in channel.history(limit=10)]
-            newest = max((int(message.id) for message in recent), default=None)
-            await self.guarded(watcher.record_baseline, newest)
-            return
-        if watcher.last_id == "*":
-            items = [message async for message in
-                     channel.history(limit=100, oldest_first=True)]
-        else:
-            items = []
-            after = discord.Object(id=int(watcher.last_id))
-            for _ in range(3):
-                page = [message async for message in
-                        channel.history(limit=100, after=after, oldest_first=True)]
-                if not page:
-                    break
-                items += page
-                if len(page) < 100:
-                    break
-                after = discord.Object(id=int(page[-1].id))
-        for message in items:
-            await self.route_message(message)
 
     async def on_message(self, message):
         await self.route_message(message)
 
     async def route_message(self, message):
         watcher = self.watcher
-        channel_id = str(getattr(message.channel, "id", ""))
-        if not message.id or not channel_id:
+        channel = getattr(message, "channel", None)
+        channel_id = str(getattr(channel, "id", "") or "")
+        if not getattr(message, "id", None) or not channel_id:
             return
-        if channel_id != watcher.channel_id:
-            author = getattr(message, "author", None)
-            author_id = getattr(author, "id", None)
-            if self.user is not None and author_id == self.user.id:
-                return
-            snapshot = SimpleNamespace(id=message.id, content=message.content,
-                                       attachments=message.attachments,
-                                       reference=message.reference,
-                                       author=SimpleNamespace(
-                                           id=author_id,
-                                           bot=getattr(author, "bot", False)),
-                                       webhook_id=getattr(message, "webhook_id", None))
-            await self.guarded(watcher.handle_group, snapshot, channel_id)
-            return
-        if (watcher.last_id and watcher.last_id != "*"
-                and int(message.id) <= int(watcher.last_id)):
-            return
-        if self.user is not None and message.author.id == self.user.id:
-            await self.guarded(watcher.advance, message)
+        author = getattr(message, "author", None)
+        author_id = getattr(author, "id", None)
+        if self.user is not None and author_id == self.user.id:
             return
         snapshot = SimpleNamespace(id=message.id, content=message.content,
                                    attachments=message.attachments,
                                    reference=message.reference,
                                    author=SimpleNamespace(
-                                       id=getattr(message.author, "id", None),
-                                       bot=getattr(message.author, "bot", False)),
+                                       id=author_id,
+                                       bot=getattr(author, "bot", False)),
                                    webhook_id=getattr(message, "webhook_id", None))
-        await self.guarded(watcher.handle_user, snapshot)
+        await self.guarded(watcher.handle_group, snapshot, channel_id)
 
 
 def webhook_env_key(bot_name):
@@ -1216,12 +1005,15 @@ def webhook_url(bot_name):
     return load_webhooks().get(bot_name, "")
 
 
-async def send_webhook_message(client, url, display_name, text, channel=None):
+async def send_webhook_message(client, url, display_name, text, channel=None, uploads=None):
     """Post text through one webhook, returns its id. Never logs the URL."""
     hook = discord.Webhook.from_url(url, client=client)
     kwargs = {}
     if display_name:
         kwargs["username"] = display_name
+    if uploads:
+        kwargs["files"] = [discord.File(io.BytesIO(data), filename=name)
+                            for name, data in uploads]
     if channel is None:
         message = await hook.send(text, wait=True, **kwargs)
         return str(message.id) if message is not None else ""
@@ -1250,10 +1042,10 @@ async def send_webhook_message(client, url, display_name, text, channel=None):
     return str(message.id) if message is not None else ""
 
 
-def post_webhook(url, display_name, text, channel=None):
+def post_webhook(url, display_name, text, channel=None, uploads=None):
     """Post text through a bot webhook, returns its id. Never logs the URL."""
     return run_gateway(lambda client: send_webhook_message(
-        client, url, display_name, text, channel))
+        client, url, display_name, text, channel, uploads))
 
 
 def route_send(channel, bot, text, files):
@@ -1271,13 +1063,15 @@ def route_send(channel, bot, text, files):
     config = routes["bots"].get(chosen)
     if config is None:
         return {"ok": False, "error": f"discord: bot {chosen} not configured"}
-    if files:
-        return {"ok": False, "error": "discord: files need the DM"}
+    try:
+        uploads = read_files(files) if files else []
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
     url = webhook_url(chosen)
     if not url:
         return {"ok": False, "error": f"discord: no webhook for bot {chosen!r}"}
     try:
-        return {"ok": True, "id": post_webhook(url, config["display_name"], text, str(channel))}
+        return {"ok": True, "id": post_webhook(url, config["display_name"], text, str(channel), uploads)}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1299,14 +1093,14 @@ def ipc_send(request):
         if not isinstance(reply_to, str) or not reply_to.strip().isdigit():
             return {"ok": False, "error": "discord: reply_to must be a message id"}
         reply_to = reply_to.strip()
-    if channel is not None:
+    if channel is None:
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if reply_to is not None:
+        return {"ok": False, "error": "discord: reply_to is not supported on bot channels"}
+    try:
+        read_keys()
         name = bot.strip() if isinstance(bot, str) else bot
         return route_send(channel.strip(), name, text, paths)
-    try:
-        _, user_id = read_keys()
-        uploads = read_files(paths)
-        channel = open_dm_channel(user_id)
-        return {"ok": True, "id": post_message(channel, text, reply_to, uploads)}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1330,14 +1124,10 @@ def ipc_read(request):
         return {"ok": False, "error": "discord: limit must be a whole number"}
     if limit < 1:
         return {"ok": False, "error": "discord: limit must be 1 or more"}
-    if channel is not None:
-        try:
-            lines, warnings = read_channel_lines(channel.strip(), limit, before)
-            return {"ok": True, "lines": lines, "warnings": warnings}
-        except DiscordFailed as exc:
-            return {"ok": False, "error": str(exc)}
+    if channel is None:
+        return {"ok": False, "error": "discord: channel needs an id"}
     try:
-        lines, warnings = read_lines(limit, before)
+        lines, warnings = read_channel_lines(channel.strip(), limit, before)
         return {"ok": True, "lines": lines, "warnings": warnings}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
@@ -1575,15 +1365,15 @@ class IpcServer:
 
 def command_service():
     logging.getLogger("discord").setLevel(logging.WARNING)
-    lock_path, last_path = state_paths()
+    lock_file = lock_path()
     try:
-        lock = open(lock_path, "a")
+        lock = open(lock_file, "a")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         if exc.errno == errno.EWOULDBLOCK:
-            print(f"discord: another forwarder holds {lock_path}", file=sys.stderr)
+            print(f"discord: another forwarder holds {lock_file}", file=sys.stderr)
         else:
-            print(f"discord: cannot lock {lock_path}: {one_line(exc)}"[:200], file=sys.stderr)
+            print(f"discord: cannot lock {lock_file}: {one_line(exc)}"[:200], file=sys.stderr)
         return 1
     ipc = IpcServer(ipc_path())
     try:
@@ -1593,9 +1383,7 @@ def command_service():
         return 1
     print(f"discord: service answers on {ipc.path}", file=sys.stderr)
     log_prefix = "discord: service"
-    saved_channel, last_id = load_baseline(last_path)
     secrets_logged = False
-    dm_error = None
 
     while True:
         try:
@@ -1616,7 +1404,7 @@ def command_service():
             time.sleep(GATEWAY_WAIT)
             continue
         secrets_logged = False
-        watcher = Watcher(user_int, saved_channel, last_id, last_path)
+        watcher = Watcher(user_int)
         try:
             WatchClient(watcher).run(token)
         except discord.LoginFailure:
@@ -1627,28 +1415,13 @@ def command_service():
             print(f"{log_prefix}: {one_line(exc)}"[:200], file=sys.stderr)
             time.sleep(GATEWAY_WAIT)
             continue
-        finally:
-            # The file is the authority: a worker thread may persist a
-            # newer id after this snapshot, so reload from disk. The
-            # in-memory copy is only a fallback for a file that never
-            # parses, which atomic replaces make near-impossible.
-            saved = load_baseline(last_path)
-            if saved != (None, None):
-                saved_channel, last_id = saved
-            else:
-                saved_channel, last_id = watcher.channel_id, watcher.last_id
-        if watcher.listening:
-            dm_error = None
-        if watcher.dm_error and watcher.dm_error != dm_error:
-            print(f"{log_prefix}: {watcher.dm_error}, retrying", file=sys.stderr)
-            dm_error = watcher.dm_error
         time.sleep(GATEWAY_WAIT)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="discord-bot-service",
-        description="Keep the Discord DM gateway open and answer the discord client over ipc.sock.",
+        description="Keep the Discord guild gateway open and answer the discord client over ipc.sock.",
     )
     parser.parse_args(argv)
     return command_service()
