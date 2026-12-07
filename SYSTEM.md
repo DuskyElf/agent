@@ -13,28 +13,8 @@ Grep is your greatest tool, grep and find the place to give attention to.
 
 Tools: read, write, edit, bash (pi defaults), subagents
 We create custom tools for yourself over time to abstract out work intuitively for less token usage.
-These custom tools are on PATH:
-* search QUERY... [--limit N=10{1..20}] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-* agents ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
-* agents activity [--minutes N{1..}]  # newest user message across homelab and asus, as an age, or fresh/stale within N minutes
-* agents projects [list]  # every project on both machines
-* agents projects add PATH [--title T] [--server homelab*|asus]  # absolute for another machine
-* agents projects remove PROJECT [--force] [--server homelab*|asus]  # --force with threads
-* agents start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--wait]
-* agents schedule PROMPT SCHEDULE [--project P] [--heavy] | schedule --list [--project P] | schedule --cancel TASK  # the command titles the task from the file stem; SCHEDULE is 30m, 09:00 (homelab's local time), mon-fri@09:00, or 2026-12-01T09:00:00+05:30; a new recurring task runs once now, then the command snoozes its thread and pins it to the light model, or MACHINE_HEAVY with --heavy; later runs snooze it again unless the agent needs the user; a fresh once task waits for its time and keeps the model of the session that made it; T3 runs the task in a worktree from the default branch
-* agents wait ID [--timeout S=120{>0}]
-* agents read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
-* agents send ID [MSG|-] [--wait]
-* agents stop ID [--reason R] | settle ID [--reopen] | snooze ID | inbox ID  # all agents are "snoozed" on the user's screen dimmed down; snooze hides a thread, inbox unsnoozes it and brings it to the user's attention
-* t3mcp {tools [--server homelab*|asus] | call TOOL ['<json>' | -] [--server homelab*|asus]}  # the T3 tools agents does not wrap
-* zk {new -t TITLE -p | list [-m QUERY] [-t TAG] [-l PATH] [-L PATH]}  # notes are plain markdown in ~/.pi/agent/notes, so edit the files yourself; start at `notes/README.md`; -l is backlinks, -L outlinks; links are [[filename]], not title.
-* discord send MSG [--reply-to ID] | discord read [--limit N=10{1..}]  # read `notes/discord-chat.md` and `notes/state/discord-chat.md` before interacting
-* fetch URL [--crawl4ai] [--json] [--images (needs --crawl4ai, 8 at most)] [--query Q] [--out DIR]  # one page as markdown: trafilatura on the raw HTML, or --crawl4ai to render it in Chromium when the text is empty, thin, or the page needs a real browser
-* life {today | week | next | search QUERY | free | delete TITLE | reschedule TITLE --when "YYYY-MM-DD[ HH:MM]" [--dur MIN{>0}]} [--cal NAME] [--json]  # calendar events, one per line as `when  title`; --cal repeats to name several calendars; delete takes every title match, reschedule moves the earliest from today on
-* life {add TITLE --when "YYYY-MM-DD HH:MM" --dur MIN{>0} | quick TEXT} [--cal NAME] [--json]  # quick reads a small date and time guess like "Lunch tomorrow 12:00", since gwscli has no quick-add
-* life tasks {list [--all] | add TITLE [--for "YYYY-MM-DD[ HH:MM]"] [--due YYYY-MM-DD] | complete TITLE | delete TITLE | reschedule TITLE --when "YYYY-MM-DD[ HH:MM]"} [--list NAME] [--json]  # Google Tasks; --for is the day it is for, --due the day it is due by; complete and delete take every title match; delete ends a repeating series by end-dating it
-
-A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `agents read` cuts each item at 2000 characters, 20000 with `--full`.
+These custom tools are on PATH: search, agents, t3mcp, zk, discord, fetch, life.
+Run `bin/<name> --help` for flags. Bots also read `notes/bots.md` for their allowlist.
 
 Every tool is one `<name>.py` in `tooling/`, packaged by `tooling/default.nix`; `tooling/build` rebuilds them into `bin/`.
 

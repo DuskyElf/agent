@@ -9,6 +9,7 @@ of workflows might be nested (would need to be quite a workflow).
 
 - [[talking-in-user-inbox]]: use before going into agents' inbox
 - [[discord-chat]]: use before iterating me over discord
+- [[bots]]: use for bot threads
 - [[how-to-write-prompts]]: use before writing or editing a schedule prompt or a
   prompt note.
 - [[git-commits]]: use before committing
