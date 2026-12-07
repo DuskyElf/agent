@@ -37,8 +37,14 @@ A manager may use these and nothing else.
     bots create
     bots retire
     bots group
+    bots notify
     discord send
     discord read
+    discord register-channel
+    discord unregister-channel
+    discord register-mention
+    discord unregister-mention
+    discord registrations
 
 The discord CLI stays for the DM plus manager use.
 

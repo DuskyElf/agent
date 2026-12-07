@@ -19,11 +19,21 @@
   authors, times, reply refs, and a local path for every image attachment.
 - `bin/discord-bot-service` is the one long-lived Discord process.
   `discord-heartbeat-bridge.service` runs it. It keeps a single gateway
-  connection, forwards my DMs to the heartbeat thread, and answers `discord
-  send` and `discord read` over `~/.pi/agent/.tmp/discord/ipc.sock`
+  connection, runs one registry bash command per user message, and answers
+  `discord send` and `discord read` over `~/.pi/agent/.tmp/discord/ipc.sock`
   (newline-delimited JSON, one request and one response per line). Both
   commands are thin clients with no Discord library or secrets; when the
   service is down they fail in about two seconds and name the unit to start.
+- `commands.json` is the registry. It maps channel ids to bash commands plus
+  mention names to bash commands. `discord register-channel ID CMD`,
+  `unregister-channel ID`, `register-mention NAME CMD`,
+  `unregister-mention NAME`, and `registrations` edit and list it. The
+  service runs the channel command with the message text on stdin, then each
+  named mention once, with `DISCORD_CHANNEL`, `DISCORD_MSG_ID`,
+  `DISCORD_AUTHOR`, `DISCORD_REPLY_TO`, and `DISCORD_MENTION` in env. A failed
+  run logs one line. To point the DM at a thread by hand, read the id from
+  the `dm_channel` cache in the state dir, find the thread id with
+  `agents ps`, then `discord register-channel DMID 'agents send TID -'`.
 - `discord send --channel ID [--as BOT] MSG` posts to a group channel through
   a bot webhook, each bot under its own display name. `discord read --channel
   ID [--limit N] [--before ID]` prints recent channel messages with the same
@@ -31,18 +41,24 @@
   for every image attachment.
 - Group routing lives in the state dir. `routes.json` maps channel ids to
   objects with a bots list plus kind bot or group, and holds each bot
-  display name, project, title, and idle seconds. `manager.json` names the
-  project and title that own the DM. `last_activity.json` records the last
-  user write per channel.
+  display name, project, title, idle seconds, and thread id.
 - `bots.py` is transport-neutral local config calling an abstract backend, `discord.py` implements it over IPC. `bots list` prints each bot with its channels plus each group channel.
   `bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]`
-  provisions the channel under Bots plus its webhook, project stays
-  homelab agent, title stays NAME, and idle stays 600 unless set.
-  `bots retire NAME` deletes the channel, unmaps everywhere, and leaves
+  resolves the thread id through `agents`, provisions the channel under Bots
+  plus its webhook, registers `bin/bots notify --channel CID` for the
+  channel plus `bin/bots notify --mention NAME` for the bot mention, then writes routes plus the bot file with thread id, channel
+  id, and handles. Project stays homelab agent, title stays NAME, and idle
+  stays 600 unless set. `bots retire NAME` unregisters the channel plus the
+  mention, deletes the channel, unmaps everywhere, and leaves
   `notes/state/bots/NAME.md` as history. `bots group create NAME` makes a
-  group channel under Groups with empty membership. `bots group retire ID`
-  deletes the group channel by id. `bots group ID --add BOT` and
-  `--remove BOT` edit membership. Unknown bots and duplicate adds fail with
+  group channel under Groups with empty membership and registers
+  `bin/bots notify --channel CID` for it. `bots group retire ID`
+  unregisters plus deletes the group channel by id. `bots group ID --add BOT`
+  and `--remove BOT` edit membership only. `bots notify --channel CID` fans
+  out to every member of that channel, `bots notify --mention NAME` sends
+  to the named bot with the channel read from DISCORD_CHANNEL at fire time.
+  Both modes read the message text on stdin and send one forward line per
+  thread. Unknown bots and duplicate adds fail with
   one line, removing a non-member stays silent.
 - `bot-cli send HANDLE MSG [--reply-to ID] [--file PATH ...]` posts through one saved handle, `bot-cli read HANDLE [--limit N] [--before ID]` prints through it. Each bot runs these with its saved handles, handles live in bot files under `notes/state/bots`.
 - Provisioning finds the Bots and Groups categories by name in the guild and

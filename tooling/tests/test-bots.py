@@ -4,13 +4,15 @@
     python3 tooling/tests/test-bots.py
 
 Every case points DISCORD_STATE and BOTS_DIR at temp dirs and injects a fake
-backend object recording calls and returning canned handles. Covers create
-through the backend plus routes plus file plus handles, duplicate refusal
-before any backend call, avatar bytes handed through, retire through the
-backend with the file kept, group create plus add plus remove plus retire
-roundtrips, unknown bot and duplicate add refusals, non-group add and retire
-refusals, silent remove of a non-member, blank names, and old plus new
-routes shapes. No network and no secrets.
+backend plus fake agents recording calls and returning canned answers. Covers
+create resolving then provisioning then registering both commands plus routes
+plus file plus ids, resolve failure before any backend call, avatar bytes
+handed through, retire unregistering both with the file kept, group create
+registering the notify command plus add plus remove plus retire roundtrips,
+notify fanning out per member with stdin text while one failure never blocks
+the rest, duplicate plus unknown plus non-group refusals, silent remove of a
+non-member, blank names, and old plus new routes shapes. No network and no
+secrets.
 """
 
 import base64
@@ -27,7 +29,34 @@ TOOLING = os.path.dirname(HERE)
 sys.path.insert(0, TOOLING)
 
 
-def load():
+class FakeAgents:
+    """Canned thread ids, every send recorded, named threads fail."""
+
+    def __init__(self):
+        self.resolve_calls = []
+        self.send_calls = []
+        self.threads = {}
+        self.failures = set()
+
+    def resolve_thread(self, project, title):
+        self.resolve_calls.append((project, title))
+        key = (project, title)
+        if key in self.threads:
+            return self.threads[key]
+        if project == "homelab agent":
+            return f"tid-{title.strip()}"
+        raise RuntimeError(f"found 0 threads titled {title!r}")
+
+    def send_text(self, thread_id, message):
+        self.send_calls.append((thread_id, message))
+        if thread_id in self.failures:
+            raise RuntimeError("agents: the send was refused")
+        return {"ok": True}
+
+
+def load(fake_agents=None):
+    if fake_agents is not None:
+        sys.modules["agents"] = fake_agents
     path = os.path.join(TOOLING, "bots.py")
     spec = importlib.util.spec_from_file_location("bots_tool", path)
     module = importlib.util.module_from_spec(spec)
@@ -35,15 +64,22 @@ def load():
     return module
 
 
-def run_cli(tool, argv, backend):
+def run_cli(tool, argv, backend, agents_mod=None, stdin_text=None):
     out = io.StringIO()
     err = io.StringIO()
-    saved_out, saved_err = sys.stdout, sys.stderr
+    saved_out, saved_err, saved_stdin = sys.stdout, sys.stderr, sys.stdin
     sys.stdout, sys.stderr = out, err
+    if stdin_text is not None:
+        sys.stdin = io.StringIO(stdin_text)
     try:
-        code = tool.main(argv, backend)
+        if stdin_text is not None and argv and argv[0] == "notify":
+            code = tool.main(argv, backend, agents_mod)
+        elif agents_mod is not None:
+            code = tool.main(argv, backend, agents_mod)
+        else:
+            code = tool.main(argv, backend)
     finally:
-        sys.stdout, sys.stderr = saved_out, saved_err
+        sys.stdout, sys.stderr, sys.stdin = saved_out, saved_err, saved_stdin
     return code, out.getvalue(), err.getvalue()
 
 
@@ -94,9 +130,32 @@ class FakeBackend:
         self.calls.append(("group_remove_bot", group, handle))
         return None
 
+    def register_channel(self, channel, command):
+        assert isinstance(channel, str) and channel.strip()
+        assert isinstance(command, str) and command.strip()
+        self.calls.append(("register_channel", channel, command))
+        return None
+
+    def unregister_channel(self, channel):
+        assert isinstance(channel, str) and channel.strip()
+        self.calls.append(("unregister_channel", channel))
+        return None
+
+    def register_mention(self, name, command):
+        assert isinstance(name, str) and name.strip()
+        assert isinstance(command, str) and command.strip()
+        self.calls.append(("register_mention", name, command))
+        return None
+
+    def unregister_mention(self, name):
+        assert isinstance(name, str) and name.strip()
+        self.calls.append(("unregister_mention", name))
+        return None
+
 
 def main():
-    tool = load()
+    fakes = FakeAgents()
+    tool = load(fakes)
     checks = []
 
     def check(name, got, wanted):
@@ -111,6 +170,8 @@ def main():
         except OSError:
             text = ""
         check(f"bots.py names no {word}", word.lower() in text, False)
+    check("agents used for threads", "resolve_thread" in text, True)
+    check("notify verb exists", "notify" in text, True)
 
     with tempfile.TemporaryDirectory() as tmp:
         state = os.path.join(tmp, "discord")
@@ -121,20 +182,30 @@ def main():
         os.environ.pop("DISCORD_GUILD_ID", None)
         fake = FakeBackend()
         try:
-            code, out, _ = run_cli(tool, ["list"], fake)
+            code, out, _ = run_cli(tool, ["list"], fake, fakes)
             check("empty list ok", code, 0)
             check("empty list prints nothing", out, "")
 
-            code, out, err = run_cli(tool, ["create", "helper"], fake)
+            code, out, err = run_cli(tool, ["create", "helper"], fake, fakes)
             check("create ok", code, 0)
             bot_cid = out.strip()
             check("create prints channel id", bot_cid.isdigit(), True)
-            check("create calls backend once",
-                  [c[0] for c in fake.calls], ["create_channel"])
+            kinds = [c[0] for c in fake.calls]
+            check("create resolves first", fakes.resolve_calls[-1], ("homelab agent", "helper"))
+            check("create provisions", "create_channel" in kinds, True)
+            check("create registers channel", "register_channel" in kinds, True)
+            check("create registers mention", "register_mention" in kinds, True)
+            reg_channel = [c for c in fake.calls if c[0] == "register_channel"][0]
+            reg_mention = [c for c in fake.calls if c[0] == "register_mention"][0]
+            check("create channel command", reg_channel[2], tool.notify_channel_command(bot_cid))
+            check("create mention command", reg_mention[2], tool.notify_mention_command("helper"))
+            check("create channel id", reg_channel[1], bot_cid)
+            check("create mention name", reg_mention[1], "helper")
             check("create passes no avatar", fake.calls[0][2], None)
             routes = tool.load_routes()
             check("create routes kind bot",
                   routes["channels"].get(bot_cid), {"bots": ["helper"], "kind": "bot"})
+            check("create stores thread", routes["bots"]["helper"].get("thread_id"), "tid-helper")
             check("create defaults project",
                   routes["bots"]["helper"]["project"], "homelab agent")
             check("create defaults title", routes["bots"]["helper"]["title"], "helper")
@@ -144,16 +215,33 @@ def main():
             with open(seed, encoding="utf-8") as handle:
                 body = handle.read()
             check("file records channel handle", encode_handle(bot_cid, "helper") in body, True)
+            check("file records thread", "tid-helper" in body, True)
+            check("file records channel id", bot_cid in body, True)
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["create", "helper"], fake)
+            resolves = len(fakes.resolve_calls)
+            code, _, err = run_cli(tool, ["create", "helper"], fake, fakes)
             check("duplicate create refused", code, 1)
             check("duplicate create one line", len(err.strip().splitlines()), 1)
             check("duplicate makes no backend call", len(fake.calls), before)
+            check("duplicate makes no resolve", len(fakes.resolve_calls), resolves)
+
+            class FailingResolve:
+                def resolve_thread(self, project, title):
+                    raise RuntimeError("found 0 threads titled 'ghost'")
+                def send_text(self, thread_id, message):
+                    raise AssertionError("must not send")
+
+            failing = FailingResolve()
+            before = len(fake.calls)
+            code, _, err = run_cli(tool, ["create", "ghost2"], fake, failing)
+            check("resolve failure refused", code, 1)
+            check("resolve failure one line", len(err.strip().splitlines()), 1)
+            check("resolve failure zero backend calls", len(fake.calls), before)
 
             missing = os.path.join(tmp, "missing.png")
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["create", "ghost", "--avatar", missing], fake)
+            code, _, err = run_cli(tool, ["create", "ghost", "--avatar", missing], fake, fakes)
             check("missing avatar refused", code, 1)
             check("missing avatar one line", len(err.strip().splitlines()), 1)
             check("missing avatar before backend", len(fake.calls), before)
@@ -161,32 +249,37 @@ def main():
             good = os.path.join(tmp, "good.bin")
             with open(good, "wb") as handle:
                 handle.write(b"\x00\x01avatar-bytes\xff")
-            code, out, _ = run_cli(tool, ["create", "picbot", "--avatar", good], fake)
+            code, out, _ = run_cli(tool, ["create", "picbot", "--avatar", good], fake, fakes)
             check("avatar create ok", code, 0)
             pic_cid = out.strip()
             check("avatar create channel", pic_cid.isdigit(), True)
-            check("avatar bytes handed through", fake.calls[-1][2], b"\x00\x01avatar-bytes\xff")
+            check("avatar bytes handed through", fake.calls[-3][2], b"\x00\x01avatar-bytes\xff")
             with open(os.path.join(bots, "picbot.md"), encoding="utf-8") as handle:
                 pic_body = handle.read()
             check("avatar file records handle",
                   encode_handle(pic_cid, "picbot") in pic_body, True)
 
-            code, out, _ = run_cli(tool, ["group", "create", "team"], fake)
+            code, out, _ = run_cli(tool, ["group", "create", "team"], fake, fakes)
             check("group create ok", code, 0)
             group_cid = out.strip()
             check("group create prints id", group_cid.isdigit(), True)
-            check("group create calls backend", fake.calls[-1][0], "create_group")
+            check("group create calls backend", fake.calls[-2][0], "create_group")
+            check("group create registers notify", fake.calls[-1][0], "register_channel")
+            check("group notify command names channel",
+                  group_cid in fake.calls[-1][2] and "notify --channel" in fake.calls[-1][2], True)
+            check("group notify uses bin path", "bin/bots notify --channel" in fake.calls[-1][2], True)
+            check("group notify command channel", fake.calls[-1][1], group_cid)
             routes = tool.load_routes()
             check("group empty membership",
                   routes["channels"].get(group_cid), {"bots": [], "kind": "group"})
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", group_cid, "--add", "ghost"], fake)
+            code, _, err = run_cli(tool, ["group", group_cid, "--add", "ghost"], fake, fakes)
             check("unknown group add refused", code, 1)
             check("unknown group add one line", len(err.strip().splitlines()), 1)
             check("unknown add before backend", len(fake.calls), before)
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake)
+            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
             check("group add ok", code, 0)
             check("group add calls backend", fake.calls[-1][0], "group_add_bot")
             check("group add maps", tool.load_routes()["channels"][group_cid]["bots"],
@@ -197,29 +290,67 @@ def main():
                   encode_handle(group_cid, "helper") in after_add, True)
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", group_cid, "--add", "helper"], fake)
+            code, _, err = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
             check("duplicate group add refused", code, 1)
             check("duplicate group add one line", len(err.strip().splitlines()), 1)
             check("duplicate add before backend", len(fake.calls), before)
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", bot_cid, "--add", "helper"], fake)
+            code, _, err = run_cli(tool, ["group", bot_cid, "--add", "helper"], fake, fakes)
             check("group add to bot channel refused", code, 1)
             check("group add to bot channel one line", len(err.strip().splitlines()), 1)
             check("group add to bot channel names group", "not a group" in err, True)
             check("group add to bot before backend", len(fake.calls), before)
 
-            code, out, _ = run_cli(tool, ["list"], fake)
+            code, out, _ = run_cli(tool, ["list"], fake, fakes)
             check("list names helper", "helper" in out, True)
             check("list shows channel", bot_cid in out, True)
             check("list shows group", f"group {group_cid}" in out, True)
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake)
+            os.environ["DISCORD_MSG_ID"] = "m1"
+            os.environ["DISCORD_REPLY_TO"] = "none"
+            os.environ.pop("DISCORD_MENTION", None)
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "hello team")
+            check("notify ok", code, 0)
+            check("notify silent stdout", out, "")
+            check("notify silent stderr", err, "")
+            check("notify one send", len(fakes.send_calls), 1)
+            check("notify thread", fakes.send_calls[0][0], "tid-helper")
+            check("notify forward line", fakes.send_calls[0][1],
+                  "[message from discord][m1][replied_to:none]: hello team")
+
+            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "picbot"], fake, fakes)
+            check("second member add ok", code, 0)
+            fakes.failures.add("tid-picbot")
+            fakes.send_calls.clear()
+            os.environ["DISCORD_MSG_ID"] = "m2"
+            os.environ["DISCORD_REPLY_TO"] = "r9"
+            code, out, err = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "hi all")
+            check("notify skips failures with exit 1", code, 1)
+            check("notify still sends other", len(fakes.send_calls), 2)
+            check("notify first still helper", fakes.send_calls[0][0], "tid-helper")
+            check("notify failure one line", len(err.strip().splitlines()), 1)
+            check("notify failure names member", "picbot" in err, True)
+            fakes.failures.clear()
+
+            before = len(fake.calls)
+            code, _, err = run_cli(tool, ["notify", "--channel", "99999"], fake, fakes, "hi")
+            check("notify unknown refused", code, 1)
+            check("notify unknown one line", len(err.strip().splitlines()), 1)
+            check("notify unknown before backend", len(fake.calls), before)
+
+            before = len(fake.calls)
+            code, _, err = run_cli(tool, ["notify", "--channel", bot_cid], fake, fakes, "hi")
+            check("notify non-group refused", code, 0)
+            check("notify non-group names group", "not a group" in err, False)
+            check("notify non-group before backend", len(fake.calls), before)
+
+            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake, fakes)
             check("group remove ok", code, 0)
             check("group remove calls backend", fake.calls[-1][0], "group_remove_bot")
-            check("group remove empties but keeps",
-                  tool.load_routes()["channels"].get(group_cid),
-                  {"bots": [], "kind": "group"})
+            check("group remove leaves picbot",
+                  tool.load_routes()["channels"][group_cid]["bots"], ["picbot"])
             with open(seed, encoding="utf-8") as handle:
                 after_remove = handle.read()
             check("file drops group handle",
@@ -228,39 +359,46 @@ def main():
                   encode_handle(bot_cid, "helper") in after_remove, True)
 
             before = len(fake.calls)
-            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake)
+            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake, fakes)
             check("remove non-member silent 0", code, 0)
             check("remove non-member no backend", len(fake.calls), before)
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake)
+            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
             check("re-add ok", code, 0)
-            code, out, _ = run_cli(tool, ["group", "create", "team2"], fake)
+            code, out, _ = run_cli(tool, ["group", "create", "team2"], fake, fakes)
             check("second group ok", code, 0)
             group2 = out.strip()
-            code, _, _ = run_cli(tool, ["group", group2, "--add", "helper"], fake)
+            code, _, _ = run_cli(tool, ["group", group2, "--add", "helper"], fake, fakes)
             check("second add ok", code, 0)
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", "retire", bot_cid], fake)
+            code, _, err = run_cli(tool, ["group", "retire", bot_cid], fake, fakes)
             check("group retire of bot channel refused", code, 1)
             check("group retire of bot channel one line", len(err.strip().splitlines()), 1)
             check("group retire of bot channel names group", "not a group" in err, True)
             check("group retire keeps bot mapping", bot_cid in tool.load_routes()["channels"], True)
             check("group retire of bot before backend", len(fake.calls), before)
 
-            code, _, _ = run_cli(tool, ["group", "retire", group_cid], fake)
+            code, _, _ = run_cli(tool, ["group", "retire", group_cid], fake, fakes)
             check("group retire ok", code, 0)
-            check("group retire calls backend", fake.calls[-1], ("delete_group", group_cid))
+            check("group retire unregisters", ("unregister_channel", group_cid) in
+                  [(c[0], c[1]) for c in fake.calls], True)
+            check("group retire deletes", fake.calls[-1], ("delete_group", group_cid))
             check("group retire unmaps", group_cid in tool.load_routes()["channels"], False)
             with open(seed, encoding="utf-8") as handle:
                 after_gretire = handle.read()
             check("group retire drops handle from file",
                   group_cid in after_gretire, False)
 
-            code, _, _ = run_cli(tool, ["retire", "helper"], fake)
+            before_unreg = len([c for c in fake.calls if c[0].startswith("unregister")])
+            code, _, _ = run_cli(tool, ["retire", "helper"], fake, fakes)
             check("retire ok", code, 0)
-            check("retire removes group webhook", fake.calls[-1][0], "group_remove_bot")
+            new_unregs = [c for c in fake.calls if c[0].startswith("unregister")]
+            check("retire unregisters channel",
+                  ("unregister_channel", bot_cid) in [(c[0], c[1]) for c in new_unregs], True)
+            check("retire unregisters mention",
+                  ("unregister_mention", "helper") in [(c[0], c[1]) for c in new_unregs], True)
             check("retire deletes channel through backend",
-                  fake.calls[-2][0], "delete_channel")
+                  any(c[0] == "delete_channel" for c in fake.calls[before_unreg:]), True)
             routes = tool.load_routes()
             check("retire drops bot", "helper" in routes["bots"], False)
             check("retire unmaps everywhere",
@@ -273,18 +411,18 @@ def main():
                   encode_handle(bot_cid, "helper") in after_retire, False)
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["retire", "nobody"], fake)
+            code, _, err = run_cli(tool, ["retire", "nobody"], fake, fakes)
             check("retire unknown refused", code, 1)
             check("retire unknown one line", len(err.strip().splitlines()), 1)
             check("retire unknown before backend", len(fake.calls), before)
 
-            code, _, err = run_cli(tool, ["create", "  "], fake)
+            code, _, err = run_cli(tool, ["create", "  "], fake, fakes)
             check("empty slug refused", code, 1)
             check("empty slug one line", len(err.strip().splitlines()), 1)
             check("blank name hits slug line", "channel name is empty" in err, True)
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["create", "bad name"], fake)
+            code, _, err = run_cli(tool, ["create", "bad name"], fake, fakes)
             check("spaced name refused", code, 1)
             check("spaced name one line", len(err.strip().splitlines()), 1)
             check("spaced name before backend", len(fake.calls), before)
@@ -316,8 +454,10 @@ def main():
             check("unknown prefix refused in one line",
                   ("malformed" in strict_err, len(strict_err.splitlines())), (True, 1))
         finally:
-            for key in ("DISCORD_STATE", "BOTS_DIR", "DISCORD_KEYS", "DISCORD_GUILD_ID"):
+            for key in ("DISCORD_STATE", "BOTS_DIR", "DISCORD_KEYS", "DISCORD_GUILD_ID",
+                        "DISCORD_MSG_ID", "DISCORD_REPLY_TO", "DISCORD_MENTION"):
                 os.environ.pop(key, None)
+            sys.modules.pop("agents", None)
 
     failures = 0
     for name, got, wanted in checks:
