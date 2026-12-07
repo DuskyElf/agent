@@ -34,7 +34,9 @@
   `DISCORD_AUTHOR`, `DISCORD_REPLY_TO`, and `DISCORD_MENTION` in env. A failed
   run logs one line. To point the DM at a thread by hand, read the id from
   the `dm_channel` cache in the state dir, find the thread id with
-  `agents ps`, then `discord register-channel DMID 'agents send TID -'`.
+  `agents ps`, then register with the absolute wrapper path, since the unit
+  does not carry bin on its PATH:
+  `discord register-channel DMID '/home/duskyelf/.pi/agent/bin/agents send TID -'`.
 - `discord send --channel ID [--as BOT] MSG` posts to a group channel through
   a bot webhook, each bot under its own display name. `discord read --channel
   ID [--limit N] [--before ID]` prints recent channel messages with the same

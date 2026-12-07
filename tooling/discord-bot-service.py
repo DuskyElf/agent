@@ -459,9 +459,13 @@ def local_image_paths(item, directory, warn):
 
 
 async def read_channel_history(client, channel, limit, before=None, after=None):
-    """Recent messages oldest-first through the gateway client."""
+    """Newest messages first from the API, returned oldest-first.
+
+    oldest_first False asks for the newest N overall or the newest N before
+    the cursor; the sort then prints them chronological. True would answer
+    the oldest messages in the channel instead."""
     target = await client.fetch_channel(int(channel))
-    kwargs = {"limit": limit, "oldest_first": True}
+    kwargs = {"limit": limit, "oldest_first": False}
     if before:
         kwargs["before"] = discord.Object(id=int(before))
     if after:

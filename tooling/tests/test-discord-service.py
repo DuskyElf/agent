@@ -141,7 +141,13 @@ class FakeChannel:
 
     async def history(self, **kwargs):
         self.history_kwargs = kwargs
-        for message in self._messages:
+        ordered = sorted(self._messages, key=lambda message: int(message.id),
+                         reverse=not kwargs.get("oldest_first", False))
+        before = kwargs.get("before")
+        if before is not None:
+            ordered = [message for message in ordered
+                       if int(message.id) < int(before.id)]
+        for message in ordered[:kwargs.get("limit", 100)]:
             yield message
 
     async def webhooks(self):
@@ -643,6 +649,28 @@ def main():
                                          "before": "42"})
             check("channel read passes before",
                   other.history_kwargs["before"].id, 42)
+            window = FakeChannel(125, messages=[
+                FakeMessage(3, content="three"),
+                FakeMessage(1, content="one"),
+                FakeMessage(5, content="five"),
+                FakeMessage(2, content="two"),
+                FakeMessage(4, content="four"),
+            ])
+            fake.channels["125"] = window
+            reply = tool.handle_request({"op": "read", "limit": 3, "channel": "125"})
+            check("default read asks newest first",
+                  window.history_kwargs["oldest_first"], False)
+            check("default read returns newest three chronological",
+                  reply["lines"],
+                  ["[3] dusky 2026-12-07T00:00:00+00:00 (reply to none): three",
+                   "[4] dusky 2026-12-07T00:00:00+00:00 (reply to none): four",
+                   "[5] dusky 2026-12-07T00:00:00+00:00 (reply to none): five"])
+            reply = tool.handle_request({"op": "read", "limit": 2, "channel": "125",
+                                         "before": "4"})
+            check("before read returns newest two before the cursor",
+                  reply["lines"],
+                  ["[2] dusky 2026-12-07T00:00:00+00:00 (reply to none): two",
+                   "[3] dusky 2026-12-07T00:00:00+00:00 (reply to none): three"])
 
             failing = FakeChannel(124, messages=[
                 FakeMessage(7, content="with broken image",
