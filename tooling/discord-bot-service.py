@@ -538,7 +538,7 @@ def last_activity_path():
 
 
 def load_routes(path=None):
-    """({"channels": {channel: [bot]}, "bots": {bot: config}}), empty on corrupt."""
+    """({"channels": {channel: {"bots": [...], "kind": ...}}, "bots": {...}})."""
     path = path or routes_path()
     try:
         with open(path, encoding="utf-8") as handle:
@@ -551,17 +551,34 @@ def load_routes(path=None):
     if not isinstance(raw_channels, dict):
         raw_channels = {}
     channels = {}
-    for channel, names in raw_channels.items():
+    for channel, value in raw_channels.items():
         if channel == "bots":
             continue
         if not isinstance(channel, str) or not channel.strip().isdigit():
             continue
-        if not isinstance(names, list):
-            continue
-        clean = [n.strip() for n in names
-                 if isinstance(n, str) and n.strip()]
-        if clean:
-            channels[channel.strip()] = clean
+        cid = channel.strip()
+        if isinstance(value, list):
+            clean = [n.strip() for n in value
+                     if isinstance(n, str) and n.strip()]
+            if clean:
+                channels[cid] = {"bots": clean, "kind": "bot"}
+        elif isinstance(value, dict):
+            raw_bots = value.get("bots", [])
+            kind = value.get("kind", "bot")
+            if kind not in ("bot", "group"):
+                kind = "bot"
+            if not isinstance(raw_bots, list):
+                continue
+            clean = [n.strip() for n in raw_bots
+                     if isinstance(n, str) and n.strip()]
+            if clean or kind == "group":
+                seen = set()
+                uniq = []
+                for name in clean:
+                    if name not in seen:
+                        seen.add(name)
+                        uniq.append(name)
+                channels[cid] = {"bots": uniq, "kind": kind}
     raw_bots = raw.get("bots")
     bots = {}
     if isinstance(raw_bots, dict):
@@ -601,6 +618,42 @@ def save_routes(routes, path=None):
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(routes, handle)
     os.replace(tmp, path)
+
+
+def webhooks_path():
+    return os.path.join(state_dir(), "webhooks.json")
+
+
+def load_webhooks(path=None):
+    """{bot: url} from the state dir, empty on corrupt. Never logs the URL."""
+    path = path or webhooks_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    clean = {}
+    for name, url in raw.items():
+        if isinstance(name, str) and name.strip() \
+                and isinstance(url, str) and url.strip():
+            clean[name.strip()] = url.strip()
+    return clean
+
+
+def channel_bots(routes, channel_id):
+    """The bot list for one channel, old bare-list shape included."""
+    entry = routes.get("channels", {}).get(str(channel_id))
+    if entry is None:
+        return []
+    if isinstance(entry, list):
+        return [n for n in entry if isinstance(n, str) and n.strip()]
+    if isinstance(entry, dict):
+        raw = entry.get("bots", [])
+        if isinstance(raw, list):
+            return [n for n in raw if isinstance(n, str) and n.strip()]
+    return []
 
 
 def load_manager(path=None):
@@ -791,7 +844,7 @@ class Watcher:
         if getattr(author, "id", None) != self.user_int:
             return []
         routes = load_routes()
-        names = routes["channels"].get(str(channel_id), [])
+        names = channel_bots(routes, str(channel_id))
         if not names:
             return []
         text = self.text_of(message)
@@ -939,7 +992,7 @@ class WatchClient(discord.Client):
         if not message.id or not channel_id:
             return
         if channel_id != watcher.channel_id:
-            names = load_routes()["channels"].get(channel_id)
+            names = channel_bots(load_routes(), channel_id)
             if not names:
                 return
             if getattr(message, "webhook_id", None) is not None:
@@ -977,7 +1030,11 @@ def webhook_env_key(bot_name):
 
 
 def webhook_url(bot_name):
-    return os.environ.get(webhook_env_key(bot_name), "")
+    """The webhook URL: env first, then webhooks.json. Never logs the URL."""
+    env = os.environ.get(webhook_env_key(bot_name), "")
+    if env:
+        return env
+    return load_webhooks().get(bot_name, "")
 
 
 def post_webhook(url, display_name, text):
@@ -1002,7 +1059,7 @@ def post_webhook(url, display_name, text):
 def route_send(channel, bot, text, files):
     """Post through the mapped bot webhook for a routed channel."""
     routes = load_routes()
-    names = routes["channels"].get(str(channel), [])
+    names = channel_bots(routes, str(channel))
     if not names:
         return {"ok": False, "error": f"discord: channel {channel} not configured"}
     if bot:

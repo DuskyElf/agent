@@ -253,14 +253,36 @@ def main():
             check("unknown channel not configured",
                   tool.route_send("999", None, "hi", []),
                   {"ok": False, "error": "discord: channel 999 not configured"})
-            tool.save_routes({"channels": {"123": ["helper"]},
+            tool.save_routes({"channels": {"123": {"bots": ["helper"], "kind": "bot"}},
                               "bots": {"helper": {"display_name": "Helper",
                                                  "project": "proj", "title": "desk",
                                                  "idle_seconds": 600}}})
             check("routes roundtrip channels",
-                  tool.load_routes()["channels"], {"123": ["helper"]})
+                  tool.load_routes()["channels"], {"123": {"bots": ["helper"],
+                                                              "kind": "bot"}})
             check("routes default idle",
                   tool.load_routes()["bots"]["helper"]["idle_seconds"], 600)
+            with open(os.path.join(tmp, "routes.json"), "w", encoding="utf-8") as handle:
+                json.dump({"channels": {"124": ["helper"]},
+                           "bots": {"helper": {"display_name": "Helper",
+                                                "project": "proj", "title": "desk",
+                                                "idle_seconds": 600}}}, handle)
+            check("old bare-list loads as bot",
+                  tool.load_routes()["channels"].get("124"),
+                  {"bots": ["helper"], "kind": "bot"})
+            tool.save_routes({"channels": {"125": {"bots": [], "kind": "group"}},
+                              "bots": {"helper": {"display_name": "Helper",
+                                                 "project": "proj", "title": "desk",
+                                                 "idle_seconds": 600}}})
+            check("group empty loads",
+                  tool.load_routes()["channels"].get("125"),
+                  {"bots": [], "kind": "group"})
+            check("channel_bots reads new shape",
+                  tool.channel_bots(tool.load_routes(), "125"), [])
+            tool.save_routes({"channels": {"123": {"bots": ["helper"], "kind": "bot"}},
+                              "bots": {"helper": {"display_name": "Helper",
+                                                 "project": "proj", "title": "desk",
+                                                 "idle_seconds": 600}}})
             os.environ["DISCORD_WEBHOOK_HELPER"] = "https://example.invalid/hook"
             seen = {}
 
@@ -299,11 +321,22 @@ def main():
             check("missing webhook names bot, hides URL",
                   tool.route_send("123", None, "hi", []),
                   {"ok": False, "error": "discord: no webhook for bot 'helper'"})
+            with open(os.path.join(tmp, "webhooks.json"), "w", encoding="utf-8") as handle:
+                json.dump({"helper": "https://example.invalid/file-hook"}, handle)
+            tool.httpx.Client = _FakeClient
+            try:
+                reply = tool.route_send("123", None, "hi", [])
+            finally:
+                tool.httpx.Client = _orig_httpx_client
+            check("webhook file fallback ok", reply, {"ok": True, "id": "m1"})
+            check("webhook file url used", seen.get("url"),
+                  "https://example.invalid/file-hook")
+            os.remove(os.path.join(tmp, "webhooks.json"))
             os.environ["DISCORD_WEBHOOK_HELPER"] = "https://example.invalid/hook"
             check("webhook files need the DM",
                   tool.route_send("123", None, "hi", ["a"]),
                   {"ok": False, "error": "discord: files need the DM"})
-            tool.save_routes({"channels": {"456": ["one", "two"]},
+            tool.save_routes({"channels": {"456": {"bots": ["one", "two"], "kind": "group"}},
                               "bots": {"one": {"display_name": "One",
                                                "project": "proj", "title": "t1",
                                                "idle_seconds": 600},
@@ -348,7 +381,7 @@ def main():
             check("group unknown records no activity",
                   tool.load_last_activity(), before_activity)
             check("group fan-out records activity", "456" in tool.load_last_activity(), True)
-            tool.save_routes({"channels": {"456": ["one", "one", "two"]},
+            tool.save_routes({"channels": {"456": {"bots": ["one", "one", "two"], "kind": "group"}},
                               "bots": {"one": {"display_name": "One",
                                                "project": "proj", "title": "t1",
                                                "idle_seconds": 600},
@@ -361,7 +394,7 @@ def main():
             check("group dedupe sends once per bot",
                   sorted(c[1] for c in _calls if c[0] == "send"),
                   ["thread:proj/t1", "thread:proj/t2"])
-            tool.save_routes({"channels": {"456": ["one", "two"]},
+            tool.save_routes({"channels": {"456": {"bots": ["one", "two"], "kind": "group"}},
                               "bots": {"one": {"display_name": "One",
                                                "project": "proj", "title": "t1",
                                                "idle_seconds": 600},

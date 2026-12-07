@@ -29,20 +29,28 @@
   ID [--limit N] [--before ID]` prints recent channel messages with the same
   shape as the DM read, ids, authors, times, reply refs, and a local path
   for every image attachment.
-- Group routing lives in the state dir. `routes.json` maps channel ids to bot
-  names and holds each bot display name, project, title, and idle seconds.
-  `manager.json` names the project and title that own the DM.
-  `last_activity.json` records the last user write per channel.
-- `bots list` prints each bot with its channels from `routes.json`. `bots
-  create NAME --channel ID` adds the bot and maps the channel, with
-  `--display`, `--project`, `--title`, and `--idle` when the defaults do not
-  fit. `bots retire NAME` unmaps the bot everywhere and leaves
-  `notes/state/bots/NAME.md` as history. `bots group CHANNEL --add BOT` and
-  `--remove BOT` edit one channel. Unknown bots and duplicate maps fail with
-  one line.
-- Discord-side channel and webhook setup stays manual. Webhook URLs live only
-  in runtime env as `DISCORD_WEBHOOK_<BOT>`, uppercased with other chars as
-  underscores, and never in the repo. The service never logs the URL.
+- Group routing lives in the state dir. `routes.json` maps channel ids to
+  objects with a bots list plus kind bot or group, and holds each bot
+  display name, project, title, and idle seconds. `manager.json` names the
+  project and title that own the DM. `last_activity.json` records the last
+  user write per channel.
+- `bots list` prints each bot with its channels plus each group channel.
+  `bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]`
+  provisions the channel under Bots plus its webhook, project stays
+  homelab agent, title stays NAME, and idle stays 600 unless set.
+  `bots retire NAME` deletes the channel, unmaps everywhere, and leaves
+  `notes/state/bots/NAME.md` as history. `bots group create NAME` makes a
+  group channel under Groups with empty membership. `bots group retire ID`
+  deletes the group channel by id. `bots group ID --add BOT` and
+  `--remove BOT` edit membership. Unknown bots and duplicate adds fail with
+  one line, removing a non-member stays silent.
+- Provisioning finds the Bots and Groups categories by name in the guild and
+  makes each one when missing. The guild comes from `DISCORD_GUILD_ID` at
+  runtime. The token comes from the same keys file the service reads.
+  Channel names are slugged lowercase. Each bot webhook uses the display
+  name with avatar when given. URLs live in `webhooks.json` in the state
+  dir with mode 0600, `DISCORD_WEBHOOK_<BOT>` in env wins, and the service
+  never logs the URL. Manual channel plus webhook setup still works: put the channel entry in `routes.json` as `{"bots": [...], "kind": ...}`; put the URL in `webhooks.json`, `DISCORD_WEBHOOK_<BOT>` wins; read the guild from `DISCORD_GUILD_ID`.
 - In a group channel act once per turn, then stop and name one other bot to
   continue. Never take your own handoff, and never reply past one pass
   without a new message from me or another bot.
