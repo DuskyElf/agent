@@ -159,6 +159,164 @@ def main():
     check("missing url warning", warn,
           ["discord: cannot save image for message 9: missing url"])
 
+    from types import SimpleNamespace as _NS
+    _orig_send = tool.agents.send_text
+    _orig_resolve = tool.agents.resolve_thread
+    _orig_httpx_client = tool.httpx.Client
+    _orig_state = os.environ.get("DISCORD_STATE")
+    _calls = []
+
+    def _fake_resolve(project, title):
+        _calls.append(("resolve", project, title))
+        return f"thread:{project}/{title}"
+
+    def _fake_send(thread_id, message):
+        _calls.append(("send", thread_id, message))
+        return {"ok": True}
+
+    tool.agents.resolve_thread = _fake_resolve
+    tool.agents.send_text = _fake_send
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["DISCORD_STATE"] = tmp
+            _calls.clear()
+            tool.deliver("9", "none", "hi")
+            check("DM default resolves heartbeat",
+                  [c for c in _calls if c[0] == "resolve"],
+                  [("resolve", "homelab agent", "heartbeat")])
+            check("DM default sends forward text",
+                  [c for c in _calls if c[0] == "send"],
+                  [("send", "thread:homelab agent/heartbeat",
+                    "[message from discord][9][replied_to:none]: hi")])
+            with open(os.path.join(tmp, "manager.json"), "w", encoding="utf-8") as handle:
+                json.dump({"project": "proj", "title": "desk"}, handle)
+            _calls.clear()
+            tool.deliver("9", "none", "hi")
+            check("DM manager override",
+                  [c for c in _calls if c[0] == "resolve"],
+                  [("resolve", "proj", "desk")])
+            with open(os.path.join(tmp, "manager.json"), "w", encoding="utf-8") as handle:
+                handle.write("not json")
+            check("corrupt manager falls back", tool.load_manager(),
+                  {"project": "homelab agent", "title": "heartbeat"})
+            if os.path.exists(os.path.join(tmp, "manager.json")):
+                os.remove(os.path.join(tmp, "manager.json"))
+            with open(os.path.join(tmp, "routes.json"), "w", encoding="utf-8") as handle:
+                handle.write("not json")
+            check("corrupt routes load empty", tool.load_routes(),
+                  {"channels": {}, "bots": {}})
+            check("unknown channel not configured",
+                  tool.route_send("999", None, "hi", []),
+                  {"ok": False, "error": "discord: channel 999 not configured"})
+            tool.save_routes({"channels": {"123": ["helper"]},
+                              "bots": {"helper": {"display_name": "Helper",
+                                                 "project": "proj", "title": "desk",
+                                                 "idle_seconds": 600}}})
+            check("routes roundtrip channels",
+                  tool.load_routes()["channels"], {"123": ["helper"]})
+            check("routes default idle",
+                  tool.load_routes()["bots"]["helper"]["idle_seconds"], 600)
+            os.environ["DISCORD_WEBHOOK_HELPER"] = "https://example.invalid/hook"
+            seen = {}
+
+            class _Resp:
+                status_code = 200
+
+                def json(self):
+                    return {"id": "m1"}
+
+            class _FakeClient:
+                def __init__(self, *args, **kwargs):
+                    pass
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def post(self, url, json=None):
+                    seen["url"] = url
+                    seen["payload"] = json
+                    return _Resp()
+
+            tool.httpx.Client = _FakeClient
+            try:
+                reply = tool.route_send("123", None, "hi", [])
+            finally:
+                tool.httpx.Client = _orig_httpx_client
+            check("webhook send ok", reply, {"ok": True, "id": "m1"})
+            check("webhook payload carries display name",
+                  (seen.get("payload") or {}).get("username"), "Helper")
+            check("webhook URL stays out of payload",
+                  "example.invalid" in json.dumps(seen.get("payload") or {}), False)
+            del os.environ["DISCORD_WEBHOOK_HELPER"]
+            check("missing webhook names bot, hides URL",
+                  tool.route_send("123", None, "hi", []),
+                  {"ok": False, "error": "discord: no webhook for bot 'helper'"})
+            os.environ["DISCORD_WEBHOOK_HELPER"] = "https://example.invalid/hook"
+            check("webhook files need the DM",
+                  tool.route_send("123", None, "hi", ["a"]),
+                  {"ok": False, "error": "discord: files need the DM"})
+            tool.save_routes({"channels": {"456": ["one", "two"]},
+                              "bots": {"one": {"display_name": "One",
+                                               "project": "proj", "title": "t1",
+                                               "idle_seconds": 600},
+                                       "two": {"display_name": "Two",
+                                               "project": "proj", "title": "t2",
+                                               "idle_seconds": 600}}})
+            last_path = os.path.join(tmp, "last_id")
+            retry_path = os.path.join(tmp, "retry.json")
+            watcher = tool.Watcher(111, "dm1", None, last_path, retry_path)
+            msg = _NS(id="7", content="hello", attachments=[],
+                      reference=None, author=_NS(id=111))
+            _calls.clear()
+            delivered = watcher.handle_group(msg, "456")
+            check("group fans out once per bot", sorted(delivered), ["one", "two"])
+            check("group sends once per bot",
+                  sorted(c[1] for c in _calls if c[0] == "send"),
+                  ["thread:proj/t1", "thread:proj/t2"])
+            stranger = _NS(id="8", content="hello", attachments=[],
+                           reference=None, author=_NS(id=999))
+            _calls.clear()
+            check("group ignores non-user", watcher.handle_group(stranger, "456"), [])
+            check("group non-user sends nothing",
+                  [c for c in _calls if c[0] == "send"], [])
+            tool.record_activity("456", now=1000.0)
+            check("idle inside window", tool.idle_exceeded("456", now=1599.0), False)
+            check("idle boundary exact", tool.idle_exceeded("456", now=1600.0), False)
+            check("idle past timeout", tool.idle_exceeded("456", now=1601.0), True)
+            _calls.clear()
+            tool.deliver("10", "none", "again", "proj", "t1")
+            first = [c[1] for c in _calls if c[0] == "send"]
+            _calls.clear()
+            tool.deliver("11", "none", "later", "proj", "t1")
+            check("wake reuses the same thread",
+                  [c[1] for c in _calls if c[0] == "send"], first)
+
+            def _boom(thread_id, message):
+                raise RuntimeError("down")
+
+            tool.agents.send_text = _boom
+            try:
+                tool.deliver("12", "none", "hi")
+            except tool.DiscordFailed as exc:
+                err = str(exc)
+            else:
+                err = ""
+            check("deliver maps send errors",
+                  err.startswith("discord: agents send failed:"), True)
+            tool.agents.send_text = _fake_send
+    finally:
+        tool.agents.send_text = _orig_send
+        tool.agents.resolve_thread = _orig_resolve
+        tool.httpx.Client = _orig_httpx_client
+        if _orig_state is None:
+            os.environ.pop("DISCORD_STATE", None)
+        else:
+            os.environ["DISCORD_STATE"] = _orig_state
+        os.environ.pop("DISCORD_WEBHOOK_HELPER", None)
+
     failures = 0
     for name, got, wanted in checks:
         ok = got == wanted

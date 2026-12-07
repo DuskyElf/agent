@@ -44,7 +44,6 @@ import json
 import logging
 import os
 import socketserver
-import subprocess
 import sys
 import threading
 import time
@@ -64,6 +63,7 @@ finally:
 
 import httpx
 
+import agents
 import t3mcp
 
 def keys_file():
@@ -79,7 +79,8 @@ def ipc_path():
 API = "https://discord.com/api/v10"
 HEARTBEAT_TITLE = "heartbeat"
 HEARTBEAT_PROJECT = "homelab agent"
-BIN = os.path.expanduser("~/.pi/agent/bin/agents")
+IDLE_TIMEOUT = 600
+IDLE_DEFAULT_SECONDS = 600
 MAX_SEND_CHARS = 2000
 MAX_SEND_FILES = 10
 MAX_ATTEMPTS = 48
@@ -469,9 +470,15 @@ def load_retry(path):
             next_try = float(item.get("next_try", 0))
         except (TypeError, ValueError):
             continue
-        clean.append({"id": str(item["id"]), "replied_to": str(item.get("replied_to", "none")),
-                      "text": str(item.get("text", "")), "attempts": max(0, attempts),
-                      "next_try": next_try})
+        entry = {"id": str(item["id"]), "replied_to": str(item.get("replied_to", "none")),
+                 "text": str(item.get("text", "")), "attempts": max(0, attempts),
+                 "next_try": next_try}
+        project = item.get("project")
+        title = item.get("title")
+        if isinstance(project, str) and project.strip() and isinstance(title, str) and title.strip():
+            entry["project"] = project.strip()
+            entry["title"] = title.strip()
+        clean.append(entry)
     return clean
 
 
@@ -506,77 +513,185 @@ def save_baseline(path, channel, value):
     os.replace(tmp, path)
 
 
-def resolve_heartbeat():
-    """The heartbeat thread id by exact title match, or raise DiscordFailed."""
-    entry = t3mcp.home_entry()
+def routes_path():
+    return os.path.join(state_dir(), "routes.json")
 
-    def lookup(session):
-        async def run():
-            projects = []
-            cursor = None
-            while True:
-                query = {"limit": 100}
-                if cursor is not None:
-                    query["cursor"] = cursor
-                page = await t3mcp.call_tool(session, "t3_project_list", query)
-                for project in page.get("projects") or []:
-                    if not project.get("deletedAt") and not project.get("archivedAt"):
-                        projects.append(project)
-                cursor = page.get("nextCursor")
-                if cursor is None:
-                    return projects
 
-        return run()
+def manager_path():
+    return os.path.join(state_dir(), "manager.json")
 
-    projects = t3mcp.run_mcp(entry, lookup)
-    matches = [p for p in projects if p.get("title") == HEARTBEAT_PROJECT]
-    if len(matches) != 1:
-        raise DiscordFailed(f"discord: found {len(matches)} projects titled {HEARTBEAT_PROJECT!r}, want 1")
-    project_id = matches[0]["id"]
 
-    def lookup_threads(session):
-        async def run():
-            threads = []
-            cursor = None
-            while True:
-                query = {"limit": 100, "projectId": project_id, "includeSubagents": False}
-                if cursor is not None:
-                    query["cursor"] = cursor
-                page = await t3mcp.call_tool(session, "t3_thread_list", query)
-                threads += page.get("threads") or []
-                cursor = page.get("nextCursor")
-                if cursor is None:
-                    return threads
+def last_activity_path():
+    return os.path.join(state_dir(), "last_activity.json")
 
-        return run()
 
-    threads = t3mcp.run_mcp(entry, lookup_threads)
-    matches = [t for t in threads if t.get("title") == HEARTBEAT_TITLE and not t.get("settled")]
-    if len(matches) != 1:
-        raise DiscordFailed(f"discord: found {len(matches)} threads titled {HEARTBEAT_TITLE!r}, want 1")
-    return matches[0]["threadId"]
+def load_routes(path=None):
+    """({"channels": {channel: [bot]}, "bots": {bot: config}}), empty on corrupt."""
+    path = path or routes_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {"channels": {}, "bots": {}}
+    if not isinstance(raw, dict):
+        return {"channels": {}, "bots": {}}
+    raw_channels = raw.get("channels", raw)
+    if not isinstance(raw_channels, dict):
+        raw_channels = {}
+    channels = {}
+    for channel, names in raw_channels.items():
+        if channel == "bots":
+            continue
+        if not isinstance(channel, str) or not channel.strip().isdigit():
+            continue
+        if not isinstance(names, list):
+            continue
+        clean = [n.strip() for n in names
+                 if isinstance(n, str) and n.strip()]
+        if clean:
+            channels[channel.strip()] = clean
+    raw_bots = raw.get("bots")
+    bots = {}
+    if isinstance(raw_bots, dict):
+        for name, config in raw_bots.items():
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if not isinstance(config, dict):
+                continue
+            project = config.get("project")
+            title = config.get("title")
+            if not isinstance(project, str) or not project.strip():
+                continue
+            if not isinstance(title, str) or not title.strip():
+                continue
+            try:
+                idle = int(config.get("idle_seconds", IDLE_DEFAULT_SECONDS))
+            except (TypeError, ValueError):
+                idle = IDLE_DEFAULT_SECONDS
+            if idle <= 0:
+                idle = IDLE_DEFAULT_SECONDS
+            bots[name.strip()] = {
+                "display_name": config.get("display_name")
+                if isinstance(config.get("display_name"), str)
+                and config.get("display_name").strip()
+                else name.strip(),
+                "project": project.strip(),
+                "title": title.strip(),
+                "idle_seconds": idle,
+            }
+    return {"channels": channels, "bots": bots}
+
+
+def save_routes(routes, path=None):
+    path = path or routes_path()
+    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(routes, handle)
+    os.replace(tmp, path)
+
+
+def load_manager(path=None):
+    """{"project": ..., "title": ...} for the DM, defaults keep today working."""
+    path = path or manager_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {"project": HEARTBEAT_PROJECT, "title": HEARTBEAT_TITLE}
+    if not isinstance(raw, dict):
+        return {"project": HEARTBEAT_PROJECT, "title": HEARTBEAT_TITLE}
+    project = raw.get("project")
+    title = raw.get("title")
+    if not isinstance(project, str) or not project.strip():
+        project = HEARTBEAT_PROJECT
+    if not isinstance(title, str) or not title.strip():
+        title = HEARTBEAT_TITLE
+    return {"project": project.strip(), "title": title.strip()}
+
+
+def load_last_activity(path=None):
+    """{channel: timestamp}, skipping corrupt entries instead of crashing."""
+    path = path or last_activity_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    clean = {}
+    for channel, when in raw.items():
+        if not isinstance(channel, str) or not channel.strip():
+            continue
+        try:
+            clean[channel.strip()] = float(when)
+        except (TypeError, ValueError):
+            continue
+    return clean
+
+
+def save_last_activity(data, path=None):
+    path = path or last_activity_path()
+    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(tmp, path)
+
+
+def record_activity(channel_id, now=None, path=None):
+    data = load_last_activity(path)
+    stamp = now if now is not None else time.time()
+    data[str(channel_id)] = float(stamp)
+    save_last_activity(data, path)
+    return float(stamp)
+
+
+def idle_exceeded(channel_id, now=None, timeout=IDLE_TIMEOUT, path=None):
+    """True when the channel stayed quiet longer than timeout seconds."""
+    data = load_last_activity(path)
+    last = data.get(str(channel_id))
+    if last is None:
+        return False
+    stamp = now if now is not None else time.time()
+    return (float(stamp) - float(last)) > timeout
+
+
+def resolve_heartbeat(project=None, title=None):
+    """The DM thread id by exact project plus title match, or raise DiscordFailed."""
+    manager = load_manager()
+    want_project = project or manager["project"]
+    want_title = title or manager["title"]
+    try:
+        return agents.resolve_thread(want_project, want_title)
+    except DiscordFailed:
+        raise
+    except Exception as exc:
+        raise DiscordFailed(f"discord: cannot reach the heartbeat thread: {one_line(exc)}"[:300])
 
 
 def forward_text(msg_id, replied_to, text):
     return f"[message from discord][{msg_id}][replied_to:{replied_to}]: {text}"
 
 
-def deliver(msg_id, replied_to, text):
-    """Send one message to the heartbeat thread. Raise DiscordFailed when refused."""
+def deliver(msg_id, replied_to, text, project=None, title=None):
+    """Send one message to the DM thread (or a bot thread). Raise DiscordFailed."""
+    manager = load_manager()
+    want_project = project or manager["project"]
+    want_title = title or manager["title"]
     try:
-        thread_id = resolve_heartbeat()
-    except (t3mcp.Failure, DiscordFailed) as exc:
+        thread_id = agents.resolve_thread(want_project, want_title)
+    except DiscordFailed:
+        raise
+    except Exception as exc:
         raise DiscordFailed(f"discord: cannot reach the heartbeat thread: {one_line(exc)}"[:300])
     try:
-        done = subprocess.run(
-            [BIN, "send", thread_id, forward_text(msg_id, replied_to, text)],
-            capture_output=True, text=True, timeout=120,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
+        agents.send_text(thread_id, forward_text(msg_id, replied_to, text))
+    except DiscordFailed:
+        raise
+    except Exception as exc:
         raise DiscordFailed(f"discord: agents send failed: {one_line(exc)}"[:300])
-    if done.returncode != 0:
-        detail = one_line(done.stderr or done.stdout or f"exit {done.returncode}")
-        raise DiscordFailed(f"discord: agents send failed: {detail}"[:300])
 
 
 def backoff(attempts):
@@ -637,7 +752,7 @@ class Watcher:
         return ""
 
     def handle_user(self, message):
-        """File one user message."""
+        """File one DM user message."""
         text = self.text_of(message)
         if not text:
             self.advance(message)
@@ -654,6 +769,39 @@ class Watcher:
             save_retry(self.retry_path, self.pending)
         self.advance(message)
 
+    def handle_group(self, message, channel_id):
+        """Fan out one user message to each mapped bot thread. Returns thread ids."""
+        if getattr(getattr(message, "author", None), "id", None) != self.user_int:
+            return []
+        text = self.text_of(message)
+        record_activity(str(channel_id))
+        if not text:
+            return []
+        ref = getattr(message, "reference", None)
+        replied_to = getattr(ref, "message_id", None) or "none"
+        routes = load_routes()
+        names = routes["channels"].get(str(channel_id), [])
+        delivered = []
+        for name in names:
+            config = routes["bots"].get(name)
+            if config is None:
+                continue
+            try:
+                deliver(str(message.id), str(replied_to), text,
+                        config["project"], config["title"])
+            except DiscordFailed as exc:
+                print(f"{self.log_prefix}: {exc}", file=sys.stderr)
+                self.pending.append({"id": str(message.id),
+                                     "replied_to": str(replied_to),
+                                     "text": text, "attempts": 0,
+                                     "next_try": time.time() + backoff(0),
+                                     "project": config["project"],
+                                     "title": config["title"]})
+                save_retry(self.retry_path, self.pending)
+                continue
+            delivered.append(name)
+        return delivered
+
     def drain(self):
         """Retry spooled sends. Needs no Discord secrets, only T3."""
         now = time.time()
@@ -661,7 +809,8 @@ class Watcher:
         self.pending = [item for item in self.pending if item.get("next_try", 0) > now]
         for item in due:
             try:
-                deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""))
+                deliver(item["id"], item.get("replied_to", "none"), item.get("text", ""),
+                        item.get("project"), item.get("title"))
             except DiscordFailed as exc:
                 print(f"{self.log_prefix}: {exc}", file=sys.stderr)
                 item["attempts"] = item.get("attempts", 0) + 1
@@ -763,7 +912,22 @@ class WatchClient(discord.Client):
 
     async def route_message(self, message):
         watcher = self.watcher
-        if str(getattr(message.channel, "id", "")) != watcher.channel_id or not message.id:
+        channel_id = str(getattr(message.channel, "id", ""))
+        if not message.id or not channel_id:
+            return
+        if channel_id != watcher.channel_id:
+            names = load_routes()["channels"].get(channel_id)
+            if not names:
+                return
+            if self.user is not None and message.author.id == self.user.id:
+                return
+            if message.author.id != watcher.user_int:
+                return
+            snapshot = SimpleNamespace(id=message.id, content=message.content,
+                                       attachments=message.attachments,
+                                       reference=message.reference,
+                                       author=SimpleNamespace(id=message.author.id))
+            await self.guarded(watcher.handle_group, snapshot, channel_id)
             return
         if (watcher.last_id and watcher.last_id != "*"
                 and int(message.id) <= int(watcher.last_id)):
@@ -780,9 +944,58 @@ class WatchClient(discord.Client):
         await self.guarded(watcher.advance, message)
 
 
+def webhook_env_key(bot_name):
+    return "DISCORD_WEBHOOK_" + "".join(
+        char if char.isalnum() else "_" for char in bot_name.upper())
+
+
+def webhook_url(bot_name):
+    return os.environ.get(webhook_env_key(bot_name), "")
+
+
+def post_webhook(url, display_name, text):
+    """Post text through a bot webhook, returns its id. Never logs the URL."""
+    payload = {"content": text}
+    if display_name:
+        payload["username"] = display_name
+    try:
+        with httpx.Client(timeout=30) as http:
+            response = http.post(url, json=payload)
+    except httpx.HTTPError as exc:
+        raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
+    if response.status_code not in (200, 201, 204):
+        raise DiscordFailed(discord_error(response))
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    return body.get("id", "") if isinstance(body, dict) else ""
+
+
 def route_send(channel, bot, text, files):
-    """Channel send stub until slice 2b wires routing."""
-    return {"ok": False, "error": f"discord: channel {channel} not configured"}
+    """Post through the mapped bot webhook for a routed channel."""
+    routes = load_routes()
+    names = routes["channels"].get(str(channel), [])
+    if not names:
+        return {"ok": False, "error": f"discord: channel {channel} not configured"}
+    if bot:
+        if bot not in names:
+            return {"ok": False, "error": f"discord: channel {channel} not configured"}
+        chosen = bot
+    else:
+        chosen = names[0]
+    config = routes["bots"].get(chosen)
+    if config is None:
+        return {"ok": False, "error": f"discord: bot {chosen} not configured"}
+    if files:
+        return {"ok": False, "error": "discord: files need the DM"}
+    url = webhook_url(chosen)
+    if not url:
+        return {"ok": False, "error": f"discord: no webhook for bot {chosen!r}"}
+    try:
+        return {"ok": True, "id": post_webhook(url, config["display_name"], text)}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def ipc_send(request):
