@@ -127,10 +127,10 @@ let
 
   # mcp is t3mcp.py's transport, and httpx2 the client type its current
   # streamable_http_client takes. Keep them paired so a nixpkgs bump cannot
-  # leave t3mcp building a timeout of the wrong type. httpx is the Discord
-  # HTTP client in discord-bot-service, and the tool tests that import one
-  # directly. discordpy is discord-bot-service's realtime transport: the
-  # gateway listener, the DM history it catches up on, and the typing hint.
+  # leave t3mcp building a timeout of the wrong type. httpx stays for the
+  # tools that speak plain HTTP directly. discordpy is discord-bot-service's
+  # only Discord transport: the gateway listener plus every send, read and
+  # provision call the service routes through it.
   pythonEnv = python.withPackages (_: [
     crawl4ai
     ps.discordpy

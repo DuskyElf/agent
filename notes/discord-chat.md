@@ -24,6 +24,7 @@
   (newline-delimited JSON, one request and one response per line). Both
   commands are thin clients with no Discord library or secrets; when the
   service is down they fail in about two seconds and name the unit to start.
+- Send, read, and provisioning need the gateway connection, failing with `discord: the gateway is not connected` otherwise.
 - `commands.json` is the registry. It maps channel ids to bash commands plus
   mention names to bash commands. `discord register-channel ID CMD`,
   `unregister-channel ID`, `register-mention NAME CMD`,

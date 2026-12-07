@@ -44,9 +44,9 @@ empty value, fails with one line naming the file. The gateway loop instead
 logs that line and retries, so the service waits for the user to add
 secrets while its socket answers.
 
-The DM channel is opened with POST users/@me/channels and cached in the
-state dir; `send` and `read` use the cache, the gateway resolves it through
-the library instead, with fetch_user and create_dm. commands.json maps
+The DM channel is opened through the gateway client and cached in the
+state dir; `send` and `read` use the cache, the gateway resolves it
+through the library instead, with fetch_user and create_dm. commands.json maps
 channel ids and mention names to bash commands; a corrupt file loads as
 empty and writes are atomic. A user message runs its channel command with
 `sh -c`, the message text on stdin, then each named mention once. A failed
@@ -87,8 +87,7 @@ try:
 finally:
     sys.path[:] = _saved_path
 
-import httpx
-
+import io
 import subprocess
 
 def keys_file():
@@ -101,7 +100,6 @@ def state_dir():
 
 def ipc_path():
     return os.path.join(state_dir(), "ipc.sock")
-API = "https://discord.com/api/v10"
 IDLE_DEFAULT_SECONDS = 600
 MAX_SEND_CHARS = 2000
 MAX_SEND_FILES = 10
@@ -148,11 +146,11 @@ def dm_channel_path():
     return os.path.join(directory, "dm_channel")
 
 
-def open_dm_channel(token, user_id):
+def open_dm_channel(user_id):
     """The DM channel id with the user, cached in the state dir.
 
-    Reads the cached id when it names this user, else opens the DM with
-    POST users/@me/channels and caches the answer.
+    Reads the cached id when it names this user, else opens the DM
+    through the gateway client and caches the answer.
     """
     path = dm_channel_path()
     try:
@@ -162,20 +160,7 @@ def open_dm_channel(token, user_id):
             return parts[1]
     except (OSError, UnicodeDecodeError):
         pass
-    with client(token) as http:
-        try:
-            response = http.post("/users/@me/channels", json={"recipient_id": user_id})
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201):
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        raise DiscordFailed("discord: the DM answer was malformed")
-    channel = body.get("id") if isinstance(body, dict) else None
-    if not channel:
-        raise DiscordFailed("discord: the DM answer was malformed")
+    channel = run_gateway(lambda client: fetch_dm_channel_id(client, user_id))
     try:
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as handle:
@@ -186,38 +171,88 @@ def open_dm_channel(token, user_id):
     return channel
 
 
-def client(token):
-    return httpx.Client(
-        base_url=API,
-        headers={"Authorization": f"Bot {token}", "User-Agent": "pi-agent-discord/1"},
-        timeout=30,
-    )
+CALL_TIMEOUT = 30
+
+_gateway = {"client": None, "loop": None}
 
 
-def field_error(node):
-    """The first message in Discord's nested field errors, or ""."""
+def remember_gateway(client):
+    """Point IPC threads at this connected client and its running loop."""
+    _gateway["client"] = client
+    _gateway["loop"] = asyncio.get_running_loop()
+
+
+def _nested_detail(node):
+    """The first message in nested library errors, or ""."""
     if isinstance(node, dict):
         if isinstance(node.get("message"), str):
             return one_line(node["message"])
-        node = list(node.values())
-    if isinstance(node, list):
+        for value in node.values():
+            found = _nested_detail(value)
+            if found:
+                return found
+    elif isinstance(node, list):
         for value in node:
-            found = field_error(value)
+            found = _nested_detail(value)
             if found:
                 return found
     return ""
 
 
-def discord_error(response):
+def library_refusal(exc):
+    """The one-line discord refusal for a library failure."""
+    status = getattr(exc, "status", None)
+    if status is not None:
+        raw = getattr(exc, "text", "") or ""
+        if not isinstance(raw, str):
+            raw = str(raw)
+        lines = raw.splitlines()
+        base = one_line(lines[0]) if lines else ""
+        errors = getattr(exc, "_errors", None)
+        detail = _nested_detail(errors) if errors else ""
+        if not detail and len(lines) > 1:
+            detail = one_line(" ".join(lines[1:]))
+        combined = " ".join(part for part in [base, detail] if part)
+        if not combined:
+            combined = one_line(raw)
+        return DiscordFailed(
+            f"discord: HTTP {status} {combined}".strip()[:300])
+    return DiscordFailed(f"discord: {one_line(exc)}"[:300] or "discord: the request failed")
+
+
+def run_gateway(make_coro):
+    """Await make_coro(client) on the gateway loop, waiting bounded.
+
+    Called from IPC handler threads; the gateway owns the connection.
+    Library errors become the one-line discord refusal.
+    """
+    client = _gateway.get("client")
+    loop = _gateway.get("loop")
+    if client is None or loop is None or not loop.is_running():
+        raise DiscordFailed("discord: the gateway is not connected")
+    future = asyncio.run_coroutine_threadsafe(make_coro(client), loop)
     try:
-        body = response.json()
-    except ValueError:
-        detail = one_line(response.text)
-    else:
-        body = body if isinstance(body, dict) else {"message": body}
-        message = one_line(str(body.get("message") or ""))
-        detail = " ".join(filter(None, [message, field_error(body.get("errors"))]))
-    return f"discord: HTTP {response.status_code} {detail.strip()}"[:300]
+        return future.result(timeout=CALL_TIMEOUT)
+    except TimeoutError:
+        future.cancel()
+        raise DiscordFailed("discord: Discord timed out")
+    except discord.HTTPException as exc:
+        raise library_refusal(exc)
+    except discord.DiscordException as exc:
+        raise library_refusal(exc)
+
+
+async def fetch_dm_channel_id(client, user_id):
+    """The DM channel id with the user over the gateway connection."""
+    try:
+        wanted = int(user_id)
+    except (TypeError, ValueError):
+        raise DiscordFailed(f"discord: DISCORD_USER_ID is not a user id in {keys_file()}")
+    user = await client.fetch_user(wanted)
+    channel = user.dm_channel
+    if channel is None:
+        channel = await user.create_dm()
+    return str(channel.id)
 
 
 def read_file(path):
@@ -255,42 +290,54 @@ def send_problem(text, paths, channel=None, bot=None):
     return ""
 
 
-def post_message(token, channel, text, reply_to, uploads):
-    """Post one DM message, returns its id. Raise DiscordFailed when refused."""
-    payload = {"content": text}
+async def send_channel_message(client, channel, text, reply_to, uploads):
+    """Post one message through the gateway client, returns its id."""
+    target = await client.fetch_channel(int(channel))
+    kwargs = {}
+    if uploads:
+        kwargs["files"] = [discord.File(io.BytesIO(data), filename=name)
+                            for name, data in uploads]
     if reply_to:
-        payload["message_reference"] = {"message_id": reply_to}
-    with client(token) as http:
+        kwargs["reference"] = discord.MessageReference(
+            message_id=int(reply_to), channel_id=int(target.id))
+    try:
+        typing_cm = target.typing()
+    except Exception:
+        message = await target.send(text, **kwargs)
+        return str(message.id)
+    try:
+        await typing_cm.__aenter__()
+    except Exception:
+        message = await target.send(text, **kwargs)
+        return str(message.id)
+    try:
+        message = await target.send(text, **kwargs)
+    finally:
         try:
-            http.post(f"/channels/{channel}/typing")
+            await typing_cm.__aexit__(None, None, None)
         except Exception:
             pass
-        try:
-            if uploads:
-                form = {"payload_json": (None, json.dumps(payload))}
-                for index, upload in enumerate(uploads):
-                    form[f"files[{index}]"] = upload
-                response = http.post(f"/channels/{channel}/messages", files=form)
-            else:
-                response = http.post(f"/channels/{channel}/messages", json=payload)
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201):
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        return ""
-    return body.get("id", "") if isinstance(body, dict) else ""
+    return str(message.id)
 
 
-def format_message(item):
-    author = item.get("author") or {}
-    name = author.get("global_name") or author.get("username") or "?"
-    reply = ((item.get("message_reference") or {}).get("message_id")
-             or (item.get("referenced_message") or {}).get("id") or "none")
-    text = one_line(item.get("content") or "")
-    return f"[{item.get('id')}] {name} {item.get('timestamp')} (reply to {reply}): {text}"
+def post_message(channel, text, reply_to, uploads):
+    """Post one DM message, returns its id. Raise DiscordFailed when refused."""
+    return run_gateway(lambda client: send_channel_message(
+        client, channel, text, reply_to, uploads))
+
+
+def format_message(message):
+    author = getattr(message, "author", None)
+    name = getattr(author, "global_name", None) or getattr(author, "username", None) or "?"
+    reference = getattr(message, "reference", None)
+    reply = getattr(reference, "message_id", None) or "none"
+    if reply == "none":
+        resolved = getattr(message, "referenced_message", None)
+        reply = getattr(resolved, "id", None) or "none"
+    stamp = getattr(message, "created_at", "")
+    stamp = stamp.isoformat() if hasattr(stamp, "isoformat") else stamp
+    text = one_line(getattr(message, "content", None) or "")
+    return f"[{getattr(message, 'id', '?')}] {name} {stamp} (reply to {reply}): {text}"
 
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")
@@ -298,10 +345,10 @@ ATTACHMENTS_MAX_BYTES = 100 * 1024 * 1024
 
 
 def is_image_attachment(att):
-    content_type = (att.get("content_type") or "").lower()
+    content_type = (getattr(att, "content_type", None) or "").lower()
     if content_type.startswith("image/"):
         return True
-    return (att.get("filename") or "").lower().endswith(IMAGE_EXTS)
+    return (getattr(att, "filename", None) or "").lower().endswith(IMAGE_EXTS)
 
 
 def attachments_dir():
@@ -318,15 +365,9 @@ def safe_attachment_name(filename):
     return base
 
 
-def fetch_attachment_bytes(token, url):
-    with httpx.Client(timeout=30) as plain:
-        response = plain.get(url)
-    if response.status_code in (401, 403):
-        with client(token) as authed:
-            response = authed.get(url)
-    if response.status_code != 200:
-        raise DiscordFailed(f"HTTP {response.status_code}")
-    return response.content
+def fetch_attachment_bytes(attachment):
+    """The bytes of one attachment through the gateway loop."""
+    return run_gateway(lambda _client: attachment.read())
 
 
 def prune_attachments(directory, keep=()):
@@ -382,29 +423,25 @@ def prune_attachments(directory, keep=()):
               file=sys.stderr)
 
 
-def local_image_paths(token, item, directory, warn):
+def local_image_paths(item, directory, warn):
     """Local paths for a message's image attachments, downloading as needed.
 
     Failures go into warn, so the IPC caller can print them as its own errors."""
-    msg_id = item.get("id") or "unknown"
+    msg_id = getattr(item, "id", None) or "unknown"
     paths = []
     fresh = []
-    attachments = item.get("attachments") or []
+    attachments = getattr(item, "attachments", None) or []
     for idx, att in enumerate(attachments):
-        if not isinstance(att, dict) or not is_image_attachment(att):
+        if not is_image_attachment(att):
             continue
-        url = att.get("url")
-        if not url:
-            warn.append(f"discord: cannot save image for message {msg_id}: missing url")
-            continue
-        name = safe_attachment_name(att.get("filename"))
+        name = safe_attachment_name(getattr(att, "filename", None))
         path = os.path.join(directory, f"{msg_id}-{idx}-{name}")
         if os.path.exists(path):
             paths.append(path)
             continue
         try:
-            content = fetch_attachment_bytes(token, url)
-        except (httpx.HTTPError, DiscordFailed) as exc:
+            content = fetch_attachment_bytes(att)
+        except Exception as exc:
             warn.append(f"discord: cannot save image for message {msg_id}: {one_line(exc)}"[:300])
             continue
         try:
@@ -421,29 +458,24 @@ def local_image_paths(token, item, directory, warn):
     return paths
 
 
-def fetch_messages(token, channel, limit, before=None, after=None):
-    params = {"limit": limit}
+async def read_channel_history(client, channel, limit, before=None, after=None):
+    """Recent messages oldest-first through the gateway client."""
+    target = await client.fetch_channel(int(channel))
+    kwargs = {"limit": limit, "oldest_first": True}
     if before:
-        params["before"] = before
+        kwargs["before"] = discord.Object(id=int(before))
     if after:
-        params["after"] = after
-    with client(token) as http:
-        try:
-            response = http.get(f"/channels/{channel}/messages", params=params)
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code != 200:
-        raise DiscordFailed(discord_error(response))
-    try:
-        items = response.json()
-    except ValueError:
-        raise DiscordFailed("discord: the DM answered with a malformed message list")
-    if not isinstance(items, list):
-        raise DiscordFailed("discord: the DM answered with a malformed message list")
-    return sorted(items, key=lambda item: int(item.get("id") or 0))
+        kwargs["after"] = discord.Object(id=int(after))
+    items = [message async for message in target.history(**kwargs)]
+    return sorted(items, key=lambda message: int(message.id))
 
 
-def render_lines(token, items):
+def fetch_messages(channel, limit, before=None, after=None):
+    return run_gateway(lambda client: read_channel_history(
+        client, channel, limit, before=before, after=after))
+
+
+def render_lines(items):
     """(lines, warnings) for fetched messages: one line plus image paths."""
     warnings = []
     try:
@@ -456,7 +488,7 @@ def render_lines(token, items):
         lines.append(format_message(item))
         if directory is None:
             continue
-        for path in local_image_paths(token, item, directory, warnings):
+        for path in local_image_paths(item, directory, warnings):
             lines.append(f"  image: {path}")
     return lines, warnings
 
@@ -466,17 +498,17 @@ def read_lines(limit, before):
 
     Warnings are the one-line errors the old read printed to the caller;
     the thin client prints them to its own stderr."""
-    token, user_id = read_keys()
-    channel = open_dm_channel(token, user_id)
-    items = fetch_messages(token, channel, limit, before=before)
-    return render_lines(token, items)
+    _, user_id = read_keys()
+    channel = open_dm_channel(user_id)
+    items = fetch_messages(channel, limit, before=before)
+    return render_lines(items)
 
 
 def read_channel_lines(channel_id, limit, before):
     """(lines, warnings) for `discord read --channel`: same shape as the DM read."""
-    token, _ = read_keys()
-    items = fetch_messages(token, channel_id, limit, before=before)
-    return render_lines(token, items)
+    read_keys()
+    items = fetch_messages(channel_id, limit, before=before)
+    return render_lines(items)
 
 
 def state_paths():
@@ -759,80 +791,60 @@ def decode_avatar(avatar_b64):
     return data
 
 
-def list_guild_channels(token, guild):
-    with client(token) as http:
-        try:
-            response = http.get(f"/guilds/{guild}/channels")
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code != 200:
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        return []
-    if isinstance(body, dict) and isinstance(body.get("items"), list):
-        return body["items"]
-    if isinstance(body, list):
-        return body
-    return []
+async def gateway_guild(client, guild):
+    """One guild object through the gateway client, cached or fetched."""
+    found = client.get_guild(int(guild))
+    if found is None:
+        found = await client.fetch_guild(int(guild))
+    return found
 
 
-def provision_ensure_category(token, guild, name):
+async def find_guild_channel(client, guild, matches):
+    """(guild, channel_or_None) for the first guild channel where matches holds."""
+    found = await gateway_guild(client, guild)
+    for item in await found.fetch_channels():
+        if matches(item):
+            return found, item
+    return found, None
+
+
+async def _ensure_guild_category(client, guild, want):
+    """The id of this category, creating it when missing."""
+    found, match = await find_guild_channel(
+        client, guild,
+        lambda item: getattr(item, "type", None) == discord.ChannelType.category
+        and getattr(item, "name", None) == want)
+    if match is not None:
+        return str(match.id)
+    return str((await found.create_category(want)).id)
+
+
+def provision_ensure_category(guild, name):
     if not isinstance(name, str) or not name.strip():
         raise DiscordFailed("discord: category needs a name")
     want = name.strip()
-    for item in list_guild_channels(token, guild):
-        if isinstance(item, dict) and item.get("type") == 4 and item.get("name") == want:
-            if str(item.get("id") or "").isdigit():
-                return str(item["id"])
-    with client(token) as http:
-        try:
-            response = http.post(f"/guilds/{guild}/channels",
-                                 json={"name": want, "type": 4})
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201):
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        raise DiscordFailed("discord: the category answer was malformed")
-    cid = body.get("id") if isinstance(body, dict) else None
-    if not isinstance(cid, str) or not cid.isdigit():
-        if isinstance(cid, int):
-            return str(cid)
-        raise DiscordFailed("discord: the category answer was malformed")
-    return str(cid)
+    return run_gateway(lambda client: _ensure_guild_category(client, guild, want))
 
 
-def provision_create_channel(token, guild, name, category):
+def provision_create_channel(guild, name, category):
     slug = slugify(name) if isinstance(name, str) else ""
     if not slug:
         raise DiscordFailed("discord: channel name is empty")
     parent = category.strip() if isinstance(category, str) else ""
     if not parent:
         raise DiscordFailed("discord: category needs an id")
+    return run_gateway(lambda client: _create_guild_channel(client, guild, slug, parent))
+
+
+async def _create_guild_channel(client, guild, slug, parent):
+    found = await gateway_guild(client, guild)
     if not parent.isdigit():
-        parent = provision_ensure_category(token, guild, parent)
-    with client(token) as http:
-        try:
-            response = http.post(f"/guilds/{guild}/channels",
-                                 json={"name": slug, "type": 0, "parent_id": parent})
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201):
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        raise DiscordFailed("discord: the channel answer was malformed")
-    cid = body.get("id") if isinstance(body, dict) else None
-    if isinstance(cid, int):
-        return str(cid)
-    if not isinstance(cid, str) or not cid.isdigit():
-        raise DiscordFailed("discord: the channel answer was malformed")
-    return str(cid)
+        parent = await _ensure_guild_category(client, found.id, parent)
+    _, category = await find_guild_channel(
+        client, found.id, lambda item: str(item.id) == parent)
+    if category is None:
+        raise DiscordFailed(f"discord: unknown category {parent}")
+    return str((await found.create_text_channel(slug, category=category)).id)
 
 
 def _check_channel_id(cid):
@@ -843,116 +855,78 @@ def _check_channel_id(cid):
     return cid.strip()
 
 
-def provision_delete_channel(token, cid):
+def provision_delete_channel(cid):
     want = _check_channel_id(cid)
-    with client(token) as http:
-        try:
-            response = http.delete(f"/channels/{want}")
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code == 404:
-        return
-    if response.status_code not in (200, 201, 204):
-        raise DiscordFailed(discord_error(response))
+    run_gateway(lambda client: _delete_library_channel(client, want))
 
 
-def list_webhooks(token, channel):
-    with client(token) as http:
-        try:
-            response = http.get(f"/channels/{channel}/webhooks")
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code != 200:
-        raise DiscordFailed(discord_error(response))
+async def _delete_library_channel(client, want):
     try:
-        body = response.json()
-    except ValueError:
-        return []
-    if isinstance(body, dict) and isinstance(body.get("items"), list):
-        return body["items"]
-    if isinstance(body, list):
-        return body
-    return []
+        target = await client.fetch_channel(int(want))
+    except discord.NotFound:
+        return
+    try:
+        await target.delete()
+    except discord.NotFound:
+        pass
 
 
-def provision_ensure_webhook(token, channel, wname, avatar_b64):
+async def fetch_channel_with_webhooks(client, channel):
+    """The (channel, webhooks) pair for one channel id."""
+    target = await client.fetch_channel(int(channel))
+    return target, await target.webhooks()
+
+
+def provision_ensure_webhook(channel, wname, avatar_b64):
     want_channel = _check_channel_id(channel)
     if not isinstance(wname, str) or not wname.strip():
         raise DiscordFailed("discord: webhook needs a name")
     want = wname.strip()
     avatar_data = decode_avatar(avatar_b64)
-    avatar_uri = None
-    if avatar_data is not None:
-        avatar_uri = "data:image/png;base64," + base64.b64encode(avatar_data).decode("ascii")
-    for item in list_webhooks(token, want_channel):
-        if isinstance(item, dict) and item.get("name") == want:
-            url = item.get("url") or ""
-            if not url and item.get("id") and item.get("token"):
-                url = f"https://discord.com/api/webhooks/{item['id']}/{item['token']}"
-            if url:
-                hooks = load_webhooks()
-                hooks[want] = url
-                save_webhooks(hooks)
-            return str(item.get("id") or "")
-    payload = {"name": want}
-    if avatar_uri:
-        payload["avatar"] = avatar_uri
-    with client(token) as http:
-        try:
-            response = http.post(f"/channels/{want_channel}/webhooks", json=payload)
-        except httpx.HTTPError as exc:
-            raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201):
-        raise DiscordFailed(discord_error(response))
-    try:
-        body = response.json()
-    except ValueError:
-        raise DiscordFailed("discord: the webhook answer was malformed")
-    if not isinstance(body, dict):
-        raise DiscordFailed("discord: the webhook answer was malformed")
-    url = body.get("url") or ""
-    if not url and body.get("id") and body.get("token"):
-        url = f"https://discord.com/api/webhooks/{body['id']}/{body['token']}"
-    if not url:
-        raise DiscordFailed("discord: the webhook answer was malformed")
-    hooks = load_webhooks()
-    hooks[want] = url
-    save_webhooks(hooks)
-    return str(body.get("id") or "")
+    hook_id, url = run_gateway(
+        lambda client: _ensure_library_webhook(client, want_channel, want, avatar_data))
+    if url:
+        hooks = load_webhooks()
+        hooks[want] = url
+        save_webhooks(hooks)
+    return hook_id
 
 
-def provision_delete_webhook(token, channel, wname):
+async def _ensure_library_webhook(client, want_channel, want, avatar_data):
+    """The (id, url) of this webhook, creating it with the avatar when missing."""
+    target, hooks = await fetch_channel_with_webhooks(client, want_channel)
+    for hook in hooks:
+        if getattr(hook, "name", None) == want:
+            return str(hook.id), getattr(hook, "url", None)
+    created = await target.create_webhook(name=want, avatar=avatar_data)
+    if not getattr(created, "url", None):
+        raise DiscordFailed("discord: the webhook answer was malformed")
+    return str(created.id), created.url
+
+
+def provision_delete_webhook(channel, wname):
     want_channel = _check_channel_id(channel)
     if not isinstance(wname, str) or not wname.strip():
         raise DiscordFailed("discord: webhook needs a name")
     want = wname.strip()
-    found = []
-    try:
-        items = list_webhooks(token, want_channel)
-    except DiscordFailed as exc:
-        if "HTTP 404" in str(exc):
-            items = []
-        else:
-            raise
-    for item in items:
-        if isinstance(item, dict) and item.get("name") == want:
-            wid = str(item.get("id") or "")
-            if wid.isdigit():
-                found.append(wid)
-    for wid in found:
-        with client(token) as http:
-            try:
-                response = http.delete(f"/webhooks/{wid}")
-            except httpx.HTTPError as exc:
-                raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-        if response.status_code == 404:
-            continue
-        if response.status_code not in (200, 201, 204):
-            raise DiscordFailed(discord_error(response))
+    run_gateway(lambda client: _delete_library_webhook(client, want_channel, want))
     hooks = load_webhooks()
     if want in hooks:
         del hooks[want]
         save_webhooks(hooks)
+
+
+async def _delete_library_webhook(client, want_channel, want):
+    try:
+        _, hooks = await fetch_channel_with_webhooks(client, want_channel)
+    except discord.NotFound:
+        return
+    for hook in hooks:
+        if getattr(hook, "name", None) == want:
+            try:
+                await hook.delete()
+            except discord.NotFound:
+                continue
 
 
 def channel_bots(routes, channel_id):
@@ -1126,6 +1100,9 @@ class WatchClient(discord.Client):
         async with lock:
             return await asyncio.to_thread(fn, *arg)
 
+    async def setup_hook(self):
+        remember_gateway(self)
+
     async def on_ready(self):
         watcher = self.watcher
         try:
@@ -1229,23 +1206,44 @@ def webhook_url(bot_name):
     return load_webhooks().get(bot_name, "")
 
 
-def post_webhook(url, display_name, text):
-    """Post text through a bot webhook, returns its id. Never logs the URL."""
-    payload = {"content": text}
+async def send_webhook_message(client, url, display_name, text, channel=None):
+    """Post text through one webhook, returns its id. Never logs the URL."""
+    hook = discord.Webhook.from_url(url, client=client)
+    kwargs = {}
     if display_name:
-        payload["username"] = display_name
+        kwargs["username"] = display_name
+    if channel is None:
+        message = await hook.send(text, wait=True, **kwargs)
+        return str(message.id) if message is not None else ""
     try:
-        with httpx.Client(timeout=30) as http:
-            response = http.post(url, json=payload)
-    except httpx.HTTPError as exc:
-        raise DiscordFailed(f"discord: {one_line(exc)}"[:300])
-    if response.status_code not in (200, 201, 204):
-        raise DiscordFailed(discord_error(response))
+        target = await client.fetch_channel(int(channel))
+    except Exception:
+        message = await hook.send(text, wait=True, **kwargs)
+        return str(message.id) if message is not None else ""
     try:
-        body = response.json()
-    except ValueError:
-        return ""
-    return body.get("id", "") if isinstance(body, dict) else ""
+        typing_cm = target.typing()
+    except Exception:
+        message = await hook.send(text, wait=True, **kwargs)
+        return str(message.id) if message is not None else ""
+    try:
+        await typing_cm.__aenter__()
+    except Exception:
+        message = await hook.send(text, wait=True, **kwargs)
+        return str(message.id) if message is not None else ""
+    try:
+        message = await hook.send(text, wait=True, **kwargs)
+    finally:
+        try:
+            await typing_cm.__aexit__(None, None, None)
+        except Exception:
+            pass
+    return str(message.id) if message is not None else ""
+
+
+def post_webhook(url, display_name, text, channel=None):
+    """Post text through a bot webhook, returns its id. Never logs the URL."""
+    return run_gateway(lambda client: send_webhook_message(
+        client, url, display_name, text, channel))
 
 
 def route_send(channel, bot, text, files):
@@ -1269,7 +1267,7 @@ def route_send(channel, bot, text, files):
     if not url:
         return {"ok": False, "error": f"discord: no webhook for bot {chosen!r}"}
     try:
-        return {"ok": True, "id": post_webhook(url, config["display_name"], text)}
+        return {"ok": True, "id": post_webhook(url, config["display_name"], text, str(channel))}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1287,14 +1285,18 @@ def ipc_send(request):
     problem = send_problem(text, paths, channel, bot)
     if problem:
         return {"ok": False, "error": problem}
+    if reply_to is not None:
+        if not isinstance(reply_to, str) or not reply_to.strip().isdigit():
+            return {"ok": False, "error": "discord: reply_to must be a message id"}
+        reply_to = reply_to.strip()
     if channel is not None:
         name = bot.strip() if isinstance(bot, str) else bot
         return route_send(channel.strip(), name, text, paths)
     try:
-        token, user_id = read_keys()
+        _, user_id = read_keys()
         uploads = read_files(paths)
-        channel = open_dm_channel(token, user_id)
-        return {"ok": True, "id": post_message(token, channel, text, reply_to, uploads)}
+        channel = open_dm_channel(user_id)
+        return {"ok": True, "id": post_message(channel, text, reply_to, uploads)}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1302,6 +1304,10 @@ def ipc_send(request):
 def ipc_read(request):
     """The lines `discord read` prints, for the thin client."""
     before = request.get("before") or None
+    if before is not None:
+        if not isinstance(before, str) or not before.strip().isdigit():
+            return {"ok": False, "error": "discord: before must be a message id"}
+        before = before.strip()
     channel = request.get("channel")
     if channel is not None:
         if not isinstance(channel, str) or not channel.strip():
@@ -1332,9 +1338,9 @@ def ipc_provision_ensure_category(request):
     if not isinstance(name, str) or not name.strip():
         return {"ok": False, "error": "discord: category needs a name"}
     try:
-        token, _ = read_keys()
+        read_keys()
         guild = guild_id()
-        return {"ok": True, "id": provision_ensure_category(token, guild, name.strip())}
+        return {"ok": True, "id": provision_ensure_category(guild, name.strip())}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1349,12 +1355,12 @@ def ipc_provision_create_channel(request):
     if kind not in ("bot", "group"):
         return {"ok": False, "error": "discord: kind must be bot or group"}
     try:
-        token, _ = read_keys()
+        read_keys()
         guild = guild_id()
         category = BOTS_CATEGORY if kind == "bot" else GROUPS_CATEGORY
-        category_id = provision_ensure_category(token, guild, category)
+        category_id = provision_ensure_category(guild, category)
         return {"ok": True,
-                "id": provision_create_channel(token, guild, name, category_id)}
+                "id": provision_create_channel(guild, name, category_id)}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
 
@@ -1366,8 +1372,8 @@ def ipc_provision_delete_channel(request):
     if not cid.strip().isdigit():
         return {"ok": False, "error": "discord: channel must be a channel id"}
     try:
-        token, _ = read_keys()
-        provision_delete_channel(token, cid.strip())
+        read_keys()
+        provision_delete_channel(cid.strip())
         return {"ok": True}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
@@ -1390,8 +1396,8 @@ def ipc_provision_ensure_webhook(request):
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
     try:
-        token, _ = read_keys()
-        provision_ensure_webhook(token, channel.strip(), wname.strip(), avatar_b64)
+        read_keys()
+        provision_ensure_webhook(channel.strip(), wname.strip(), avatar_b64)
         return {"ok": True}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
@@ -1407,8 +1413,8 @@ def ipc_provision_delete_webhook(request):
     if not isinstance(wname, str) or not wname.strip():
         return {"ok": False, "error": "discord: webhook needs a name"}
     try:
-        token, _ = read_keys()
-        provision_delete_webhook(token, channel.strip(), wname.strip())
+        read_keys()
+        provision_delete_webhook(channel.strip(), wname.strip())
         return {"ok": True}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
