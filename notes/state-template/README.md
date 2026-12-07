@@ -5,7 +5,7 @@ ids, notification ids and the current ask, so it stays on the machine that runs
 the schedules.
 
 These are empty copies of the files those runs expect, named `*.example` like
-`tooling/keys.example`. From the repo root:
+`tooling/examples/keys.example`. From the repo root:
 
     mkdir -p notes/state
     for f in notes/state-template/*.example; do

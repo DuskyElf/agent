@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for fetch.py that need no browser and no outbound network.
 
-    python3 test-fetch.py
+    python3 tooling/tests/test-fetch.py
 
 Covers the address rule, the plain fetch and its trafilatura extraction, the
 request guard (redirects, WebSockets), the keyword and LLM filters, screenshot
@@ -32,7 +32,9 @@ from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "fetch")
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "fetch")
 
 
 def wrapper_python():
@@ -74,7 +76,7 @@ try:
 except ImportError:
     HAS_TRAFILATURA = False
 
-SPEC = importlib.util.spec_from_file_location("fetch_tool", os.path.join(HERE, "fetch.py"))
+SPEC = importlib.util.spec_from_file_location("fetch_tool", os.path.join(TOOLING, "fetch.py"))
 fetch = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(fetch)
 
@@ -253,7 +255,7 @@ class _Page(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-@unittest.skipUnless(HAS_TRAFILATURA, "build the wrapper first: ~/.pi/agent/tooling/build")
+@unittest.skipUnless(HAS_TRAFILATURA, "build the wrapper first: tooling/build/build")
 class PlainFetch(unittest.TestCase):
     """The default path, against a local server, with the address rule stubbed
     to allow loopback."""
@@ -967,21 +969,21 @@ class Runs(unittest.TestCase):
 class ExitCodes(unittest.TestCase):
     def test_bad_scheme_is_usage_error(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(HERE, "fetch.py"), "ftp://example.com/"],
+            [sys.executable, os.path.join(TOOLING, "fetch.py"), "ftp://example.com/"],
             capture_output=True,
         )
         self.assertEqual(result.returncode, 2)
 
     def test_private_url_is_usage_error(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(HERE, "fetch.py"), "http://127.0.0.1/"],
+            [sys.executable, os.path.join(TOOLING, "fetch.py"), "http://127.0.0.1/"],
             capture_output=True,
         )
         self.assertEqual(result.returncode, 2)
 
     def test_images_without_crawl4ai_is_usage_error(self):
         result = subprocess.run(
-            [sys.executable, os.path.join(HERE, "fetch.py"), "https://1.1.1.1/", "--images"],
+            [sys.executable, os.path.join(TOOLING, "fetch.py"), "https://1.1.1.1/", "--images"],
             capture_output=True,
         )
         self.assertEqual(result.returncode, 2)

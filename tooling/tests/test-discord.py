@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the thin client's local checks, the ones that run before IPCs.
 
-    python3 tooling/test-discord.py
+    python3 tooling/tests/test-discord.py
 
 discord.py carries a second copy of the send limits so a bad send fails in
 the same words whether or not the service is up, and it is standard
@@ -21,10 +21,12 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
 
 
 def load():
-    path = os.path.join(HERE, "discord.py")
+    path = os.path.join(TOOLING, "discord.py")
     spec = importlib.util.spec_from_file_location("discord_tool", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

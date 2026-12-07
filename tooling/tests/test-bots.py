@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the bots config CLI, stdlib only, no network.
 
-    python3 tooling/test-bots.py
+    python3 tooling/tests/test-bots.py
 
 Every case points DISCORD_STATE and BOTS_DIR at a temp dir, so the repo
 state stays untouched. Covers list, create, duplicate refusal, group add
@@ -17,10 +17,12 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
 
 
 def load():
-    path = os.path.join(HERE, "bots.py")
+    path = os.path.join(TOOLING, "bots.py")
     spec = importlib.util.spec_from_file_location("bots_tool", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

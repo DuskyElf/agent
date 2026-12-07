@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Browser-level test for the request guard.
 
-    python3 test-fetch-guard.py
+    python3 tooling/tests/test-fetch-guard.py
 
 Needs the built wrapper (build); the test re-executes
 itself under that environment's Python. Two local servers stand in for the web.
@@ -21,7 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "fetch")
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "fetch")
 counts = {"hop": 0, "final": 0, "private": 0, "login": 0, "account": 0}
 PUBLIC = ""
 PRIVATE = ""
@@ -51,7 +53,7 @@ def reexec_if_needed():
     except ImportError:
         python = wrapper_python()
         if not python:
-            sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
+            sys.exit("build the wrapper first: tooling/build/build")
         os.execv(python, [python, os.path.abspath(__file__)] + sys.argv[1:])
 
 
@@ -121,8 +123,8 @@ class Private(BaseHTTPRequestHandler):
 def assert_wrapper_matches():
     match = re.search(r"^exec \S+ (\S+fetch\.py)", wrapper_text(), re.MULTILINE)
     if not match:
-        sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
-    with open(match.group(1), "rb") as built, open(os.path.join(HERE, "fetch.py"), "rb") as source:
+        sys.exit("build the wrapper first: tooling/build/build")
+    with open(match.group(1), "rb") as built, open(os.path.join(TOOLING, "fetch.py"), "rb") as source:
         if built.read() != source.read():
             sys.exit("the wrapper was built from a different fetch.py; rebuild it")
 
@@ -131,7 +133,7 @@ def main():
     global PUBLIC, PRIVATE
     reexec_if_needed()
     assert_wrapper_matches()
-    spec = importlib.util.spec_from_file_location("fetch_tool", os.path.join(HERE, "fetch.py"))
+    spec = importlib.util.spec_from_file_location("fetch_tool", os.path.join(TOOLING, "fetch.py"))
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for t3mcp.py that need no T3 server and no network.
 
-    python3 test-t3mcp.py
+    python3 tooling/tests/test-t3mcp.py
 
 Pins the one config entry this client reads, how a label resolves through
 homelab's links, the servers view, and that a tool which takes no environment
@@ -28,7 +28,9 @@ import unittest
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "t3mcp")
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "t3mcp")
 
 
 def wrapper_python():
@@ -56,7 +58,7 @@ def reexec_as_wrapper_python():
     if python:
         os.environ["T3MCP_TEST_REEXEC"] = "1"
         os.execv(python, [python, os.path.abspath(__file__), *sys.argv[1:]])
-    sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
+    sys.exit("build the wrapper first: tooling/build/build")
 
 
 reexec_as_wrapper_python()
@@ -70,7 +72,7 @@ HOME_ENTRY = {"name": "homelab", "url": "http://homelab:3773", "token": "test-to
 def load_agents():
     """agents.py, imported next to t3mcp so its route helpers can be tested."""
     spec = importlib.util.spec_from_file_location(
-        "agents_tool", os.path.join(HERE, "agents.py")
+        "agents_tool", os.path.join(TOOLING, "agents.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

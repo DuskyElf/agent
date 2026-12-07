@@ -14,7 +14,7 @@ on my each machine at any given time.
 ## Setup
 
 ```sh
-tooling/build      # the tools onto PATH
+tooling/build/build      # the tools onto PATH
 mkdir -p notes/state
 for f in notes/state-template/*.example; do
   cp "$f" "notes/state/$(basename "$f" .example)"

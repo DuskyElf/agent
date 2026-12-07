@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end tests for life.py against a fake gwscli.
 
-Run from this directory:  python3 test-life.py
+Run from this directory:  python3 tooling/tests/test-life.py
 Writes its stub under the repo .tmp/ and removes it afterwards.
 The clock is frozen (LIFE_NOW for the tool, FAKE_NOW for the stub) so
 results do not depend on the wall time, and TZ is pinned so the time zone
@@ -16,13 +16,16 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(HERE)
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+ROOT = os.path.dirname(TOOLING)
 TMPROOT = os.path.join(ROOT, ".tmp")
 TMP = ""
 STUB = ""
 CALLS = ""
-LIFE = os.path.join(HERE, "life.py")
+LIFE = os.path.join(TOOLING, "life.py")
 
 FROZEN = "2026-12-02T08:11:00"
 ZONE = "Asia/Kolkata"

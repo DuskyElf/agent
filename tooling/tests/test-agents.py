@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for agents.py that need no T3 server and no network.
 
-    python3 test-agents.py
+    python3 tooling/tests/test-agents.py
 
 Pins the reported state the three views read, the command wiring that keeps a
 launch snoozed, the launch surface with the models.env keys it reads, and the schedule grammar, project and task identity, and
@@ -28,7 +28,9 @@ from datetime import datetime, timedelta, timezone
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "agents")
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "agents")
 
 
 def wrapper_python():
@@ -56,14 +58,14 @@ def reexec_as_wrapper_python():
     if python:
         os.environ["AGENTS_TEST_REEXEC"] = "1"
         os.execv(python, [python, os.path.abspath(__file__), *sys.argv[1:]])
-    sys.exit("build the wrapper first: ~/.pi/agent/tooling/build")
+    sys.exit("build the wrapper first: tooling/build/build")
 
 
 reexec_as_wrapper_python()
 import httpx  # noqa: E402,F401  (the wrapper's interpreter provides it)
 
 SPEC = importlib.util.spec_from_file_location(
-    "agents_tool", os.path.join(HERE, "agents.py")
+    "agents_tool", os.path.join(TOOLING, "agents.py")
 )
 agents = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agents)

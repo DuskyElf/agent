@@ -23,7 +23,7 @@ on every run:
     TINYFISH_API_KEY=...
 
 A provider with no key is never chosen. Set SEARCH_KEYS to read another file,
-and see keys.example for where each key comes from.
+and see tooling/examples/keys.example for where each key comes from.
 
 Exit status is 0 when a provider answered and 1 when none did; a failure prints
 {"error": "..."} and, when every provider refused, the reason for each.

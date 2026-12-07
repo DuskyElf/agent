@@ -1,15 +1,17 @@
 # Every tool the pi agent runs, in one build.
 #
-#   ~/.pi/agent/tooling/build          rebuild all of them and relink ~/.pi/agent/bin/*
+#   ~/.pi/agent/tooling/build/build   rebuild all of them and relink ~/.pi/agent/bin/*
 #   nix-build . -A fetch --no-out-link builds one Python tool without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
-#   python3 test-fetch.py              the fetch tests, against local servers
-#   python3 test-agents.py             the agents state, launch, schedule and flag tests, no server
-#   python3 test-discord.py            the thin discord client's local checks, no service
-#   python3 test-discord-service.py    the service helpers and request routing, no network
-#   python3 test-bots.py                the bots channel mapping CLI, temp state only, no network
+#   python3 ../tests/test-fetch.py      the fetch tests, against local servers
+#   python3 ../tests/test-agents.py     the agents state, launch, schedule and flag tests, no server
+#   python3 ../tests/test-discord.py    the thin discord client's local checks, no service
+#   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
+#   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
 #
-# This directory holds this file, `build`, and one `<name>.py` per Python tool.
+# This directory holds `build` and `default.nix`. The tools live one level up,
+# one `<name>.py` per Python tool, with the tests in `../tests` and the examples
+# in `../examples`.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
 # directory and warns about anything in it but fd and rg. The built wrappers do
 # not live here either, build links them into `~/.pi/agent/bin`, which Pi adds
@@ -163,7 +165,7 @@ let
   # which turns a filter mistake into a build error instead of a wrapper that
   # fails at run time.
   src = lib.cleanSourceWith {
-    src = ./.;
+    src = ../.;
     filter =
       path: type:
       let
@@ -171,6 +173,9 @@ let
       in
       if type == "directory" then
         name != "__pycache__"
+        && name != "tests"
+        && name != "examples"
+        && name != "build"
       else
         !(
           name == "default.nix"

@@ -33,7 +33,7 @@ homelab first, then asus; 8 characters are enough.
 
 A launch asks for one of the models each machine lists in
 ~/.pi/user/agents/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
-with --heavy. models.example explains the file.
+with --heavy. tooling/examples/models.example explains the file.
 
 `activity` prints the newest user-authored item across homelab and asus: its age,
 the machine and short thread id, and the item's time, as in
@@ -148,7 +148,7 @@ BIN = "~/.pi/agent/bin"
 SELF = BIN + "/agents"
 MODELS_FILE = Path.home() / ".pi" / "user" / "agents" / "models.env"
 # Sources, not binaries: the example files stay in the working tree.
-MODELS_EXAMPLE = "~/.pi/agent/tooling/models.example"
+MODELS_EXAMPLE = "~/.pi/agent/tooling/examples/models.example"
 # T3's own floor for an interval schedule.
 MIN_EVERY_MS = 60_000
 # Sunday is 0 in T3's weekday list; the names are the short form a person types.

@@ -13,8 +13,8 @@ tmp/
 # Bytecode from importing a tool
 __pycache__/
 
-# The built tools. tooling/build writes these symlinks into Pi's own bin
-# directory; tooling/ holds only the sources and build's manifest.
+# The built tools. tooling/build/build writes these symlinks into Pi's own bin
+# directory; tooling/ holds only the sources and the build manifest.
 /bin/
 
 # Generated fetch runs

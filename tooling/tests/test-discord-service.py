@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests for the service's pure helpers and request routing, no network.
 
-    python3 tooling/test-discord-service.py
+    python3 tooling/tests/test-discord-service.py
 
 backoff, the retry/baseline files, forward_text and handle_request need
 no secrets and open no socket: handle_request only reaches the network
@@ -20,7 +20,9 @@ import tempfile
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
-WRAPPER = os.path.join(os.path.dirname(HERE), "bin", "discord-bot-service")
+TOOLING = os.path.dirname(HERE)
+sys.path.insert(0, TOOLING)
+WRAPPER = os.path.join(os.path.dirname(TOOLING), "bin", "discord-bot-service")
 
 
 def wrapper_python():
@@ -46,7 +48,7 @@ def reexec_as_wrapper_python():
 
 
 def load():
-    path = os.path.join(HERE, "discord-bot-service.py")
+    path = os.path.join(TOOLING, "discord-bot-service.py")
     spec = importlib.util.spec_from_file_location("discord_bot_service_tool", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -179,7 +181,7 @@ def main():
         tool.attachments_dir = _orig_attachments_dir
         tool.local_image_paths = _orig_local_paths
 
-    thin_path = os.path.join(HERE, "discord.py")
+    thin_path = os.path.join(TOOLING, "discord.py")
     thin_spec = importlib.util.spec_from_file_location("discord_thin_tool", thin_path)
     thin = importlib.util.module_from_spec(thin_spec)
     thin_spec.loader.exec_module(thin)

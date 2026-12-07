@@ -12,7 +12,7 @@ set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 cd -- "$here"
 
-bin="$here/../bin"
+bin="$here/../../bin"
 manifest="$bin/.pi-tools"
 root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
 mkdir -p "$(dirname "$root")" "$bin"
