@@ -38,7 +38,7 @@ message: it reads the text on stdin and sends one forward line per thread.
 NAME` sends to the named bot with the channel read from DISCORD_CHANNEL at
 fire time. A bot's own message runs only its mentions, so one bot wakes
 another by asking for it by name. Both modes build the same forward line,
-`<@820957214264000513> #CHANNEL@AUTHOR (reply to "QUOTE"): text`, where
+`<from:discord> #CHANNEL@AUTHOR (reply to "QUOTE"): text`, where
 CHANNEL is the channel's readable name and AUTHOR is DISCORD_AUTHOR, the
 poster's name. QUOTE is a short one-line excerpt of the replied-to message,
 from DISCORD_REPLY_TEXT, and is left out when this is no reply. One failure
@@ -727,9 +727,10 @@ def command_retire(args, backend=None, threads_mod=None):
     return 0
 
 
-# The fixed mention a forwarded line opens with, so every bot sees the same
-# header whoever the Discord author was.
-FORWARD_MENTION = "<@820957214264000513>"
+# What a forwarded line opens with. The send is what wakes a thread; this
+# only says where the message came from, so every bot sees the same header
+# whoever wrote it, and a bot's own message never looks like a person's.
+FORWARD_SOURCE = "<from:discord>"
 
 
 # How much of a quoted message a forward line shows before the ellipsis.
@@ -758,12 +759,13 @@ def excerpt(text, limit=EXCERPT_CHARS):
 def forward_line(label, text, author, reply_text=None):
     """The one line a bot thread wakes on.
 
-    `#bot-manager@duskyelf (reply to "you accidentally..."): text`. The
-    mention wakes the thread, the label says which channel the message came
-    from, the author says who wrote it, and the excerpt replaces the ids a
-    bot cannot read. reply_text is None when this is not a reply.
+    `<from:discord> #bot-manager@duskyelf (reply to "you accidentally..."):
+    text`. The send wakes the thread, the marker says the message came from
+    discord, the label says which channel it came from, the author says who
+    wrote it, and the excerpt replaces the ids a bot cannot read.
+    reply_text is None when this is not a reply.
     """
-    head = f"{FORWARD_MENTION} #{label}@{one_line(author) or 'unknown'}"
+    head = f"{FORWARD_SOURCE} #{label}@{one_line(author) or 'unknown'}"
     if reply_text is not None:
         quote = excerpt(reply_text)
         # A reply whose text could not be read says none, unquoted, so it

@@ -487,7 +487,7 @@ def main():
             check("notify one send", len(fakes.send_calls), 1)
             check("notify thread", fakes.send_calls[0][0], "tid-helper")
             check("notify forward line", fakes.send_calls[0][1],
-                  "<@820957214264000513> #team@duskyelf: hello team")
+                  "<from:discord> #team@duskyelf: hello team")
 
             fakes.send_calls.clear()
             os.environ["DISCORD_REPLY_TO"] = "r9"
@@ -495,7 +495,7 @@ def main():
                 "you accidentally replied in the group channel, not yours"
             code, _, _ = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "sorry")
             check("reply shows the quoted excerpt", fakes.send_calls[0][1],
-                  "<@820957214264000513> #team@duskyelf "
+                  "<from:discord> #team@duskyelf "
                   '(reply to "you accidentally replied in the group channel, not yours"): sorry')
             # An excerpt cut on a word boundary: the quote stops at a space.
             check("long excerpts stop on a word",
@@ -510,15 +510,15 @@ def main():
             check("an unreadable reply has no excerpt", tool.excerpt(""), None)
             check("a reply that said none is quoted",
                   tool.forward_line("helper", "hi", "duskyelf", "none"),
-                  '<@820957214264000513> #helper@duskyelf (reply to "none"): hi')
+                  '<from:discord> #helper@duskyelf (reply to "none"): hi')
             check("a reply the service could not read says none, unquoted",
                   tool.forward_line("helper", "hi", "duskyelf", ""),
-                  "<@820957214264000513> #helper@duskyelf (reply to none): hi")
+                  "<from:discord> #helper@duskyelf (reply to none): hi")
             check("no reply shows no parenthetical",
                   tool.forward_line("helper", "hi", "duskyelf"),
-                  "<@820957214264000513> #helper@duskyelf: hi")
+                  "<from:discord> #helper@duskyelf: hi")
             check("a missing author still labels", tool.forward_line("helper", "hi", ""),
-                  "<@820957214264000513> #helper@unknown: hi")
+                  "<from:discord> #helper@unknown: hi")
             os.environ.pop("DISCORD_REPLY_TEXT", None)
 
             code, _, _ = run_cli(tool, ["group", "team", "--add", "picbot"], fake, fakes)
@@ -545,14 +545,14 @@ def main():
             check("notify mention one send", len(fakes.send_calls), 1)
             check("notify mention target", fakes.send_calls[0][0], "tid-helper")
             check("notify mention forward line", fakes.send_calls[0][1],
-                  "<@820957214264000513> #helper@duskyelf: hi mentioned")
+                  "<from:discord> #helper@duskyelf: hi mentioned")
             # A mention carries the channel it came from, so the bot knows
             # where to answer even when the bot it names is not the channel.
             os.environ["DISCORD_CHANNEL"] = group_cid
             fakes.send_calls.clear()
             code, _, _ = run_cli(tool, ["notify", "--mention", "helper"], fake, fakes, "over here")
             check("mention names the channel it came from", fakes.send_calls[0][1],
-                  "<@820957214264000513> #team@duskyelf: over here")
+                  "<from:discord> #team@duskyelf: over here")
             os.environ["DISCORD_CHANNEL"] = bot_cid
 
             # A reply 30 minutes old wakes that bot with fresh context in the
@@ -584,12 +584,12 @@ def main():
                 check("fresh message is the bot task",
                       old[1].startswith(tool.bot_task("helper")), True)
                 check("fresh message keeps the forward line", old[1].endswith(
-                    "\n\n<@820957214264000513> #team@duskyelf: still there"), True)
+                    "\n\n<from:discord> #team@duskyelf: still there"), True)
                 check("fresh message names the bot", "`helper` bot" in old[1], True)
                 young = [c for c in fakes.send_calls if c[0] == "tid-picbot"][0]
                 check("notify 29 minutes keeps the session", young[2], False)
                 check("kept session sends the forward line only", young[1],
-                      "<@820957214264000513> #team@duskyelf: still there")
+                      "<from:discord> #team@duskyelf: still there")
 
                 clock.now += 1
                 fakes.send_calls.clear()
@@ -758,7 +758,7 @@ def main():
             check("bot channel notify names no group", "not a group" in err, False)
             check("notify non-group before backend", len(fake.calls), before)
             check("bot channel line names the bot channel", fakes.send_calls[0][1],
-                  "<@820957214264000513> #helper@duskyelf: hi")
+                  "<from:discord> #helper@duskyelf: hi")
 
             code, _, _ = run_cli(tool, ["group", "team", "--remove", "helper"], fake, fakes)
             check("group remove ok", code, 0)
