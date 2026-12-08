@@ -7,7 +7,7 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "read", "limit", "before", "channel"}
         -> {"ok": True, "lines", "warnings"}
     {"op": "reply.context", "reply_to", "channel"}
-        -> {"ok": True, "state", "sender"}
+        -> {"ok": True, "text", "url"}
     {"op": "provision.ensure_category", "name"} -> {"ok": True, "id"}
     {"op": "provision.create_channel", "name", "kind"} -> {"ok": True, "id"}
     {"op": "provision.delete_channel", "channel"} -> {"ok": True}
@@ -20,8 +20,10 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "registry.unregister_mention", "name"} -> {"ok": True}
     {"op": "registry.list"} -> {"ok": True, "channels", "mentions"}
 
-state is found, missing or unavailable; sender is a display name or "".
-A send refused because webhooks cannot reply also carries
+text is the target message's content, or "" when history cannot read it.
+url is its Discord jump link, built from the message's guild or
+DISCORD_GUILD_ID plus the channel and message ids, or "" when an id is
+unknown. A send refused because webhooks cannot reply also carries
 "code": "reply_unsupported" beside its error line.
 
 kind is bot or group. channel is required for provision calls and for
@@ -266,13 +268,6 @@ def send_problem(text, paths, channel=None, bot=None):
     return ""
 
 
-def author_name(message):
-    """The display name on one message, or "" when there is none."""
-    author = getattr(message, "author", None)
-    name = getattr(author, "global_name", None) or getattr(author, "username", None) or ""
-    return one_line(name).strip()
-
-
 def format_message(message):
     author = getattr(message, "author", None)
     name = getattr(author, "global_name", None) or getattr(author, "username", None) or "?"
@@ -451,21 +446,48 @@ def read_channel_lines(channel_id, limit, before):
     return render_lines(items)
 
 
-def reply_context(channel_id, reply_to):
-    """(state, sender) for one id, from the newest message before id + 1.
+def reply_message_text(message):
+    """The message content for a quote, or "" when it cannot be read."""
+    if message is None:
+        return ""
+    try:
+        content = getattr(message, "content", "")
+    except Exception:  # noqa: BLE001
+        return ""
+    return content if isinstance(content, str) else ""
 
-    A failed history read leaves the client free to mark the reply with its
-    id instead of failing the send.
+
+def reply_jump_url(channel_id, reply_to, message=None):
+    """The Discord jump URL for one target, or "" when an id is unknown."""
+    gid = ""
+    if message is not None:
+        guild = getattr(message, "guild", None)
+        gid = (getattr(guild, "id", None)
+               or getattr(message, "guild_id", None) or "")
+    if not gid:
+        gid = os.environ.get("DISCORD_GUILD_ID") or ""
+    parts = (str(gid).strip(), str(channel_id).strip(), str(reply_to).strip())
+    if not all(part.isdigit() for part in parts):
+        return ""
+    return "https://discord.com/channels/" + "/".join(parts)
+
+
+def reply_context(channel_id, reply_to):
+    """(text, url) for one id, from the newest message before id + 1.
+
+    A failed history read leaves the client a jump link from the ids and
+    no invented text.
     """
+    message = None
     try:
         items = fetch_messages(channel_id, 1, before=str(int(reply_to) + 1))
     except Exception as exc:  # noqa: BLE001
         print(f"discord: cannot read reply context: {one_line(exc)}"[:300],
               file=sys.stderr)
-        return "unavailable", ""
-    if not items or str(items[0].id) != reply_to:
-        return "missing", ""
-    return "found", author_name(items[0])
+    else:
+        if items and str(items[0].id) == reply_to:
+            message = items[0]
+    return reply_message_text(message), reply_jump_url(channel_id, reply_to, message)
 
 
 def lock_path():
@@ -1249,7 +1271,7 @@ def ipc_read(request):
 
 
 def ipc_reply_context(request):
-    """Look up a reply target's sender for the client's visible marker."""
+    """Look up one reply target's text and jump URL for the client."""
     channel = request.get("channel")
     problem = channel_problem(channel)
     if problem:
@@ -1258,8 +1280,8 @@ def ipc_reply_context(request):
     if problem:
         return {"ok": False, "error": problem}
     reply_to = str(int(request["reply_to"].strip()))
-    state, sender = reply_context(channel.strip(), reply_to)
-    return {"ok": True, "state": state, "sender": sender}
+    text, url = reply_context(channel.strip(), reply_to)
+    return {"ok": True, "text": text, "url": url}
 
 
 def ipc_provision_ensure_category(request):

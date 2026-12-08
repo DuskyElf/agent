@@ -6,6 +6,7 @@
 Every case injects a fake backend with channel_send and channel_read and
 records calls. Covers send ok with stdout id and empty stderr, send
 failure as one line exit 1, local refusals before any backend call,
+webhook reply fallbacks with a quote and jump link, quote-first trimming,
 read lines to stdout plus warnings to stderr, helpers with no printing,
 and bad flags exiting 2. No network and no secrets.
 """
@@ -37,7 +38,7 @@ class FakeBackend:
         self.calls = []
         self.reply_exception = reply_exception
         self.unsupported_reply = False
-        self.context_answer = ("unavailable", "")
+        self.context_answer = ("", "")
         self.send_answer = {"ok": True, "id": "m1"}
         self.read_answer = {"ok": True, "lines": ["[1] me now (reply to none): hi"],
                             "warnings": ["discord: cannot save image for message 1: HTTP 404"]}
@@ -113,57 +114,74 @@ def main():
     check("native reply skips context lookup", [call[0] for call in native_fake.calls],
           ["send"])
 
+    jump = ("https://discord.com/channels/1579463152360497155/"
+            "1579759082838036560/1579808191552950314")
+    source = ("ohhh --reply-to doesn't work Hmmm.. webhooks can't reply ? "
+              "need bot for that huh")
+    wanted = f"> {source}\n^ {jump}\n\nxyz"
     reply_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
     reply_fake.unsupported_reply = True
-    reply_fake.context_answer = ("found", "Dusky Elf")
+    reply_fake.context_answer = (source, jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+        tool, ["send", "HANDLE1", "xyz", "--reply-to", "1579808191552950314"],
+        reply_fake)
     check("bot channel reply exits 0", code, 0)
     check("bot channel reply keeps id", out.strip(), "m1")
     check("bot channel reply stderr empty", err, "")
     check("bot channel lookup uses the id", reply_fake.calls[1],
-          ("context", "HANDLE1", "123456"))
+          ("context", "HANDLE1", "1579808191552950314"))
     check("bot channel first send asks for native reply", reply_fake.calls[0][:4],
-          ("send", "HANDLE1", "old question", "123456"))
-    check("bot channel falls back to a normal send", reply_fake.calls[2][:4],
-          ("send", "HANDLE1", "[reply to Dusky Elf] old question", None))
+          ("send", "HANDLE1", "xyz", "1579808191552950314"))
+    check("bot channel falls back to quote plus link", reply_fake.calls[2][:4],
+          ("send", "HANDLE1", wanted, None))
     check("bot channel fallback makes two sends",
           len([call for call in reply_fake.calls if call[0] == "send"]), 2)
 
     reply_fake.calls.clear()
-    reply_fake.context_answer = ("found", "@everyone")
+    reply_fake.context_answer = ("first\nsecond", jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
-    check("sender name cannot ping", reply_fake.calls[-1][2],
-          "[reply to everyone] old question")
+        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+    check("each source line gets a quote line", reply_fake.calls[-1][2],
+          f"> first\n> second\n^ {jump}\n\nxyz")
 
     reply_fake.calls.clear()
-    reply_fake.context_answer = ("unavailable", "")
+    reply_fake.context_answer = ("", jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "x" * 2000, "--reply-to", "123456"], reply_fake)
-    check("long reply still posts", code, 0)
-    check("long reply fits with its marker", len(reply_fake.calls[-1][2]), 2000)
+        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+    check("unreadable source keeps only the link", reply_fake.calls[-1][2],
+          f"^ {jump}\n\nxyz")
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("", "")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+    check("empty context posts the reply unchanged", reply_fake.calls[-1][2], "xyz")
+    check("empty context stderr empty", err, "")
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("q" * 2100, jump)
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+    trimmed = reply_fake.calls[-1][2]
+    check("long quote still posts", code, 0)
+    check("long quote fits the limit", tool.unit_len(trimmed) <= 2000, True)
+    check("long quote keeps the link", f"^ {jump}" in trimmed, True)
+    check("long quote still quotes", trimmed.startswith("> "), True)
+    check("long quote keeps the reply", trimmed.endswith("\n\nxyz"), True)
+    check("long quote says it trimmed", "trimmed" in err, True)
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("", jump)
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "z" * 1990, "--reply-to", "123456"], reply_fake)
+    trimmed = reply_fake.calls[-1][2]
+    check("long reply still posts with a link", code, 0)
+    check("long reply fits the limit", tool.unit_len(trimmed) <= 2000, True)
+    check("long reply keeps the link", trimmed.startswith(f"^ {jump}\n\n"), True)
     check("long reply says it trimmed", "trimmed" in err, True)
 
     reply_fake.calls.clear()
-    reply_fake.context_answer = ("unavailable", "")
-    code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
-    check("history unavailable still posts", code, 0)
-    check("history unavailable marks the id", reply_fake.calls[-1][2],
-          "[reply to 123456] old question")
-
-    reply_fake.calls.clear()
-    reply_fake.context_answer = ("missing", "")
-    code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
-    check("missing reply id refuses", code, 1)
-    check("missing reply id says where", "not in this channel" in err, True)
-    check("missing reply id makes one send",
-          [call for call in reply_fake.calls if call[0] == "send"], [reply_fake.calls[0]])
-
-    reply_fake.calls.clear()
-    reply_fake.context_answer = ("found", "Dusky Elf")
+    reply_fake.context_answer = (source, jump)
     reply_fake.send_answer = {"ok": False, "error": "discord: send refused"}
     code, out, err = run_cli(
         tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
@@ -242,7 +260,9 @@ def main():
     check("mirrors refusal words",
           discord.send_problem("", []) in source or "send_problem" in source, True)
     check("reply-to help says message id", "a message id to reply to" in source, True)
+    check("reply-to help says jump link", "jump link on webhook channels" in source, True)
     check("reply-to help drops transport", "Discord message id" in source, False)
+    check("old marker is gone", "[reply to " in source, False)
     check("before help says message id", "a message id to read before" in source, True)
     with open(os.path.join(TOOLING, "discord.py"), encoding="utf-8") as handle:
         discord_source = handle.read()

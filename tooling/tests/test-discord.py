@@ -6,9 +6,9 @@
 discord.py carries a second copy of the send limits so a bad send fails in
 the same words whether or not the service is up, and it is standard
 library only. The cases below pin those messages, the --limit parser, the
-socket path, and the service-down line, which is the one a user reads when
-the unit is not running. No secrets and no socket are needed: the read
-case points DISCORD_STATE at an empty temp dir.
+socket path, the reply context shape, and the service-down line, which is
+the one a user reads when the unit is not running. No secrets and no
+socket are needed: the read case points DISCORD_STATE at an empty temp dir.
 """
 
 import contextlib
@@ -360,9 +360,13 @@ def main():
           box3.get("value", {}).get("lines"), ["[1] me now (reply to none): hi"])
     check("channel_read carries channel", seen3[0].get("channel"), "123")
 
+    source = "ohhh --reply-to doesn't work"
+    jump = ("https://discord.com/channels/1579463152360497155/"
+            "1579759082838036560/1579808191552950314")
+
     def _script_reply(req, _n):
         if req.get("op") == "reply.context":
-            return {"ok": True, "state": "found", "sender": "Dusky Elf"}
+            return {"ok": True, "text": source, "url": jump}
         if req.get("op") == "send":
             return {"ok": False, "error": "discord: reply_to is not supported on bot channels",
                     "code": "reply_unsupported"}
@@ -370,9 +374,16 @@ def main():
 
     box, seen = backend_roundtrip(
         _script_reply, tool.channel_reply_context, handle, "123456")
-    check("reply context roundtrip", box.get("value"), ("found", "Dusky Elf"))
+    check("reply context roundtrip", box.get("value"), (source, jump))
     check("reply context carries the id", seen[0],
           {"op": "reply.context", "channel": "123", "reply_to": "123456"})
+
+    def _script_malformed(req, _n):
+        return {"ok": True, "state": "found", "sender": "Dusky Elf"}
+    box, _ = backend_roundtrip(
+        _script_malformed, tool.channel_reply_context, handle, "123456")
+    check("old reply context answer is refused",
+          str(box.get("error")), "discord: the reply context answer was malformed")
     box, _ = backend_roundtrip(
         _script_reply, tool.channel_send, handle, "hi", "123456", [])
     check("unsupported reply raises a typed error",

@@ -10,7 +10,7 @@ the same names with its own handles.
     group_remove_bot(group, handle)
     answer = channel_send(handle, text, reply_to=None, file_paths=None)
     answer = channel_read(handle, limit=10, before=None)
-    state, sender = channel_reply_context(handle, reply_to)
+    text, url = channel_reply_context(handle, reply_to)
     register_channel(channel, command)
     unregister_channel(channel)
     register_mention(name, command)
@@ -377,7 +377,7 @@ def channel_send(handle, text, reply_to=None, file_paths=None):
 
 
 def channel_reply_context(handle, reply_to):
-    """(state, sender) for one reply id: found, missing or unavailable."""
+    """(text, url) for one reply id: quoted content and its jump link."""
     if not isinstance(handle, str) or not handle.strip():
         raise RuntimeError("discord: channel needs an id")
     problem = reply_problem(reply_to)
@@ -388,13 +388,11 @@ def channel_reply_context(handle, reply_to):
                        "reply_to": reply_to.strip()})
     if not answer.get("ok"):
         raise RuntimeError(refused(answer, "reply context"))
-    state = answer.get("state")
-    if state not in ("found", "missing", "unavailable"):
+    text = answer.get("text")
+    url = answer.get("url")
+    if not isinstance(text, str) or not isinstance(url, str):
         raise RuntimeError("discord: the reply context answer was malformed")
-    sender = answer.get("sender")
-    if not isinstance(sender, str):
-        sender = ""
-    return state, one_line(sender).strip()
+    return text, url.strip()
 
 
 def channel_read(handle, limit=10, before=None):
@@ -548,7 +546,8 @@ def main(argv=None):
 
     send = sub.add_parser("send", help="post a message to the channel")
     send.add_argument("msg", nargs="?", default="", help="the message text, may be left out when --file is given")
-    send.add_argument("--reply-to", help="a Discord message id to reply to")
+    send.add_argument("--reply-to",
+                      help="a Discord message id to reply to, quoted with a jump link on webhook channels")
     send.add_argument("--channel", help="a channel id to post to")
     send.add_argument("--as", dest="as_bot", help="the bot name to post as with --channel")
     send.add_argument("--file", action="append", metavar="PATH",

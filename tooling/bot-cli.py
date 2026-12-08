@@ -14,13 +14,14 @@ This command is a thin standard-library client. The default backend is
 the imported discord module, which answers over the bot service socket.
 Pass another object with channel_send and channel_read to point it
 elsewhere, as the tests do. A backend that also has
-channel_reply_context lets bot-cli name the sender in a text marker.
+channel_reply_context lets bot-cli quote the target and add a jump link.
 Local checks run before any backend call, in the same words as the
 discord CLI.
 
 Webhook sends cannot make Discord replies. When the service refuses a
-native reply, bot-cli posts the text as a normal message with a short
-marker naming the earlier sender or the message id.
+native reply, bot-cli posts the text as a normal message with a quote of
+the target and its Discord jump link. When the target text cannot be
+read, it posts the link alone, or the reply unchanged when no link exists.
 """
 
 import argparse
@@ -66,30 +67,57 @@ def unit_len(text):
     return len(text.encode("utf-16-le")) // 2
 
 
-def fit_marked_text(marker, text):
-    """Keep one text plus its marker inside Discord's character limit."""
+def trim_to_units(text, limit):
+    """The longest prefix of text within limit Discord characters."""
+    if unit_len(text) <= limit:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if unit_len(text[:mid]) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo]
+
+
+def reply_quote(source, url, reply):
+    """(text, trimmed) for a webhook fallback within Discord's limit."""
+    source = source if isinstance(source, str) else ""
+    url = url.strip() if isinstance(url, str) else ""
+    if any(char.isspace() for char in url):
+        url = ""
+
+    def compose(quoted, answer):
+        blocks = []
+        if quoted.strip():
+            blocks.append("\n".join(f"> {line}" for line in quoted.splitlines()))
+        if url:
+            blocks.append(f"^ {url}")
+        if not blocks:
+            return answer
+        return "\n".join(blocks) + "\n\n" + answer
+
+    full = compose(source, reply)
     limit = default_backend.MAX_SEND_CHARS
-    while unit_len(marker + text) > limit and text:
-        text = text[:-1]
-    return marker + text
+    if unit_len(full) <= limit:
+        return full, False
 
+    lo, hi = 0, len(source)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if unit_len(compose(source[:mid], reply)) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    source = source[:lo]
+    text = compose(source, reply)
+    if unit_len(text) <= limit:
+        return text, True
 
-def reply_marker(backend, handle, reply_to):
-    """Visible marker, or None when history says the id is not in this channel."""
-    state, sender = "unavailable", ""
-    lookup = getattr(backend, "channel_reply_context", None)
-    if callable(lookup):
-        try:
-            state, sender = lookup(handle, reply_to)
-        except Exception:  # noqa: BLE001
-            state, sender = "unavailable", ""
-    if state == "missing":
-        return None
-    if state == "found":
-        name = one_line(sender).replace("@", "")[:60]
-        if name:
-            return f"[reply to {name}] "
-    return f"[reply to {reply_to}] "
+    fixed = compose("", "")
+    reply = trim_to_units(reply, max(limit - unit_len(fixed), 0))
+    return fixed + reply, True
 
 
 def report_send(answer):
@@ -104,15 +132,18 @@ def report_send(answer):
     return 0
 
 
-def send_marked_reply(args, backend, paths, reply_to):
-    """Post a refused reply as one normal message with a visible marker."""
-    marker = reply_marker(backend, args.handle, reply_to)
-    if marker is None:
-        print("bot-cli: reply-to message is not in this channel", file=sys.stderr)
-        return 1
-    text = fit_marked_text(marker, args.msg)
-    if text != marker + args.msg:
-        print("bot-cli: trimmed the text to fit the reply marker", file=sys.stderr)
+def send_quoted_reply(args, backend, paths, reply_to):
+    """Post a refused reply with the target's quote and jump link."""
+    source, url = "", ""
+    lookup = getattr(backend, "channel_reply_context", None)
+    if callable(lookup):
+        try:
+            source, url = lookup(args.handle, reply_to)
+        except Exception:  # noqa: BLE001
+            source, url = "", ""
+    text, trimmed = reply_quote(source, url, args.msg)
+    if trimmed:
+        print("bot-cli: trimmed the text to fit the quote and link", file=sys.stderr)
     problem = default_backend.send_problem(text, paths)
     if problem:
         print(problem, file=sys.stderr)
@@ -151,7 +182,7 @@ def command_send(args, backend=None):
         if reply_to is None:
             print(backend_error(exc), file=sys.stderr)
             return 1
-        return send_marked_reply(args, backend, paths, reply_to)
+        return send_quoted_reply(args, backend, paths, reply_to)
     if error:
         print(error, file=sys.stderr)
         return 1
@@ -191,7 +222,8 @@ def main(argv=None, backend=None):
     send.add_argument("handle", help="the opaque handle from the bot file")
     send.add_argument("msg", nargs="?", default="",
                       help="the message text, may be left out when --file is given")
-    send.add_argument("--reply-to", help="a message id to reply to")
+    send.add_argument("--reply-to",
+                      help="a message id to reply to, quoted with a jump link on webhook channels")
     send.add_argument("--file", action="append", metavar="PATH",
                       help="a file to upload with the message, repeatable")
 

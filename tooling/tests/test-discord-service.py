@@ -4,7 +4,8 @@
     python3 tooling/tests/test-discord-service.py
 
 Registry files, the runner env plus stdin contract, mention scanning,
-gateway bridging and handle_request need no secrets and open no socket:
+gateway bridging, reply context text and URLs, and handle_request need no
+secrets and open no socket:
 handle_request only reaches Discord through run_gateway, and every case
 below patches run_gateway with a fake client or drives the small async
 workers with asyncio, so nothing touches the network. The service
@@ -97,7 +98,7 @@ class FakeReference:
 class FakeMessage:
     def __init__(self, id, content="hello", author=None, attachments=(),
                  reference=None, referenced_message=None,
-                 created_at="2026-12-07T00:00:00+00:00"):
+                 created_at="2026-12-07T00:00:00+00:00", guild=None):
         self.id = id
         self.content = content
         self.author = author or FakeAuthor()
@@ -105,6 +106,7 @@ class FakeMessage:
         self.reference = reference
         self.referenced_message = referenced_message
         self.created_at = created_at
+        self.guild = guild
 
 
 class FakeTyping:
@@ -738,38 +740,78 @@ def main():
                    "lines": ["[7] dusky 2026-12-07T00:00:00+00:00 (reply to none): with broken image"],
                    "warnings": ["discord: cannot save image for message 7: boom"]})
 
-            context_channel = FakeChannel(126, messages=[
-                FakeMessage(5, author=FakeAuthor(global_name="Dusky Elf")),
-            ])
-            fake.channels["126"] = context_channel
-            reply = tool.handle_request({"op": "reply.context", "channel": "126",
-                                         "reply_to": "5"})
-            check("reply context names the sender", reply,
-                  {"ok": True, "state": "found", "sender": "Dusky Elf"})
-            check("reply context asks for one message",
-                  context_channel.history_kwargs["limit"], 1)
-            check("reply context asks just before the target",
-                  context_channel.history_kwargs["before"].id, 6)
-            check("reply context misses an absent id",
-                  tool.handle_request({"op": "reply.context", "channel": "126",
-                                       "reply_to": "9"}),
-                  {"ok": True, "state": "missing", "sender": ""})
-            history_errors = io.StringIO()
-            with contextlib.redirect_stderr(history_errors):
-                unavailable = tool.handle_request({"op": "reply.context",
-                                                   "channel": "999",
-                                                   "reply_to": "5"})
-            check("reply context degrades when history fails", unavailable,
-                  {"ok": True, "state": "unavailable", "sender": ""})
-            check("failed history says why",
-                  history_errors.getvalue().startswith("discord: cannot read reply context:"),
-                  True)
-            check("failed history warning is one line",
-                  len(history_errors.getvalue().strip().splitlines()), 1)
-            check("reply context accepts leading zeroes",
-                  tool.handle_request({"op": "reply.context", "channel": "126",
-                                       "reply_to": "005"}),
-                  {"ok": True, "state": "found", "sender": "Dusky Elf"})
+            guild_id = "1579463152360497155"
+            channel_id = "1579759082838036560"
+            target = "1579808191552950314"
+            jump = (f"https://discord.com/channels/{guild_id}/"
+                    f"{channel_id}/{target}")
+            source = ("ohhh --reply-to doesn't work\n"
+                      "Hmmm.. webhooks can't reply ? need bot for that huh")
+            saved_guild = os.environ.get("DISCORD_GUILD_ID")
+            try:
+                os.environ.pop("DISCORD_GUILD_ID", None)
+                context_channel = FakeChannel(channel_id, messages=[
+                    FakeMessage(int(target), content=source,
+                                guild=_NS(id=guild_id)),
+                ])
+                fake.channels[channel_id] = context_channel
+                reply = tool.handle_request({"op": "reply.context",
+                                             "channel": channel_id,
+                                             "reply_to": target})
+                check("reply context returns text and jump url", reply,
+                      {"ok": True, "text": source, "url": jump})
+                check("reply context asks for one message",
+                      context_channel.history_kwargs["limit"], 1)
+                check("reply context asks just before the target",
+                      context_channel.history_kwargs["before"].id, int(target) + 1)
+
+                blank_channel = FakeChannel(127, messages=[
+                    FakeMessage(8, content=None, guild=_NS(id=guild_id)),
+                ])
+                fake.channels["127"] = blank_channel
+                check("reply context invents no text",
+                      tool.handle_request({"op": "reply.context", "channel": "127",
+                                           "reply_to": "8"}),
+                      {"ok": True, "text": "",
+                       "url": f"https://discord.com/channels/{guild_id}/127/8"})
+
+                no_guild = FakeChannel(128, messages=[FakeMessage(10, content="hi")])
+                fake.channels["128"] = no_guild
+                check("reply context without a guild has no url",
+                      tool.handle_request({"op": "reply.context", "channel": "128",
+                                           "reply_to": "10"}),
+                      {"ok": True, "text": "hi", "url": ""})
+
+                os.environ["DISCORD_GUILD_ID"] = guild_id
+                check("reply context misses an absent id",
+                      tool.handle_request({"op": "reply.context",
+                                           "channel": channel_id,
+                                           "reply_to": "9"}),
+                      {"ok": True, "text": "",
+                       "url": f"https://discord.com/channels/{guild_id}/{channel_id}/9"})
+                history_errors = io.StringIO()
+                with contextlib.redirect_stderr(history_errors):
+                    unavailable = tool.handle_request({"op": "reply.context",
+                                                       "channel": "999",
+                                                       "reply_to": "5"})
+                check("reply context degrades when history fails", unavailable,
+                      {"ok": True, "text": "",
+                       "url": f"https://discord.com/channels/{guild_id}/999/5"})
+                check("failed history says why",
+                      history_errors.getvalue().startswith("discord: cannot read reply context:"),
+                      True)
+                check("failed history warning is one line",
+                      len(history_errors.getvalue().strip().splitlines()), 1)
+                check("reply context accepts leading zeroes",
+                      tool.handle_request({"op": "reply.context",
+                                           "channel": channel_id,
+                                           "reply_to": f"000{target}"}),
+                      {"ok": True, "text": source, "url": jump})
+            finally:
+                if saved_guild is None:
+                    os.environ.pop("DISCORD_GUILD_ID", None)
+                else:
+                    os.environ["DISCORD_GUILD_ID"] = saved_guild
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway
