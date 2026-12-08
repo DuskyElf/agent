@@ -253,8 +253,8 @@ let
     # discord-bot-service is the one long-lived Discord process: the gateway
     # forwarder plus the send/read socket the `discord` client talks to.
     discord-bot-service = mkTool { name = "discord-bot-service"; };
-    # bots is the channel mapping CLI: list, create, retire and group verbs
-    # over routes.json, the file the service reads for group delivery.
+    # bots provisions channels and wakes bot threads: list, create, retire,
+    # refresh, notify and group verbs over routes.json, which the service reads.
     bots = mkTool { name = "bots"; };
     # bot-cli is what each bot runs: send and read through one saved handle.
     bot-cli = mkTool { name = "bot-cli"; };

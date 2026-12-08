@@ -13,9 +13,9 @@ nothing, thread failure rolling back the channel, avatar bytes
 handed through, retire unregistering both with the file kept, group create
 registering the notify command plus add plus remove plus retire roundtrips,
 notify fanning out per member with stdin text while one failure never blocks
-the rest, duplicate plus unknown plus non-group refusals, silent remove of a
-non-member, blank names, and old plus new routes shapes. No network and no
-secrets.
+the rest, manual refresh re-sending the bot task with fresh context, duplicate
+plus unknown plus non-group refusals, silent remove of a non-member, blank
+names, and old plus new routes shapes. No network and no secrets.
 """
 
 import base64
@@ -491,6 +491,74 @@ def main():
                       [(c[0], c[2]) for c in fakes.send_calls], [("tid-helper", False)])
             finally:
                 tool.time = real_time
+
+            # A manual refresh goes through the bots command, not a raw
+            # threads send --fresh: the new session needs the bot task again.
+            starts = len(fakes.start_calls)
+            fakes.send_calls.clear()
+            code, out, err = run_cli(
+                tool, ["refresh", "helper", "--message", "check the state"], fake, fakes)
+            check("refresh ok", code, 0)
+            check("refresh silent stdout", out, "")
+            check("refresh silent stderr", err, "")
+            check("refresh one send", len(fakes.send_calls), 1)
+            check("refresh keeps the bot's thread", fakes.send_calls[0][0], "tid-helper")
+            check("refresh asks for fresh context", fakes.send_calls[0][2], True)
+            check("refresh sends the bot task then the reason", fakes.send_calls[0][1],
+                  f"{tool.bot_task('helper')}\n\ncheck the state")
+            check("refresh task names bots.md",
+                  "notes/bots.md" in fakes.send_calls[0][1], True)
+            check("refresh starts no thread", len(fakes.start_calls), starts)
+
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
+            check("refresh default ok", (code, out, err), (0, "", ""))
+            check("refresh default reason", fakes.send_calls[0][1],
+                  f"{tool.bot_task('helper')}\n\n{tool.MANUAL_REFRESH_MESSAGE}")
+
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["refresh", "helper", "--message", "   "], fake, fakes)
+            check("refresh blank message uses default", (code, out, err), (0, "", ""))
+            check("refresh blank message reason", fakes.send_calls[0][1],
+                  f"{tool.bot_task('helper')}\n\n{tool.MANUAL_REFRESH_MESSAGE}")
+
+            before = len(fakes.send_calls)
+            code, out, err = run_cli(tool, ["refresh", "nobody"], fake, fakes)
+            check("refresh unknown refused", code, 1)
+            check("refresh unknown one line", len(err.strip().splitlines()), 1)
+            check("refresh unknown silent stdout", out, "")
+            check("refresh unknown sends nothing", len(fakes.send_calls), before)
+
+            before = len(fakes.send_calls)
+            code, out, err = run_cli(tool, ["refresh", "  "], fake, fakes)
+            check("refresh blank name refused", code, 1)
+            check("refresh blank name one line", len(err.strip().splitlines()), 1)
+            check("refresh blank name sends nothing", len(fakes.send_calls), before)
+
+            routes = tool.load_routes()
+            saved_thread = routes["bots"]["helper"].pop("thread_id")
+            tool.save_routes(routes)
+            try:
+                before = len(fakes.send_calls)
+                code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
+                check("refresh missing thread refused", code, 1)
+                check("refresh missing thread one line", len(err.strip().splitlines()), 1)
+                check("refresh missing thread sends nothing", len(fakes.send_calls), before)
+            finally:
+                routes = tool.load_routes()
+                routes["bots"]["helper"]["thread_id"] = saved_thread
+                tool.save_routes(routes)
+
+            fakes.failures.add("tid-helper")
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
+            check("refresh send failure refused", code, 1)
+            check("refresh send failure one line", len(err.strip().splitlines()), 1)
+            check("refresh send failure silent stdout", out, "")
+            check("refresh send failure still asked for fresh context",
+                  [(c[0], c[2]) for c in fakes.send_calls], [("tid-helper", True)])
+            fakes.failures.clear()
+
             before = len(fakes.send_calls)
             code, _, err = run_cli(tool, ["notify", "--mention", "helper", "--channel", group_cid], fake, fakes, "x")
             check("notify mention plus channel refused", code, 1)

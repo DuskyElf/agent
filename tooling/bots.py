@@ -4,6 +4,7 @@
     bots list
     bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]
     bots retire NAME
+    bots refresh NAME [--message MSG]
     bots group create NAME
     bots group retire ID
     bots group ID --add BOT
@@ -34,6 +35,11 @@ A member whose last reply is 30 minutes old or older is woken with fresh
 context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
 the clock survives a restart of either side.
+`refresh` resolves NAME's thread from routes.json and sends `bot_task(NAME)`
+plus the refresh reason with `fresh=True`, so the new session still gets
+`notes/bots.md` as its system prompt. Bots must use it for a manual refresh
+instead of raw `threads send ID MSG --fresh`, which omits that prompt.
+It prints nothing on success.
 Unknown bots and duplicate adds fail in one line, removing a non-member
 stays silent. `create` reads an explicit `--avatar` file as bytes locally and
 hands them to the backend; without one it draws a 128px PNG with the local
@@ -69,6 +75,7 @@ PROJECT_DEFAULT = "homelab agent"
 # context. The bot's state file hands the work over, so its chat history is
 # the only thing dropped.
 FRESH_WINDOW_SECONDS = 1800
+MANUAL_REFRESH_MESSAGE = "Manual refresh."
 
 _HANDLES_RE = re.compile(r"<!--\s*bots-handles:\s*(\{.*?\})\s*-->", re.DOTALL)
 
@@ -481,6 +488,11 @@ def bot_task(name):
     )
 
 
+def bot_wake_message(name, text):
+    """One message that starts a fresh session with the bot task and text."""
+    return f"{bot_task(name)}\n\n{text}"
+
+
 def start_bot_thread(project, title, name, threads_mod=None):
     """A fresh snoozed thread for the bot; its id, or raise BotsFailed."""
     threads_mod = threads_mod if threads_mod is not None else threads_lib
@@ -739,13 +751,34 @@ def command_notify(args, threads_mod=None, stdin=None):
             failures += 1
             continue
         fresh = needs_fresh_context(replies, member, now)
-        message = f"{bot_task(member)}\n\n{line}" if fresh else line
+        message = bot_wake_message(member, line) if fresh else line
         try:
             threads_mod.send_text(thread_id.strip(), message, fresh=fresh)
         except Exception as exc:
             print(f"bots: cannot notify {member!r}: {one_line(exc)}"[:300], file=sys.stderr)
             failures += 1
     return 1 if failures else 0
+
+
+def command_refresh(args, threads_mod=None):
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
+    name = (args.name or "").strip()
+    if not valid_name(name):
+        return fail("bots: bot needs a name")
+    reason = one_line(args.message or MANUAL_REFRESH_MESSAGE).strip() or MANUAL_REFRESH_MESSAGE
+    routes = load_routes()
+    config = routes["bots"].get(name)
+    if not isinstance(config, dict):
+        return fail(f"bots: unknown bot {name!r}")
+    thread_id = config.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id.strip():
+        return fail(f"bots: cannot refresh {name!r}: missing thread")
+    message = bot_wake_message(name, reason)
+    try:
+        threads_mod.send_text(thread_id.strip(), message, fresh=True)
+    except Exception as exc:
+        return fail(f"bots: cannot refresh {name!r}: {one_line(exc)}"[:300])
+    return 0
 
 
 def command_group(args, backend=None):
@@ -885,6 +918,12 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
     retire = sub.add_parser("retire", help="delete the bot channel, keep its file")
     retire.add_argument("name", help="the bot name")
 
+    refresh = sub.add_parser("refresh", help="wake a bot with fresh context and the bot task")
+    refresh.add_argument("name", help="the bot name")
+    refresh.add_argument(
+        "--message", help=f"why the manual refresh happened (default {MANUAL_REFRESH_MESSAGE})"
+    )
+
     group = sub.add_parser("group", help="group create NAME, group retire ID, group ID --add BOT, group ID --remove BOT")
     group.add_argument("target", help="create, retire, or a channel id", metavar="ID|create|retire")
     group.add_argument("value", nargs="?", help="NAME for create, channel id for retire", metavar="NAME|ID")
@@ -902,6 +941,8 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
         return command_create(args, backend, threads_mod, avatar_mod)
     if args.command == "retire":
         return command_retire(args, backend, threads_mod)
+    if args.command == "refresh":
+        return command_refresh(args, threads_mod)
     if args.command == "notify":
         return command_notify(args, threads_mod)
     return command_group(args, backend)

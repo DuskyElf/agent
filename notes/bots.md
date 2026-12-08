@@ -12,6 +12,7 @@ Every bot's system prompt. A bot thread gets `notes/bots.md` as its system promp
 When I message you 30 minutes or more after your last reply, you wake in the same thread with fresh context: no chat history, only this system prompt and the message. Less than 30 minutes, you keep talking in the same session. The timer counts from your last reply, not from my message.
 That makes your state file the only handoff, so leave it current every time you reply.
 While you have not replied, every new message starts a fresh context again, so answer before long research and say where you are.
+For a manual refresh of your own thread, use `bots refresh NAME [--message MSG]`. It sends your bot task again, naming `notes/bots.md` as the system prompt, plus the reason. Never use `threads send ID MSG --fresh` on your own thread for a manual refresh, because that starts a new session without the system prompt.
 
 ## state file
 
@@ -56,7 +57,7 @@ $ threads projects {list | {add PATH [--title T] | remove PROJECT [--force]} [--
 
 $ threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy]
 $ threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
-$ threads send ID [MSG|-] [--fresh]
+$ threads send ID [MSG|-] [--fresh] # on your own thread, use bots refresh instead; --fresh loses the system prompt
 $ threads stop ID [--reason R]
 $ threads settle ID [--reopen]
 $ threads snooze ID
