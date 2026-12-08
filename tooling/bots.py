@@ -1005,11 +1005,18 @@ def group_retire(target, backend=None):
         backend.unregister_channel(cid)
     except Exception as exc:
         return fail(backend_error(exc))
+    # The channel's own entries go before the channel: a deleted channel
+    # leaves the recorded URLs behind otherwise.
+    members = channel_bots(routes, cid)
+    try:
+        for member in members:
+            backend.group_remove_bot(cid, member)
+    except Exception as exc:
+        return fail(backend_error(exc))
     try:
         backend.delete_group(cid)
     except Exception as exc:
         return fail(backend_error(exc))
-    members = channel_bots(routes, cid)
     routes["channels"].pop(cid, None)
     save_routes(routes)
     for member in members:

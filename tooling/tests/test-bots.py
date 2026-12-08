@@ -809,10 +809,16 @@ def main():
             check("group retire keeps bot mapping", bot_cid in tool.load_routes()["channels"], True)
             check("group retire of bot before backend", len(fake.calls), before)
 
+            fake.calls.clear()
             code, _, _ = run_cli(tool, ["group", "retire", group_cid], fake, fakes)
             check("group retire ok", code, 0)
             check("group retire unregisters", ("unregister_channel", group_cid) in
                   [(c[0], c[1]) for c in fake.calls], True)
+            check("group retire removes each member's entry first",
+                  [(c[0], c[1], c[2]) for c in fake.calls
+                   if c[0] == "group_remove_bot"],
+                  [("group_remove_bot", group_cid, "picbot"),
+                   ("group_remove_bot", group_cid, "helper")])
             check("group retire deletes", fake.calls[-1], ("delete_group", group_cid))
             check("group retire unmaps", group_cid in tool.load_routes()["channels"], False)
             with open(seed, encoding="utf-8") as handle:
