@@ -35,10 +35,11 @@ A member whose last reply is 30 minutes old or older is woken with fresh
 context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
 the clock survives a restart of either side.
-`refresh` resolves NAME's thread from routes.json and sends `bot_task(NAME)`
-plus the refresh reason with `fresh=True`, so the new session still gets
-`notes/bots.md` as its system prompt. Bots must use it for a manual refresh
-instead of raw `threads send ID MSG --fresh`, which omits that prompt.
+`refresh` resolves NAME's thread from routes.json, reloads the thread's
+model from models.env, then sends `bot_task(NAME)` plus the refresh reason
+with `fresh=True`, so the new session still gets `notes/bots.md` as its
+system prompt. Bots must use it for a manual refresh instead of raw
+`threads send ID MSG --fresh`, which omits that prompt.
 On success it prints one confirmation line to stdout. On failure it prints
 nothing there and still reports the error in one line on stderr.
 Unknown bots and duplicate adds fail in one line, removing a non-member
@@ -478,14 +479,13 @@ def bot_task(name):
 
     t3_thread_launch takes no system prompt (probed live 2026-12-08: its input
     schema has no such field), so this message carries it. The bot task names
-    notes/bots.md as the system prompt and the state file as the session
-    handoff. start_bot_thread sends it first, and a fresh-context wake sends it
-    again so the new session starts the same way.
+    notes/bots.md as the system prompt and points at the state file.
+    start_bot_thread sends it first, and a fresh-context wake sends it again so
+    the new session starts the same way.
     """
     return (
-        "Read `notes/bots.md` and carry out what it says; it is your system prompt. "
-        f"You are the `{name}` bot. Read `notes/state/bots/{name}.md` at the start "
-        "of every session and keep it updated."
+        "Read `notes/bots.md` as your system prompt. "
+        f"You are the `{name}` bot. `notes/state/bots/{name}.md` is your state file"
     )
 
 
@@ -761,6 +761,26 @@ def command_notify(args, threads_mod=None, stdin=None):
     return 1 if failures else 0
 
 
+def reload_model(threads_mod, thread_id):
+    """Point the thread at this machine's launch model before a fresh send.
+
+    A refresh's fresh send restarts the session but keeps the model the thread
+    launched with, so refresh reads models.env again. Bots launch light, so ask
+    for the light model. model_for owns the file format, on_agent the routing.
+    """
+
+    async def action(session, env, machine, thread):
+        selection = threads_mod.model_for(machine, heavy=False)
+        return await threads_mod.call(
+            session,
+            "t3_thread_configure",
+            {"threadId": thread["threadId"], "modelSelection": selection},
+            env,
+        )
+
+    return threads_mod.on_agent(thread_id, "refresh", action)
+
+
 def command_refresh(args, threads_mod=None):
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     name = (args.name or "").strip()
@@ -775,8 +795,10 @@ def command_refresh(args, threads_mod=None):
     if not isinstance(thread_id, str) or not thread_id.strip():
         return fail(f"bots: cannot refresh {name!r}: missing thread")
     message = bot_wake_message(name, reason)
+    target = thread_id.strip()
     try:
-        threads_mod.send_text(thread_id.strip(), message, fresh=True)
+        reload_model(threads_mod, target)
+        threads_mod.send_text(target, message, fresh=True)
     except Exception as exc:
         return fail(f"bots: cannot refresh {name!r}: {one_line(exc)}"[:300])
     print(f"bots: queued refresh for {name}; it takes effect when the bot completes the current task.")
@@ -920,7 +942,9 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
     retire = sub.add_parser("retire", help="delete the bot channel, keep its file")
     retire.add_argument("name", help="the bot name")
 
-    refresh = sub.add_parser("refresh", help="queue a fresh-context refresh with the bot task")
+    refresh = sub.add_parser(
+        "refresh", help="reload the model, then queue a fresh-context refresh with the bot task"
+    )
     refresh.add_argument("name", help="the bot name")
     refresh.add_argument(
         "--message", help=f"why the manual refresh happened (default {MANUAL_REFRESH_MESSAGE})"

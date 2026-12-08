@@ -13,12 +13,14 @@ nothing, thread failure rolling back the channel, avatar bytes
 handed through, retire unregistering both with the file kept, group create
 registering the notify command plus add plus remove plus retire roundtrips,
 notify fanning out per member with stdin text while one failure never blocks
-the rest, manual refresh re-sending the bot task with fresh context and
-confirming on stdout, duplicate plus unknown plus non-group refusals, silent
-remove of a non-member, blank names, and old plus new routes shapes. No
-network and no secrets.
+the rest, manual refresh reloading the light model through configure before
+re-sending the bot task with fresh context and confirming on stdout, refresh
+stopping when the model or configure fails, duplicate plus unknown plus
+non-group refusals, silent remove of a non-member, blank names, and old plus
+new routes shapes. No network and no secrets.
 """
 
+import asyncio
 import base64
 import contextlib
 import importlib.util
@@ -35,13 +37,18 @@ sys.path.insert(0, TOOLING)
 
 
 class FakeThreads:
-    """Canned thread ids, every start and send recorded."""
+    """Canned thread ids, every start, configure and send recorded."""
 
     def __init__(self):
         self.start_calls = []
         self.send_calls = []
+        self.call_calls = []
+        self.model_calls = []
+        self.events = []
         self.threads = {}
         self.failures = set()
+        self.configure_failure = None
+        self.machine = "homelab"
 
     def start_thread(self, project, title, task):
         self.start_calls.append((project, title, task))
@@ -52,8 +59,36 @@ class FakeThreads:
             return f"tid-{title.strip()}"
         raise RuntimeError(f"found 0 projects titled {project!r}")
 
+    def model_for(self, machine, heavy):
+        self.model_calls.append((machine, heavy))
+        path = os.environ["THREADS_MODELS"]
+        key = f"{machine.upper()}_{'HEAVY' if heavy else 'LIGHT'}"
+        with open(path, encoding="utf-8") as handle:
+            for line in handle:
+                name, equals, value = line.strip().partition("=")
+                if equals and name == key:
+                    provider, _, model = value.partition("/")
+                    return {"provider": provider, "model": model}
+        raise RuntimeError(f"{path} has no {key}")
+
+    async def call(self, session, tool, arguments, env=None):
+        self.call_calls.append((tool, arguments, env))
+        self.events.append(("configure", tool, arguments))
+        if self.configure_failure is not None:
+            raise self.configure_failure
+        return {"ok": True}
+
+    def on_agent(self, target, verb, action):
+        thread = {"threadId": target}
+        return (
+            self.machine,
+            thread,
+            asyncio.run(action(object(), None, self.machine, thread)),
+        )
+
     def send_text(self, thread_id, message, fresh=False):
         self.send_calls.append((thread_id, message, fresh))
+        self.events.append(("send", thread_id, fresh))
         if thread_id in self.failures:
             raise RuntimeError("threads: the send was refused")
         return {"ok": True}
@@ -227,8 +262,12 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         state = os.path.join(tmp, "discord")
         bots = os.path.join(tmp, "bots")
+        models = os.path.join(tmp, "models.env")
+        with open(models, "w", encoding="utf-8") as handle:
+            handle.write("HOMELAB_LIGHT=pi/light\nHOMELAB_HEAVY=pi/heavy\n")
         os.environ["DISCORD_STATE"] = state
         os.environ["BOTS_DIR"] = bots
+        os.environ["THREADS_MODELS"] = models
         os.environ.pop("DISCORD_KEYS", None)
         os.environ.pop("DISCORD_GUILD_ID", None)
         fake = FakeBackend()
@@ -459,8 +498,8 @@ def main():
                       [c[0] for c in fakes.send_calls], ["tid-helper", "tid-picbot"])
                 old = [c for c in fakes.send_calls if c[0] == "tid-helper"][0]
                 check("notify 30 minutes on asks for fresh context", old[2], True)
-                check("fresh message is the bot task", old[1].startswith(
-                    "Read `notes/bots.md` and carry out what it says"), True)
+                check("fresh message is the bot task",
+                      old[1].startswith(tool.bot_task("helper")), True)
                 check("fresh message keeps the forward line", old[1].endswith(
                     "\n\n[message from discord][m4][replied_to:none]: still there"), True)
                 check("fresh message names the bot", "`helper` bot" in old[1], True)
@@ -497,6 +536,9 @@ def main():
             # threads send --fresh: the new session needs the bot task again.
             starts = len(fakes.start_calls)
             fakes.send_calls.clear()
+            fakes.call_calls.clear()
+            fakes.model_calls.clear()
+            fakes.events.clear()
             queued_line = (
                 "bots: queued refresh for helper; "
                 "it takes effect when the bot completes the current task.\n"
@@ -506,6 +548,19 @@ def main():
             check("refresh ok", code, 0)
             check("refresh confirmation", out, queued_line)
             check("refresh silent stderr", err, "")
+            check("refresh configures one model", len(fakes.call_calls), 1)
+            configure_tool, configure_args, configure_env = fakes.call_calls[0]
+            check("refresh configures through T3", configure_tool, "t3_thread_configure")
+            check("refresh configures the bot's thread",
+                  configure_args["threadId"], "tid-helper")
+            check("refresh reloads the light model",
+                  configure_args["modelSelection"], {"provider": "pi", "model": "light"})
+            check("refresh reads the bot machine's light key",
+                  list(fakes.model_calls), [("homelab", False)])
+            check("refresh leaves the machine routing to on_agent", configure_env, None)
+            check("refresh configures before sending",
+                  [(event[0], event[1]) for event in fakes.events],
+                  [("configure", "t3_thread_configure"), ("send", "tid-helper")])
             check("refresh one send", len(fakes.send_calls), 1)
             check("refresh keeps the bot's thread", fakes.send_calls[0][0], "tid-helper")
             check("refresh asks for fresh context", fakes.send_calls[0][2], True)
@@ -565,6 +620,31 @@ def main():
             check("refresh send failure still asked for fresh context",
                   [(c[0], c[2]) for c in fakes.send_calls], [("tid-helper", True)])
             fakes.failures.clear()
+
+            fakes.configure_failure = RuntimeError("configure refused")
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
+            check("refresh configure failure refused", code, 1)
+            check("refresh configure failure one line", len(err.strip().splitlines()), 1)
+            check("refresh configure failure names the error", "configure refused" in err, True)
+            check("refresh configure failure silent stdout", out, "")
+            check("refresh configure failure sends nothing",
+                  list(fakes.send_calls), [])
+            fakes.configure_failure = None
+
+            with open(models, encoding="utf-8") as handle:
+                saved_models = handle.read()
+            with open(models, "w", encoding="utf-8") as handle:
+                handle.write("HOMELAB_HEAVY=pi/heavy\n")
+            fakes.send_calls.clear()
+            code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
+            check("refresh model failure refused", code, 1)
+            check("refresh model failure one line", len(err.strip().splitlines()), 1)
+            check("refresh model failure names the key", "HOMELAB_LIGHT" in err, True)
+            check("refresh model failure silent stdout", out, "")
+            check("refresh model failure sends nothing", list(fakes.send_calls), [])
+            with open(models, "w", encoding="utf-8") as handle:
+                handle.write(saved_models)
 
             before = len(fakes.send_calls)
             code, _, err = run_cli(tool, ["notify", "--mention", "helper", "--channel", group_cid], fake, fakes, "x")
@@ -701,8 +781,9 @@ def main():
                   ("malformed" in strict_err, len(strict_err.splitlines())), (True, 1))
         finally:
             tool.pick_avatar_variant = real_picker
-            for key in ("DISCORD_STATE", "BOTS_DIR", "DISCORD_KEYS", "DISCORD_GUILD_ID",
-                        "DISCORD_MSG_ID", "DISCORD_REPLY_TO", "DISCORD_MENTION"):
+            for key in ("DISCORD_STATE", "BOTS_DIR", "THREADS_MODELS", "DISCORD_KEYS",
+                        "DISCORD_GUILD_ID", "DISCORD_MSG_ID", "DISCORD_REPLY_TO",
+                        "DISCORD_MENTION"):
                 os.environ.pop(key, None)
             sys.modules.pop("threads", None)
 
