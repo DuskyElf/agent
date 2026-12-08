@@ -11,10 +11,10 @@ work there.
     threads projects remove PROJECT [--force] [--server homelab*|asus]
     threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait]
-    threads schedule TID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
+    threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
                           [--wait]
     threads schedule --list [--project P]
-    threads schedule --cancel TASK
+    threads schedule --cancel ID
     threads wait ID [--timeout S=120{>0}]
     threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     threads send ID [MSG|-] [--fresh] [--wait]
@@ -22,7 +22,6 @@ work there.
     threads settle ID [--reopen]
     threads snooze ID
     threads inbox ID
-    threads delete ID
 
 A value reads N=10 for its default, {1..100} for the range the tool accepts,
 {1..} for no upper bound, {>0} for above zero, * for the default choice of a
@@ -54,7 +53,7 @@ needs --force to delete it.
 
 `schedule` binds an existing thread to a T3 scheduled task, titled
 by the file stem. Prompt files usually live in
-~/.pi/agent/notes/schedules/. TID is the thread to bind, required first.
+~/.pi/agent/notes/schedules/. ID is the thread to bind, required first.
 SCHEDULE is one token: 30m or 1h30m for an interval, 09:00 for every day
 at the machine's local time, mon-fri@09:00 or mon,wed,fri@18:00 for chosen
 weekdays, and 2026-12-01T09:00:00+05:30 for a single run. The prompt path
@@ -874,7 +873,7 @@ def split_thread_ref(raw: str) -> tuple[str | None, str]:
 
     Strips a t3-thread:// link to its last segment (dropping a markdown
     closing paren) and then an optional machine/ prefix. Shared by route
-    and the schedule TID so `asus/abc` resolves on asus without --server.
+    and the schedule ID so `asus/abc` resolves on asus without --server.
     """
     text = raw.strip()
     if "t3-thread://" in text:
@@ -1561,43 +1560,95 @@ async def snooze(session, thread_id: str, env: str | None = None) -> dict:
     )
 
 
-def command_start(args) -> int:
-    machine, entry, env = picked(args.server)
-    mode = access_mode(args.mode)
+def start_arguments(machine, title, task, project, heavy, mode):
+    """t3_thread_launch arguments; raises Usage on a blank project or task."""
     arguments = {
-        "title": args.title,
-        "modelSelection": model_for(machine, args.heavy),
+        "title": title,
+        "modelSelection": model_for(machine, heavy),
         "clientRequestId": str(uuid.uuid4()),
     }
     arguments["runtimeMode"] = mode
-    if args.project is not None and not args.project.strip():
+    if project is not None and not project.strip():
         raise Usage("--project needs a name or path")
-    if args.task is not None:
-        task = text_of(args.task)
-        if not task.strip():
+    if task is not None:
+        text = text_of(task)
+        if not text.strip():
             raise Usage("--task read nothing; leave it out to start an idle thread")
-        arguments["message"] = task
+        arguments["message"] = text
+    return arguments
+
+
+async def launch_snoozed(session, env, machine, arguments, project,
+                         on_started=None):
+    """Launch one thread and snooze it; (started, warning_or_None).
+
+    on_started runs with the launch answer before the snooze, so the cli
+    can print the id before anything that can hang. A project pick miss
+    raises Usage; only the snooze stays a warning.
+    """
+    if project:
+        projects = projects_of({"projects": await projects_on(session, env)})
+        picked_project, problem = pick_project(projects, project, machine)
+        if problem is not None:
+            raise Usage(problem)
+        arguments["projectId"] = picked_project["id"]
+    else:
+        arguments["scratch"] = True
+    started = await call(session, "t3_thread_launch", arguments, env)
+    if on_started is not None:
+        on_started(started)
+    warning = None
+    try:
+        await snooze(session, started["threadId"], env)
+    except t3mcp.Failure as error:
+        warning = t3mcp.Failure(
+            f"could not snooze {label(machine, started['threadId'])}: {error}"
+        )
+    return started, warning
+
+
+def start_thread(project, title, task=None, server=None, heavy=False, mode=None):
+    """Launch a snoozed thread and return its id.
+
+    project names the T3 project, or None for scratch; task is the first
+    message, or None for an idle thread. A snooze failure raises, because
+    callers ask for the thread snoozed.
+    """
+    machine, entry, env = picked(server)
+    arguments = start_arguments(
+        machine, title, task, project, heavy, access_mode(mode)
+    )
 
     async def launch(session):
-        if args.project:
-            projects = projects_of({"projects": await projects_on(session, env)})
-            project, problem = pick_project(projects, args.project, machine)
-            if problem is not None:
-                return Problem(problem)
-            arguments["projectId"] = project["id"]
-        else:
-            arguments["scratch"] = True
-        started = await call(session, "t3_thread_launch", arguments, env)
+        started, warning = await launch_snoozed(
+            session, env, machine, arguments, project
+        )
+        if warning is not None:
+            raise warning
+        return started
+
+    return t3mcp.run_mcp(entry, launch)["threadId"]
+
+
+def command_start(args) -> int:
+    machine, entry, env = picked(args.server)
+    mode = access_mode(args.mode)
+    arguments = start_arguments(
+        machine, args.title, args.task, args.project, args.heavy, mode
+    )
+
+    def announce(started):
         if not args.json:
             # The id must reach stdout before anything that can hang.
             print(started_line(machine, started), flush=True)
-        warning = None
+
+    async def launch(session):
         try:
-            await snooze(session, started["threadId"], env)
-        except t3mcp.Failure as error:
-            warning = t3mcp.Failure(
-                f"could not snooze {label(machine, started['threadId'])}: {error}"
+            started, warning = await launch_snoozed(
+                session, env, machine, arguments, args.project, announce
             )
+        except Usage as error:
+            return Problem(str(error))
         if not args.wait:
             return started, None, [], None, warning
         try:
@@ -1695,16 +1746,30 @@ def command_read(args) -> int:
     return EXIT_OK
 
 
-def send_text(thread_id: str, message: str) -> dict:
+def send_arguments(thread, message, fresh):
+    """t3_thread_send arguments for one message into a resolved thread.
+
+    fresh asks for a new provider session, keeping the thread id; the flag
+    travels as freshContext, as the schema names it. `command_send --fresh`
+    and `send_text(fresh=True)` both come through here.
+    """
+    arguments = {"threadId": thread["threadId"], "message": message}
+    if fresh:
+        arguments["freshContext"] = True
+    return arguments
+
+
+def send_text(thread_id: str, message: str, fresh: bool = False) -> dict:
     """Deliver one message through the same path as `command_send`.
 
     No flag parsing, no printing, no waiting: on_agent resolves the id to
     its machine and thread, then the action sends through t3_thread_send and
-    restores the launch's own indefinite snooze, as the command does. "-" stays
-    a literal message here, never stdin. A failed re-snooze stays silent because
-    the message is already delivered; the command only warns there too, and a
-    library call has nowhere to warn. A failed send, or an unknown id, raises
-    t3mcp.Failure.
+    restores the launch's own indefinite snooze, as the command does. fresh
+    drops the earlier context like `command_send --fresh`, keeping the same
+    thread id. "-" stays a literal message here, never stdin. A failed
+    re-snooze stays silent because the message is already delivered; the
+    command only warns there too, and a library call has nowhere to warn. A
+    failed send, or an unknown id, raises t3mcp.Failure.
     """
     if not isinstance(thread_id, str) or not thread_id.strip():
         raise Usage("send_text needs a thread id")
@@ -1712,12 +1777,8 @@ def send_text(thread_id: str, message: str) -> dict:
         raise Usage("send_text needs a message; it read nothing")
 
     async def action(session, env, machine, thread):
-        sent = await call(
-            session,
-            "t3_thread_send",
-            {"threadId": thread["threadId"], "message": message},
-            env,
-        )
+        arguments = send_arguments(thread, message, fresh)
+        sent = await call(session, "t3_thread_send", arguments, env)
         if thread.get("snoozedUntil") == SNOOZE_UNTIL:
             try:
                 await snooze(session, thread["threadId"], env)
@@ -1792,9 +1853,7 @@ def command_send(args) -> int:
         raise Usage("send needs a message; it read nothing")
 
     async def action(session, env, machine, thread):
-        arguments = {"threadId": thread["threadId"], "message": message}
-        if args.fresh:
-            arguments["freshContext"] = True
+        arguments = send_arguments(thread, message, args.fresh)
         # A send dispatches a run, and dispatch wakes the thread. Restore only
         # the launch's own indefinite snooze: a real wake time belongs to the
         # user or to T3's limit recovery, and re-snoozing would clobber it.
@@ -1925,23 +1984,6 @@ def command_inbox(args) -> int:
     return EXIT_OK
 
 
-def command_delete(args) -> int:
-    async def action(session, env, machine, thread):
-        return await call(
-            session,
-            "t3_thread_organize",
-            {"threadId": thread["threadId"], "action": "archive"},
-            env,
-        )
-
-    machine, thread, payload = on_agent(args.id, "delete", action)
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return EXIT_OK
-    print(f"archived {label(machine, thread['threadId'])}")
-    return EXIT_OK
-
-
 def command_schedule(args) -> int:
     """Bind an existing thread to a scheduled task, or list or cancel."""
     if args.list and args.cancel is not None:
@@ -1950,11 +1992,11 @@ def command_schedule(args) -> int:
         return command_schedule_list(args)
     if args.cancel is not None:
         return command_schedule_cancel(args)
-    tid = args.tid
-    if tid is None or args.prompt is None or args.schedule is None:
-        raise Usage("schedule needs TID PROMPT and SCHEDULE, or --list / --cancel TASK")
-    if not tid.strip():
-        raise Usage("TID needs a thread id")
+    thread_ref = args.id
+    if thread_ref is None or args.prompt is None or args.schedule is None:
+        raise Usage("schedule needs ID PROMPT and SCHEDULE, or --list / --cancel ID")
+    if not thread_ref.strip():
+        raise Usage("ID needs a thread id")
     if not args.prompt.strip():
         raise Usage("PROMPT needs a file")
     schedule = parse_schedule(args.schedule)
@@ -1962,19 +2004,19 @@ def command_schedule(args) -> int:
         when = moment(schedule["runAt"])
         if when is not None and when <= datetime.now(timezone.utc):
             raise Usage(f"{schedule['runAt']} is not in the future")
-    tid_machine, tid_prefix = split_thread_ref(tid)
-    machine, entry, env = picked(tid_machine or args.server)
+    thread_machine, thread_prefix = split_thread_ref(thread_ref)
+    machine, entry, env = picked(thread_machine or args.server)
 
     async def setup(session):
-        raw_tid = tid.strip()
-        prefix = tid_prefix
+        raw_ref = thread_ref.strip()
+        prefix = thread_prefix
         if not prefix:
-            return Problem("TID needs a thread id")
+            return Problem("ID needs a thread id")
         thread, problem = await resolve(session, env, machine, prefix, "schedule")
         if problem is not None:
             return Problem(problem.message)
         if thread is None:
-            return Problem(f"no thread on {machine} matches {raw_tid}")
+            return Problem(f"no thread on {machine} matches {raw_ref}")
         if thread.get("settled"):
             return Problem(
                 f"thread {label(machine, thread['threadId'])} is settled; "
@@ -2135,8 +2177,8 @@ def command_schedule(args) -> int:
 
 def command_schedule_list(args) -> int:
     """Every task on homelab, soonest first."""
-    if args.tid is not None or args.prompt is not None or args.schedule is not None:
-        raise Usage("--list takes no TID PROMPT or SCHEDULE")
+    if args.id is not None or args.prompt is not None or args.schedule is not None:
+        raise Usage("--list takes no ID PROMPT or SCHEDULE")
     if args.project is not None and not args.project.strip():
         raise Usage("--project needs a name or path")
     machine, entry = homelab()
@@ -2222,8 +2264,8 @@ def command_schedule_list(args) -> int:
 
 def command_schedule_cancel(args) -> int:
     """Delete a homelab schedule by title or id and settle the thread it bound."""
-    if args.tid is not None or args.prompt is not None or args.schedule is not None:
-        raise Usage("--cancel takes a task title or id, not TID PROMPT or SCHEDULE")
+    if args.id is not None or args.prompt is not None or args.schedule is not None:
+        raise Usage("--cancel takes a task title or id, not ID PROMPT or SCHEDULE")
     if args.project is not None and args.project.strip():
         raise Usage("--cancel looks a task up by title or id; leave --project out")
     wanted = args.cancel.strip()
@@ -2326,10 +2368,6 @@ def parse(argv: list[str]):
         args.id = sys.stdin.read().strip()
     if getattr(args, "id", None) is not None and not args.id.strip():
         raise Usage("the id read nothing; pass one, or pipe it to -")
-    if getattr(args, "tid", None) == "-":
-        args.tid = sys.stdin.read().strip()
-    if getattr(args, "tid", None) is not None and not args.tid.strip():
-        raise Usage("TID read nothing; pass one, or pipe it to -")
     return args
 
 
@@ -2485,11 +2523,13 @@ def build_parser() -> argparse.ArgumentParser:
     add_launch_options(start_parser)
     start_parser.set_defaults(handler=command_start)
 
+    # Schedule uses ID for two domains. The positional ID is a thread ref.
+    # The --cancel ID is a scheduled task title, short id, or full id.
     schedule_parser = commands.add_parser(
         "schedule",
         parents=[common],
         help="bind a thread to a prompt file on a schedule",
-        description="Bind the thread at TID to the file at PROMPT as a T3 "
+        description="Bind the thread at ID to the file at PROMPT as a T3 "
         "scheduled task, titled by the file stem. The prompt path resolves "
         "against the thread's own project workspaceRoot, and an absolute "
         "path passes through. The thread binds itself with "
@@ -2501,7 +2541,7 @@ def build_parser() -> argparse.ArgumentParser:
         "notes/schedules/morning-brief.md 09:00.",
     )
     schedule_parser.add_argument(
-        "tid",
+        "id",
         nargs="?",
         help="thread to bind, by id prefix with optional machine",
     )
@@ -2533,7 +2573,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     schedule_parser.add_argument(
         "--cancel",
-        metavar="TASK",
+        metavar="ID",
         help="delete a task by title, short id, or full id",
     )
     schedule_parser.set_defaults(handler=command_schedule)
@@ -2631,16 +2671,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     inbox_parser.add_argument("id")
     inbox_parser.set_defaults(handler=command_inbox)
-
-    delete_parser = commands.add_parser(
-        "delete",
-        parents=[common],
-        help="archive a thread; T3 has no hard delete, so archive is the removal",
-        description="Archive a thread, removing it from the list. T3 has no hard "
-        "delete, so archive is the removal; the thread stays archived on the server.",
-    )
-    delete_parser.add_argument("id")
-    delete_parser.set_defaults(handler=command_delete)
 
     return parser
 

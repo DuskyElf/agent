@@ -51,7 +51,10 @@ empty and writes are atomic. A user message runs its channel command with
 `sh -c`, the message text on stdin, then each named mention once. A failed
 run logs one line. One forwarder runs at a time per state
 dir: a second one exits naming the lock. State lives in
-~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere.
+~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere. Each post that
+reaches Discord also stamps replies.json with that bot's last reply time,
+which bots.py reads to decide whether a message wakes the bot with fresh
+context.
 """
 
 import argparse
@@ -565,6 +568,66 @@ def save_routes(routes, path=None):
     os.replace(tmp, path)
 
 
+def replies_path():
+    return os.path.join(state_dir(), "replies.json")
+
+
+_reply_lock = threading.Lock()
+
+
+def load_replies(path=None):
+    """{bot name: epoch seconds of its last successful reply}.
+
+    bots.py reads this same file to decide whether the next message wakes
+    that bot with fresh context, so keep the shape here and there in step.
+    A missing or corrupt file reads as no reply yet.
+    """
+    path = path or replies_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    replies = {}
+    for name, when in raw.items():
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if isinstance(when, bool) or not isinstance(when, (int, float)):
+            continue
+        replies[name.strip()] = float(when)
+    return replies
+
+
+def save_replies(replies, path=None):
+    path = path or replies_path()
+    os.makedirs(os.path.dirname(path) or ".", mode=0o700, exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(replies, handle)
+    os.replace(tmp, path)
+
+
+def mark_reply(name, when=None):
+    """Record one posted message as the bot's last reply.
+
+    A send that reached Discord stays a success even when the clock cannot be
+    written, so a write failure only prints one line, as every other failure
+    in this module does. The IPC server answers on several threads, so the
+    read and the write under one lock keep one bot's stamp from dropping
+    another's.
+    """
+    with _reply_lock:
+        replies = load_replies()
+        replies[name] = time.time() if when is None else float(when)
+        try:
+            save_replies(replies)
+        except OSError as exc:
+            print(f"discord: cannot record the reply time: {one_line(exc)}"[:300],
+                  file=sys.stderr)
+
+
 def webhooks_path():
     return os.path.join(state_dir(), "webhooks.json")
 
@@ -1071,9 +1134,13 @@ def route_send(channel, bot, text, files):
     if not url:
         return {"ok": False, "error": f"discord: no webhook for bot {chosen!r}"}
     try:
-        return {"ok": True, "id": post_webhook(url, config["display_name"], text, str(channel), uploads)}
+        message_id = post_webhook(
+            url, config["display_name"], text, str(channel), uploads
+        )
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
+    mark_reply(chosen)
+    return {"ok": True, "id": message_id}
 
 
 def ipc_send(request):

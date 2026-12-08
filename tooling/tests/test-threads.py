@@ -324,44 +324,12 @@ class CommandWiring(unittest.TestCase):
             ],
         )
 
-    def test_delete_archives_the_resolved_thread(self):
-        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
-
-        status = self.on_thread(thread, threads.command_delete, ["delete", "thread-1"])
-
-        self.assertEqual(status, threads.EXIT_OK)
-        self.assertEqual(
-            self.calls,
-            [
-                (
-                    "t3_thread_organize",
-                    {"threadId": "thread-1", "action": "archive"},
-                )
-            ],
-        )
-        self.assertIn("archived homelab/thread-1", self.stdout)
-
-    def test_delete_refuses_a_blank_id_without_a_call(self):
-        with self.assertRaises(threads.Usage):
-            threads.parse(["delete", "   "])
-
-        self.assertEqual(self.calls, [])
-
-    def test_delete_surfaces_a_server_failure(self):
-        self.fail_organize = "no such thread"
-        thread = {"threadId": "thread-1", "settled": False, "snoozed": False}
-
-        with self.assertRaises(threads.t3mcp.Failure) as caught:
-            self.on_thread(thread, threads.command_delete, ["delete", "thread-1"])
-
-        self.assertIn("no such thread", str(caught.exception))
-        self.assertEqual(self.stdout, "")
-
-    def test_delete_help_names_archive(self):
-        self.assertIn("archive", threads.build_parser().format_help())
-
-    def test_delete_takes_one_id(self):
-        self.assertEqual(threads.parse(["delete", "abc12345"]).id, "abc12345")
+    def test_delete_subcommand_is_gone(self):
+        self.assertFalse(hasattr(threads, "command_delete"))
+        with self.assertRaises(SystemExit) as caught:
+            threads.parse(["delete", "abc12345"])
+        self.assertEqual(caught.exception.code, 2)
+        self.assertNotIn("archive a thread", threads.build_parser().format_help())
 
     def test_send_keeps_a_launched_thread_snoozed(self):
         thread = {
@@ -1581,8 +1549,8 @@ class ScheduleCommand(unittest.TestCase):
         return status
 
     def schedule_argv(self, *extra):
-        tid = threads.short(self.thread_id)
-        return ["schedule", tid, "prompts/TITLE.md", "30m", "--project", str(self.root), *extra]
+        ref = threads.short(self.thread_id)
+        return ["schedule", ref, "prompts/TITLE.md", "30m", "--project", str(self.root), *extra]
 
     def send_call(self):
         sends = [args for name, args in self.calls if name == "t3_thread_send"]
@@ -1872,10 +1840,10 @@ class ScheduleCommand(unittest.TestCase):
 
         self.assertIn("2 scheduled tasks match", str(caught.exception))
 
-    def test_dash_tid_uses_the_stripped_parse_value(self):
-        tid = threads.short(self.thread_id)
+    def test_dash_id_uses_the_stripped_parse_value(self):
+        ref = threads.short(self.thread_id)
         stdin = sys.stdin
-        sys.stdin = io.StringIO(f"  {tid}  \n")
+        sys.stdin = io.StringIO(f"  {ref}  \n")
         try:
             args = threads.parse(
                 ["schedule", "-", "prompts/TITLE.md", "30m",
@@ -1883,7 +1851,7 @@ class ScheduleCommand(unittest.TestCase):
             )
         finally:
             sys.stdin = stdin
-        self.assertEqual(args.tid, tid)
+        self.assertEqual(args.id, ref)
 
         class ExplodingStdin:
             def read(self):
@@ -1902,7 +1870,7 @@ class ScheduleCommand(unittest.TestCase):
         sent = self.send_call()
         self.assertEqual(sent["threadId"], self.thread_id)
 
-    def test_cross_machine_tid_resolves_on_asus_without_server(self):
+    def test_cross_machine_id_resolves_on_asus_without_server(self):
         seen = []
 
         def picked(server=None):
@@ -1912,8 +1880,8 @@ class ScheduleCommand(unittest.TestCase):
             return ("homelab", {"name": "homelab"}, None)
 
         self.install(threads, "picked", picked)
-        tid = f"asus/{threads.short(self.thread_id)}"
-        status = self.capture(["schedule", tid, "prompts/TITLE.md", "30m",
+        ref = f"asus/{threads.short(self.thread_id)}"
+        status = self.capture(["schedule", ref, "prompts/TITLE.md", "30m",
                                "--project", str(self.root)])
         self.assertEqual(status, threads.EXIT_OK)
         self.assertIn("asus", seen)
@@ -1963,12 +1931,12 @@ class ScheduleCommand(unittest.TestCase):
         self.assertIn("--heavy", err.getvalue())
 
     def test_schedule_help_shows_the_new_shape(self):
-        self.assertIn("threads schedule TID PROMPT SCHEDULE", threads.__doc__)
+        self.assertIn("threads schedule ID PROMPT SCHEDULE", threads.__doc__)
         self.assertIn("abc12345", threads.__doc__)
         args = threads.parse(
             ["schedule", "abc12345", "prompts/T.md", "30m", "--server", "asus", "--wait"]
         )
-        self.assertEqual(args.tid, "abc12345")
+        self.assertEqual(args.id, "abc12345")
         self.assertEqual(args.server, "asus")
         self.assertTrue(args.wait)
 
@@ -2477,7 +2445,7 @@ class LibraryHelpers(unittest.TestCase):
             return {"threads": self.threads, "nextCursor": None}
         return {"sequence": 1}
 
-    def send_with(self, thread, thread_id="thread-1", message="hello"):
+    def send_with(self, thread, thread_id="thread-1", message="hello", fresh=False):
         seen = {}
 
         def on_agent(target, verb, action):
@@ -2491,7 +2459,7 @@ class LibraryHelpers(unittest.TestCase):
         self.install(threads.t3mcp, "call_tool", self.call_tool)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            result = threads.send_text(thread_id, message)
+            result = threads.send_text(thread_id, message, fresh=fresh)
         self.assertEqual(out.getvalue(), "")
         return result, seen
 
@@ -2522,6 +2490,28 @@ class LibraryHelpers(unittest.TestCase):
                 ),
             ],
         )
+
+    def test_send_text_fresh_asks_the_transport_for_a_new_session(self):
+        thread = {
+            "threadId": "thread-1",
+            "snoozedUntil": threads.SNOOZE_UNTIL,
+        }
+
+        result, _ = self.send_with(thread, fresh=True)
+
+        self.assertEqual(result, {"sequence": 7})
+        self.assertEqual(
+            self.calls[0],
+            (
+                "t3_thread_send",
+                {
+                    "threadId": "thread-1",
+                    "message": "hello",
+                    "freshContext": True,
+                },
+            ),
+        )
+        self.assertEqual(self.calls[1][1]["action"], "snooze")
 
     def test_send_text_leaves_a_real_wake_time_alone(self):
         thread = {

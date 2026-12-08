@@ -5,8 +5,8 @@
 
 Every case points DISCORD_STATE and BOTS_DIR at temp dirs and injects a fake
 backend plus fake threads recording calls and returning canned answers. Covers
-create resolving then provisioning then registering both commands plus routes
-plus file plus ids, resolve failure before any backend call, avatar bytes
+create provisioning then starting a thread then registering both commands plus routes
+plus file plus ids, thread failure rolling back the channel, avatar bytes
 handed through, retire unregistering both with the file kept, group create
 registering the notify command plus add plus remove plus retire roundtrips,
 notify fanning out per member with stdin text while one failure never blocks
@@ -31,25 +31,25 @@ sys.path.insert(0, TOOLING)
 
 
 class FakeThreads:
-    """Canned thread ids, every send recorded, named threads fail."""
+    """Canned thread ids, every start and send recorded."""
 
     def __init__(self):
-        self.resolve_calls = []
+        self.start_calls = []
         self.send_calls = []
         self.threads = {}
         self.failures = set()
 
-    def resolve_thread(self, project, title):
-        self.resolve_calls.append((project, title))
+    def start_thread(self, project, title, task):
+        self.start_calls.append((project, title, task))
         key = (project, title)
         if key in self.threads:
             return self.threads[key]
         if project == "homelab agent":
             return f"tid-{title.strip()}"
-        raise RuntimeError(f"found 0 threads titled {title!r}")
+        raise RuntimeError(f"found 0 projects titled {project!r}")
 
-    def send_text(self, thread_id, message):
-        self.send_calls.append((thread_id, message))
+    def send_text(self, thread_id, message, fresh=False):
+        self.send_calls.append((thread_id, message, fresh))
         if thread_id in self.failures:
             raise RuntimeError("threads: the send was refused")
         return {"ok": True}
@@ -171,7 +171,7 @@ def main():
         except OSError:
             text = ""
         check(f"bots.py names no {word}", word.lower() in text, False)
-    check("threads used for threads", "resolve_thread" in text, True)
+    check("threads used for threads", "start_thread" in text, True)
     check("notify verb exists", "notify" in text, True)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -192,7 +192,15 @@ def main():
             bot_cid = out.strip()
             check("create prints channel id", bot_cid.isdigit(), True)
             kinds = [c[0] for c in fake.calls]
-            check("create resolves first", fakes.resolve_calls[-1], ("homelab agent", "helper"))
+            check("create starts thread", fakes.start_calls[-1][:2], ("homelab agent", "helper"))
+            task = fakes.start_calls[-1][2]
+            check("create task names bots.md", "notes/bots.md" in task, True)
+            check("create task calls bots.md the system prompt",
+                  ("notes/bots.md" in task, "system prompt" in task), (True, True))
+            check("create task drops threads.md", "notes/threads.md" in task, False)
+            check("create task names the state file",
+                  "notes/state/bots/helper.md" in task, True)
+            check("create task names bot", "helper" in task, True)
             check("create provisions", "create_channel" in kinds, True)
             check("create registers channel", "register_channel" in kinds, True)
             check("create registers mention", "register_mention" in kinds, True)
@@ -220,25 +228,32 @@ def main():
             check("file records channel id", bot_cid in body, True)
 
             before = len(fake.calls)
-            resolves = len(fakes.resolve_calls)
+            starts = len(fakes.start_calls)
             code, _, err = run_cli(tool, ["create", "helper"], fake, fakes)
             check("duplicate create refused", code, 1)
             check("duplicate create one line", len(err.strip().splitlines()), 1)
             check("duplicate makes no backend call", len(fake.calls), before)
-            check("duplicate makes no resolve", len(fakes.resolve_calls), resolves)
+            check("duplicate starts no thread", len(fakes.start_calls), starts)
 
-            class FailingResolve:
-                def resolve_thread(self, project, title):
-                    raise RuntimeError("found 0 threads titled 'ghost'")
-                def send_text(self, thread_id, message):
+            class FailingStart:
+                def start_thread(self, project, title, task):
+                    raise RuntimeError("homelab refused the launch")
+                def send_text(self, thread_id, message, fresh=False):
                     raise AssertionError("must not send")
 
-            failing = FailingResolve()
+            failing = FailingStart()
             before = len(fake.calls)
             code, _, err = run_cli(tool, ["create", "ghost2"], fake, failing)
-            check("resolve failure refused", code, 1)
-            check("resolve failure one line", len(err.strip().splitlines()), 1)
-            check("resolve failure zero backend calls", len(fake.calls), before)
+            check("thread failure refused", code, 1)
+            check("thread failure one line", len(err.strip().splitlines()), 1)
+            kinds = [c[0] for c in fake.calls[before:]]
+            check("thread failure rolls back channel",
+                  kinds, ["create_channel", "register_channel", "register_mention",
+                           "unregister_mention", "unregister_channel", "delete_channel"])
+            check("thread failure stores nothing",
+                  "ghost2" in tool.load_routes()["bots"], False)
+            check("thread failure seeds nothing",
+                  os.path.exists(os.path.join(bots, "ghost2.md")), False)
 
             missing = os.path.join(tmp, "missing.png")
             before = len(fake.calls)
@@ -345,6 +360,66 @@ def main():
             check("notify mention target", fakes.send_calls[0][0], "tid-helper")
             check("notify mention forward line", fakes.send_calls[0][1],
                   "[message from discord][m3][replied_to:none]: hi mentioned")
+
+            # A reply 30 minutes old wakes that bot with fresh context in the
+            # same thread: the bot task again, then the forward line. A reply
+            # 29 minutes old, or none at all, keeps the session.
+            class FakeClock:
+                def __init__(self, now):
+                    self.now = now
+                def time(self):
+                    return self.now
+
+            real_time = tool.time
+            replies_file = os.path.join(state, "replies.json")
+            try:
+                check("notify fresh window is 30 minutes",
+                      tool.FRESH_WINDOW_SECONDS, 1800)
+                clock = FakeClock(1_000_000.0)
+                tool.time = clock
+                with open(replies_file, "w", encoding="utf-8") as handle:
+                    json.dump({"helper": clock.now - 1800, "picbot": clock.now - 1799}, handle)
+                fakes.send_calls.clear()
+                os.environ["DISCORD_MSG_ID"] = "m4"
+                code, _, err = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "still there")
+                check("notify after idle ok", (code, err), (0, ""))
+                check("notify after idle keeps thread ids",
+                      [c[0] for c in fakes.send_calls], ["tid-helper", "tid-picbot"])
+                old = [c for c in fakes.send_calls if c[0] == "tid-helper"][0]
+                check("notify 30 minutes on asks for fresh context", old[2], True)
+                check("fresh message is the bot task", old[1].startswith(
+                    "Read `notes/bots.md` and carry out what it says"), True)
+                check("fresh message keeps the forward line", old[1].endswith(
+                    "\n\n[message from discord][m4][replied_to:none]: still there"), True)
+                check("fresh message names the bot", "`helper` bot" in old[1], True)
+                young = [c for c in fakes.send_calls if c[0] == "tid-picbot"][0]
+                check("notify 29 minutes keeps the session", young[2], False)
+                check("kept session sends the forward line only", young[1],
+                      "[message from discord][m4][replied_to:none]: still there")
+
+                clock.now += 1
+                fakes.send_calls.clear()
+                code, _, _ = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "again")
+                check("notify a minute later wakes picbot too",
+                      [(c[0], c[2]) for c in fakes.send_calls],
+                      [("tid-helper", True), ("tid-picbot", True)])
+
+                with open(replies_file, "w", encoding="utf-8") as handle:
+                    json.dump({"helper": clock.now}, handle)
+                fakes.send_calls.clear()
+                code, _, _ = run_cli(tool, ["notify", "--mention", "picbot"], fake, fakes, "no reply yet")
+                check("bot with no recorded reply keeps the session",
+                      [(c[0], c[2]) for c in fakes.send_calls], [("tid-picbot", False)])
+
+                with open(replies_file, "w", encoding="utf-8") as handle:
+                    handle.write("not json")
+                check("corrupt reply clock reads empty", tool.load_replies(), {})
+                fakes.send_calls.clear()
+                code, _, _ = run_cli(tool, ["notify", "--mention", "helper"], fake, fakes, "corrupt clock")
+                check("corrupt reply clock sends normally",
+                      [(c[0], c[2]) for c in fakes.send_calls], [("tid-helper", False)])
+            finally:
+                tool.time = real_time
             before = len(fakes.send_calls)
             code, _, err = run_cli(tool, ["notify", "--mention", "helper", "--channel", group_cid], fake, fakes, "x")
             check("notify mention plus channel refused", code, 1)

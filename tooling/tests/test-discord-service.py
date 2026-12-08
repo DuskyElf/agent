@@ -925,6 +925,93 @@ def main():
                 check("text-only webhook send answers", reply, {"ok": True, "id": "800"})
                 check("text-only webhook sends unchanged",
                       sent_hook.sent[-1], {"content": "hi", "username": "Helper", "files": []})
+
+                # The reply clock bots.py reads to wake a bot with fresh
+                # context: written after a post that reached Discord, never
+                # after one that did not.
+                class FakeClock:
+                    def __init__(self, now):
+                        self.now = now
+                    def time(self):
+                        return self.now
+
+                real_time = tool.time
+                clock = FakeClock(5000.0)
+                tool.time = clock
+                try:
+                    if os.path.exists(os.path.join(tmp, "replies.json")):
+                        os.remove(os.path.join(tmp, "replies.json"))
+                    check("no reply clock before a send", tool.load_replies(), {})
+                    tool.route_send("123", None, "clocked", [])
+                    check("a posted reply records its time",
+                          tool.load_replies(), {"helper": 5000.0})
+                    # bots.load_replies reads this exact shape: a bot name to a
+                    # plain epoch number, never milliseconds.
+                    with open(os.path.join(tmp, "replies.json"), encoding="utf-8") as handle:
+                        check("the clock file bots.py reads is plain epoch seconds",
+                              json.load(handle), {"helper": 5000.0})
+                    clock.now = 5300.0
+                    tool.save_routes({"channels": {"123": {"bots": ["helper"], "kind": "bot"},
+                                                   "124": {"bots": ["other"], "kind": "bot"}},
+                                      "bots": {"helper": {"display_name": "Helper",
+                                                         "project": "proj", "title": "desk",
+                                                         "idle_seconds": 600},
+                                               "other": {"display_name": "Other",
+                                                         "project": "proj", "title": "desk",
+                                                         "idle_seconds": 600}}})
+                    tool.save_webhooks({"helper": "https://discord.com/api/webhooks/1/abc",
+                                        "other": "https://discord.com/api/webhooks/2/abc"})
+                    tool.route_send("124", None, "other clock", [])
+                    check("each bot keeps its own reply time",
+                          tool.load_replies(), {"helper": 5000.0, "other": 5300.0})
+                    # The IPC server answers on several threads, so two posts
+                    # can land together. Neither stamp may drop the other.
+                    tool.save_replies({})
+                    barrier = threading.Barrier(2)
+
+                    def stamp(name):
+                        barrier.wait()
+                        tool.mark_reply(name, 6000.0)
+
+                    stampers = [threading.Thread(target=stamp, args=(who,))
+                                for who in ("first", "second")]
+                    for thread in stampers:
+                        thread.start()
+                    for thread in stampers:
+                        thread.join()
+                    check("concurrent posts keep both reply times",
+                          tool.load_replies(), {"first": 6000.0, "second": 6000.0})
+                    tool.save_replies({"helper": 5000.0, "other": 5300.0})
+                    orig_post = tool.post_webhook
+
+                    def boom(*_args, **_kwargs):
+                        raise tool.DiscordFailed("discord: the post was refused")
+
+                    tool.post_webhook = boom
+                    try:
+                        refused = tool.route_send("123", None, "nope", [])
+                    finally:
+                        tool.post_webhook = orig_post
+                    check("a refused post records nothing",
+                          (refused["ok"], tool.load_replies()["helper"]), (False, 5000.0))
+                    orig_save = tool.save_replies
+
+                    def unwritable(_replies, _path=None):
+                        raise OSError("read-only")
+
+                    tool.save_replies = unwritable
+                    try:
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            still_sent = tool.route_send("123", None, "unclocked", [])
+                    finally:
+                        tool.save_replies = orig_save
+                    check("an unrecorded reply still sends",
+                          still_sent, {"ok": True, "id": "800"})
+                    with open(os.path.join(tmp, "replies.json"), "w", encoding="utf-8") as handle:
+                        handle.write("nope")
+                    check("corrupt reply clock loads empty", tool.load_replies(), {})
+                finally:
+                    tool.time = real_time
             finally:
                 discord.Webhook.from_url = orig_from_url
             check("corrupt webhooks load empty",

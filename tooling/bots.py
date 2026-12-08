@@ -12,11 +12,13 @@
     bots notify --mention NAME
 
 `list` prints one line per bot plus one line per group channel.
-`create` resolves the thread id through threads, provisions one bot channel
-through the backend, registers `bots notify --channel CID` for the channel
-plus `bots notify --mention NAME` for the bot mention, then maps its channel id in routes.json and seeds
-notes/state/bots/NAME.md when missing. The seed file also records the
-thread id, the channel id, and the opaque handles. `retire` unregisters
+`create` provisions one bot channel through the backend, registers
+`bots notify --channel CID` for the channel plus `bots notify --mention NAME`
+for the bot mention, starts a snoozed thread through threads whose first
+message names notes/bots.md as the system prompt, then maps its
+channel id in routes.json and seeds notes/state/bots/NAME.md when missing.
+The seed file also records the thread id, the channel id, and the opaque
+handles. `retire` unregisters
 the channel plus the mention, deletes the bot channel through the backend,
 unmaps the bot everywhere, and keeps the state file as history.
 `group create` provisions one group channel with empty membership and
@@ -28,6 +30,10 @@ text on stdin and sends one forward line per thread. `--channel CID` fans
 out to every member of that channel, `--mention NAME` sends to the named
 bot with the channel read from DISCORD_CHANNEL at fire time. Both modes
 build the same forward line, and one failure never blocks the rest.
+A member whose last reply is 30 minutes old or older is woken with fresh
+context: the same thread id, the bot task again, then the forward line.
+The service records that reply time in replies.json after each post, so
+the clock survives a restart of either side.
 Unknown bots and duplicate adds fail in one line, removing a non-member
 stays silent. Avatar files are read as bytes locally and handed to the
 backend. Uses owned siblings threads and discord, no third-party code.
@@ -39,6 +45,7 @@ import json
 import os
 import re
 import sys
+import time
 
 import threads as threads_lib
 
@@ -48,6 +55,10 @@ sys.dont_write_bytecode = True
 
 IDLE_DEFAULT_SECONDS = 600
 PROJECT_DEFAULT = "homelab agent"
+# A reply this long ago makes the next message wake the thread with fresh
+# context. The bot's state file hands the work over, so its chat history is
+# the only thing dropped.
+FRESH_WINDOW_SECONDS = 1800
 
 _HANDLES_RE = re.compile(r"<!--\s*bots-handles:\s*(\{.*?\})\s*-->", re.DOTALL)
 
@@ -81,6 +92,10 @@ def bots_dir():
 
 def routes_path():
     return os.path.join(state_dir(), "routes.json")
+
+
+def replies_path():
+    return os.path.join(state_dir(), "replies.json")
 
 
 def bot_path(name):
@@ -178,6 +193,43 @@ def save_routes(routes, path=None):
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(routes, handle)
     os.replace(tmp, path)
+
+
+def load_replies(path=None):
+    """{bot name: epoch seconds of its last successful reply}.
+
+    The service writes this file after each posted message, so the answer is
+    the same in either process and after a restart. A missing or corrupt file
+    reads as no reply yet, which never forces fresh context.
+    """
+    path = path or replies_path()
+    try:
+        with open(path, encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    replies = {}
+    for name, when in raw.items():
+        if not isinstance(name, str) or not name.strip():
+            continue
+        if isinstance(when, bool) or not isinstance(when, (int, float)):
+            continue
+        replies[name.strip()] = float(when)
+    return replies
+
+
+def needs_fresh_context(replies, name, now=None):
+    """True when this bot replied FRESH_WINDOW_SECONDS ago or longer.
+
+    A bot with no recorded reply keeps the context its thread started with.
+    """
+    when = replies.get(name)
+    if when is None:
+        return False
+    now = time.time() if now is None else now
+    return now - when >= FRESH_WINDOW_SECONDS
 
 
 def valid_name(name):
@@ -359,12 +411,29 @@ def notify_mention_command(name):
     return f"{os.path.expanduser('~/.pi/agent/bin/bots')} notify --mention {name.strip()}"
 
 
-def resolve_thread_id(project, title, threads_mod=None):
+def bot_task(name):
+    """The one message that makes a thread a bot.
+
+    t3_thread_launch takes no system prompt (probed live 2026-12-08: its input
+    schema has no such field), so this message carries it. The bot task names
+    notes/bots.md as the system prompt and the state file as the session
+    handoff. start_bot_thread sends it first, and a fresh-context wake sends it
+    again so the new session starts the same way.
+    """
+    return (
+        "Read `notes/bots.md` and carry out what it says; it is your system prompt. "
+        f"You are the `{name}` bot. Read `notes/state/bots/{name}.md` at the start "
+        "of every session and keep it updated."
+    )
+
+
+def start_bot_thread(project, title, name, threads_mod=None):
+    """A fresh snoozed thread for the bot; its id, or raise BotsFailed."""
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     try:
-        thread_id = threads_mod.resolve_thread(project, title)
+        thread_id = threads_mod.start_thread(project, title, bot_task(name))
     except Exception as exc:
-        raise BotsFailed(f"bots: cannot resolve thread: {one_line(exc)}"[:300])
+        raise BotsFailed(f"bots: cannot start thread: {one_line(exc)}"[:300])
     if not isinstance(thread_id, str) or not thread_id.strip():
         raise BotsFailed("bots: the thread answer was malformed")
     return thread_id.strip()
@@ -417,10 +486,6 @@ def command_create(args, backend=None, threads_mod=None):
     routes = load_routes()
     if name in routes["bots"]:
         return fail(f"bots: bot {name!r} already exists")
-    try:
-        thread_id = resolve_thread_id(project, title, threads_mod)
-    except BotsFailed as exc:
-        return fail(str(exc))
     avatar = None
     if getattr(args, "avatar", None):
         try:
@@ -459,6 +524,22 @@ def command_create(args, backend=None, threads_mod=None):
         except Exception:
             pass
         return fail(backend_error(exc))
+    try:
+        thread_id = start_bot_thread(project, title, name, threads_mod)
+    except BotsFailed as exc:
+        try:
+            backend.unregister_mention(name)
+        except Exception:
+            pass
+        try:
+            backend.unregister_channel(cid)
+        except Exception:
+            pass
+        try:
+            backend.delete_channel(handle)
+        except Exception:
+            pass
+        return fail(str(exc))
     try:
         routes = load_routes()
         routes["bots"][name] = {
@@ -591,6 +672,8 @@ def command_notify(args, threads_mod=None, stdin=None):
         _ = (os.environ.get("DISCORD_CHANNEL") or "").strip()
         members = [mention]
     failures = 0
+    now = time.time()
+    replies = load_replies()
     for member in members:
         config = routes["bots"].get(member)
         thread_id = config.get("thread_id") if isinstance(config, dict) else None
@@ -598,8 +681,10 @@ def command_notify(args, threads_mod=None, stdin=None):
             print(f"bots: cannot notify {member!r}: missing thread", file=sys.stderr)
             failures += 1
             continue
+        fresh = needs_fresh_context(replies, member, now)
+        message = f"{bot_task(member)}\n\n{line}" if fresh else line
         try:
-            threads_mod.send_text(thread_id.strip(), line)
+            threads_mod.send_text(thread_id.strip(), message, fresh=fresh)
         except Exception as exc:
             print(f"bots: cannot notify {member!r}: {one_line(exc)}"[:300], file=sys.stderr)
             failures += 1
