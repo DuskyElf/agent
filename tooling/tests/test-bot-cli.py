@@ -349,6 +349,19 @@ def main():
                 code = exc.code
             check(f"bad flags {argv} exit 2", code, 2)
 
+    # A usage note names what is actually missing.
+    for argv, first_line in (
+            ([], "bot-cli: needs a bot name, then a channel and a verb"),
+            (["taskie"], "bot-cli: taskie needs list-channels, or a channel and a verb"),
+            (["taskie", "bot-manager"], "bot-cli: taskie bot-manager needs send or read"),
+            (["taskie", "bot-manager", "frobnicate"],
+             "bot-cli: taskie bot-manager needs send or read")):
+        code, _, err = run_cli(tool, argv, fake)
+        check(f"usage for {argv}", (code, err.splitlines()[0]), (2, first_line))
+        check(f"usage for {argv} shows every form",
+              ("BOT list-channels" in err, "BOT CHANNEL send" in err,
+               "BOT CHANNEL read" in err), (True, True, True))
+
     with open(os.path.join(TOOLING, "bot-cli.py"), encoding="utf-8") as handle:
         source = handle.read()
     check("default backend is discord", "import discord" in source, True)

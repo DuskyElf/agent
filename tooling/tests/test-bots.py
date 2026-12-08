@@ -502,12 +502,15 @@ def main():
                   tool.excerpt("word " * 40), ("word " * 12).strip() + "...")
             check("an excerpt that fits keeps every word",
                   tool.excerpt("short enough"), "short enough")
-            check("an excerpt of only spaces is none", tool.excerpt("  \n "), "none")
+            check("an excerpt of only spaces is nothing", tool.excerpt("  \n "), None)
             check("an excerpt escapes quotes", tool.excerpt('say "hi" now'),
                   'say \\"hi\\" now')
             check("an excerpt flattens newlines", tool.excerpt("one\ntwo\r\nthree"),
                   "one two three")
-            check("an unreadable reply says none", tool.excerpt(""), "none")
+            check("an unreadable reply has no excerpt", tool.excerpt(""), None)
+            check("a reply that said none is quoted",
+                  tool.forward_line("helper", "hi", "duskyelf", "none"),
+                  '<@820957214264000513> #helper@duskyelf (reply to "none"): hi')
             check("a reply the service could not read says none, unquoted",
                   tool.forward_line("helper", "hi", "duskyelf", ""),
                   "<@820957214264000513> #helper@duskyelf (reply to none): hi")

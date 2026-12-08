@@ -1,7 +1,7 @@
 """One bot's Discord, addressed by readable channel names.
 
     bot-cli BOT list-channels
-    bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH ...]
+    bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
     bot-cli BOT CHANNEL read [--limit N=10{1..}] [--before ID]
 
 BOT is the bot running the command, the one the message is posted as.
@@ -62,7 +62,7 @@ def do_read(backend, handle, limit, before):
 
 
 def backend_error(exc):
-    return one_line(str(exc) or "bot-cli: the backend refused the request")[:300]
+    return one_line(str(exc) or f"{PROG}: the backend refused the request")[:300]
 
 
 def post_send(backend, handle, text, reply_to, paths):
@@ -344,6 +344,8 @@ def command_channel(argv, backend):
         return command_list_channels(rest[0], backend)
     if len(rest) == 1:
         return usage_note(rest[0])
+    if len(rest) == 2:
+        return usage_note(rest[0], rest[1])
     if len(rest) < 3:
         return usage_note()
     actor, channel = rest[0], rest[1]

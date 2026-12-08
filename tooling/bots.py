@@ -34,9 +34,10 @@ in the bot file. Adding a bot that is already a member re-ensures its entry
 instead of refusing, so the same command repairs a group entry made without
 an avatar. `notify` is run by the service for one channel
 message: it reads the text on stdin and sends one forward line per thread.
-`--channel CHANNEL` fans out to every member of that channel except the bot
-that wrote the message, `--mention NAME` sends to the named bot with the
-channel read from DISCORD_CHANNEL at fire time. Both modes build the same forward line,
+`--channel CHANNEL` fans out to every member of that channel, `--mention
+NAME` sends to the named bot with the channel read from DISCORD_CHANNEL at
+fire time. A bot's own message runs only its mentions, so one bot wakes
+another by asking for it by name. Both modes build the same forward line,
 `<@820957214264000513> #CHANNEL@AUTHOR (reply to "QUOTE"): text`, where
 CHANNEL is the channel's readable name and AUTHOR is DISCORD_AUTHOR, the
 poster's name. QUOTE is a short one-line excerpt of the replied-to message,
@@ -314,9 +315,7 @@ def bot_channels(routes, name):
     for channel, entry in routes["channels"].items():
         if name in channel_bots(routes, channel):
             found.append(channel)
-    def sort_key(cid):
-        return (0, int(cid)) if cid.isdigit() else (1, cid)
-    return sorted(found, key=sort_key)
+    return sorted(found, key=channels_lib.channel_order)
 
 
 def read_avatar_bytes(path):
@@ -738,15 +737,16 @@ EXCERPT_CHARS = 60
 
 
 def excerpt(text, limit=EXCERPT_CHARS):
-    """A one-line quote-safe clip of a message, or none when unreadable.
+    """A one-line quote-safe clip of a message, or None when unreadable.
 
     Newlines collapse, the clip ends on a word boundary, and quotes are
     escaped after the cut so the closing backslash cannot be separated from
-    its quote.
+    its quote. None means there was no text to show, which reads differently
+    from a message that said the word none.
     """
     flat = one_line(text) if isinstance(text, str) else ""
     if not flat:
-        return "none"
+        return None
     if len(flat) > limit:
         cut = flat[:limit]
         if " " in cut:
@@ -768,7 +768,7 @@ def forward_line(label, text, author, reply_text=None):
         quote = excerpt(reply_text)
         # A reply whose text could not be read says none, unquoted, so it
         # never reads as a message that said the word.
-        head = f"{head} (reply to {'none' if quote == 'none' else f'\"{quote}\"'})"
+        head = f"{head} (reply to {f'\"{quote}\"' if quote else 'none'})"
     return f"{head}: {text}"
 
 
@@ -1036,14 +1036,19 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
         "--message", help=f"why the manual refresh happened (default {MANUAL_REFRESH_MESSAGE})"
     )
 
-    group = sub.add_parser("group", help="group create NAME, group retire ID, group ID --add BOT, group ID --remove BOT")
-    group.add_argument("target", help="create, retire, or a channel id", metavar="ID|create|retire")
-    group.add_argument("value", nargs="?", help="NAME for create, channel id for retire", metavar="NAME|ID")
+    group = sub.add_parser(
+        "group",
+        help="group create NAME, group retire CHANNEL, group CHANNEL --add BOT, group CHANNEL --remove BOT")
+    group.add_argument("target", help="create, retire, or a channel name",
+                       metavar="CHANNEL|create|retire")
+    group.add_argument("value", nargs="?", help="NAME for create, channel for retire",
+                       metavar="NAME|CHANNEL")
     group.add_argument("--add", help="a bot name to add")
     group.add_argument("--remove", help="a bot name to remove")
 
     notify = sub.add_parser("notify", help="service-run: fan out one channel message to member threads")
-    notify.add_argument("--channel", required=False, default=None, help="a channel id to fan out")
+    notify.add_argument("--channel", required=False, default=None,
+                        help="a channel name to fan out")
     notify.add_argument("--mention", required=False, default=None, help="a bot name to send to")
 
     args = parser.parse_args(argv)
