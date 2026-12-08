@@ -15,3 +15,5 @@ Secrets stay in ~/.pi/user/<tool>/keys.env and are never stored in the repo.
 ## Notes
 
 This repo describes one personal setup, not a template. Machine names, models, and bot identities are specific to this homelab. State and personal files stay in gitignored directories.
+
+Bot avatars use a partial vendored copy of [sig-0/boring-avatars-go](https://github.com/sig-0/boring-avatars-go) under Apache-2.0. The upstream commit, license, and local changes are recorded in tooling/avatar/avatars/NOTICE.md.
