@@ -75,11 +75,11 @@ $ threads notify-me --cancel ID
 $ threads schedule --list [--project P]
 $ threads schedule --cancel ID
 $ threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
+^ A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `threads read` cuts each item at 2000 characters, 20000 with `--full`.
+
 You yourself are a thread (a special one tho), you can schedule your own thread for waking yourself up, which can be really handy.
 
-Use `--notify-me` instead of waiting on a thread. `CMD` is one shell command string, quoted at the CLI. The watcher runs it through `sh -c` with the final assistant message on stdin and THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID in the environment. Registrations fire once and clear themselves.
-
-A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `threads read` cuts each item at 2000 characters, 20000 with `--full`.
+Must use `--notify-me` instead of waiting on a thread. `CMD` is one shell command string, quoted at the CLI. The watcher runs it through `sh -c` with the final assistant message on stdin and THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID in the environment. Registrations fire once and clear themselves.
 
 When I rant an idea, do not start the work right away. First restate the idea in your own words back to me, and discuss until we get to a shared understanding. "do it" is the trigger word to start the threads and do the task.
 
@@ -87,4 +87,5 @@ Generally use threads for real work and subagents for research you need for your
 
 ### threads' instructions
 
-Must give each thread a link to `notes/threads.md` as their system prompt.
+Must create a new thread per task, only followup for updates on the same task.
+Must give each new thread a link to `notes/threads.md` and tell it that it's system prompt when doing `threads start`.
