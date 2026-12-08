@@ -13,8 +13,14 @@ image attachments.
 This command is a thin standard-library client. The default backend is
 the imported discord module, which answers over the bot service socket.
 Pass another object with channel_send and channel_read to point it
-elsewhere, as the tests do. Local checks run before any backend call, in
-the same words as the discord CLI.
+elsewhere, as the tests do. A backend that also has
+channel_reply_context lets bot-cli name the sender in a text marker.
+Local checks run before any backend call, in the same words as the
+discord CLI.
+
+Webhook sends cannot make Discord replies. When the service refuses a
+native reply, bot-cli posts the text as a normal message with a short
+marker naming the earlier sender or the message id.
 """
 
 import argparse
@@ -43,29 +49,51 @@ def backend_error(exc):
     return one_line(str(exc) or "bot-cli: the backend refused the request")[:300]
 
 
-def command_send(args, backend=None):
-    backend = backend if backend is not None else default_backend
-    text = args.msg
-    paths = args.file or []
-    problem = default_backend.send_problem(text, paths)
-    if problem:
-        print(problem, file=sys.stderr)
-        return 1
-    for path in paths:
-        try:
-            with open(path, "rb"):
-                pass
-        except OSError as exc:
-            print(f"discord: cannot read {path}: {one_line(exc)}"[:300], file=sys.stderr)
-            return 1
+def post_send(backend, handle, text, reply_to, paths):
+    """(answer, error line) for one send, with no printing."""
     try:
-        answer = do_send(backend, args.handle, text, args.reply_to or None, paths)
+        return do_send(backend, handle, text, reply_to, paths), ""
+    except default_backend.ReplyUnsupported:
+        raise
     except default_backend.ServiceDown as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        return None, str(exc)
     except Exception as exc:  # noqa: BLE001
-        print(backend_error(exc), file=sys.stderr)
-        return 1
+        return None, backend_error(exc)
+
+
+def unit_len(text):
+    """Discord characters: a surrogate pair counts as two."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def fit_marked_text(marker, text):
+    """Keep one text plus its marker inside Discord's character limit."""
+    limit = default_backend.MAX_SEND_CHARS
+    while unit_len(marker + text) > limit and text:
+        text = text[:-1]
+    return marker + text
+
+
+def reply_marker(backend, handle, reply_to):
+    """Visible marker, or None when history says the id is not in this channel."""
+    state, sender = "unavailable", ""
+    lookup = getattr(backend, "channel_reply_context", None)
+    if callable(lookup):
+        try:
+            state, sender = lookup(handle, reply_to)
+        except Exception:  # noqa: BLE001
+            state, sender = "unavailable", ""
+    if state == "missing":
+        return None
+    if state == "found":
+        name = one_line(sender).replace("@", "")[:60]
+        if name:
+            return f"[reply to {name}] "
+    return f"[reply to {reply_to}] "
+
+
+def report_send(answer):
+    """Print the send id on stdout, or one refusal on stderr, and exit 0 or 1."""
     if not isinstance(answer, dict) or not answer.get("ok"):
         if isinstance(answer, dict):
             print(default_backend.refused(answer, "send"), file=sys.stderr)
@@ -74,6 +102,60 @@ def command_send(args, backend=None):
         return 1
     print(answer.get("id") or "")
     return 0
+
+
+def send_marked_reply(args, backend, paths, reply_to):
+    """Post a refused reply as one normal message with a visible marker."""
+    marker = reply_marker(backend, args.handle, reply_to)
+    if marker is None:
+        print("bot-cli: reply-to message is not in this channel", file=sys.stderr)
+        return 1
+    text = fit_marked_text(marker, args.msg)
+    if text != marker + args.msg:
+        print("bot-cli: trimmed the text to fit the reply marker", file=sys.stderr)
+    problem = default_backend.send_problem(text, paths)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    answer, error = post_send(backend, args.handle, text, None, paths)
+    if error:
+        print(error, file=sys.stderr)
+        return 1
+    return report_send(answer)
+
+
+def command_send(args, backend=None):
+    backend = backend if backend is not None else default_backend
+    text = args.msg
+    paths = args.file or []
+    problem = default_backend.send_problem(text, paths)
+    if problem:
+        print(problem, file=sys.stderr)
+        return 1
+    reply_to = args.reply_to or None
+    if reply_to is not None:
+        problem = default_backend.reply_problem(reply_to)
+        if problem:
+            print(problem, file=sys.stderr)
+            return 1
+    for path in paths:
+        try:
+            with open(path, "rb"):
+                pass
+        except OSError as exc:
+            print(f"discord: cannot read {path}: {one_line(exc)}"[:300], file=sys.stderr)
+            return 1
+    try:
+        answer, error = post_send(backend, args.handle, text, reply_to, paths)
+    except default_backend.ReplyUnsupported as exc:
+        if reply_to is None:
+            print(backend_error(exc), file=sys.stderr)
+            return 1
+        return send_marked_reply(args, backend, paths, reply_to)
+    if error:
+        print(error, file=sys.stderr)
+        return 1
+    return report_send(answer)
 
 
 def command_read(args, backend=None):

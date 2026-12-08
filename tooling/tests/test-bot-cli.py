@@ -33,14 +33,19 @@ def load(name):
 class FakeBackend:
     """Canned answers in the discord backend shape, every call recorded."""
 
-    def __init__(self):
+    def __init__(self, reply_exception=None):
         self.calls = []
+        self.reply_exception = reply_exception
+        self.unsupported_reply = False
+        self.context_answer = ("unavailable", "")
         self.send_answer = {"ok": True, "id": "m1"}
         self.read_answer = {"ok": True, "lines": ["[1] me now (reply to none): hi"],
                             "warnings": ["discord: cannot save image for message 1: HTTP 404"]}
 
     def channel_send(self, handle, text, reply_to=None, file_paths=None):
         self.calls.append(("send", handle, text, reply_to, list(file_paths or [])))
+        if self.unsupported_reply and reply_to is not None:
+            raise self.reply_exception("discord: reply_to is not supported on bot channels")
         answer = self.send_answer
         if not isinstance(answer, dict) or not answer.get("ok"):
             raise RuntimeError(answer.get("error") if isinstance(answer, dict)
@@ -54,6 +59,10 @@ class FakeBackend:
             raise RuntimeError(answer.get("error") if isinstance(answer, dict)
                                else "bot-cli: the backend answer was malformed")
         return answer
+
+    def channel_reply_context(self, handle, reply_to):
+        self.calls.append(("context", handle, reply_to))
+        return self.context_answer
 
 
 def run_cli(tool, argv, backend):
@@ -92,6 +101,85 @@ def main():
     check("send ok stdout id", out.strip(), "m1")
     check("send ok stderr empty", err, "")
     check("send reaches backend", fake.calls[-1][:4], ("send", "HANDLE1", "hello", None))
+    check("no reply makes one ordinary send", [call[0] for call in fake.calls], ["send"])
+    check("no reply adds no marker", fake.calls[-1][2], "hello")
+
+    native_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "hello", "--reply-to", "999"], native_fake)
+    check("native reply exits 0", code, 0)
+    check("native reply keeps its id", native_fake.calls[-1][:4],
+          ("send", "HANDLE1", "hello", "999"))
+    check("native reply skips context lookup", [call[0] for call in native_fake.calls],
+          ["send"])
+
+    reply_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
+    reply_fake.unsupported_reply = True
+    reply_fake.context_answer = ("found", "Dusky Elf")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+    check("bot channel reply exits 0", code, 0)
+    check("bot channel reply keeps id", out.strip(), "m1")
+    check("bot channel reply stderr empty", err, "")
+    check("bot channel lookup uses the id", reply_fake.calls[1],
+          ("context", "HANDLE1", "123456"))
+    check("bot channel first send asks for native reply", reply_fake.calls[0][:4],
+          ("send", "HANDLE1", "old question", "123456"))
+    check("bot channel falls back to a normal send", reply_fake.calls[2][:4],
+          ("send", "HANDLE1", "[reply to Dusky Elf] old question", None))
+    check("bot channel fallback makes two sends",
+          len([call for call in reply_fake.calls if call[0] == "send"]), 2)
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("found", "@everyone")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+    check("sender name cannot ping", reply_fake.calls[-1][2],
+          "[reply to everyone] old question")
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("unavailable", "")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "x" * 2000, "--reply-to", "123456"], reply_fake)
+    check("long reply still posts", code, 0)
+    check("long reply fits with its marker", len(reply_fake.calls[-1][2]), 2000)
+    check("long reply says it trimmed", "trimmed" in err, True)
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("unavailable", "")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+    check("history unavailable still posts", code, 0)
+    check("history unavailable marks the id", reply_fake.calls[-1][2],
+          "[reply to 123456] old question")
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("missing", "")
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+    check("missing reply id refuses", code, 1)
+    check("missing reply id says where", "not in this channel" in err, True)
+    check("missing reply id makes one send",
+          [call for call in reply_fake.calls if call[0] == "send"], [reply_fake.calls[0]])
+
+    reply_fake.calls.clear()
+    reply_fake.context_answer = ("found", "Dusky Elf")
+    reply_fake.send_answer = {"ok": False, "error": "discord: send refused"}
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+    check("failed fallback refuses", code, 1)
+    check("failed fallback one line", len(err.strip().splitlines()), 1)
+    check("failed fallback names the refusal", "send refused" in err, True)
+    reply_fake.send_answer = {"ok": True, "id": "m1"}
+
+    bad_id_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
+    bad_id_fake.unsupported_reply = True
+    code, out, err = run_cli(
+        tool, ["send", "HANDLE1", "hello", "--reply-to", "not-an-id"], bad_id_fake)
+    check("malformed reply id refuses", code, 1)
+    check("malformed reply id names it", "reply" in err.lower(), True)
+    check("malformed reply id is one line", len(err.strip().splitlines()), 1)
+    check("malformed reply id makes no backend call", list(bad_id_fake.calls), [])
 
     fake.calls.clear()
     fake.send_answer = {"ok": False, "error": "discord: send needs a message or a file"}

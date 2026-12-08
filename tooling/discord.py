@@ -10,6 +10,7 @@ the same names with its own handles.
     group_remove_bot(group, handle)
     answer = channel_send(handle, text, reply_to=None, file_paths=None)
     answer = channel_read(handle, limit=10, before=None)
+    state, sender = channel_reply_context(handle, reply_to)
     register_channel(channel, command)
     unregister_channel(channel)
     register_mention(name, command)
@@ -60,6 +61,11 @@ class ServiceDown(Exception):
     pass
 
 
+class ReplyUnsupported(RuntimeError):
+    """The send was refused because this channel posts through a webhook."""
+    pass
+
+
 def state_dir():
     return os.path.expanduser(os.environ.get("DISCORD_STATE") or "~/.pi/agent/.tmp/discord")
 
@@ -94,6 +100,16 @@ def send_problem(text, paths, channel=None, bot=None):
         return f"discord: message is {len(text)} characters, Discord takes {MAX_SEND_CHARS}"
     if len(paths) > MAX_SEND_FILES:
         return f"discord: {len(paths)} files, Discord takes {MAX_SEND_FILES} with one message"
+    return ""
+
+
+def reply_problem(reply_to):
+    """The one-line refusal for a reply id, or "" when it is usable."""
+    if reply_to is None:
+        return ""
+    if (not isinstance(reply_to, str) or not reply_to.strip().isdigit()
+            or int(reply_to.strip()) < 1):
+        return "discord: reply_to must be a message id"
     return ""
 
 
@@ -354,8 +370,31 @@ def channel_send(handle, text, reply_to=None, file_paths=None):
     files = [os.path.abspath(path) for path in (file_paths or [])]
     answer = _send_request(text, reply_to, files, cid, name)
     if not answer.get("ok"):
+        if answer.get("code") == "reply_unsupported":
+            raise ReplyUnsupported(refused(answer, "send"))
         raise RuntimeError(refused(answer, "send"))
     return answer
+
+
+def channel_reply_context(handle, reply_to):
+    """(state, sender) for one reply id: found, missing or unavailable."""
+    if not isinstance(handle, str) or not handle.strip():
+        raise RuntimeError("discord: channel needs an id")
+    problem = reply_problem(reply_to)
+    if problem:
+        raise RuntimeError(problem)
+    cid, _ = _split_handle(handle)
+    answer = exchange({"op": "reply.context", "channel": cid,
+                       "reply_to": reply_to.strip()})
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, "reply context"))
+    state = answer.get("state")
+    if state not in ("found", "missing", "unavailable"):
+        raise RuntimeError("discord: the reply context answer was malformed")
+    sender = answer.get("sender")
+    if not isinstance(sender, str):
+        sender = ""
+    return state, one_line(sender).strip()
 
 
 def channel_read(handle, limit=10, before=None):

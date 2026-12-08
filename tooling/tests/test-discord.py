@@ -87,6 +87,12 @@ def main():
           "discord: --as needs a bot name")
     check("bot without channel", tool.send_problem("hi", [], None, "helper"),
           "discord: --as needs --channel")
+    check("no reply id", tool.reply_problem(None), "")
+    check("numeric reply id", tool.reply_problem("123456"), "")
+    check("word reply id", tool.reply_problem("soon"),
+          "discord: reply_to must be a message id")
+    check("zero reply id", tool.reply_problem("0"),
+          "discord: reply_to must be a message id")
 
     check("limit 5", tool.limit_of("5"), 5)
     check("limit 1", tool.limit_of("1"), 1)
@@ -353,6 +359,27 @@ def main():
     check("channel_read roundtrip lines",
           box3.get("value", {}).get("lines"), ["[1] me now (reply to none): hi"])
     check("channel_read carries channel", seen3[0].get("channel"), "123")
+
+    def _script_reply(req, _n):
+        if req.get("op") == "reply.context":
+            return {"ok": True, "state": "found", "sender": "Dusky Elf"}
+        if req.get("op") == "send":
+            return {"ok": False, "error": "discord: reply_to is not supported on bot channels",
+                    "code": "reply_unsupported"}
+        return {"ok": False, "error": "discord: unknown op"}
+
+    box, seen = backend_roundtrip(
+        _script_reply, tool.channel_reply_context, handle, "123456")
+    check("reply context roundtrip", box.get("value"), ("found", "Dusky Elf"))
+    check("reply context carries the id", seen[0],
+          {"op": "reply.context", "channel": "123", "reply_to": "123456"})
+    box, _ = backend_roundtrip(
+        _script_reply, tool.channel_send, handle, "hi", "123456", [])
+    check("unsupported reply raises a typed error",
+          isinstance(box.get("error"), tool.ReplyUnsupported), True)
+    check("unsupported reply keeps the service line", str(box.get("error")),
+          "discord: reply_to is not supported on bot channels")
+
     box4, seen4 = backend_roundtrip(_script_roundtrip, tool.delete_channel, handle)
     check("delete_channel ok", "error" not in box4, True)
     check("delete_channel removes webhook first", seen4[0].get("op"),

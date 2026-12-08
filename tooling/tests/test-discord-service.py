@@ -594,6 +594,18 @@ def main():
         {"ok": False, "error": "discord: channel must be a channel id"})
     check("read limit word", tool.handle_request({"op": "read", "limit": "soon"})["error"],
           "discord: limit must be a whole number")
+    check("reply on a bot channel carries a code", tool.handle_request(
+        {"op": "send", "text": "hi", "files": [], "channel": "123",
+         "reply_to": "42"}),
+        {"ok": False,
+         "error": "discord: reply_to is not supported on bot channels",
+         "code": "reply_unsupported"})
+    check("reply context rejects a word id", tool.handle_request(
+        {"op": "reply.context", "channel": "123", "reply_to": "soon"}),
+        {"ok": False, "error": "discord: reply_to must be a message id"})
+    check("reply context rejects a bad channel", tool.handle_request(
+        {"op": "reply.context", "channel": "general", "reply_to": "42"}),
+        {"ok": False, "error": "discord: channel must be a channel id"})
 
     _orig_read_keys = tool.read_keys
     _orig_run_gateway = tool.run_gateway
@@ -725,6 +737,39 @@ def main():
                   {"ok": True,
                    "lines": ["[7] dusky 2026-12-07T00:00:00+00:00 (reply to none): with broken image"],
                    "warnings": ["discord: cannot save image for message 7: boom"]})
+
+            context_channel = FakeChannel(126, messages=[
+                FakeMessage(5, author=FakeAuthor(global_name="Dusky Elf")),
+            ])
+            fake.channels["126"] = context_channel
+            reply = tool.handle_request({"op": "reply.context", "channel": "126",
+                                         "reply_to": "5"})
+            check("reply context names the sender", reply,
+                  {"ok": True, "state": "found", "sender": "Dusky Elf"})
+            check("reply context asks for one message",
+                  context_channel.history_kwargs["limit"], 1)
+            check("reply context asks just before the target",
+                  context_channel.history_kwargs["before"].id, 6)
+            check("reply context misses an absent id",
+                  tool.handle_request({"op": "reply.context", "channel": "126",
+                                       "reply_to": "9"}),
+                  {"ok": True, "state": "missing", "sender": ""})
+            history_errors = io.StringIO()
+            with contextlib.redirect_stderr(history_errors):
+                unavailable = tool.handle_request({"op": "reply.context",
+                                                   "channel": "999",
+                                                   "reply_to": "5"})
+            check("reply context degrades when history fails", unavailable,
+                  {"ok": True, "state": "unavailable", "sender": ""})
+            check("failed history says why",
+                  history_errors.getvalue().startswith("discord: cannot read reply context:"),
+                  True)
+            check("failed history warning is one line",
+                  len(history_errors.getvalue().strip().splitlines()), 1)
+            check("reply context accepts leading zeroes",
+                  tool.handle_request({"op": "reply.context", "channel": "126",
+                                       "reply_to": "005"}),
+                  {"ok": True, "state": "found", "sender": "Dusky Elf"})
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway

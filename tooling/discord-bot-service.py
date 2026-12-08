@@ -6,6 +6,8 @@ error. discord.py speaks this protocol; nothing else should have to.
         -> {"ok": True, "id"}
     {"op": "read", "limit", "before", "channel"}
         -> {"ok": True, "lines", "warnings"}
+    {"op": "reply.context", "reply_to", "channel"}
+        -> {"ok": True, "state", "sender"}
     {"op": "provision.ensure_category", "name"} -> {"ok": True, "id"}
     {"op": "provision.create_channel", "name", "kind"} -> {"ok": True, "id"}
     {"op": "provision.delete_channel", "channel"} -> {"ok": True}
@@ -17,6 +19,10 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "registry.register_mention", "name", "command"} -> {"ok": True}
     {"op": "registry.unregister_mention", "name"} -> {"ok": True}
     {"op": "registry.list"} -> {"ok": True, "channels", "mentions"}
+
+state is found, missing or unavailable; sender is a display name or "".
+A send refused because webhooks cannot reply also carries
+"code": "reply_unsupported" beside its error line.
 
 kind is bot or group. channel is required for provision calls and for
 send and read. Unknown ops fail naming the op.
@@ -220,6 +226,25 @@ def read_files(paths):
     return [(os.path.basename(path) or "file", read_file(path)) for path in paths]
 
 
+def channel_problem(channel):
+    """The one-line refusal for a channel id, or "" when it is usable."""
+    if not isinstance(channel, str) or not channel.strip():
+        return "discord: channel needs an id"
+    if not channel.strip().isdigit():
+        return "discord: channel must be a channel id"
+    return ""
+
+
+def reply_problem(reply_to):
+    """The one-line refusal for a reply id, or "" when it is usable."""
+    if reply_to is None:
+        return ""
+    if (not isinstance(reply_to, str) or not reply_to.strip().isdigit()
+            or int(reply_to.strip()) < 1):
+        return "discord: reply_to must be a message id"
+    return ""
+
+
 def send_problem(text, paths, channel=None, bot=None):
     """The one-line refusal for this send, or "" when it may go."""
     if channel is not None:
@@ -239,6 +264,13 @@ def send_problem(text, paths, channel=None, bot=None):
     if len(paths) > MAX_SEND_FILES:
         return f"discord: {len(paths)} files, Discord takes {MAX_SEND_FILES} with one message"
     return ""
+
+
+def author_name(message):
+    """The display name on one message, or "" when there is none."""
+    author = getattr(message, "author", None)
+    name = getattr(author, "global_name", None) or getattr(author, "username", None) or ""
+    return one_line(name).strip()
 
 
 def format_message(message):
@@ -417,6 +449,23 @@ def read_channel_lines(channel_id, limit, before):
     read_keys()
     items = fetch_messages(channel_id, limit, before=before)
     return render_lines(items)
+
+
+def reply_context(channel_id, reply_to):
+    """(state, sender) for one id, from the newest message before id + 1.
+
+    A failed history read leaves the client free to mark the reply with its
+    id instead of failing the send.
+    """
+    try:
+        items = fetch_messages(channel_id, 1, before=str(int(reply_to) + 1))
+    except Exception as exc:  # noqa: BLE001
+        print(f"discord: cannot read reply context: {one_line(exc)}"[:300],
+              file=sys.stderr)
+        return "unavailable", ""
+    if not items or str(items[0].id) != reply_to:
+        return "missing", ""
+    return "found", author_name(items[0])
 
 
 def lock_path():
@@ -1156,14 +1205,14 @@ def ipc_send(request):
     problem = send_problem(text, paths, channel, bot)
     if problem:
         return {"ok": False, "error": problem}
-    if reply_to is not None:
-        if not isinstance(reply_to, str) or not reply_to.strip().isdigit():
-            return {"ok": False, "error": "discord: reply_to must be a message id"}
-        reply_to = reply_to.strip()
+    problem = reply_problem(reply_to)
+    if problem:
+        return {"ok": False, "error": problem}
     if channel is None:
         return {"ok": False, "error": "discord: channel needs an id"}
     if reply_to is not None:
-        return {"ok": False, "error": "discord: reply_to is not supported on bot channels"}
+        return {"ok": False, "error": "discord: reply_to is not supported on bot channels",
+                "code": "reply_unsupported"}
     try:
         read_keys()
         name = bot.strip() if isinstance(bot, str) else bot
@@ -1181,10 +1230,9 @@ def ipc_read(request):
         before = before.strip()
     channel = request.get("channel")
     if channel is not None:
-        if not isinstance(channel, str) or not channel.strip():
-            return {"ok": False, "error": "discord: channel needs an id"}
-        if not channel.strip().isdigit():
-            return {"ok": False, "error": "discord: channel must be a channel id"}
+        problem = channel_problem(channel)
+        if problem:
+            return {"ok": False, "error": problem}
     try:
         limit = int(request.get("limit", 10))
     except (TypeError, ValueError):
@@ -1198,6 +1246,20 @@ def ipc_read(request):
         return {"ok": True, "lines": lines, "warnings": warnings}
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
+
+
+def ipc_reply_context(request):
+    """Look up a reply target's sender for the client's visible marker."""
+    channel = request.get("channel")
+    problem = channel_problem(channel)
+    if problem:
+        return {"ok": False, "error": problem}
+    problem = reply_problem(request.get("reply_to"))
+    if problem:
+        return {"ok": False, "error": problem}
+    reply_to = str(int(request["reply_to"].strip()))
+    state, sender = reply_context(channel.strip(), reply_to)
+    return {"ok": True, "state": state, "sender": sender}
 
 
 def ipc_provision_ensure_category(request):
@@ -1370,6 +1432,8 @@ def handle_request(request):
             return ipc_send(request)
         if request.get("op") == "read":
             return ipc_read(request)
+        if request.get("op") == "reply.context":
+            return ipc_reply_context(request)
         if request.get("op") == "registry.register_channel":
             return ipc_registry_register_channel(request)
         if request.get("op") == "registry.unregister_channel":
