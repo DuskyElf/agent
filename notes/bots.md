@@ -55,18 +55,24 @@ You take ownership of the threads you create, you must settle each one once its 
 $ threads ps [--project P] [--limit N{1..}] [--search Q] [--include-settled]
 $ threads projects {list | {add PATH [--title T] | remove PROJECT [--force]} [--server homelab*|asus]}
 
-$ threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy]
+$ threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus] [--heavy] [--notify-me CMD]
 $ threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
-$ threads send ID [MSG|-] [--fresh] # on your own thread, use bots refresh instead; --fresh loses the system prompt
+$ threads send ID [MSG|-] [--fresh] [--notify-me CMD] # on your own thread, use bots refresh instead; --fresh loses the system prompt
 $ threads stop ID [--reason R]
 $ threads settle ID [--reopen]
 $ threads snooze ID
 $ threads inbox ID # for user's attention in T3Code
 
+$ threads notify-me ID -- CMD # run CMD once when ID finishes, returns immediately
+$ threads notify-me --list
+$ threads notify-me --cancel ID
+
 $ threads schedule --list [--project P]
 $ threads schedule --cancel ID
 $ threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
 # You yourself are a thread (a special one tho), you can schedule your own thread for waking yourself up, which can be really handy.
+
+Use `--notify-me` instead of waiting on a thread. `CMD` is one shell command string, quoted at the CLI. The watcher runs it through `sh -c` with the final assistant message on stdin and THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID in the environment. Registrations fire once and clear themselves.
 
 A value reads `N=10` for its default, `{1..100}` for the range the tool accepts, `{1..}` for no upper bound, `{>0}` for above zero, `*` for the default choice of a set, and `[=C]` for a value the flag takes only if you write it. `threads read` cuts each item at 2000 characters, 20000 with `--full`.
 
