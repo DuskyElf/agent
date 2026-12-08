@@ -59,8 +59,12 @@ channel ids and mention names to bash commands; a corrupt file loads as
 empty and writes are atomic. A user message runs its channel command with
 `sh -c`, the message text on stdin, then each named mention once. A
 webhook or bot post runs only the named mentions, never the channel
-command, and a bot's mention of itself is skipped. A failed run logs one
-line. One forwarder runs at a time per state
+command, and a bot's mention of itself is skipped. Each message the
+fan-out handles also logs one stderr line with its channel and message
+ids, the tags of what ran or failed, and what was skipped and why, never
+the message text; an unregistered mention appears there as a count,
+because its name came from the body. A failed run logs one line. One
+forwarder runs at a time per state
 dir: a second one exits naming the lock. State lives in
 ~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere. Each post that
 reaches Discord also stamps replies.json with that bot's last reply time,
@@ -971,8 +975,8 @@ MENTION_TRAILING = ",.!?:;)]}>"
 MENTION_LEADING = "([{<'"
 
 
-def mention_names(text, mentions):
-    """Mention names in first-seen order, deduped, for one message."""
+def mention_tokens(text):
+    """Every @name in first-seen order, deduped, for one message."""
     found = []
     seen = set()
     for token in (text or "").split():
@@ -985,9 +989,8 @@ def mention_names(text, mentions):
             core = stripped[idx + 1:].split("@")[0].rstrip(MENTION_TRAILING)
             if not core or core in seen:
                 continue
-            if core in mentions:
-                seen.add(core)
-                found.append(core)
+            seen.add(core)
+            found.append(core)
     return found
 
 
@@ -1047,6 +1050,17 @@ class Watcher:
             return False
         return True
 
+    def log_fanout(self, channel_id, msg_id, fired, failed, skipped):
+        """One stderr line per message: its ids, what ran, what was skipped."""
+        parts = [f"channel={channel_id}", f"msg={msg_id}",
+                 "ran=" + (",".join(fired) or "none")]
+        if failed:
+            parts.append("failed=" + ",".join(failed))
+        if skipped:
+            parts.append("skipped=" + "; ".join(skipped))
+        print(f"{self.log_prefix}: message " + one_line(" ".join(parts)),
+              file=sys.stderr)
+
     def run_for(self, message, channel_id):
         """Run the user's channel command then mentions, or a bot's mentions."""
         author = getattr(message, "author", None)
@@ -1060,26 +1074,42 @@ class Watcher:
         if not text:
             return []
         ref = getattr(message, "reference", None)
-        replied_to = getattr(ref, "message_id", None) or "none"
+        replied_to = str(getattr(ref, "message_id", None) or "none")
         registry = load_registry()
+        mentions = registry.get("mentions", {})
         fired = []
-        if from_user:
-            channel_cmd = registry.get("channels", {}).get(str(channel_id))
-            if channel_cmd:
-                self.run_one(channel_cmd, text, str(channel_id), str(message.id),
-                             self.user_int, str(replied_to), "")
-                fired.append(f"channel:{channel_id}")
-        names = mention_names(text, registry.get("mentions", {}))
-        if bot_post:
-            own = str(getattr(author, "name", "") or "").strip().casefold()
-            names = [name for name in names if name.casefold() != own]
-        for name in names:
-            cmd = registry["mentions"].get(name)
-            if not cmd:
+        failed = []
+        skipped = []
+        unknown = 0
+
+        def run(tag, command, mention=""):
+            if self.run_one(command, text, str(channel_id), str(message.id),
+                            self.user_int, replied_to, mention):
+                fired.append(tag)
+            else:
+                failed.append(tag)
+
+        channel_cmd = registry.get("channels", {}).get(str(channel_id))
+        if channel_cmd:
+            if from_user:
+                run(f"channel:{channel_id}", channel_cmd)
+            else:
+                skipped.append("channel command (bot post)")
+        own = str(getattr(author, "name", "") or "").strip()
+        for name in mention_tokens(text):
+            if bot_post and name.casefold() == own.casefold():
+                # The poster's own name, not the body, so it can be named.
+                skipped.append(f"self mention {one_line(own)}")
                 continue
-            self.run_one(cmd, text, str(channel_id), str(message.id),
-                         self.user_int, str(replied_to), name)
-            fired.append(f"mention:{name}")
+            cmd = mentions.get(name)
+            if not cmd:
+                unknown += 1
+                continue
+            run(f"mention:{name}", cmd, name)
+        if unknown:
+            # The name itself came from the body, so only count it.
+            skipped.append(f"unknown mentions {unknown}")
+        self.log_fanout(channel_id, message.id, fired, failed, skipped)
         return fired
 
     def handle_group(self, message, channel_id):

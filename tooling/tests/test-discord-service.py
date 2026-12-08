@@ -4,8 +4,8 @@
     python3 tooling/tests/test-discord-service.py
 
 Registry files, the runner env plus stdin contract, mention scanning,
-bot and webhook mention dispatch, gateway bridging, reply context text
-and URLs, and handle_request need no
+bot and webhook mention dispatch, the one-line fan-out log, gateway
+bridging, reply context text and URLs, and handle_request need no
 secrets and open no socket:
 handle_request only reaches Discord through run_gateway, and every case
 below patches run_gateway with a fake client or drives the small async
@@ -323,6 +323,7 @@ def main():
 
     _orig_state = os.environ.get("DISCORD_STATE")
     _orig_run = tool.subprocess.run
+    _orig_log_fanout = tool.Watcher.log_fanout
     try:
         with tempfile.TemporaryDirectory() as tmp:
             os.environ["DISCORD_STATE"] = tmp
@@ -364,33 +365,26 @@ def main():
             check("non-dict registry loads empty", tool.load_registry(),
                   {"channels": {}, "mentions": {}})
 
-            check("mention plain", tool.mention_names("@helper hi", {"helper": "c"}),
-                  ["helper"])
-            check("mention trailing comma",
-                  tool.mention_names("hey @helper, done", {"helper": "c"}), ["helper"])
-            check("mention trailing bang",
-                  tool.mention_names("@helper! hi", {"helper": "c"}), ["helper"])
-            check("mention trailing period",
-                  tool.mention_names("hey @helper. done", {"helper": "c"}), ["helper"])
-            check("mention dedupes",
-                  tool.mention_names("@helper @helper! @helper,", {"helper": "c"}),
-                  ["helper"])
-            check("mention unknown silent",
-                  tool.mention_names("@ghost hi", {"helper": "c"}), [])
-            check("mention bare at silent",
-                  tool.mention_names("@ hi", {"helper": "c"}), [])
-            check("mention needs at",
-                  tool.mention_names("helper hi", {"helper": "c"}), [])
-            check("mention two names order",
-                  tool.mention_names("@two @one", {"one": "a", "two": "b"}),
-                  ["two", "one"])
-            check("mention colon strips",
-                  tool.mention_names("@helper: hi", {"helper": "c"}), ["helper"])
-            check("mention semicolon strips",
-                  tool.mention_names("@helper; hi", {"helper": "c"}), ["helper"])
+            for label, text, want in [
+                ("mention plain", "@helper hi", ["helper"]),
+                ("mention trailing comma", "hey @helper, done", ["helper"]),
+                ("mention trailing bang", "@helper! hi", ["helper"]),
+                ("mention trailing period", "hey @helper. done", ["helper"]),
+                ("mention dedupes", "@helper @helper! @helper,", ["helper"]),
+                ("mention bare at silent", "@ hi", []),
+                ("mention needs at", "helper hi", []),
+                ("mention two names order", "@two @one", ["two", "one"]),
+                ("mention colon strips", "@helper: hi", ["helper"]),
+                ("mention semicolon strips", "@helper; hi", ["helper"]),
+                ("mention unknown kept for the count", "@ghost hi", ["ghost"]),
+            ]:
+                check(label, tool.mention_tokens(text), want)
 
             tool.save_registry({"channels": {"123": "echo chan"},
                                 "mentions": {"helper": "echo mention"}})
+            # Fan-out logging has its own cases below; keep the rest quiet.
+            real_fanout = _orig_log_fanout
+            tool.Watcher.log_fanout = lambda *args: None
             calls = []
 
             def _fake_run(cmd, input=None, env=None, timeout=None,
@@ -477,6 +471,60 @@ def main():
                 check(f"{label} env",
                       [c["env"].get("DISCORD_MENTION") for c in calls], want)
 
+            # One stderr line per message: ids, what ran, what was skipped,
+            # and never the message text.
+            tool.Watcher.log_fanout = real_fanout
+
+            def _logged(msg):
+                buf = io.StringIO()
+                with contextlib.redirect_stderr(buf):
+                    watcher.handle_group(msg, "123")
+                return buf.getvalue()
+
+            logged = _logged(_NS(id="30", content="zzbodyzz @helper hi",
+                                 attachments=[], reference=None,
+                                 author=_NS(id=111, bot=False), webhook_id=None))
+            check("user fanout logs one line", len(logged.splitlines()), 1)
+            check("user fanout log has ids",
+                  ("channel=123" in logged, "msg=30" in logged), (True, True))
+            check("user fanout log has what ran",
+                  "ran=channel:123,mention:helper" in logged, True)
+            check("user fanout log hides the text", "zzbodyzz" in logged, False)
+
+            logged = _logged(_post("31", "zzbodyzz @bots @ghost @helper",
+                                   "bots", "w1"))
+            check("bot fanout logs one line", len(logged.splitlines()), 1)
+            check("bot fanout log has ids",
+                  ("channel=123" in logged, "msg=31" in logged), (True, True))
+            check("bot fanout log has what ran",
+                  "ran=mention:helper" in logged, True)
+            check("bot fanout log gives skip reasons",
+                  ("channel command (bot post)" in logged,
+                   "self mention bots" in logged,
+                   "unknown mentions 1" in logged), (True, True, True))
+            check("bot fanout log hides the text", "zzbodyzz" in logged, False)
+
+            # An unregistered mention name is body text, so only its count
+            # reaches the journal.
+            logged = _logged(_post("33", "@user:hunter2 @nodename hi",
+                                   "bots", "w1"))
+            check("unknown names stay out of the log",
+                  ("hunter2" in logged, "nodename" in logged), (False, False))
+            check("unknown names counted", "unknown mentions 2" in logged, True)
+
+            # A bot mentioning itself is a self mention even when its own
+            # name is not registered.
+            tool.save_registry({"channels": {}, "mentions": {"helper": "echo m"}})
+            logged = _logged(_post("34", "@bots hi", "bots", "w1"))
+            check("unregistered self mention named",
+                  ("self mention bots" in logged, "unknown mentions" in logged),
+                  (True, False))
+            check("self mention runs nothing", "ran=none" in logged, True)
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": mentions})
+
+            tool.Watcher.log_fanout = lambda *args: None
+
             tool.save_registry({"channels": {}, "mentions": {}})
             calls.clear()
             check("unknown channel silent",
@@ -522,6 +570,7 @@ def main():
                 return _NS(returncode=1)
 
             tool.subprocess.run = _fail_run
+            tool.Watcher.log_fanout = real_fanout
             fail_watcher = tool.Watcher(111)
             calls.clear()
             buf = io.StringIO()
@@ -531,10 +580,14 @@ def main():
                         reference=None, author=_NS(id=111, bot=False),
                         webhook_id=None), "123")
             logged = buf.getvalue()
-            check("failing run logs one line",
-                  ("command failed" in logged and len(logged.strip().splitlines()) >= 1),
-                  True)
+            check("failing run logs one line per command",
+                  len([line for line in logged.splitlines()
+                       if "command failed" in line]), 2)
             check("failing run still tries mention", len(calls), 2)
+            check("failed commands logged as failed",
+                  ("failed=channel:123,mention:helper" in logged,
+                   "ran=none" in logged), (True, True))
+            tool.Watcher.log_fanout = lambda *args: None
 
             def _boom(cmd, input=None, env=None, timeout=None,
                       stdout=None, stderr=None):
@@ -610,6 +663,7 @@ def main():
                   "discord: unknown op 'watch'")
     finally:
         tool.subprocess.run = _orig_run
+        tool.Watcher.log_fanout = _orig_log_fanout
         if _orig_state is None:
             os.environ.pop("DISCORD_STATE", None)
         else:
@@ -701,9 +755,14 @@ def main():
                         channel=_NS(id="123"), attachments=[],
                         reference=None, author=_NS(id=111, bot=False),
                         webhook_id=None)
-            asyncio.run(guild_client.route_message(good))
+            buf = io.StringIO()
+            with contextlib.redirect_stderr(buf):
+                asyncio.run(guild_client.route_message(good))
             check("guild message dispatches to run_for", list(ran),
                   [("echo chan", "hello", "123")])
+            check("guild message logs its fanout",
+                  ("channel=123" in buf.getvalue(),
+                   "msg=77" in buf.getvalue()), (True, True))
             ran.clear()
             guild_client._connection = _NS(user=_NS(id=999))
             own = _NS(id="78", content="hello",
