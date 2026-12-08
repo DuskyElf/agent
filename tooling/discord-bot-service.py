@@ -33,17 +33,18 @@ Keep the Discord guild gateway connected. This service stays on."
 
     discord-bot-service
 
-One process owns one gateway connection: it runs a registry bash command
-for each new message authored by the user, and the bot's own messages
-are ignored. It never posts command output to Discord.
+One process owns one gateway connection: for the user it runs the
+channel command then any mention commands, and for webhook or bot posts
+only the mentions. It never posts command output to Discord.
 It also answers the `discord` client over a unix socket in the state dir
 (ipc.sock, newline-delimited JSON, one request and one response per
 line): `send` posts one message through the channel bot webhook, `read`
 prints recent messages with ids, authors, times, reply refs and local
 image paths.
 
-The bot watches guild channels for one user. Secrets live in
-~/.pi/user/discord/keys.env, read on every request:
+The bot watches guild channels for one user, plus mentions from other
+bots. Secrets live in ~/.pi/user/discord/keys.env, read on every
+request:
 
     DISCORD_BOT_TOKEN=...
     DISCORD_USER_ID=...
@@ -56,8 +57,10 @@ secrets while its socket answers.
 discord-commands.json in notes/state maps
 channel ids and mention names to bash commands; a corrupt file loads as
 empty and writes are atomic. A user message runs its channel command with
-`sh -c`, the message text on stdin, then each named mention once. A failed
-run logs one line. One forwarder runs at a time per state
+`sh -c`, the message text on stdin, then each named mention once. A
+webhook or bot post runs only the named mentions, never the channel
+command, and a bot's mention of itself is skipped. A failed run logs one
+line. One forwarder runs at a time per state
 dir: a second one exits naming the lock. State lives in
 ~/.pi/agent/.tmp/discord, or DISCORD_STATE elsewhere. Each post that
 reaches Discord also stamps replies.json with that bot's last reply time,
@@ -1045,13 +1048,13 @@ class Watcher:
         return True
 
     def run_for(self, message, channel_id):
-        """Run the channel command plus any mention commands. Returns fired tags."""
-        if getattr(message, "webhook_id", None) is not None:
-            return []
+        """Run the user's channel command then mentions, or a bot's mentions."""
         author = getattr(message, "author", None)
-        if getattr(author, "bot", False):
-            return []
-        if getattr(author, "id", None) != self.user_int:
+        bot_post = (getattr(message, "webhook_id", None) is not None
+                    or getattr(author, "bot", False))
+        from_user = (not bot_post
+                     and getattr(author, "id", None) == self.user_int)
+        if not from_user and not bot_post:
             return []
         text = self.text_of(message)
         if not text:
@@ -1060,12 +1063,17 @@ class Watcher:
         replied_to = getattr(ref, "message_id", None) or "none"
         registry = load_registry()
         fired = []
-        channel_cmd = registry.get("channels", {}).get(str(channel_id))
-        if channel_cmd:
-            self.run_one(channel_cmd, text, str(channel_id), str(message.id),
-                         self.user_int, str(replied_to), "")
-            fired.append(f"channel:{channel_id}")
-        for name in mention_names(text, registry.get("mentions", {})):
+        if from_user:
+            channel_cmd = registry.get("channels", {}).get(str(channel_id))
+            if channel_cmd:
+                self.run_one(channel_cmd, text, str(channel_id), str(message.id),
+                             self.user_int, str(replied_to), "")
+                fired.append(f"channel:{channel_id}")
+        names = mention_names(text, registry.get("mentions", {}))
+        if bot_post:
+            own = str(getattr(author, "name", "") or "").strip().casefold()
+            names = [name for name in names if name.casefold() != own]
+        for name in names:
             cmd = registry["mentions"].get(name)
             if not cmd:
                 continue
@@ -1075,12 +1083,12 @@ class Watcher:
         return fired
 
     def handle_group(self, message, channel_id):
-        """Run one user message from a guild channel."""
+        """Run one guild message: a user's command and mentions, a bot's mentions."""
         return self.run_for(message, str(channel_id))
 
 
 class WatchClient(discord.Client):
-    """The gateway listener: user messages in, nothing else."""
+    """The gateway listener: user messages and bot mentions in."""
 
     def __init__(self, watcher):
         super().__init__(intents=guild_intents())
@@ -1121,6 +1129,7 @@ class WatchClient(discord.Client):
                                    reference=message.reference,
                                    author=SimpleNamespace(
                                        id=author_id,
+                                       name=getattr(author, "name", ""),
                                        bot=getattr(author, "bot", False)),
                                    webhook_id=getattr(message, "webhook_id", None))
         await self.guarded(watcher.handle_group, snapshot, channel_id)

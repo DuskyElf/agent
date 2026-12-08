@@ -4,7 +4,8 @@
     python3 tooling/tests/test-discord-service.py
 
 Registry files, the runner env plus stdin contract, mention scanning,
-gateway bridging, reply context text and URLs, and handle_request need no
+bot and webhook mention dispatch, gateway bridging, reply context text
+and URLs, and handle_request need no
 secrets and open no socket:
 handle_request only reaches Discord through run_gateway, and every case
 below patches run_gateway with a fake client or drives the small async
@@ -429,20 +430,52 @@ def main():
             check("reply_to passes through",
                   calls[0]["env"].get("DISCORD_REPLY_TO"), "99")
 
-            for label, bad in [
-                ("webhook", _NS(id="9", content="hello", attachments=[],
-                                reference=None, author=_NS(id=111, bot=False),
-                                webhook_id="w1")),
-                ("bot", _NS(id="10", content="hello", attachments=[],
-                            reference=None, author=_NS(id=111, bot=True),
-                            webhook_id=None)),
-                ("non-user", _NS(id="11", content="hello", attachments=[],
-                                 reference=None, author=_NS(id=999, bot=False),
-                                 webhook_id=None)),
+            calls.clear()
+            fired = watcher.handle_group(_NS(id="16", content="@helper hi",
+                                            attachments=[], reference=None,
+                                            author=_NS(id=111, bot=False),
+                                            webhook_id=None), "123")
+            check("user message runs channel and mention",
+                  fired, ["channel:123", "mention:helper"])
+            check("user message runs both commands", len(calls), 2)
+
+            non_user = _NS(id="11", content="hello", attachments=[],
+                           reference=None, author=_NS(id=999, bot=False),
+                           webhook_id=None)
+            calls.clear()
+            watcher.handle_group(non_user, "123")
+            check("non-user never triggers", list(calls), [])
+
+            # Webhook and bot posts wake other bots by mention, never the
+            # channel command, and never themselves.
+            mentions = {"helper": "echo mention", "bots": "echo bots"}
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": mentions})
+
+            def _post(msg_id, content, name, webhook_id):
+                return _NS(id=msg_id, content=content, attachments=[],
+                           reference=None,
+                           author=_NS(id=222, name=name, bot=True),
+                           webhook_id=webhook_id)
+
+            for label, post, want in [
+                ("webhook mention", _post("9", "@helper hi", "bots", "w1"),
+                 ["helper"]),
+                ("webhook self mention",
+                 _post("17", "@bots hi @helper", "bots", "w1"), ["helper"]),
+                ("webhook unknown mention",
+                 _post("18", "@ghost hi", "bots", "w1"), []),
+                ("bot author mention", _post("19", "@helper hi", "taskie", None),
+                 ["helper"]),
             ]:
                 calls.clear()
-                watcher.handle_group(bad, "123")
-                check(f"{label} never triggers", list(calls), [])
+                fired = watcher.handle_group(post, "123")
+                check(label, fired, [f"mention:{name}" for name in want])
+                check(f"{label} runs mentions only",
+                      [c["cmd"] for c in calls],
+                      [["sh", "-c", mentions[name]] for name in want])
+                check(f"{label} env",
+                      [c["env"].get("DISCORD_MENTION") for c in calls], want)
 
             tool.save_registry({"channels": {}, "mentions": {}})
             calls.clear()
