@@ -1,5 +1,7 @@
 # git commits
 
+Use before committing.
+
 A commit is a message to whoever reads the log in six months, usually me. It
 says what changed and why it mattered, not which functions moved.
 

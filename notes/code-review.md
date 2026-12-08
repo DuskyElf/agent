@@ -1,5 +1,7 @@
 # code review
 
+Use after a coding task, before calling it done.
+
 We want as many feedback loops as possible, and fresh context review agents are the best way to do that. Especially because the coding agent already assumes its own assumptions, a fresh context could provide insights that one agent couldn't have thought of.
 
 Two-axis review of the changes since a fixed point the user supplies:

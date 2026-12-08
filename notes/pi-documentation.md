@@ -1,5 +1,7 @@
 # Pi documentation
 
+Use when the question is about Pi, its docs, or customizing the harness.
+
 * Pi repo: ~/.nix-profile/lib/node_modules/pi-monorepo/
 * Main documentation: {Pi repo}/README.md
 * Additional docs: {Pi repo}/docs
