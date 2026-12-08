@@ -3,8 +3,8 @@
 # store path. Pi adds that directory to the PATH of every command it runs, so a
 # rebuilt tool is callable by name with no other setup. Run after editing
 # anything here. A rebuild that changes nothing takes a few seconds. When the
-# bridge's own interpreter or source changed, the unit restarts on it, so the
-# live gateway always matches the tree.
+# bridge's or the watcher's own interpreter or source changed, its unit
+# restarts on it, so the live services always match the tree.
 #
 # The out-link is a GC root, and it has to be one: nix-collect-garbage runs
 # daily on this host and would delete wrappers that only an ordinary symlink
@@ -18,6 +18,8 @@ bin="$here/../../bin"
 manifest="$bin/.pi-tools"
 service_link="$bin/discord-bot-service"
 service_unit="discord-heartbeat-bridge.service"
+notify_link="$bin/threads-notify-service"
+notify_unit="threads-notify.service"
 # What the bridge runs now: its interpreter plus a hash of its source. Every
 # wrapper embeds the whole source dir, so comparing links would restart the
 # gateway on any tool edit. The unit restarts below only when this differs.
@@ -30,6 +32,10 @@ service_fingerprint() {
 old_service=""
 if [ -L "$service_link" ]; then
   old_service=$(service_fingerprint "$service_link")
+fi
+old_notify=""
+if [ -L "$notify_link" ]; then
+  old_notify=$(service_fingerprint "$notify_link")
 fi
 root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
 mkdir -p "$(dirname "$root")" "$bin"
@@ -52,21 +58,33 @@ for binary in "$built"/*; do
 done
 ls "$built" >"$manifest"
 
-new_service=$(service_fingerprint "$service_link")
-if [ -n "$old_service" ] && [ "$old_service" != "$new_service" ] \
-    && command -v systemctl >/dev/null 2>&1 \
-    && systemctl --user is-active -q "$service_unit" 2>/dev/null; then
-  systemctl --user restart "$service_unit"
-  sock="$HOME/.pi/agent/.tmp/discord/ipc.sock"
-  for _ in $(seq 1 30); do
-    if [ -S "$sock" ]; then
-      break
+restart_service() {
+  old=$1
+  link=$2
+  unit=$3
+  sock=$4
+  name=$5
+  [ -n "$old" ] || return 0
+  [ "$old" != "$(service_fingerprint "$link")" ] || return 0
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl --user is-active -q "$unit" 2>/dev/null || return 0
+  systemctl --user restart "$unit"
+  if [ -n "$sock" ]; then
+    for _ in $(seq 1 30); do
+      if [ -S "$sock" ]; then
+        break
+      fi
+      sleep 1
+    done
+    if [ ! -S "$sock" ]; then
+      echo "build: $name restarted but $sock is missing" >&2
+      exit 1
     fi
-    sleep 1
-  done
-  if [ ! -S "$sock" ]; then
-    echo "build: bridge restarted but $sock is missing" >&2
-    exit 1
   fi
-  echo "build: bridge restarted on the fresh wrapper"
-fi
+  echo "build: $name restarted on the fresh wrapper"
+}
+
+restart_service "$old_service" "$service_link" "$service_unit" \
+  "$HOME/.pi/agent/.tmp/discord/ipc.sock" "bridge"
+restart_service "$old_notify" "$notify_link" "$notify_unit" "" \
+  "thread notify service"

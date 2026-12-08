@@ -5,6 +5,7 @@
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 ../tests/test-fetch.py      the fetch tests, against local servers
 #   python3 ../tests/test-threads.py     the threads state, launch, schedule and flag tests, no server
+#   python3 ../tests/test-thread-notify.py  the completion watcher and CLI flags, fake MCP only
 #   python3 ../tests/test-discord.py    the thin discord client's local checks, no service
 #   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
 #   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
@@ -243,6 +244,10 @@ let
     };
     search = mkTool { name = "search"; };
     threads = mkTool { name = "threads"; };
+    # threads-notify-service owns the completion registry and polls T3. The
+    # threads CLI sends it register, list and cancel requests over a 0600
+    # unix socket, so no command runs in the CLI process.
+    threads-notify-service = mkTool { name = "threads-notify-service"; };
     # life is the only Google Workspace tool: calendar events and to-dos in
     # one command, on the pinned gwscli.
     life = mkTool {

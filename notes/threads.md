@@ -13,4 +13,12 @@ How a threads talks to me, and ends in the inbox or in snooze, is in `notes/talk
 Nothing you post where others can read it on GitHub without my say, GitHub Actions' comments aside. Always draft it and show it to me first.
 ^ And check `notes/my-voice-replying-on-github.md` before drafting.
 
+## Completion notifications
+
+`threads notify-me ID -- CMD` registers CMD to run once when ID's run ends. CMD is everything after `--`, stored as one shell command string. Quote shell syntax at the CLI as one argument. `threads start TITLE ... --notify-me CMD` and `threads send ID [MSG] --notify-me CMD` do the same for their dispatched run. All three return immediately; none calls `threads wait` or polls T3 in the CLI. Use `threads notify-me --list` and `threads notify-me --cancel ID` to inspect or remove registrations.
+
+The local `threads-notify-service` owns the registry in `~/.pi/agent/.tmp/threads/notify.json` (0600) and polls T3 through `threads.py`'s own MCP path. It runs CMD through `sh -c`, puts the final assistant message on stdin, and sets THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID. A command string never goes in the service log or in `--list`. Failures are one log line with the exit status, and the registration is removed either way.
+
+A `notify-me` registration for an already-finished thread fires once on the next tick. Start and send registrations wait for the run they dispatched, so the brief idle state before T3 shows a run does not fire early. A terminal status counts even if the daemon missed the running state. The service holds a claim lock across spawn and marks when the child started; after a restart, a started command is not run twice, a live child is left alone, and a claim that never spawned is rearmed.
+
 Read `notes/git-commits.md` before committing code.

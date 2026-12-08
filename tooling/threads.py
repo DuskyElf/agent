@@ -10,14 +10,17 @@ work there.
     threads projects add PATH [--title T] [--create] [--server homelab*|asus]
     threads projects remove PROJECT [--force] [--server homelab*|asus]
     threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
-                          [--heavy] [--mode LEVEL] [--wait]
+                          [--heavy] [--mode LEVEL] [--wait] [--notify-me CMD]
     threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
                           [--wait]
     threads schedule --list [--project P]
     threads schedule --cancel ID
     threads wait ID [--timeout S=120{>0}]
     threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
-    threads send ID [MSG|-] [--fresh] [--wait]
+    threads send ID [MSG|-] [--fresh] [--wait] [--notify-me CMD]
+    threads notify-me ID -- CMD
+    threads notify-me --list
+    threads notify-me --cancel ID
     threads stop ID [--reason R]
     threads settle ID [--reopen]
     threads snooze ID
@@ -35,6 +38,23 @@ homelab first, then asus; 8 characters are enough.
 A launch asks for one of the models each machine lists in
 ~/.pi/user/threads/models.env. `start` reads MACHINE_LIGHT, or MACHINE_HEAVY
 with --heavy. tooling/examples/models.example explains the file.
+
+`notify-me` asks the local watcher daemon to run CMD once when a thread's run
+ends. CMD is everything after `--`, stored as one shell command string. Quote
+shell syntax as one argument. The CLI returns as soon as the daemon accepts
+it; it never waits or polls. Start
+and send take the same command with `--notify-me CMD` and stay non-blocking.
+On completion the daemon runs CMD through `sh -c` with the final message on
+stdin and THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS,
+THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID in the environment. A
+`notify-me` command registered for an already-finished thread fires once on
+the daemon's next tick. A start or send registration waits for the run it
+dispatched, so the brief idle snapshot before a run appears does not count as
+completion. A terminal status counts even if the daemon missed the running
+state. A failed command is logged in one line and removed, never retried.
+`notify-me --list` shows registrations without their commands, and
+`notify-me --cancel ID` removes one. State lives in
+~/.pi/agent/.tmp/threads with a 0600 registry.
 
 `activity` prints the newest user-authored item across homelab and asus: its age,
 the machine and short thread id, and the item's time, as in
@@ -100,6 +120,7 @@ import concurrent.futures
 import json
 import os
 import re
+import shlex
 import socket
 import sys
 import time
@@ -159,6 +180,9 @@ SHORT = 8
 # can type is the symlink in ~/.pi/agent/bin.
 BIN = "~/.pi/agent/bin"
 SELF = BIN + "/threads"
+# The watcher owns this directory and its 0600 registry. An override is only
+# for tests and other local runs, never for public output.
+NOTIFY_STATE = Path.home() / ".pi" / "agent" / ".tmp" / "threads"
 MODELS_FILE = Path.home() / ".pi" / "user" / "threads" / "models.env"
 # Sources, not binaries: the example files stay in the working tree.
 MODELS_EXAMPLE = "~/.pi/agent/tooling/examples/models.example"
@@ -905,6 +929,122 @@ def one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def notify_state_dir() -> Path:
+    """The watcher's state directory, overridable only for local runs."""
+    override = os.environ.get("THREADS_NOTIFY_STATE_DIR")
+    return Path(override) if override else NOTIFY_STATE
+
+
+def notify_socket() -> Path:
+    return notify_state_dir() / "notify.sock"
+
+
+def notify_request(op: str, **payload) -> dict:
+    """One newline-delimited JSON request to the local watcher daemon.
+
+    The daemon owns the registry, so this client only sends a request and
+    reads one reply. Nothing here polls T3, runs the command, or prints the
+    command string.
+    """
+    path = notify_socket()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(2)
+            connection.connect(str(path))
+            connection.sendall((json.dumps({"op": op, **payload}) + "\n").encode())
+            with connection.makefile("rb") as stream:
+                line = stream.readline()
+    except OSError as error:
+        raise t3mcp.Failure(
+            f"threads-notify-service is not answering at {path}: {error}"
+        )
+    try:
+        answer = json.loads(line)
+    except ValueError as error:
+        raise t3mcp.Failure(f"threads-notify-service sent a bad reply: {error}")
+    if not isinstance(answer, dict) or not answer.get("ok"):
+        detail = answer.get("error") if isinstance(answer, dict) else None
+        raise t3mcp.Failure(one_line(str(detail or "unknown watcher error")))
+    return answer
+
+
+def notify_register(target: str, command: str, wait_for_working: bool = False) -> str:
+    """Ask the daemon to watch target and return the registration id.
+
+    A start or send registers before its run is visible. wait_for_working
+    keeps that registration from firing on the idle snapshot T3 can show in
+    the moment between dispatch and the run.
+    """
+    if not isinstance(target, str) or not target.strip():
+        raise Usage("notify-me needs a thread id")
+    if not isinstance(command, str) or not command.strip():
+        raise Usage("notify-me needs a command")
+    return notify_request(
+        "register",
+        target=target.strip(),
+        command=command,
+        waitForWorking=bool(wait_for_working),
+    )["id"]
+
+
+def register_requested(args, target: str):
+    """Return a watcher failure, or None after registering the command."""
+    if not args.notify_me:
+        return None
+    try:
+        notify_register(target, args.notify_me, wait_for_working=True)
+    except t3mcp.Failure as error:
+        # The launch or send is already delivered. The caller keeps its own
+        # snooze and wait path and folds this miss into the exit status.
+        return error
+    return None
+
+
+def command_notify(args) -> int:
+    """Register, list, or cancel completion notifications."""
+    if args.list:
+        if args.id is not None or args.command or args.cancel is not None:
+            raise Usage("notify-me --list takes no id, command, or --cancel")
+        answer = notify_request("list")
+        rows = [
+            (
+                item["id"][:SHORT],
+                item["target"],
+                item["state"],
+                item["createdAt"],
+            )
+            for item in answer.get("registrations") or []
+        ]
+        if not rows:
+            print("no completion notifications")
+        else:
+            for line in table(rows):
+                print(line)
+        return EXIT_OK
+    if args.cancel is not None:
+        if args.id is not None or args.command:
+            raise Usage("notify-me --cancel ID takes no command")
+        answer = notify_request("cancel", id=args.cancel)
+        print(f"cancelled completion notification {answer['id'][:SHORT]}")
+        return EXIT_OK
+    if args.id is None:
+        raise Usage("notify-me needs ID -- CMD, --list, or --cancel ID")
+    if (
+        not getattr(args, "notify_has_separator", False)
+        and args.command
+        and args.command[0] in ("--list", "--cancel")
+    ):
+        raise Usage("notify-me options go before ID; --list and --cancel are reserved")
+    if not args.command:
+        raise Usage("notify-me needs -- followed by a command")
+    # One quoted argument is the shell text the user wrote. Several words are
+    # joined with quoting so their argument boundaries survive.
+    command = args.command[0] if len(args.command) == 1 else shlex.join(args.command)
+    registration = notify_register(args.id, command)
+    print(f"registered completion notification {registration[:SHORT]} for {args.id}")
+    return EXIT_OK
+
+
 def item_line(item: dict) -> str:
     kind = item.get("type") or "item"
     name = {"user_message": "user", "assistant_message": "assistant"}.get(kind, kind)
@@ -1234,9 +1374,9 @@ async def wait_run(session, thread_id: str, seconds: float, env: str | None = No
     return waited, await last_activity(session, thread_id, env)
 
 
-def exit_of(waited: dict | None, error=None) -> int:
-    """The exit status a waited run deserves."""
-    if error is not None:
+def exit_of(waited: dict | None, error=None, notify_error=None) -> int:
+    """The exit status a waited run deserves, with a watcher miss included."""
+    if error is not None or notify_error is not None:
         return EXIT_FAILED
     if waited is None:
         return EXIT_OK
@@ -1687,11 +1827,16 @@ def command_start(args) -> int:
     arguments = start_arguments(
         machine, args.title, args.task, args.project, args.heavy, mode
     )
+    notify_error = None
 
     def announce(started):
+        nonlocal notify_error
         if not args.json:
             # The id must reach stdout before anything that can hang.
             print(started_line(machine, started), flush=True)
+        if args.notify_me:
+            target = f"{machine}/{started['threadId']}"
+            notify_error = register_requested(args, target)
 
     async def launch(session):
         try:
@@ -1722,6 +1867,8 @@ def command_start(args) -> int:
     started, waited, items, error, warning = answer
     if args.json:
         payload = {"launch": started}
+        if notify_error is not None:
+            payload["notifyError"] = str(notify_error)
         if waited is not None:
             payload.update({"wait": waited, "items": items})
         if warning is not None:
@@ -1729,15 +1876,18 @@ def command_start(args) -> int:
         if error is not None:
             payload["error"] = str(error)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return exit_of(waited, error)
+        return exit_of(waited, error, notify_error)
     if warning is not None:
         print(f"threads: {warning}", file=sys.stderr)
     if error is not None:
         print(f"threads: {error}", file=sys.stderr)
         return EXIT_FAILED
+    if notify_error is not None:
+        print(f"threads: {notify_error}", file=sys.stderr)
     if not args.wait:
-        return EXIT_OK
-    return report_wait(machine, started["threadId"], waited, items)
+        return EXIT_FAILED if notify_error is not None else EXIT_OK
+    status = report_wait(machine, started["threadId"], waited, items)
+    return EXIT_FAILED if notify_error is not None else status
 
 
 def command_wait(args) -> int:
@@ -1902,8 +2052,10 @@ def command_send(args) -> int:
         message = sys.stdin.read()
     if not message.strip():
         raise Usage("send needs a message; it read nothing")
+    notify_error = None
 
     async def action(session, env, machine, thread):
+        nonlocal notify_error
         arguments = send_arguments(thread, message, args.fresh)
         # A send dispatches a run, and dispatch wakes the thread. Restore only
         # the launch's own indefinite snooze: a real wake time belongs to the
@@ -1913,6 +2065,9 @@ def command_send(args) -> int:
         if not args.json:
             # The id must reach stdout before anything that can hang.
             print(f"sent {label(machine, thread['threadId'])}", flush=True)
+        if args.notify_me:
+            target = f"{machine}/{thread['threadId']}"
+            notify_error = register_requested(args, target)
         warning = None
         if mine:
             try:
@@ -1943,6 +2098,8 @@ def command_send(args) -> int:
     )
     if args.json:
         payload = {"send": sent}
+        if notify_error is not None:
+            payload["notifyError"] = str(notify_error)
         if waited is not None:
             payload.update({"wait": waited, "items": items})
         if warning is not None:
@@ -1950,15 +2107,18 @@ def command_send(args) -> int:
         if error is not None:
             payload["error"] = str(error)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
-        return exit_of(waited, error)
+        return exit_of(waited, error, notify_error)
     if warning is not None:
         print(f"threads: {warning}", file=sys.stderr)
     if error is not None:
         print(f"threads: {error}", file=sys.stderr)
         return EXIT_FAILED
+    if notify_error is not None:
+        print(f"threads: {notify_error}", file=sys.stderr)
     if not args.wait:
-        return EXIT_OK
-    return report_wait(machine, thread["threadId"], waited, items)
+        return EXIT_FAILED if notify_error is not None else EXIT_OK
+    status = report_wait(machine, thread["threadId"], waited, items)
+    return EXIT_FAILED if notify_error is not None else status
 
 
 def command_stop(args) -> int:
@@ -2401,11 +2561,21 @@ def parse(argv: list[str]):
     """Parse the command line, reading - for a thread id from stdin."""
     parser = build_parser()
     args = parser.parse_args(argv)
+    args.notify_has_separator = "--" in argv
     if getattr(args, "id", None) == "-":
         args.id = sys.stdin.read().strip()
     if getattr(args, "id", None) is not None and not args.id.strip():
         raise Usage("the id read nothing; pass one, or pipe it to -")
     return args
+
+
+def add_notify_option(parser: argparse.ArgumentParser) -> None:
+    """The one completion-registration flag start and send share."""
+    parser.add_argument(
+        "--notify-me",
+        metavar="CMD",
+        help="run CMD once when the thread finishes, without waiting here",
+    )
 
 
 def add_launch_options(parser: argparse.ArgumentParser) -> None:
@@ -2431,6 +2601,7 @@ def add_launch_options(parser: argparse.ArgumentParser) -> None:
         "is the lowest because T3 has no read-only launch",
     )
     parser.add_argument("--wait", action="store_true", help="wait for the first run")
+    add_notify_option(parser)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -2555,7 +2726,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="start a thread that asks to be snoozed and print its id",
         description="Start a thread and print its id. It asks T3 to snooze it, "
         "out of the user's inbox, until `threads inbox` wakes it. T3 still "
-        "surfaces a pending approval. It uses the light model unless --heavy.",
+        "surfaces a pending approval. It uses the light model unless --heavy. "
+        "--notify-me registers a command for the thread's completion and does "
+        "not wait for the run.",
     )
     add_launch_options(start_parser)
     start_parser.set_defaults(handler=command_start)
@@ -2666,13 +2839,41 @@ def build_parser() -> argparse.ArgumentParser:
     read_parser.set_defaults(handler=command_read)
 
     send_parser = commands.add_parser(
-        "send", parents=[common], help="give a thread more work"
+        "send",
+        parents=[common],
+        help="give a thread more work",
+        description="Send a message and print the thread id. --notify-me CMD "
+        "registers a one-shot completion command and does not wait for the run.",
     )
     send_parser.add_argument("id")
     send_parser.add_argument("message", nargs="?", help="text, or - for stdin")
     send_parser.add_argument("--fresh", action="store_true", help="drop the earlier context")
     send_parser.add_argument("--wait", action="store_true", help="wait for the run")
+    add_notify_option(send_parser)
     send_parser.set_defaults(handler=command_send)
+
+    notify_parser = commands.add_parser(
+        "notify-me",
+        parents=[common],
+        help="run a command when a thread finishes, without waiting here",
+        description="Register CMD to run once when ID's current run finishes. "
+        "CMD is everything after `--`, stored as one shell command string; "
+        "quote shell syntax as one argument. "
+        "The local watcher writes a 0600 registry under "
+        "~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final "
+        "message on stdin and THREAD_* variables in the environment. A thread "
+        "already done fires once on the next tick. --list shows registrations "
+        "without their commands, and --cancel ID removes one.",
+    )
+    notify_parser.add_argument("id", nargs="?", help="thread id prefix, with an optional machine")
+    notify_parser.add_argument(
+        "command", nargs=argparse.REMAINDER, help="-- followed by the shell command to run once"
+    )
+    notify_parser.add_argument("--list", action="store_true", help="list registrations")
+    notify_parser.add_argument(
+        "--cancel", metavar="ID", help="cancel a registration by id prefix"
+    )
+    notify_parser.set_defaults(handler=command_notify)
 
     stop_parser = commands.add_parser(
         "stop", parents=[common], help="stop a thread's running turn"
