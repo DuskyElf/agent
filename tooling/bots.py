@@ -15,7 +15,8 @@
 `list` prints one line per bot plus one line per group channel, each channel
 by its readable name. `CHANNEL` is that name, e.g. `bot-manager`; a numeric
 channel id still resolves, for a channel routes never named.
-`create` provisions one bot channel through the backend, registers
+`create` provisions one bot channel through the backend, launches the bot
+thread on the heavy model, registers
 `bots notify --channel CHANNEL` for the channel plus `bots notify --mention
 NAME` for the bot mention, starts a snoozed thread through threads whose
 first message names notes/bots.md as the system prompt, then maps its
@@ -529,10 +530,14 @@ def bot_wake_message(name, text):
 
 
 def start_bot_thread(project, title, name, threads_mod=None):
-    """A fresh snoozed thread for the bot; its id, or raise BotsFailed."""
+    """A fresh snoozed thread for the bot; its id, or raise BotsFailed.
+
+    Every bot launches heavy: a bot answers in a chat and then works on its
+    job, and the light model is for one-shot CLI work, not a conversation.
+    """
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     try:
-        thread_id = threads_mod.start_thread(project, title, bot_task(name))
+        thread_id = threads_mod.start_thread(project, title, bot_task(name), heavy=True)
     except Exception as exc:
         raise BotsFailed(f"bots: cannot start thread: {one_line(exc)}"[:300])
     if not isinstance(thread_id, str) or not thread_id.strip():
@@ -855,12 +860,13 @@ def reload_model(threads_mod, thread_id):
     """Point the thread at this machine's launch model before a fresh send.
 
     A refresh's fresh send restarts the session but keeps the model the thread
-    launched with, so refresh reads models.env again. Bots launch light, so ask
-    for the light model. model_for owns the file format, on_agent the routing.
+    launched with, so refresh reads models.env again. Bots launch heavy, so a
+    refresh asks for the heavy model too, or it would quietly downgrade the
+    bot. model_for owns the file format, on_agent the routing.
     """
 
     async def action(session, env, machine, thread):
-        selection = threads_mod.model_for(machine, heavy=False)
+        selection = threads_mod.model_for(machine, heavy=True)
         return await threads_mod.call(
             session,
             "t3_thread_configure",

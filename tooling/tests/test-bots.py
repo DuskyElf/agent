@@ -52,8 +52,8 @@ class FakeThreads:
         self.configure_failure = None
         self.machine = "homelab"
 
-    def start_thread(self, project, title, task):
-        self.start_calls.append((project, title, task))
+    def start_thread(self, project, title, task, heavy=False):
+        self.start_calls.append((project, title, task, heavy))
         key = (project, title)
         if key in self.threads:
             return self.threads[key]
@@ -296,6 +296,7 @@ def main():
             check("create keeps the channel id for routing", bot_cid.isdigit(), True)
             kinds = [c[0] for c in fake.calls]
             check("create starts thread", fakes.start_calls[-1][:2], ("homelab agent", "helper"))
+            check("create launches the heavy model", fakes.start_calls[-1][3], True)
             task = fakes.start_calls[-1][2]
             check("create task names bots.md", "notes/bots.md" in task, True)
             check("create task calls bots.md the system prompt",
@@ -636,10 +637,10 @@ def main():
             check("refresh configures through T3", configure_tool, "t3_thread_configure")
             check("refresh configures the bot's thread",
                   configure_args["threadId"], "tid-helper")
-            check("refresh reloads the light model",
-                  configure_args["modelSelection"], {"provider": "pi", "model": "light"})
-            check("refresh reads the bot machine's light key",
-                  list(fakes.model_calls), [("homelab", False)])
+            check("refresh reloads the heavy model",
+                  configure_args["modelSelection"], {"provider": "pi", "model": "heavy"})
+            check("refresh reads the bot machine's heavy key",
+                  list(fakes.model_calls), [("homelab", True)])
             check("refresh leaves the machine routing to on_agent", configure_env, None)
             check("refresh configures before sending",
                   [(event[0], event[1]) for event in fakes.events],
@@ -718,12 +719,12 @@ def main():
             with open(models, encoding="utf-8") as handle:
                 saved_models = handle.read()
             with open(models, "w", encoding="utf-8") as handle:
-                handle.write("HOMELAB_HEAVY=pi/heavy\n")
+                handle.write("HOMELAB_LIGHT=pi/light\n")
             fakes.send_calls.clear()
             code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
             check("refresh model failure refused", code, 1)
             check("refresh model failure one line", len(err.strip().splitlines()), 1)
-            check("refresh model failure names the key", "HOMELAB_LIGHT" in err, True)
+            check("refresh model failure names the key", "HOMELAB_HEAVY" in err, True)
             check("refresh model failure silent stdout", out, "")
             check("refresh model failure sends nothing", list(fakes.send_calls), [])
             with open(models, "w", encoding="utf-8") as handle:

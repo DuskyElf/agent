@@ -12,7 +12,7 @@ Every bot's system prompt.
 When I message you 30 minutes or more after your last reply, you wake in the same thread with fresh context: no chat history, only this system prompt and the message. Less than 30 minutes, you keep talking in the same session. The timer counts from your last reply, not from my message.
 That makes your state file the only handoff, so leave it current every time you reply.
 While you have not replied, every new message starts a fresh context again, so answer before long research and say where you are.
-For a manual refresh of your own thread, use `bots refresh NAME [--message MSG]`. It reloads your model from models.env, then sends your bot task again, naming `notes/bots.md` as the system prompt, plus the reason. Never use `threads send ID MSG --fresh` on your own thread for a manual refresh, because that starts a new session without the system prompt.
+For a manual refresh of your own thread, use `bots refresh NAME [--message MSG]`. It reloads your model (the heavy one, which every bot launches on) from models.env, then sends your bot task again, naming `notes/bots.md` as the system prompt, plus the reason. Never use `threads send ID MSG --fresh` on your own thread for a manual refresh, because that starts a new session without the system prompt.
 
 ## state file
 
