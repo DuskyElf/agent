@@ -6,33 +6,42 @@
     bots retire NAME
     bots refresh NAME [--message MSG]
     bots group create NAME
-    bots group retire ID
-    bots group ID --add BOT
-    bots group ID --remove BOT
-    bots notify --channel CID
+    bots group retire CHANNEL
+    bots group CHANNEL --add BOT
+    bots group CHANNEL --remove BOT
+    bots notify --channel CHANNEL
     bots notify --mention NAME
 
-`list` prints one line per bot plus one line per group channel.
+`list` prints one line per bot plus one line per group channel, each channel
+by its readable name. `CHANNEL` is that name, e.g. `bot-manager`; a numeric
+channel id still resolves, for a channel routes never named.
 `create` provisions one bot channel through the backend, registers
-`bots notify --channel CID` for the channel plus `bots notify --mention NAME`
-for the bot mention, starts a snoozed thread through threads whose first
-message names notes/bots.md as the system prompt, then maps its
+`bots notify --channel CHANNEL` for the channel plus `bots notify --mention
+NAME` for the bot mention, starts a snoozed thread through threads whose
+first message names notes/bots.md as the system prompt, then maps its
 channel id in routes.json and seeds notes/state/bots/NAME.md when missing.
-The seed file also records the thread id, the channel id, and the
-channel handles. `retire` unregisters
+The seed file also records the thread id, the channel name and the group
+names, which are a note for the bot to read: routes.json stays the routing
+truth. `retire` unregisters
 the channel plus the mention, deletes the bot channel through the backend,
 unmaps the bot everywhere, and keeps the state file as history.
-`group create` provisions one group channel with empty membership and
-registers `bin/bots notify --channel CID` for it. `group retire` deletes
-the group channel. `group ID --add/--remove` edits one group channel
-membership through the backend and records each group handle in the bot
-file. `notify` is run by the service for one channel message: it reads the
-text on stdin and sends one forward line per thread. `--channel CID` fans
-out to every member of that channel, `--mention NAME` sends to the named
-bot with the channel read from DISCORD_CHANNEL at fire time. Both modes
-build the same forward line, `[<@820957214264000513> from LABEL][message_id:
-M][replied_to: R]: text`, where LABEL is the channel's bot name, the mention
-name, or the channel id for a group, and one failure never blocks the rest.
+`group create` provisions one group channel with empty membership, records
+its readable name, and registers `bin/bots notify --channel CHANNEL` for it.
+`group retire` deletes the group channel. `group CHANNEL --add/--remove`
+edits one group channel membership through the backend, gives the group
+entry the same avatar as the bot's own channel, and records the group name
+in the bot file. Adding a bot that is already a member re-ensures its entry
+instead of refusing, so the same command repairs a group entry made without
+an avatar. `notify` is run by the service for one channel
+message: it reads the text on stdin and sends one forward line per thread.
+`--channel CHANNEL` fans out to every member of that channel except the bot
+that wrote the message, `--mention NAME` sends to the named bot with the
+channel read from DISCORD_CHANNEL at fire time. Both modes build the same forward line,
+`<@820957214264000513> #CHANNEL@AUTHOR (reply to "QUOTE"): text`, where
+CHANNEL is the channel's readable name and AUTHOR is DISCORD_AUTHOR, the
+poster's name. QUOTE is a short one-line excerpt of the replied-to message,
+from DISCORD_REPLY_TEXT, and is left out when this is no reply. One failure
+never blocks the rest.
 A member whose last reply is 30 minutes old or older is woken with fresh
 context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
@@ -44,8 +53,7 @@ system prompt. Bots must use it for a manual refresh instead of raw
 `threads send ID MSG --fresh`, which omits that prompt.
 On success it prints one confirmation line to stdout. On failure it prints
 nothing there and still reports the error in one line on stderr.
-Unknown bots and duplicate adds fail in one line, removing a non-member
-stays silent. `create` reads an explicit `--avatar` file as bytes locally and
+Unknown bots fail in one line, removing a non-member stays silent. `create` reads an explicit `--avatar` file as bytes locally and
 hands them to the backend; without one it draws a 128px PNG with the local
 `avatar` tool from the bot name and a random style out of beam, bauhaus and
 ring, so a new bot never keeps Discord's placeholder. Uses owned siblings
@@ -53,6 +61,7 @@ threads and discord, no third-party code.
 """
 
 import argparse
+import base64
 import json
 import os
 import random
@@ -63,6 +72,8 @@ import tempfile
 import time
 
 import threads as threads_lib
+
+import channels as channels_lib
 
 import discord as discord_backend
 
@@ -80,7 +91,7 @@ PROJECT_DEFAULT = "homelab agent"
 FRESH_WINDOW_SECONDS = 1800
 MANUAL_REFRESH_MESSAGE = "Manual refresh."
 
-_HANDLES_RE = re.compile(r"<!--\s*bots-handles:\s*(\{.*?\})\s*-->", re.DOTALL)
+_RECORD_RE = re.compile(r"<!--\s*bots-handles:\s*(\{.*?\})\s*-->", re.DOTALL)
 
 
 class BotsFailed(Exception):
@@ -168,7 +179,11 @@ def load_routes(path=None):
                     if name not in seen:
                         seen.add(name)
                         uniq.append(name)
-                channels[cid] = {"bots": uniq, "kind": kind}
+                entry = {"bots": uniq, "kind": kind}
+                name = channels_lib.stored_name(value)
+                if name:
+                    entry["name"] = name
+                channels[cid] = entry
     raw_bots = raw.get("bots")
     bots = {}
     if isinstance(raw_bots, dict):
@@ -201,6 +216,9 @@ def load_routes(path=None):
             thread_id = config.get("thread_id")
             if isinstance(thread_id, str) and thread_id.strip():
                 entry["thread_id"] = thread_id.strip()
+            stored_avatar = config.get("avatar_b64")
+            if avatar_bytes_from_b64(stored_avatar) is not None:
+                entry["avatar_b64"] = stored_avatar.strip()
             bots[name.strip()] = entry
     return {"channels": channels, "bots": bots}
 
@@ -262,10 +280,6 @@ def valid_channel(channel):
     return isinstance(channel, str) and bool(channel.strip()) and channel.strip().isdigit()
 
 
-def slugify(name):
-    return re.sub(r"[^a-z0-9]+", "-", (name or "").strip().lower()).strip("-")
-
-
 def channel_bots(routes, channel_id):
     entry = routes.get("channels", {}).get(str(channel_id))
     if entry is None:
@@ -279,11 +293,20 @@ def channel_bots(routes, channel_id):
     return []
 
 
-def channel_kind(routes, channel_id):
-    entry = routes.get("channels", {}).get(str(channel_id))
-    if isinstance(entry, dict) and entry.get("kind") in ("bot", "group"):
-        return entry["kind"]
-    return "bot"
+def bot_channel_name(routes, name):
+    """The readable name of a bot's own channel, or None."""
+    for cid in bot_channels(routes, name):
+        entry = routes["channels"][cid]
+        if entry.get("kind") == "bot":
+            return channels_lib.channel_name(cid, entry)
+    return None
+
+
+def bot_group_names(routes, name):
+    """The readable names of the group channels one bot is in."""
+    return sorted(channels_lib.channel_name(cid, routes["channels"][cid])
+                  for cid in bot_channels(routes, name)
+                  if routes["channels"][cid].get("kind") == "group")
 
 
 def bot_channels(routes, name):
@@ -296,20 +319,52 @@ def bot_channels(routes, name):
     return sorted(found, key=sort_key)
 
 
-def cid_from_handle(handle):
-    """The routing id inside a backend handle."""
-    try:
-        return discord_backend.cid_from_handle(handle)
-    except Exception:
-        raise BotsFailed("bots: the backend answer was malformed") from None
-
-
 def read_avatar_bytes(path):
     try:
         with open(path, "rb") as handle:
             return handle.read()
     except OSError as exc:
         raise BotsFailed(f"bots: cannot read avatar {path}: {one_line(exc)}"[:300])
+
+
+def avatar_b64_from_bytes(avatar):
+    """The one stored form of a bot's avatar bytes."""
+    if not isinstance(avatar, (bytes, bytearray)):
+        return None
+    return base64.b64encode(bytes(avatar)).decode("ascii")
+
+
+def avatar_bytes_from_b64(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return base64.b64decode(value.strip(), validate=True)
+    except Exception:
+        return None
+
+
+def bot_avatar_b64(routes, name, backend):
+    """A bot's avatar bytes in base64, from routes or its own channel.
+
+    Bots made before routes kept the avatar still have it on their bot
+    channel, so read it there once and reuse the same style in every
+    channel afterwards.
+    """
+    config = routes.get("bots", {}).get(name)
+    if isinstance(config, dict):
+        stored = config.get("avatar_b64")
+        if isinstance(stored, str) and stored.strip():
+            return stored.strip()
+    for cid in bot_channels(routes, name):
+        if routes["channels"][cid].get("kind") != "bot":
+            continue
+        try:
+            recovered = backend.bot_avatar(cid, name)
+        except Exception:
+            continue
+        if isinstance(recovered, str) and recovered.strip():
+            return recovered.strip()
+    return None
 
 
 def pick_avatar_variant():
@@ -356,15 +411,22 @@ def write_avatar_file(name, variant, path):
         raise avatar_error(done.stderr or f"exit {done.returncode}")
 
 
-def read_bot_handles(name):
-    """{"channel": handle_or_None, "groups": {gid: handle}, ...} from the bot file."""
-    found = {"channel": None, "groups": {}, "thread_id": None, "channel_id": None}
+def read_bot_record(name):
+    """{"channel": name_or_None, "groups": [name], "thread_id": id}.
+
+    The record is the comment `bots` writes at the end of the bot file: a
+    note for the bot to read, never the routing truth. routes.json holds
+    that, which is why every write rebuilds the record from routes. A file
+    written before channels had names still holds handles here; the next
+    write replaces them.
+    """
+    found = {"channel": None, "groups": [], "thread_id": None}
     try:
         with open(bot_path(name), encoding="utf-8") as handle:
             text = handle.read()
     except (OSError, UnicodeDecodeError):
         return found
-    match = _HANDLES_RE.search(text)
+    match = _RECORD_RE.search(text)
     if not match:
         return found
     try:
@@ -378,19 +440,20 @@ def read_bot_handles(name):
         found["channel"] = channel.strip()
     groups = raw.get("groups")
     if isinstance(groups, dict):
-        for gid, item in groups.items():
-            if isinstance(gid, str) and gid.strip() and isinstance(item, str) and item.strip():
-                found["groups"][gid.strip()] = item.strip()
+        # The old shape keyed groups by channel id; only the names matter now.
+        found["groups"] = [name for name in groups.values()
+                           if isinstance(name, str) and name.strip()]
+    elif isinstance(groups, list):
+        found["groups"] = [name.strip() for name in groups
+                           if isinstance(name, str) and name.strip()]
     thread_id = raw.get("thread_id")
     if isinstance(thread_id, str) and thread_id.strip():
         found["thread_id"] = thread_id.strip()
-    channel_id = raw.get("channel_id")
-    if isinstance(channel_id, str) and channel_id.strip():
-        found["channel_id"] = channel_id.strip()
     return found
 
 
-def write_bot_handles(name, channel, groups, thread_id=_KEEP, channel_id=_KEEP):
+def write_bot_record(name, channel, groups, thread_id=_KEEP):
+    """Record this bot's channel name, its group names, and its thread id."""
     path = bot_path(name)
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -399,28 +462,22 @@ def write_bot_handles(name, channel, groups, thread_id=_KEEP, channel_id=_KEEP):
             text = handle.read()
     except (OSError, UnicodeDecodeError):
         text = f"# {name}\nNext: fill in your next step.\n"
-    previous = {"thread_id": None, "channel_id": None}
-    match = _HANDLES_RE.search(text)
+    previous = {"thread_id": None}
+    match = _RECORD_RE.search(text)
     if match:
         try:
             raw = json.loads(match.group(1))
             if isinstance(raw, dict):
                 if isinstance(raw.get("thread_id"), str) and raw["thread_id"].strip():
                     previous["thread_id"] = raw["thread_id"].strip()
-                if isinstance(raw.get("channel_id"), str) and raw["channel_id"].strip():
-                    previous["channel_id"] = raw["channel_id"].strip()
         except ValueError:
             pass
     if thread_id is _KEEP:
         thread_id = previous["thread_id"]
-    if channel_id is _KEEP:
-        channel_id = previous["channel_id"]
-    text = _HANDLES_RE.sub("", text).rstrip() + "\n"
-    payload = {"channel": channel, "groups": dict(groups)}
+    text = _RECORD_RE.sub("", text).rstrip() + "\n"
+    payload = {"channel": channel, "groups": sorted(groups)}
     if isinstance(thread_id, str) and thread_id.strip():
         payload["thread_id"] = thread_id.strip()
-    if isinstance(channel_id, str) and channel_id.strip():
-        payload["channel_id"] = channel_id.strip()
     text += "\n<!-- bots-handles: " + json.dumps(payload) + " -->\n"
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as handle:
@@ -440,24 +497,12 @@ def seed_bot_file(name):
     os.replace(tmp, path)
 
 
-def drop_group_from_files(gid):
-    try:
-        names = [entry[:-3] for entry in os.listdir(bots_dir()) if entry.endswith(".md")]
-    except OSError:
-        return
-    for name in names:
-        stored = read_bot_handles(name)
-        if gid in stored["groups"]:
-            del stored["groups"][gid]
-            write_bot_handles(name, stored["channel"], stored["groups"])
-
-
 def backend_error(exc):
     return one_line(str(exc) or "bots: the backend refused the request")[:300]
 
 
-def notify_channel_command(channel_id):
-    return f"{os.path.expanduser('~/.pi/agent/bin/bots')} notify --channel {channel_id.strip()}"
+def notify_channel_command(channel):
+    return f"{os.path.expanduser('~/.pi/agent/bin/bots')} notify --channel {channel.strip()}"
 
 
 def notify_mention_command(name):
@@ -506,20 +551,18 @@ def command_list(_args, backend=None):
     routes = load_routes()
     for name in sorted(routes["bots"]):
         config = routes["bots"][name]
-        channels = bot_channels(routes, name)
+        labels = [channel_label(routes, cid) for cid in bot_channels(routes, name)]
         print(
             f"{name} display={config['display_name']} "
             f"project={config['project']} title={config['title']} "
             f"idle={config['idle_seconds']} "
-            f"channels={','.join(channels) if channels else '-'}"
+            f"channels={','.join(labels) if labels else '-'}"
         )
-    groups = sorted(
-        (cid for cid, entry in routes["channels"].items() if entry.get("kind") == "group"),
-        key=lambda cid: (0, int(cid)) if cid.isdigit() else (1, cid),
-    )
-    for cid in groups:
-        members = channel_bots(routes, cid)
-        print(f"group {cid} bots={','.join(members) if members else '-'}")
+    groups = [(channel_label(routes, cid), channel_bots(routes, cid))
+              for cid, entry in routes["channels"].items()
+              if entry.get("kind") == "group"]
+    for label, members in sorted(groups):
+        print(f"group {label} bots={','.join(members) if members else '-'}")
     return 0
 
 
@@ -527,7 +570,7 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
     backend = backend if backend is not None else discord_backend
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     name = (args.name or "").strip()
-    slug = slugify(name)
+    slug = channels_lib.slugify(name)
     if not slug:
         return fail("bots: channel name is empty")
     if not valid_name(name):
@@ -552,23 +595,22 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
             avatar = render_avatar(name, pick_avatar_variant(), avatar_mod)
     except BotsFailed as exc:
         return fail(str(exc))
+    channel = channels_lib.new_channel_name(name)
     try:
-        handle = backend.create_channel(name, avatar=avatar)
+        cid = backend.create_channel(name, avatar=avatar)
     except Exception as exc:
         return fail(backend_error(exc))
-    if not isinstance(handle, str) or not handle.strip():
+    if not isinstance(cid, str) or not cid.strip():
         return fail("bots: the backend answer was malformed")
-    handle = handle.strip()
-    try:
-        cid = cid_from_handle(handle)
-    except BotsFailed as exc:
-        return fail(str(exc))
-    channel_command = notify_channel_command(cid)
+    cid = cid.strip()
+    if not valid_channel(cid):
+        return fail("bots: the backend answer was malformed")
+    channel_command = notify_channel_command(channel)
     try:
         backend.register_channel(cid, channel_command)
     except Exception as exc:
         try:
-            backend.delete_channel(handle)
+            backend.delete_channel(cid, name)
         except Exception:
             pass
         return fail(backend_error(exc))
@@ -580,7 +622,7 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
         except Exception:
             pass
         try:
-            backend.delete_channel(handle)
+            backend.delete_channel(cid, name)
         except Exception:
             pass
         return fail(backend_error(exc))
@@ -596,7 +638,7 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
         except Exception:
             pass
         try:
-            backend.delete_channel(handle)
+            backend.delete_channel(cid, name)
         except Exception:
             pass
         return fail(str(exc))
@@ -609,11 +651,13 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
             "idle_seconds": idle,
             "thread_id": thread_id,
         }
-        routes["channels"][cid] = {"bots": [name], "kind": "bot"}
+        avatar_b64 = avatar_b64_from_bytes(avatar)
+        if avatar_b64:
+            routes["bots"][name]["avatar_b64"] = avatar_b64
+        routes["channels"][cid] = {"bots": [name], "kind": "bot", "name": channel}
         save_routes(routes)
         seed_bot_file(name)
-        stored = read_bot_handles(name)
-        write_bot_handles(name, handle, stored["groups"], thread_id, cid)
+        write_bot_record(name, channel, [], thread_id)
     except Exception as exc:
         try:
             backend.unregister_mention(name)
@@ -624,11 +668,11 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
         except Exception:
             pass
         try:
-            backend.delete_channel(handle)
+            backend.delete_channel(cid, name)
         except Exception:
             pass
         return fail(backend_error(exc))
-    print(cid)
+    print(channel)
     return 0
 
 
@@ -641,7 +685,7 @@ def command_retire(args, backend=None, threads_mod=None):
     routes = load_routes()
     if name not in routes["bots"]:
         return fail(f"bots: unknown bot {name!r}")
-    stored = read_bot_handles(name)
+    stored = read_bot_record(name)
     owned = [
         cid for cid, entry in routes["channels"].items()
         if entry.get("kind") == "bot" and name in entry.get("bots", [])
@@ -657,22 +701,15 @@ def command_retire(args, backend=None, threads_mod=None):
     except Exception as exc:
         return fail(backend_error(exc))
     for cid in owned:
-        target = cid
         try:
-            if stored["channel"] and cid_from_handle(stored["channel"]) == cid:
-                target = stored["channel"]
-        except BotsFailed:
-            target = cid
-        try:
-            backend.delete_channel(target)
+            backend.delete_channel(cid, name)
         except Exception as exc:
             if is_unknown_error(exc):
                 continue
             return fail(backend_error(exc))
     try:
         for cid in grouped:
-            target = stored["groups"].get(cid, name)
-            backend.group_remove_bot(cid, target)
+            backend.group_remove_bot(cid, name)
     except Exception as exc:
         return fail(backend_error(exc))
     routes = load_routes()
@@ -687,9 +724,7 @@ def command_retire(args, backend=None, threads_mod=None):
             del routes["channels"][cid]
     routes["bots"].pop(name, None)
     save_routes(routes)
-    stored = read_bot_handles(name)
-    kept = {gid: handle for gid, handle in stored["groups"].items() if gid not in grouped}
-    write_bot_handles(name, None, kept, stored["thread_id"], stored["channel_id"])
+    write_bot_record(name, None, [])
     return 0
 
 
@@ -698,19 +733,61 @@ def command_retire(args, backend=None, threads_mod=None):
 FORWARD_MENTION = "<@820957214264000513>"
 
 
-def forward_line(label, text, msg_id, replied_to):
-    return (
-        f"[{FORWARD_MENTION} from {label}]"
-        f"[message_id: {msg_id}][replied_to: {replied_to}]: {text}"
-    )
+# How much of a quoted message a forward line shows before the ellipsis.
+EXCERPT_CHARS = 60
+
+
+def excerpt(text, limit=EXCERPT_CHARS):
+    """A one-line quote-safe clip of a message, or none when unreadable.
+
+    Newlines collapse, the clip ends on a word boundary, and quotes are
+    escaped after the cut so the closing backslash cannot be separated from
+    its quote.
+    """
+    flat = one_line(text) if isinstance(text, str) else ""
+    if not flat:
+        return "none"
+    if len(flat) > limit:
+        cut = flat[:limit]
+        if " " in cut:
+            cut = cut.rsplit(" ", 1)[0]
+        flat = cut + "..."
+    return flat.replace('"', '\\"')
+
+
+def forward_line(label, text, author, reply_text=None):
+    """The one line a bot thread wakes on.
+
+    `#bot-manager@duskyelf (reply to "you accidentally..."): text`. The
+    mention wakes the thread, the label says which channel the message came
+    from, the author says who wrote it, and the excerpt replaces the ids a
+    bot cannot read. reply_text is None when this is not a reply.
+    """
+    head = f"{FORWARD_MENTION} #{label}@{one_line(author) or 'unknown'}"
+    if reply_text is not None:
+        quote = excerpt(reply_text)
+        # A reply whose text could not be read says none, unquoted, so it
+        # never reads as a message that said the word.
+        head = f"{head} (reply to {'none' if quote == 'none' else f'\"{quote}\"'})"
+    return f"{head}: {text}"
 
 
 def channel_label(routes, cid):
-    """The bot name for a bot channel, else the channel id."""
-    names = channel_bots(routes, cid)
-    if channel_kind(routes, cid) == "bot" and names:
-        return names[0]
-    return cid
+    """The readable channel name for one routes channel id."""
+    entry = routes.get("channels", {}).get(str(cid))
+    return channels_lib.channel_name(cid, entry if entry is not None else {})
+
+
+def reply_excerpt_env():
+    """The replied-to text for the forward line, None when this is no reply.
+
+    The service sets DISCORD_REPLY_TO to the id of the message being replied
+    to, or none, and DISCORD_REPLY_TEXT to its text when it could read it.
+    """
+    replied_to = (os.environ.get("DISCORD_REPLY_TO") or "").strip()
+    if not replied_to or replied_to == "none":
+        return None
+    return os.environ.get("DISCORD_REPLY_TEXT") or ""
 
 
 def command_notify(args, threads_mod=None, stdin=None):
@@ -721,7 +798,7 @@ def command_notify(args, threads_mod=None, stdin=None):
     mention = (raw_mention or "").strip() if isinstance(raw_mention, str) else ""
     picked = [value for value in (cid, mention) if value]
     if len(picked) != 1:
-        return fail("bots: notify needs --channel CID or --mention NAME")
+        return fail("bots: notify needs --channel CHANNEL or --mention NAME")
     try:
         source = stdin if stdin is not None else sys.stdin
         text = source.read()
@@ -730,25 +807,28 @@ def command_notify(args, threads_mod=None, stdin=None):
     text = (text or "").strip()
     if not text:
         return 0
-    msg_id = (os.environ.get("DISCORD_MSG_ID") or "none").strip() or "none"
-    replied_to = (os.environ.get("DISCORD_REPLY_TO") or "none").strip() or "none"
+    author = (os.environ.get("DISCORD_AUTHOR") or "").strip() or "unknown"
+    reply_text = reply_excerpt_env()
     routes = load_routes()
     if cid:
-        if not valid_channel(cid):
-            return fail("bots: channel must be a channel id")
-        if cid not in routes["channels"]:
+        found = channels_lib.channel_entry(routes["channels"], cid)
+        if found is None:
             return fail(f"bots: unknown channel {cid!r}")
-        members = list(channel_bots(routes, cid))
-        label = channel_label(routes, cid)
+        channel, entry = found
+        members = channel_bots(routes, channel)
+        label = channels_lib.channel_name(channel, entry)
     else:
         if not valid_name(mention):
             return fail("bots: bot needs a name")
         if mention not in routes["bots"]:
             return fail(f"bots: unknown bot {mention!r}")
-        _ = (os.environ.get("DISCORD_CHANNEL") or "").strip()
+        # A mention can come from any channel, so label that one when routes
+        # knows it and fall back to the bot name otherwise.
+        origin = (os.environ.get("DISCORD_CHANNEL") or "").strip()
         members = [mention]
-        label = mention
-    line = forward_line(label, text, msg_id, replied_to)
+        found = channels_lib.channel_entry(routes["channels"], origin)
+        label = channels_lib.channel_name(*found) if found else mention
+    line = forward_line(label, text, author, reply_text)
     failures = 0
     now = time.time()
     replies = load_replies()
@@ -825,11 +905,8 @@ def command_group(args, backend=None):
         if target == "create":
             return group_create(value, backend)
         return group_retire(value, backend)
-    cid = target
     if value:
         return fail("bots: group needs --add BOT or --remove BOT")
-    if not valid_channel(cid):
-        return fail("bots: channel must be a channel id")
     if (args.add is None) == (args.remove is None):
         return fail("bots: group needs --add BOT or --remove BOT")
     name = ((args.add if args.add is not None else args.remove) or "").strip()
@@ -838,42 +915,40 @@ def command_group(args, backend=None):
     routes = load_routes()
     if name not in routes["bots"]:
         return fail(f"bots: unknown bot {name!r}")
-    if cid not in routes["channels"]:
-        return fail(f"bots: unknown channel {cid!r}")
-    entry = routes["channels"][cid]
+    found = channels_lib.channel_entry(routes["channels"], target)
+    if found is None:
+        return fail(f"bots: unknown channel {target!r}")
+    cid, entry = found
     if entry.get("kind") != "group":
-        return fail(f"bots: channel {cid!r} is not a group channel")
+        return fail(f"bots: channel {target!r} is not a group channel")
     members = list(entry.get("bots", []))
+    label = channels_lib.channel_name(cid, entry)
     if args.add is not None:
-        if name in members:
-            return fail(f"bots: bot {name!r} already in channel {cid!r}")
+        # A member that is already here is re-ensured rather than refused:
+        # the same call repairs a group entry made without the bot's avatar.
+        avatar_b64 = bot_avatar_b64(routes, name, backend)
         try:
-            handle = backend.group_add_bot(cid, name)
+            backend.group_add_bot(cid, name, avatar_bytes_from_b64(avatar_b64))
         except Exception as exc:
             return fail(backend_error(exc))
-        if not isinstance(handle, str) or not handle.strip():
-            return fail("bots: the backend answer was malformed")
-        members.append(name)
-        entry["bots"] = members
+        if avatar_b64:
+            routes["bots"][name]["avatar_b64"] = avatar_b64
+        if name not in members:
+            members.append(name)
+            entry["bots"] = members
         save_routes(routes)
-        stored = read_bot_handles(name)
-        groups = dict(stored["groups"])
-        groups[cid] = handle.strip()
-        write_bot_handles(name, stored["channel"], groups)
+        write_bot_record(name, bot_channel_name(routes, name),
+                         bot_group_names(routes, name))
         return 0
     if name in members:
-        stored = read_bot_handles(name)
-        target_handle = stored["groups"].get(cid, name)
         try:
-            backend.group_remove_bot(cid, target_handle)
+            backend.group_remove_bot(cid, name)
         except Exception as exc:
             return fail(backend_error(exc))
-        members = [m for m in members if m != name]
-        entry["bots"] = members
+        entry["bots"] = [m for m in members if m != name]
         save_routes(routes)
-        groups = dict(stored["groups"])
-        groups.pop(cid, None)
-        write_bot_handles(name, stored["channel"], groups)
+        write_bot_record(name, bot_channel_name(routes, name),
+                         bot_group_names(routes, name))
     return 0
 
 
@@ -882,7 +957,7 @@ def group_create(name, backend=None):
     name = (name or "").strip()
     if not valid_name(name):
         return fail("bots: bot needs a name")
-    slug = slugify(name)
+    slug = channels_lib.slugify(name)
     if not slug:
         return fail("bots: channel name is empty")
     try:
@@ -892,8 +967,9 @@ def group_create(name, backend=None):
     if not isinstance(gid, str) or not gid.strip():
         return fail("bots: the backend answer was malformed")
     gid = gid.strip()
+    channel = channels_lib.new_channel_name(name)
     try:
-        backend.register_channel(gid, notify_channel_command(gid))
+        backend.register_channel(gid, notify_channel_command(channel))
     except Exception as exc:
         try:
             backend.delete_group(gid)
@@ -901,22 +977,22 @@ def group_create(name, backend=None):
             pass
         return fail(backend_error(exc))
     routes = load_routes()
-    routes["channels"][gid] = {"bots": [], "kind": "group"}
+    routes["channels"][gid] = {"bots": [], "kind": "group", "name": channel}
     save_routes(routes)
-    print(gid)
+    print(channel)
     return 0
 
 
-def group_retire(cid, backend=None):
+def group_retire(target, backend=None):
     backend = backend if backend is not None else discord_backend
-    cid = (cid or "").strip()
-    if not valid_channel(cid):
-        return fail("bots: channel must be a channel id")
+    target = (target or "").strip()
     routes = load_routes()
-    if cid not in routes["channels"]:
-        return fail(f"bots: unknown channel {cid!r}")
-    if routes["channels"][cid].get("kind") != "group":
-        return fail(f"bots: channel {cid!r} is not a group channel")
+    found = channels_lib.channel_entry(routes["channels"], target)
+    if found is None:
+        return fail(f"bots: unknown channel {target!r}")
+    cid, entry = found
+    if entry.get("kind") != "group":
+        return fail(f"bots: channel {target!r} is not a group channel")
     try:
         backend.unregister_channel(cid)
     except Exception as exc:
@@ -925,10 +1001,12 @@ def group_retire(cid, backend=None):
         backend.delete_group(cid)
     except Exception as exc:
         return fail(backend_error(exc))
-    routes = load_routes()
+    members = channel_bots(routes, cid)
     routes["channels"].pop(cid, None)
     save_routes(routes)
-    drop_group_from_files(cid)
+    for member in members:
+        write_bot_record(member, bot_channel_name(routes, member),
+                         bot_group_names(routes, member))
     return 0
 
 

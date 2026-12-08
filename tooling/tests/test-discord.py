@@ -114,8 +114,6 @@ def main():
     ).decode("ascii").rstrip("=")
     check("legacy handle still decodes", tool._split_handle(legacy), ("123", "helper"))
     check("plain channel id still decodes", tool._split_handle("123"), ("123", None))
-    check("cid_from_handle reads the same pair",
-          tool.cid_from_handle(short), "1579759082838036560")
     for bad in ("", "   ", ".helper", "abc.", "not-a-handle!!!", "unknown:123"):
         line = caught(tool._split_handle, bad)
         check(f"bad handle {bad!r} is one line",
@@ -378,12 +376,15 @@ def main():
 
     box, seen = backend_roundtrip(_script_roundtrip, tool.create_channel, "helper", avatar=None)
     handle = box.get("value")
-    check("create_channel returns a handle", isinstance(handle, str) and bool(handle), True)
+    check("create_channel returns the channel id", handle, "123")
     check("create_channel passes kind bot", seen[0],
           {"op": "provision.create_channel", "name": "helper", "kind": "bot"})
     check("create_channel ensures webhook", seen[1].get("op"), "provision.ensure_webhook")
     check("no printing on create", isinstance(handle, str), True)
-    box2, seen2 = backend_roundtrip(_script_roundtrip, tool.channel_send, handle, "hi", None, [])
+    check("handle_for builds the send handle", tool.handle_for(handle, "helper"),
+          f"{tool._base36(123)}.helper")
+    send_handle = tool.handle_for(handle, "helper")
+    box2, seen2 = backend_roundtrip(_script_roundtrip, tool.channel_send, send_handle, "hi", None, [])
     check("channel_send roundtrip id", box2.get("value", {}).get("id"), "m1")
     check("channel_send request shape", seen2[0].get("op"), "send")
     check("channel_send carries channel", seen2[0].get("channel"), "123")
@@ -424,10 +425,11 @@ def main():
     check("unsupported reply keeps the service line", str(box.get("error")),
           "discord: reply_to is not supported on bot channels")
 
-    box4, seen4 = backend_roundtrip(_script_roundtrip, tool.delete_channel, handle)
+    box4, seen4 = backend_roundtrip(
+        _script_roundtrip, tool.delete_channel, handle, "helper")
     check("delete_channel ok", "error" not in box4, True)
-    check("delete_channel removes webhook first", seen4[0].get("op"),
-          "provision.delete_webhook")
+    check("delete_channel removes webhook first", seen4[0],
+          {"op": "provision.delete_webhook", "channel": "123", "name": "helper"})
     check("delete_channel removes channel", seen4[1].get("op"), "provision.delete_channel")
     box5, seen5 = backend_roundtrip(_script_roundtrip, tool.create_group, "team")
     check("create_group returns id", box5.get("value"), "123")
@@ -436,20 +438,54 @@ def main():
     group = box5.get("value")
     box6, seen6 = backend_roundtrip(
         _script_roundtrip, tool.group_add_bot, group, "helper", None)
-    add_handle = box6.get("value")
-    check("group_add returns a handle", isinstance(add_handle, str) and bool(add_handle), True)
-    check("group_add ensures webhook", seen6[0].get("op"), "provision.ensure_webhook")
+    check("group_add returns nothing to keep", box6.get("value"), None)
+    check("group_add ensures the entry", seen6[0].get("op"), "provision.ensure_webhook")
     box7, seen7 = backend_roundtrip(
-        _script_roundtrip, tool.group_remove_bot, group, add_handle)
+        _script_roundtrip, tool.group_remove_bot, group, "helper")
     check("group_remove ok", "error" not in box7, True)
     check("group_remove deletes webhook", seen7[0].get("op"), "provision.delete_webhook")
     box9, seen9 = backend_roundtrip(
         _script_roundtrip, tool.group_remove_bot, group, "helper2.0")
-    check("group_remove keeps a dotted bare name", "error" not in box9, True)
-    check("group_remove does not split a bare name",
+    check("group_remove takes a dotted name as it is", "error" not in box9, True)
+    check("group_remove never parses a handle out of a name",
           (seen9[0].get("channel"), seen9[0].get("name")), (group, "helper2.0"))
+    box15, _ = backend_roundtrip(
+        _script_roundtrip, tool.group_remove_bot, group, "team helper")
+    check("a whitespace name is refused", str(box15.get("error")),
+          "discord: bad webhook name 'team helper'")
     box8, _ = backend_roundtrip(_script_roundtrip, tool.delete_group, group)
     check("delete_group ok", "error" not in box8, True)
+
+    # The routes the service answers with, and the avatar it reads back.
+    def _script_routes(req, _n):
+        if req.get("op") == "routes.channels":
+            return {"ok": True, "channels": {"123": {"name": "bot-manager",
+                                                    "kind": "bot", "bots": ["bots"]}}}
+        if req.get("op") == "provision.webhook_avatar":
+            return {"ok": True, "avatar_b64": "aGk="}
+        return {"ok": False, "error": "discord: unknown op"}
+
+    box10, seen10 = backend_roundtrip(_script_routes, tool.channel_list)
+    check("channel_list returns the routes map", box10.get("value"),
+          {"123": {"name": "bot-manager", "kind": "bot", "bots": ["bots"]}})
+    check("channel_list asks for the routes", seen10[0], {"op": "routes.channels"})
+    box11, seen11 = backend_roundtrip(_script_routes, tool.bot_avatar, "123", "bots")
+    check("bot_avatar reads the stored avatar", box11.get("value"), "aGk=")
+    check("bot_avatar names the channel and webhook",
+          (seen11[0].get("op"), seen11[0].get("channel"), seen11[0].get("name")),
+          ("provision.webhook_avatar", "123", "bots"))
+    box12, _ = backend_roundtrip(
+        lambda req, _n: {"ok": True, "channels": ["nope"]}, tool.channel_list)
+    check("a malformed channels answer is refused", str(box12.get("error")),
+          "discord: the channels answer was malformed")
+    box13, _ = backend_roundtrip(
+        lambda req, _n: {"ok": False, "error": "discord: service is busy"},
+        tool.channel_list)
+    check("a refused channels answer keeps the service line",
+          str(box13.get("error")), "discord: service is busy")
+    box14, _ = backend_roundtrip(
+        lambda req, _n: {"ok": True, "avatar_b64": None}, tool.bot_avatar, "123", "bots")
+    check("a channel without an avatar reads None", box14.get("value"), None)
 
     def _script_refuse(req, _n):
         if req.get("op") == "provision.create_channel":
@@ -485,18 +521,23 @@ def main():
         except Exception as exc:  # noqa: BLE001
             err2 = type(exc).__name__ + ":" + str(exc)
         check("send down raises ServiceDown", err2.startswith("ServiceDown:"), True)
+    for bad in ("not-a-handle!!!", "unknown:123"):
+        try:
+            tool.delete_channel(bad, "helper")
+            line = ""
+        except Exception as exc:  # noqa: BLE001
+            line = str(exc)
+        check(f"bad channel {bad!r} is one line",
+              (line.startswith("discord: channel must be a channel id"),
+               len(line.splitlines())), (True, 1))
     try:
-        tool.delete_channel("not-a-handle!!!")
-        bad = ""
+        tool.delete_channel("123", "team helper")
+        line = ""
     except Exception as exc:  # noqa: BLE001
-        bad = str(exc)
-    check("bad handle is a plain error", "bad handle" in bad, True)
-    try:
-        tool.delete_channel("unknown:123")
-        bad_prefix = ""
-    except Exception as exc:  # noqa: BLE001
-        bad_prefix = str(exc)
-    check("unknown prefix refused in one line", ("bad handle" in bad_prefix, len(bad_prefix.splitlines())), (True, 1))
+        line = str(exc)
+    check("a bad webhook name is one line",
+          (line.startswith("discord: bad webhook name"), len(line.splitlines())),
+          (True, 1))
 
     def _script_registry(req, _n):
         if req.get("op") in ("registry.register_channel",

@@ -1,26 +1,33 @@
 """Backend interface. bots.py and bot-cli.py import this module and call only
 these functions, never the transport underneath. A future backend speaks
-the same names with its own handles.
+the same names with its own channels.
 
-    group = create_group(name)
-    handle = create_channel(name, avatar=None)
-    delete_group(group)
-    delete_channel(handle)
-    handle = group_add_bot(group, name, avatar=None)
-    group_remove_bot(group, handle)
+    channel = create_group(name)
+    channel = create_channel(name, avatar=None)
+    delete_group(channel)
+    delete_channel(channel, name)
+    group_add_bot(group, name, avatar=None)
+    group_remove_bot(group, name)
+    avatar_b64 = bot_avatar(channel, name)
     answer = channel_send(handle, text, reply_to=None, file_paths=None)
     answer = channel_read(handle, limit=10, before=None)
     text, url = channel_reply_context(handle, reply_to)
+    handle = handle_for(channel_id, webhook_name)
+    channels = channel_list()
     register_channel(channel, command)
     unregister_channel(channel)
     register_mention(name, command)
     unregister_mention(name)
     answer = list_registrations()
 
-A handle is the channel id in base36, a dot, then the webhook name; the
-name may contain dots, so split at the first one. Handles written before
-that format are base64 JSON and still decode. Store handles and pass them
-back; parsing stays in this module. Unknown handles fail in one line.
+Channels travel as ids and bot names; only the send path needs a handle,
+and `handle_for` builds one. A handle is the channel id in base36, a dot,
+then the webhook name; the name may contain dots, so split at the first
+one. Handles written before that format are base64 JSON and still decode.
+Parsing stays in this module, and an unknown handle fails in one line.
+
+`channel_list` is the routes channel map the service routes with, each
+entry carrying the readable `name` a human uses, its `kind` and its bots.
 Service errors raise RuntimeError, a dead service raises ServiceDown. No
 function here prints.
 
@@ -262,11 +269,6 @@ def _split_handle(handle):
     _bad_handle(handle)
 
 
-def cid_from_handle(handle):
-    """The channel id inside a short, legacy or plain handle."""
-    return _split_handle(handle)[0]
-
-
 def _avatar_b64(avatar):
     if avatar is None:
         return None
@@ -276,7 +278,7 @@ def _avatar_b64(avatar):
 
 
 def create_channel(name, avatar=None):
-    """Provision a bot channel plus webhook, returning its handle."""
+    """Provision a bot channel plus its webhook, returning the channel id."""
     avatar_b64 = _avatar_b64(avatar)
     stripped = _webhook_name(name)
     made = _provision({"op": "provision.create_channel",
@@ -287,7 +289,7 @@ def create_channel(name, avatar=None):
     cid = cid.strip()
     _provision({"op": "provision.ensure_webhook", "channel": cid,
                 "name": stripped, "avatar_b64": avatar_b64})
-    return _encode_handle(cid, stripped)
+    return cid
 
 
 def create_group(name):
@@ -300,12 +302,11 @@ def create_group(name):
     return cid.strip()
 
 
-def delete_channel(handle):
-    """Delete a bot channel and its webhook, tolerating what is already gone."""
-    cid, name = _split_handle(handle)
-    if name is not None:
-        _provision({"op": "provision.delete_webhook",
-                    "channel": cid, "name": name})
+def delete_channel(channel, name):
+    """Delete a bot channel and its webhook, quiet about what is already gone."""
+    cid = _need_channel_id(channel)
+    _provision({"op": "provision.delete_webhook", "channel": cid,
+                "name": _webhook_name(name)})
     _provision({"op": "provision.delete_channel", "id": cid})
     return None
 
@@ -318,36 +319,32 @@ def delete_group(group):
 
 
 def group_add_bot(group, name, avatar=None):
-    """Ensure one group webhook, returning its handle."""
+    """Ensure one group webhook, at the bot's own avatar when given."""
     group = _need_channel_id(group)
     avatar_b64 = _avatar_b64(avatar)
     stripped = _webhook_name(name)
     _provision({"op": "provision.ensure_webhook", "channel": group,
                 "name": stripped, "avatar_b64": avatar_b64})
-    return _encode_handle(group, stripped)
+    return None
 
 
-def group_remove_bot(group, handle):
-    """Remove one group webhook, tolerating what is already gone."""
+def bot_avatar(channel, name):
+    """The base64 avatar an existing webhook has, or None."""
+    cid = _need_channel_id(channel)
+    stripped = _webhook_name(name)
+    answer = _provision({"op": "provision.webhook_avatar", "channel": cid,
+                         "name": stripped})
+    avatar_b64 = answer.get("avatar_b64")
+    if not isinstance(avatar_b64, str) or not avatar_b64.strip():
+        return None
+    return avatar_b64.strip()
+
+
+def group_remove_bot(group, name):
+    """Remove one bot's webhook from a group, tolerating what is already gone."""
     group = _need_channel_id(group)
-    try:
-        cid, name = _split_handle(handle)
-        # A bare dotted bot name also parses as base36, so only trust the
-        # split when it names this group and carries a webhook name.
-        if cid != group or name is None:
-            _bad_handle(handle)
-        bot = name
-    except RuntimeError:
-        text = handle.strip() if isinstance(handle, str) else ""
-        if not text or any(part.isspace() for part in text):
-            _bad_handle(handle)
-        if ":" in text or "/" in text or text.isdigit():
-            _bad_handle(handle)
-        bot = text
-    if not isinstance(bot, str) or not bot.strip():
-        raise RuntimeError("discord: bot needs a name")
     _provision({"op": "provision.delete_webhook",
-                "channel": group.strip(), "name": bot.strip()})
+                "channel": group, "name": _webhook_name(name)})
     return None
 
 
@@ -421,6 +418,22 @@ def list_registrations():
             answer.get("mentions"), dict):
         raise RuntimeError("discord: the registrations answer was malformed")
     return answer
+
+
+def handle_for(channel, bot):
+    """The handle for a channel id and the webhook name to post as."""
+    return _encode_handle(channel, bot)
+
+
+def channel_list():
+    """{channel id: {"name", "kind", "bots"}} from the service routes."""
+    answer = exchange({"op": "routes.channels"})
+    if not answer.get("ok"):
+        raise RuntimeError(refused(answer, "channels"))
+    channels = answer.get("channels")
+    if not isinstance(channels, dict):
+        raise RuntimeError("discord: the channels answer was malformed")
+    return channels
 
 
 def channel_send(handle, text, reply_to=None, file_paths=None):

@@ -106,6 +106,8 @@ finally:
 import io
 import subprocess
 
+import channels as channels_lib
+
 def keys_file():
     return os.path.expanduser(os.environ.get("DISCORD_KEYS") or "~/.pi/user/discord/keys.env")
 
@@ -607,7 +609,11 @@ def load_routes(path=None):
                     if name not in seen:
                         seen.add(name)
                         uniq.append(name)
-                channels[cid] = {"bots": uniq, "kind": kind}
+                entry = {"bots": uniq, "kind": kind}
+                stored = value.get("name")
+                if isinstance(stored, str) and stored.strip():
+                    entry["name"] = stored.strip()
+                channels[cid] = entry
     raw_bots = raw.get("bots")
     bots = {}
     if isinstance(raw_bots, dict):
@@ -1116,13 +1122,20 @@ class Watcher:
             return "[attachments: %s]" % ", ".join(names[:5])
         return ""
 
-    def run_one(self, command, text, channel_id, msg_id, author, replied_to, mention=""):
-        """Run one registry command. Never raises; failures log one line."""
+    def run_one(self, command, text, channel_id, msg_id, author, replied_to,
+                reply_text="", mention=""):
+        """Run one registry command. Never raises; failures log one line.
+
+        DISCORD_AUTHOR is the poster's name, the one a forwarded line shows
+        as @author, and DISCORD_REPLY_TEXT is the text of the message being
+        replied to, or "" when it could not be read.
+        """
         env = dict(os.environ)
         env.update({"DISCORD_CHANNEL": str(channel_id),
                     "DISCORD_MSG_ID": str(msg_id),
                     "DISCORD_AUTHOR": str(author),
                     "DISCORD_REPLY_TO": str(replied_to or "none"),
+                    "DISCORD_REPLY_TEXT": reply_text or "",
                     "DISCORD_MENTION": mention or ""})
         try:
             proc = subprocess.run(["sh", "-c", command],
@@ -1165,6 +1178,10 @@ class Watcher:
             return []
         ref = getattr(message, "reference", None)
         replied_to = str(getattr(ref, "message_id", None) or "none")
+        # The service already holds the author's name; a forwarded line shows
+        # it so the bot knows who spoke, not just which account id.
+        name = str(getattr(author, "name", "") or "").strip()
+        reply_text = getattr(message, "reply_text", None) or ""
         registry = load_registry()
         mentions = registry.get("mentions", {})
         fired = []
@@ -1174,28 +1191,40 @@ class Watcher:
 
         def run(tag, command, mention=""):
             if self.run_one(command, text, str(channel_id), str(message.id),
-                            self.user_int, replied_to, mention):
+                            name, replied_to, reply_text, mention):
                 fired.append(tag)
-            else:
-                failed.append(tag)
+                return True
+            failed.append(tag)
+            return False
 
+        # A user's message runs the channel command, which fans out to every
+        # member. A bot's message runs only its mentions, so a bot has to ask
+        # for another bot by name; without that rule bots would answer each
+        # other in a loop.
         channel_cmd = registry.get("channels", {}).get(str(channel_id))
+        fanned_out = False
         if channel_cmd:
             if from_user:
-                run(f"channel:{channel_id}", channel_cmd)
+                fanned_out = run(f"channel:{channel_id}", channel_cmd)
             else:
                 skipped.append("channel command (bot post)")
+        # A mention inside a channel the fan-out already reached would wake
+        # that bot twice for one message.
+        reached = set(channel_members(channel_id)) if fanned_out else set()
         own = str(getattr(author, "name", "") or "").strip()
-        for name in mention_tokens(text):
-            if bot_post and name.casefold() == own.casefold():
+        for token in mention_tokens(text):
+            if bot_post and token.casefold() == own.casefold():
                 # The poster's own name, not the body, so it can be named.
                 skipped.append(f"self mention {one_line(own)}")
                 continue
-            cmd = mentions.get(name)
+            if token in reached:
+                skipped.append(f"mention:{token} (in the channel fan-out)")
+                continue
+            cmd = mentions.get(token)
             if not cmd:
                 unknown += 1
                 continue
-            run(f"mention:{name}", cmd, name)
+            run(f"mention:{token}", cmd, token)
         if unknown:
             # The name itself came from the body, so only count it.
             skipped.append(f"unknown mentions {unknown}")
@@ -1234,6 +1263,26 @@ class WatchClient(discord.Client):
     async def on_message(self, message):
         await self.route_message(message)
 
+    async def reply_text_of(self, message, channel):
+        """The text of the message this one replies to, "" when unreadable.
+
+        The gateway usually attaches the referenced message. When it does not,
+        the reference is fetched, and a failed fetch is no text rather than a
+        failed command.
+        """
+        referenced = getattr(message, "referenced_message", None)
+        if referenced is not None:
+            return getattr(referenced, "content", "") or ""
+        message_id = getattr(getattr(message, "reference", None), "message_id", None)
+        fetch = getattr(channel, "fetch_message", None)
+        if not message_id or fetch is None:
+            return ""
+        try:
+            found = await fetch(int(message_id))
+        except Exception:
+            return ""
+        return getattr(found, "content", "") or ""
+
     async def route_message(self, message):
         watcher = self.watcher
         channel = getattr(message, "channel", None)
@@ -1247,6 +1296,7 @@ class WatchClient(discord.Client):
         snapshot = SimpleNamespace(id=message.id, content=message.content,
                                    attachments=message.attachments,
                                    reference=message.reference,
+                                   reply_text=await self.reply_text_of(message, channel),
                                    author=SimpleNamespace(
                                        id=author_id,
                                        name=getattr(author, "name", ""),
@@ -1599,6 +1649,30 @@ def ipc_registry_list(request):
             "mentions": dict(registry.get("mentions", {}))}
 
 
+def channel_members(channel_id):
+    """The bot names routed to one channel, empty when routes has none."""
+    return channel_bots(load_routes(), str(channel_id))
+
+
+def channels_answer(routes):
+    """The routes channels, each with the readable name it is addressed by.
+
+    The name is resolved here, beside the routing data, so bot-cli and the
+    forwarded line cannot disagree about what a channel is called.
+    """
+    found = {}
+    for cid, entry in routes.get("channels", {}).items():
+        bots = channel_bots(routes, cid)
+        found[cid] = {"name": channels_lib.channel_name(cid, entry),
+                      "kind": entry.get("kind", "bot"),
+                      "bots": bots}
+    return found
+
+
+def ipc_routes_channels(request):
+    return {"ok": True, "channels": channels_answer(load_routes())}
+
+
 def handle_request(request):
     """One reply for one request object, whatever goes wrong inside."""
     if not isinstance(request, dict):
@@ -1620,6 +1694,8 @@ def handle_request(request):
             return ipc_registry_unregister_mention(request)
         if request.get("op") == "registry.list":
             return ipc_registry_list(request)
+        if request.get("op") == "routes.channels":
+            return ipc_routes_channels(request)
         if request.get("op") == "provision.ensure_category":
             return ipc_provision_ensure_category(request)
         if request.get("op") == "provision.create_channel":

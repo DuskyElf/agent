@@ -21,6 +21,7 @@ new routes shapes. No network and no secrets.
 """
 
 import asyncio
+import base64
 import contextlib
 import importlib.util
 import io
@@ -142,8 +143,9 @@ def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None, avatar_mod=N
     return code, out.getvalue(), err.getvalue()
 
 
-def encode_handle(cid, name):
-    return discord_backend._encode_handle(cid, name)
+def notify_group(fake):
+    """The group channel id a FakeBackend made for the last group create."""
+    return str(fake.next_id)
 
 
 class FakeBackend:
@@ -152,13 +154,14 @@ class FakeBackend:
     def __init__(self):
         self.calls = []
         self.next_id = 1000
+        self.avatars = {}
 
     def create_channel(self, name, avatar=None):
         assert isinstance(name, str) and name.strip(), f"bad name {name!r}"
         assert avatar is None or isinstance(avatar, bytes)
         self.calls.append(("create_channel", name, avatar))
         self.next_id += 1
-        return encode_handle(str(self.next_id), name.strip())
+        return str(self.next_id)
 
     def create_group(self, name):
         assert isinstance(name, str) and name.strip(), f"bad name {name!r}"
@@ -166,9 +169,10 @@ class FakeBackend:
         self.next_id += 1
         return str(self.next_id)
 
-    def delete_channel(self, handle):
-        assert isinstance(handle, str) and handle.strip()
-        self.calls.append(("delete_channel", handle))
+    def delete_channel(self, channel, name=None):
+        assert isinstance(channel, str) and channel.strip()
+        assert name is None or (isinstance(name, str) and name.strip())
+        self.calls.append(("delete_channel", channel, name))
         return None
 
     def delete_group(self, group):
@@ -179,13 +183,20 @@ class FakeBackend:
     def group_add_bot(self, group, name, avatar=None):
         assert isinstance(group, str) and group.strip()
         assert isinstance(name, str) and name.strip()
-        self.calls.append(("group_add_bot", group, name))
-        return encode_handle(group.strip(), name.strip())
+        assert avatar is None or isinstance(avatar, bytes)
+        self.calls.append(("group_add_bot", group, name, avatar))
+        return None
 
-    def group_remove_bot(self, group, handle):
+    def bot_avatar(self, channel, name):
+        assert isinstance(channel, str) and channel.strip()
+        assert isinstance(name, str) and name.strip()
+        self.calls.append(("bot_avatar", channel, name))
+        return self.avatars.get((channel, name))
+
+    def group_remove_bot(self, group, name):
         assert isinstance(group, str) and group.strip()
-        assert isinstance(handle, str) and handle.strip()
-        self.calls.append(("group_remove_bot", group, handle))
+        assert isinstance(name, str) and name.strip()
+        self.calls.append(("group_remove_bot", group, name))
         return None
 
     def register_channel(self, channel, command):
@@ -278,8 +289,11 @@ def main():
 
             code, out, err = run_cli(tool, ["create", "helper"], fake, fakes)
             check("create ok", code, 0)
-            bot_cid = out.strip()
-            check("create prints channel id", bot_cid.isdigit(), True)
+            check("create prints the channel name", out.strip(), "helper")
+            routes = tool.load_routes()
+            bot_cid = [cid for cid, entry in routes["channels"].items()
+                       if entry.get("bots") == ["helper"]][0]
+            check("create keeps the channel id for routing", bot_cid.isdigit(), True)
             kinds = [c[0] for c in fake.calls]
             check("create starts thread", fakes.start_calls[-1][:2], ("homelab agent", "helper"))
             task = fakes.start_calls[-1][2]
@@ -295,28 +309,35 @@ def main():
             check("create registers mention", "register_mention" in kinds, True)
             reg_channel = [c for c in fake.calls if c[0] == "register_channel"][0]
             reg_mention = [c for c in fake.calls if c[0] == "register_mention"][0]
-            check("create channel command", reg_channel[2], tool.notify_channel_command(bot_cid))
+            check("create channel command", reg_channel[2],
+                  tool.notify_channel_command("helper"))
+            check("the registration names the channel, not its id",
+                  bot_cid in reg_channel[2], False)
             check("create mention command", reg_mention[2], tool.notify_mention_command("helper"))
             check("create channel id", reg_channel[1], bot_cid)
             check("create mention name", reg_mention[1], "helper")
             check("create draws the default avatar", fake.calls[0][2], fake_png("helper", "ring"))
             check("create hands the bot name and pick to the tool",
                   AVATAR.calls[-1], ("helper", "ring"))
-            routes = tool.load_routes()
-            check("create routes kind bot",
-                  routes["channels"].get(bot_cid), {"bots": ["helper"], "kind": "bot"})
+            check("create stores the readable channel name",
+                  routes["channels"].get(bot_cid),
+                  {"bots": ["helper"], "kind": "bot", "name": "helper"})
             check("create stores thread", routes["bots"]["helper"].get("thread_id"), "tid-helper")
             check("create defaults project",
                   routes["bots"]["helper"]["project"], "homelab agent")
             check("create defaults title", routes["bots"]["helper"]["title"], "helper")
             check("create defaults idle", routes["bots"]["helper"]["idle_seconds"], 600)
+            check("create stores the avatar for every channel",
+                  routes["bots"]["helper"].get("avatar_b64"),
+                  base64.b64encode(fake_png("helper", "ring")).decode("ascii"))
             seed = os.path.join(bots, "helper.md")
             check("create seeds state file", os.path.exists(seed), True)
             with open(seed, encoding="utf-8") as handle:
                 body = handle.read()
-            check("file records channel handle", encode_handle(bot_cid, "helper") in body, True)
-            check("file records thread", "tid-helper" in body, True)
-            check("file records channel id", bot_cid in body, True)
+            check("file records the channel name",
+                  json.loads(tool._RECORD_RE.search(body).group(1)),
+                  {"channel": "helper", "groups": [], "thread_id": "tid-helper"})
+            check("file records no channel id", bot_cid in body, False)
 
             before = len(fake.calls)
             starts = len(fakes.start_calls)
@@ -377,53 +398,69 @@ def main():
             drawn = len(AVATAR.calls)
             code, out, _ = run_cli(tool, ["create", "picbot", "--avatar", good], fake, fakes)
             check("avatar create ok", code, 0)
-            pic_cid = out.strip()
-            check("avatar create channel", pic_cid.isdigit(), True)
+            check("avatar create prints its name", out.strip(), "picbot")
+            pic_cid = [cid for cid, entry in tool.load_routes()["channels"].items()
+                       if entry.get("bots") == ["picbot"]][0]
+            check("avatar create keeps the channel id", pic_cid.isdigit(), True)
             check("avatar bytes handed through", fake.calls[-3][2], b"\x00\x01avatar-bytes\xff")
             check("avatar file skips the generator", len(AVATAR.calls), drawn)
             with open(os.path.join(bots, "picbot.md"), encoding="utf-8") as handle:
                 pic_body = handle.read()
-            check("avatar file records handle",
-                  encode_handle(pic_cid, "picbot") in pic_body, True)
+            check("avatar file records its channel name",
+                  json.loads(tool._RECORD_RE.search(pic_body).group(1))["channel"],
+                  "picbot")
 
             code, out, _ = run_cli(tool, ["group", "create", "team"], fake, fakes)
             check("group create ok", code, 0)
-            group_cid = out.strip()
-            check("group create prints id", group_cid.isdigit(), True)
+            check("group create prints its name", out.strip(), "team")
+            group_cid = [cid for cid, entry in tool.load_routes()["channels"].items()
+                         if entry.get("kind") == "group"][0]
+            check("group create keeps the channel id", group_cid.isdigit(), True)
             check("group create calls backend", fake.calls[-2][0], "create_group")
             check("group create registers notify", fake.calls[-1][0], "register_channel")
-            check("group notify command names channel",
-                  group_cid in fake.calls[-1][2] and "notify --channel" in fake.calls[-1][2], True)
+            check("group notify command names the channel",
+                  fake.calls[-1][2].endswith("notify --channel team"), True)
+            check("group notify command carries no id",
+                  group_cid in fake.calls[-1][2], False)
             check("group notify uses bin path", "bin/bots notify --channel" in fake.calls[-1][2], True)
             check("group notify command channel", fake.calls[-1][1], group_cid)
             routes = tool.load_routes()
             check("group empty membership",
-                  routes["channels"].get(group_cid), {"bots": [], "kind": "group"})
+                  routes["channels"].get(group_cid),
+                  {"bots": [], "kind": "group", "name": "team"})
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", group_cid, "--add", "ghost"], fake, fakes)
+            code, _, err = run_cli(tool, ["group", "team", "--add", "ghost"], fake, fakes)
             check("unknown group add refused", code, 1)
             check("unknown group add one line", len(err.strip().splitlines()), 1)
             check("unknown add before backend", len(fake.calls), before)
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
+            code, _, _ = run_cli(tool, ["group", "team", "--add", "helper"], fake, fakes)
             check("group add ok", code, 0)
             check("group add calls backend", fake.calls[-1][0], "group_add_bot")
+            check("group add reuses the bot avatar", fake.calls[-1][3],
+                  fake_png("helper", "ring"))
             check("group add maps", tool.load_routes()["channels"][group_cid]["bots"],
                   ["helper"])
             with open(seed, encoding="utf-8") as handle:
                 after_add = handle.read()
-            check("file records group handle",
-                  encode_handle(group_cid, "helper") in after_add, True)
+            check("file records the group name",
+                  json.loads(tool._RECORD_RE.search(after_add).group(1))["groups"],
+                  ["team"])
+
+            # Adding a member that is already there re-ensures its entry, so
+            # the same command repairs a group webhook made without an avatar.
+            fake.calls.clear()
+            code, _, err = run_cli(tool, ["group", "team", "--add", "helper"], fake, fakes)
+            check("re-adding a member is not a refusal", (code, err), (0, ""))
+            check("re-adding re-ensures the entry", fake.calls[-1][0], "group_add_bot")
+            check("re-adding keeps the avatar", fake.calls[-1][3],
+                  fake_png("helper", "ring"))
+            check("re-adding leaves one member",
+                  tool.load_routes()["channels"][group_cid]["bots"], ["helper"])
 
             before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
-            check("duplicate group add refused", code, 1)
-            check("duplicate group add one line", len(err.strip().splitlines()), 1)
-            check("duplicate add before backend", len(fake.calls), before)
-
-            before = len(fake.calls)
-            code, _, err = run_cli(tool, ["group", bot_cid, "--add", "helper"], fake, fakes)
+            code, _, err = run_cli(tool, ["group", "helper", "--add", "helper"], fake, fakes)
             check("group add to bot channel refused", code, 1)
             check("group add to bot channel one line", len(err.strip().splitlines()), 1)
             check("group add to bot channel names group", "not a group" in err, True)
@@ -431,11 +468,16 @@ def main():
 
             code, out, _ = run_cli(tool, ["list"], fake, fakes)
             check("list names helper", "helper" in out, True)
-            check("list shows channel", bot_cid in out, True)
-            check("list shows group", f"group {group_cid}" in out, True)
+            check("list shows the channel name", "channels=helper" in out, True)
+            check("list shows the group name", "group team bots=helper" in out, True)
+            check("list prints no channel ids", bot_cid in out or group_cid in out, False)
 
+            # The service passes the poster's name and the replied-to text, so
+            # a forward line reads like a chat line and never like a snowflake.
+            os.environ["DISCORD_AUTHOR"] = "duskyelf"
             os.environ["DISCORD_MSG_ID"] = "m1"
             os.environ["DISCORD_REPLY_TO"] = "none"
+            os.environ.pop("DISCORD_REPLY_TEXT", None)
             os.environ.pop("DISCORD_MENTION", None)
             fakes.send_calls.clear()
             code, out, err = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "hello team")
@@ -445,15 +487,44 @@ def main():
             check("notify one send", len(fakes.send_calls), 1)
             check("notify thread", fakes.send_calls[0][0], "tid-helper")
             check("notify forward line", fakes.send_calls[0][1],
-                  f"[<@820957214264000513> from {group_cid}]"
-                  "[message_id: m1][replied_to: none]: hello team")
+                  "<@820957214264000513> #team@duskyelf: hello team")
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "picbot"], fake, fakes)
+            fakes.send_calls.clear()
+            os.environ["DISCORD_REPLY_TO"] = "r9"
+            os.environ["DISCORD_REPLY_TEXT"] = \
+                "you accidentally replied in the group channel, not yours"
+            code, _, _ = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "sorry")
+            check("reply shows the quoted excerpt", fakes.send_calls[0][1],
+                  "<@820957214264000513> #team@duskyelf "
+                  '(reply to "you accidentally replied in the group channel, not yours"): sorry')
+            # An excerpt cut on a word boundary: the quote stops at a space.
+            check("long excerpts stop on a word",
+                  tool.excerpt("word " * 40), ("word " * 12).strip() + "...")
+            check("an excerpt that fits keeps every word",
+                  tool.excerpt("short enough"), "short enough")
+            check("an excerpt of only spaces is none", tool.excerpt("  \n "), "none")
+            check("an excerpt escapes quotes", tool.excerpt('say "hi" now'),
+                  'say \\"hi\\" now')
+            check("an excerpt flattens newlines", tool.excerpt("one\ntwo\r\nthree"),
+                  "one two three")
+            check("an unreadable reply says none", tool.excerpt(""), "none")
+            check("a reply the service could not read says none, unquoted",
+                  tool.forward_line("helper", "hi", "duskyelf", ""),
+                  "<@820957214264000513> #helper@duskyelf (reply to none): hi")
+            check("no reply shows no parenthetical",
+                  tool.forward_line("helper", "hi", "duskyelf"),
+                  "<@820957214264000513> #helper@duskyelf: hi")
+            check("a missing author still labels", tool.forward_line("helper", "hi", ""),
+                  "<@820957214264000513> #helper@unknown: hi")
+            os.environ.pop("DISCORD_REPLY_TEXT", None)
+
+            code, _, _ = run_cli(tool, ["group", "team", "--add", "picbot"], fake, fakes)
             check("second member add ok", code, 0)
             fakes.failures.add("tid-picbot")
             fakes.send_calls.clear()
             os.environ["DISCORD_MSG_ID"] = "m2"
             os.environ["DISCORD_REPLY_TO"] = "r9"
+            os.environ["DISCORD_REPLY_TEXT"] = "earlier"
             code, out, err = run_cli(tool, ["notify", "--channel", group_cid], fake, fakes, "hi all")
             check("notify skips failures with exit 1", code, 1)
             check("notify still sends other", len(fakes.send_calls), 2)
@@ -471,8 +542,15 @@ def main():
             check("notify mention one send", len(fakes.send_calls), 1)
             check("notify mention target", fakes.send_calls[0][0], "tid-helper")
             check("notify mention forward line", fakes.send_calls[0][1],
-                  "[<@820957214264000513> from helper]"
-                  "[message_id: m3][replied_to: none]: hi mentioned")
+                  "<@820957214264000513> #helper@duskyelf: hi mentioned")
+            # A mention carries the channel it came from, so the bot knows
+            # where to answer even when the bot it names is not the channel.
+            os.environ["DISCORD_CHANNEL"] = group_cid
+            fakes.send_calls.clear()
+            code, _, _ = run_cli(tool, ["notify", "--mention", "helper"], fake, fakes, "over here")
+            check("mention names the channel it came from", fakes.send_calls[0][1],
+                  "<@820957214264000513> #team@duskyelf: over here")
+            os.environ["DISCORD_CHANNEL"] = bot_cid
 
             # A reply 30 minutes old wakes that bot with fresh context in the
             # same thread: the bot task again, then the forward line. A reply
@@ -503,14 +581,12 @@ def main():
                 check("fresh message is the bot task",
                       old[1].startswith(tool.bot_task("helper")), True)
                 check("fresh message keeps the forward line", old[1].endswith(
-                    f"\n\n[<@820957214264000513> from {group_cid}]"
-                    "[message_id: m4][replied_to: none]: still there"), True)
+                    "\n\n<@820957214264000513> #team@duskyelf: still there"), True)
                 check("fresh message names the bot", "`helper` bot" in old[1], True)
                 young = [c for c in fakes.send_calls if c[0] == "tid-picbot"][0]
                 check("notify 29 minutes keeps the session", young[2], False)
                 check("kept session sends the forward line only", young[1],
-                      f"[<@820957214264000513> from {group_cid}]"
-                      "[message_id: m4][replied_to: none]: still there")
+                      "<@820957214264000513> #team@duskyelf: still there")
 
                 clock.now += 1
                 fakes.send_calls.clear()
@@ -678,28 +754,43 @@ def main():
             check("bot channel notify ok", code, 0)
             check("bot channel notify names no group", "not a group" in err, False)
             check("notify non-group before backend", len(fake.calls), before)
-            check("bot channel line names the bot", fakes.send_calls[0][1],
-                  "[<@820957214264000513> from helper]"
-                  "[message_id: m5][replied_to: none]: hi")
+            check("bot channel line names the bot channel", fakes.send_calls[0][1],
+                  "<@820957214264000513> #helper@duskyelf: hi")
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake, fakes)
+            code, _, _ = run_cli(tool, ["group", "team", "--remove", "helper"], fake, fakes)
             check("group remove ok", code, 0)
             check("group remove calls backend", fake.calls[-1][0], "group_remove_bot")
+            check("group remove names the bot", fake.calls[-1][2], "helper")
             check("group remove leaves picbot",
                   tool.load_routes()["channels"][group_cid]["bots"], ["picbot"])
             with open(seed, encoding="utf-8") as handle:
                 after_remove = handle.read()
-            check("file drops group handle",
-                  encode_handle(group_cid, "helper") in after_remove, False)
-            check("file keeps channel handle",
-                  encode_handle(bot_cid, "helper") in after_remove, True)
+            check("file drops the group name",
+                  json.loads(tool._RECORD_RE.search(after_remove).group(1)),
+                  {"channel": "helper", "groups": [], "thread_id": "tid-helper"})
 
             before = len(fake.calls)
-            code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake, fakes)
+            code, _, _ = run_cli(tool, ["group", "team", "--remove", "helper"], fake, fakes)
             check("remove non-member silent 0", code, 0)
             check("remove non-member no backend", len(fake.calls), before)
 
-            code, _, _ = run_cli(tool, ["group", group_cid, "--add", "helper"], fake, fakes)
+            # A bot made before routes kept avatars still gets its own style
+            # in a group: recover it once from its channel webhook.
+            routes = tool.load_routes()
+            routes["bots"]["helper"].pop("avatar_b64", None)
+            tool.save_routes(routes)
+            recovered_b64 = base64.b64encode(fake_png("helper", "beam")).decode("ascii")
+            fake.avatars[(bot_cid, "helper")] = recovered_b64
+            code, _, _ = run_cli(tool, ["group", "team", "--add", "helper"], fake, fakes)
+            check("group add recovers a missing avatar", code, 0)
+            check("recovered avatar is passed", fake.calls[-1][3],
+                  fake_png("helper", "beam"))
+            check("recovered avatar is persisted",
+                  tool.load_routes()["bots"]["helper"]["avatar_b64"], recovered_b64)
+            code, _, _ = run_cli(tool, ["group", "team", "--remove", "helper"], fake, fakes)
+            check("recovered member removes", code, 0)
+
+            code, _, _ = run_cli(tool, ["group", "team", "--add", "helper"], fake, fakes)
             check("re-add ok", code, 0)
             code, out, _ = run_cli(tool, ["group", "create", "team2"], fake, fakes)
             check("second group ok", code, 0)
@@ -722,8 +813,9 @@ def main():
             check("group retire unmaps", group_cid in tool.load_routes()["channels"], False)
             with open(seed, encoding="utf-8") as handle:
                 after_gretire = handle.read()
-            check("group retire drops handle from file",
-                  group_cid in after_gretire, False)
+            check("group retire drops the name from file",
+                  json.loads(tool._RECORD_RE.search(after_gretire).group(1))["groups"],
+                  ["team2"])
 
             before_unreg = len([c for c in fake.calls if c[0].startswith("unregister")])
             code, _, _ = run_cli(tool, ["retire", "helper"], fake, fakes)
@@ -743,8 +835,9 @@ def main():
             check("retire keeps file", os.path.exists(seed), True)
             with open(seed, encoding="utf-8") as handle:
                 after_retire = handle.read()
-            check("retire clears channel handle",
-                  encode_handle(bot_cid, "helper") in after_retire, False)
+            check("retire clears the channel name",
+                  json.loads(tool._RECORD_RE.search(after_retire).group(1))["channel"],
+                  None)
 
             before = len(fake.calls)
             code, _, err = run_cli(tool, ["retire", "nobody"], fake, fakes)
@@ -782,15 +875,59 @@ def main():
                                                 "idle_seconds": 600}}}, handle)
             check("handle keys stay keyed by raw ids",
                   sorted(tool.load_routes()["channels"]), ["124"])
-            check("short handle reads its channel",
-                  tool.cid_from_handle(encode_handle("124", "helper2")), "124")
-            try:
-                tool.cid_from_handle("unknown:123")
-                strict_err = ""
-            except Exception as exc:  # noqa: BLE001
-                strict_err = str(exc)
-            check("unknown prefix refused in one line",
-                  ("malformed" in strict_err, len(strict_err.splitlines())), (True, 1))
+            check("bots.py builds no handles",
+                  "encode_handle" in open(os.path.join(TOOLING, "bots.py"),
+                                          encoding="utf-8").read(), False)
+
+            # A channel name is the public form: readable, stable, and the
+            # same one bot-cli and the forwarded line use.
+            names = tool.channels_lib
+            check("a new bot channel is named after the bot",
+                  names.new_channel_name("helper"), "helper")
+            check("a new group channel is slugged",
+                  names.new_channel_name("Life Calendars"), "life-calendars")
+            check("the bots bot answers in bot-manager",
+                  names.new_channel_name("bots"), "bot-manager")
+            check("a stored name wins", names.channel_name(
+                "1", {"bots": ["helper"], "kind": "bot", "name": "desk"}), "desk")
+            check("a bot channel without a name falls back to its bot",
+                  names.channel_name("1", {"bots": ["helper"], "kind": "bot"}), "helper")
+            check("the bots bot channel falls back to bot-manager",
+                  names.channel_name("1", {"bots": ["bots"], "kind": "bot"}), "bot-manager")
+            check("a group without a name falls back to its members",
+                  names.channel_name("1", {"bots": ["taskie", "bots"], "kind": "group"}),
+                  "taskie-bots")
+            check("an empty channel falls back to its id",
+                  names.channel_name("157", {"bots": [], "kind": "group"}), "157")
+            with open(routes_path, "w", encoding="utf-8") as handle:
+                json.dump({"channels": {
+                    "123": {"bots": ["bots"], "kind": "bot", "name": "bot-manager"},
+                    "124": {"bots": ["taskie", "bots"], "kind": "group",
+                            "name": "taskie-bots"}},
+                    "bots": {"picbot": {"display_name": "picbot",
+                                        "project": "homelab agent",
+                                        "title": "picbot",
+                                        "idle_seconds": 600}}}, handle)
+            loaded = tool.load_routes()["channels"]
+            check("channels name in the routes answer",
+                  names.channel_entry(loaded, "bot-manager")[0], "123")
+            check("a leading # is ignored",
+                  names.channel_entry(loaded, "#bot-manager")[0], "123")
+            check("names compare case-insensitively",
+                  names.channel_entry(loaded, "Bot-Manager")[0], "123")
+            check("a channel id still resolves",
+                  names.channel_entry(loaded, "124")[0], "124")
+            check("an unknown name resolves to nothing",
+                  names.channel_entry(loaded, "nowhere"), None)
+            check("a name with a space is refused",
+                  names.channel_entry(loaded, "taskie bots"), None)
+            code, _, err = run_cli(tool, ["group", "nowhere", "--add", "picbot"], fake, fakes)
+            check("an unknown group name is refused", code, 1)
+            check("the refusal names the channel", "'nowhere'" in err, True)
+            # An id still works as the fallback for a channel routes knows.
+            code, _, err = run_cli(tool, ["group", "123", "--add", "picbot"], fake, fakes)
+            check("a bot channel is still not a group", code, 1)
+            check("the refusal says group", "not a group" in err, True)
         finally:
             tool.pick_avatar_variant = real_picker
             for key in ("DISCORD_STATE", "BOTS_DIR", "THREADS_MODELS", "DISCORD_KEYS",

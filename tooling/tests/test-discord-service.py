@@ -406,7 +406,7 @@ def main():
             check("watcher has no DM error", hasattr(watcher, "dm_error"), False)
             check("watcher has no handle_user", hasattr(watcher, "handle_user"), False)
             msg = _NS(id="7", content="hello", attachments=[],
-                      reference=None, author=_NS(id=111, bot=False),
+                      reference=None, author=_NS(id=111, bot=False, name="duskyelf"),
                       webhook_id=None)
             tool.save_registry({"channels": {"123": "echo chan"},
                                 "mentions": {"helper": "echo mention"}})
@@ -419,17 +419,32 @@ def main():
                                   calls[0]["env"].get("DISCORD_MSG_ID"),
                                   calls[0]["env"].get("DISCORD_AUTHOR"),
                                   calls[0]["env"].get("DISCORD_REPLY_TO"),
+                                  calls[0]["env"].get("DISCORD_REPLY_TEXT"),
                                   calls[0]["env"].get("DISCORD_MENTION")),
-                  ("123", "7", "111", "none", ""))
+                  ("123", "7", "duskyelf", "none", "", ""))
             check("channel timeout", calls[0]["timeout"], 120)
 
             ref_msg = _NS(id="8", content="hi", attachments=[],
                           reference=_NS(message_id="99"),
-                          author=_NS(id=111, bot=False), webhook_id=None)
+                          reply_text="you accidentally replied in the group channel",
+                          author=_NS(id=111, bot=False, name="duskyelf"),
+                          webhook_id=None)
             calls.clear()
             watcher.handle_group(ref_msg, "123")
             check("reply_to passes through",
                   calls[0]["env"].get("DISCORD_REPLY_TO"), "99")
+            check("the replied-to text passes through",
+                  calls[0]["env"].get("DISCORD_REPLY_TEXT"),
+                  "you accidentally replied in the group channel")
+            calls.clear()
+            watcher.handle_group(_NS(id="9", content="hi", attachments=[],
+                                    reference=None,
+                                    author=_NS(id=111, bot=False, name="duskyelf"),
+                                    webhook_id=None), "123")
+            check("no reply passes empty reply text",
+                  calls[0]["env"].get("DISCORD_REPLY_TEXT"), "")
+            check("the author is a name, never an id",
+                  calls[0]["env"].get("DISCORD_AUTHOR"), "duskyelf")
 
             calls.clear()
             fired = watcher.handle_group(_NS(id="16", content="@helper hi",
@@ -477,6 +492,45 @@ def main():
                       [["sh", "-c", mentions[name]] for name in want])
                 check(f"{label} env",
                       [c["env"].get("DISCORD_MENTION") for c in calls], want)
+
+            # A mention inside a channel the fan-out already reached is the
+            # same wake twice, so the channel command stands in for it.
+            tool.save_routes({"channels": {
+                "123": {"bots": ["helper", "bots"], "kind": "group",
+                        "name": "team"}}, "bots": {}})
+            calls.clear()
+            fired = watcher.handle_group(_NS(id="20", content="@helper hi",
+                                            attachments=[], reference=None,
+                                            author=_NS(id=111, bot=False,
+                                                       name="duskyelf"),
+                                            webhook_id=None), "123")
+            check("a mention already in the fan-out is skipped", fired,
+                  ["channel:123"])
+            check("the fan-out alone ran", [c["cmd"] for c in calls],
+                  [["sh", "-c", "echo chan"]])
+            checks_cover = tool.channel_members("123")
+            check("the channel members are the bots in routes", checks_cover,
+                  ["helper", "bots"])
+            check("an unknown channel has no members",
+                  tool.channel_members("999"), [])
+            # A mention of a bot outside the channel still runs on its own.
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": {"helper": "echo mention",
+                                             "bot-manager": "echo outside"}})
+            calls.clear()
+            fired = watcher.handle_group(_NS(id="21", content="@bot-manager hi",
+                                            attachments=[], reference=None,
+                                            author=_NS(id=111, bot=False,
+                                                       name="duskyelf"),
+                                            webhook_id=None), "123")
+            check("a mention outside the channel still runs", fired,
+                  ["channel:123", "mention:bot-manager"])
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": mentions})
+            # Back to no routes at all, which is what the rest of the run
+            # expects when it asserts the channel has no members.
+            if os.path.exists(tool.routes_path()):
+                os.remove(tool.routes_path())
 
             # One stderr line per message: ids, what ran, what was skipped,
             # and never the message text.
@@ -664,6 +718,24 @@ def main():
                   tool.handle_request({"op": "registry.unregister_mention",
                                        "name": " "}),
                   {"ok": False, "error": "discord: name needs a name"})
+            # The channel names bot-cli addresses are resolved here, beside
+            # the routing data, so labels and commands cannot disagree.
+            tool.save_routes({"channels": {
+                "123": {"bots": ["bots"], "kind": "bot", "name": "bot-manager"},
+                "124": {"bots": [], "kind": "group", "name": "taskie"}},
+                "bots": {}})
+            check("routes channels carry readable names",
+                  tool.handle_request({"op": "routes.channels"})["channels"],
+                  {"123": {"name": "bot-manager", "kind": "bot", "bots": ["bots"]},
+                   "124": {"name": "taskie", "kind": "group", "bots": []}})
+            check("a channel without a stored name falls back",
+                  tool.channels_answer({"channels": {
+                      "9": {"bots": ["helper"], "kind": "bot"}}}),
+                  {"9": {"name": "helper", "kind": "bot", "bots": ["helper"]}})
+            check("the bots bot channel falls back to bot-manager",
+                  tool.channels_answer({"channels": {
+                      "9": {"bots": ["bots"], "kind": "bot"}}})["9"]["name"],
+                  "bot-manager")
             check("non-object request", tool.handle_request([1])["error"],
                   "discord: the request was not an object")
             check("unknown op", tool.handle_request({"op": "watch"})["error"],
@@ -760,13 +832,54 @@ def main():
             guild_client._connection = _NS(user=None)
             good = _NS(id="77", content="hello",
                         channel=_NS(id="123"), attachments=[],
-                        reference=None, author=_NS(id=111, bot=False),
+                        reference=None, author=_NS(id=111, bot=False, name="duskyelf"),
                         webhook_id=None)
             buf = io.StringIO()
             with contextlib.redirect_stderr(buf):
                 asyncio.run(guild_client.route_message(good))
             check("guild message dispatches to run_for", list(ran),
                   [("echo chan", "hello", "123")])
+
+            # A reply carries the text it answers: the gateway copy when it is
+            # there, a fetch of the reference when it is not, and nothing when
+            # the fetch fails.
+            async def _reply_text(message):
+                return await guild_client.reply_text_of(message, message.channel)
+            reply = _NS(id="79", content="sorry",
+                        channel=_NS(id="123"), attachments=[],
+                        reference=_NS(message_id="99"),
+                        referenced_message=_NS(id="99", content="you replied in the group"),
+                        author=_NS(id=111, bot=False, name="duskyelf"),
+                        webhook_id=None)
+            check("a reply quotes the gateway copy",
+                  asyncio.run(_reply_text(reply)), "you replied in the group")
+            fetched = []
+
+            class _FetchingChannel:
+                def __init__(self, fail=False):
+                    self.fail = fail
+                async def fetch_message(self, message_id):
+                    fetched.append(message_id)
+                    if self.fail:
+                        raise RuntimeError("HTTP 404")
+                    return _NS(id=message_id, content="the original text")
+
+            reply.channel = _FetchingChannel()
+            reply.referenced_message = None
+            fetched.clear()
+            check("a reply fetches the reference it cannot see",
+                  asyncio.run(_reply_text(reply)), "the original text")
+            check("the fetch asks for the reference id", list(fetched), [99])
+            reply.channel = _FetchingChannel(fail=True)
+            check("a reply that cannot be fetched quotes nothing",
+                  asyncio.run(_reply_text(reply)), "")
+            plain = _NS(id="80", content="hello", channel=_NS(id="123"),
+                        attachments=[], reference=None,
+                        referenced_message=None,
+                        author=_NS(id=111, bot=False, name="duskyelf"),
+                        webhook_id=None)
+            check("a plain message quotes nothing",
+                  asyncio.run(_reply_text(plain)), "")
             check("guild message logs its fanout",
                   ("channel=123" in buf.getvalue(),
                    "msg=77" in buf.getvalue()), (True, True))

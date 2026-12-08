@@ -10,7 +10,7 @@
 #   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
 #   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
 #   python3 ../tests/test-avatar.py    the avatar CLI's PNG output, needs bin/avatar and rsvg-convert
-#   python3 ../tests/test-bot-cli.py    the bot handle CLI over a fake backend, no network
+#   python3 ../tests/test-bot-cli.py    the bot channel forms over a fake backend, no network
 #
 # This directory holds `build` and `default.nix`. The tools live one level up,
 # one `<name>.py` per Python tool, with the tests in `../tests` and the examples
@@ -20,7 +20,9 @@
 # not live here either, build links them into `~/.pi/agent/bin`, which Pi adds
 # to the PATH of every command it runs. To add a Python tool, drop `<name>.py`
 # in place and add one line to `tools` below. A nixpkgs binary is wrapped in
-# the same attrset. Run `build` either way.
+# the same attrset. Shared modules work the same way: channels.py sits beside
+# the tools and the ones that import it find it on their own path. Run `build`
+# either way.
 #
 # Built against `<nixpkgs>` from NIX_PATH, the channel this host already pins,
 # not a flake input, so the interpreter and the browser are the system's.
@@ -261,7 +263,8 @@ let
     # bots provisions channels and wakes bot threads: list, create, retire,
     # refresh, notify and group verbs over routes.json, which the service reads.
     bots = mkTool { name = "bots"; };
-    # bot-cli is what each bot runs: send and read through one saved handle.
+    # bot-cli is what each bot runs: list-channels, then send and read by
+    # readable channel name, posted as the bot calling it.
     bot-cli = mkTool { name = "bot-cli"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
