@@ -69,10 +69,11 @@ project. A same title bound to a different thread is refused, cancel it
 first. The command sends the target thread one message telling it to call
 schedule_task with exactly those arguments and report back, mode auto so an
 idle or snoozed thread starts, and prints the thread link on send. --wait
-blocks on the run end with a bounded wait, then lists that project's tasks
-by title and reports the bound thread, or a still-setting-up line naming
-the thread. --list shows every task with its short id, and --cancel
-TITLE, a short id, or a full id deletes one and settles its thread.
+polls the project's task list for up to 18 seconds because the target thread
+cannot answer while the send request is queued on it. It reports the bound
+thread, or says the task will bind on that thread's next run. --list shows
+every task with its short id, and --cancel TITLE, a short id, or a full id
+deletes one and settles its thread.
 
     threads schedule abc12345 notes/schedules/morning-brief.md 09:00
 
@@ -94,6 +95,7 @@ t3mcp carries the tools this script does not wrap.
 """
 
 import argparse
+import asyncio
 import concurrent.futures
 import json
 import os
@@ -116,6 +118,10 @@ EXIT_RUNNING = 3
 MACHINES = ("homelab", "asus")
 DEFAULT_MACHINE = "homelab"
 WAIT_SECONDS = 120
+# A send wakes the thread, and task creation follows in seconds. A stopped
+# thread can only bind on its next run, so polling longer just holds the CLI.
+SCHEDULE_WAIT_SECONDS = 18
+SCHEDULE_POLL_SECONDS = 2
 TAIL_CHARS = 2000
 # T3 has no snooze without a wake time, so a launched thread asks for a date no
 # run will outlast. `threads inbox` wakes it early. The date also blocks T3's
@@ -734,6 +740,51 @@ def title_matches(tasks: list[dict], title: str, project_id: str) -> list[dict]:
         if task.get("projectId") == project_id
         and (task.get("title") or "").lower() == needle
     ]
+
+
+def bound_to_thread(task: dict | None, thread_id: str) -> bool:
+    """Whether a task names this thread as its binding."""
+    bound = (task or {}).get("boundThreadId")
+    return bool(bound) and bare(bound) == bare(thread_id)
+
+
+def bound_elsewhere(task: dict | None, thread_id: str) -> str | None:
+    """The binding of a task held by another thread, if it has one."""
+    bound = (task or {}).get("boundThreadId")
+    if bound and not bound_to_thread(task, thread_id):
+        return bound
+    return None
+
+
+async def scheduled_tasks_titled(
+    session, project_id: str, title: str, env: str | None = None
+) -> list[dict]:
+    """The project's tasks with this title, as the server lists them now."""
+    payload = await call(
+        session, "list_scheduled_tasks", {"projectId": project_id}, env
+    )
+    return title_matches(payload.get("tasks") or [], title, project_id)
+
+
+async def wait_for_bound_task(
+    session,
+    project_id: str,
+    title: str,
+    thread_id: str,
+    env: str | None = None,
+):
+    """Return the title's bound task, a foreign binding, its last match, or None."""
+    deadline = time.monotonic() + SCHEDULE_WAIT_SECONDS
+    matches = []
+    while True:
+        matches = await scheduled_tasks_titled(session, project_id, title, env)
+        for match in matches:
+            if bound_to_thread(match, thread_id) or bound_elsewhere(match, thread_id):
+                return match
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return matches[0] if matches else None
+        await asyncio.sleep(min(SCHEDULE_POLL_SECONDS, remaining))
 
 
 def task_matches(
@@ -2063,24 +2114,22 @@ def command_schedule(args) -> int:
             "bindToCurrentThread": True,
             "enabled": True,
         }
-        payload = await call(
-            session, "list_scheduled_tasks", {"projectId": project["id"]}, env
+        matches = await scheduled_tasks_titled(
+            session, project["id"], title, env
         )
-        tasks = payload.get("tasks") or []
-        matches = title_matches(tasks, title, project["id"])
         if len(matches) > 1:
             return Problem(
                 f"{len(matches)} scheduled tasks in "
                 f"{project.get('title') or project['id']} are titled {title!r}; "
                 "cancel one first"
             )
+        elsewhere = bound_elsewhere(matches[0] if matches else None, thread_id)
+        if elsewhere:
+            return Problem(
+                f"task {title!r} is already bound to "
+                f"{label(machine, elsewhere)}; cancel it first"
+            )
         if matches:
-            bound = matches[0].get("boundThreadId")
-            if bound and bare(bound) != thread_id:
-                return Problem(
-                    f"task {title!r} is already bound to "
-                    f"{label(machine, bound)}; cancel it first"
-                )
             arguments["scheduledTaskId"] = matches[0]["scheduledTaskId"]
         text = (
             "Call schedule_task with exactly these arguments "
@@ -2127,50 +2176,38 @@ def command_schedule(args) -> int:
             return EXIT_OK
 
     async def follow(session):
-        try:
-            waited, items = await wait_run(session, thread_id, WAIT_SECONDS, env)
-        except t3mcp.Failure as error:
-            return Problem(str(error)), None, None
-        try:
-            payload = await call(
-                session,
-                "list_scheduled_tasks",
-                {"projectId": project["id"]},
-                env,
-            )
-        except t3mcp.Failure as error:
-            return Problem(str(error)), waited, []
-        tasks = title_matches(
-            payload.get("tasks") or [], arguments["title"], project["id"]
+        return await wait_for_bound_task(
+            session, project["id"], arguments["title"], thread_id, env
         )
-        found = tasks[0] if tasks else None
-        return found, waited, items
 
-    found, waited, items = t3mcp.run_mcp(entry, follow)
-    if isinstance(found, Problem):
-        raise Usage(found.message) if "no thread" in found.message else t3mcp.Failure(found.message)
-    if args.json:
-        print(
-            json.dumps(
-                {"wait": waited, "task": found, "items": items},
-                indent=2,
-                ensure_ascii=False,
-            )
+    found = t3mcp.run_mcp(entry, follow)
+    title = arguments["title"]
+    elsewhere = bound_elsewhere(found, thread_id)
+    if elsewhere:
+        raise Usage(
+            f"task {title!r} is bound to {label(machine, elsewhere)}; cancel it first"
         )
-        return exit_of(waited) if found is None else EXIT_OK
-    bound = (found or {}).get("boundThreadId")
-    if bound:
+    if args.json:
+        print(json.dumps({"task": found}, indent=2, ensure_ascii=False))
+        return EXIT_OK
+    thread_label = label(machine, thread_id)
+    if bound_to_thread(found, thread_id):
+        bound = found.get("boundThreadId")
         print(f"scheduled {label(machine, bound)}  {found.get('title') or ''}".rstrip())
         task_link = found.get("link") or link
         if task_link:
             print(task_link)
         return EXIT_OK
-    print(
-        f"still setting up {label(machine, thread_id)} for "
-        f"{arguments['title']!r}; it binds on its next run"
-    )
-    if waited is not None and waited.get("timedOut"):
-        return EXIT_RUNNING
+    if found is None:
+        print(
+            f"no task titled {title!r} appeared in {SCHEDULE_WAIT_SECONDS}s; "
+            f"{thread_label} may still bind it in this run, or on its next run"
+        )
+    else:
+        print(
+            f"task {title!r} exists without a binding to {thread_label}; "
+            "it may bind in this run, or on its next run"
+        )
     return EXIT_OK
 
 
@@ -2534,9 +2571,10 @@ def build_parser() -> argparse.ArgumentParser:
         "against the thread's own project workspaceRoot, and an absolute "
         "path passes through. The thread binds itself with "
         "bindToCurrentThread, so the command sends it the exact "
-        "schedule_task arguments and it reports back. Re-running the same "
-        "title in the same project updates the task. --list shows tasks with "
-        "their short ids, and --cancel deletes one by title or id.",
+        "schedule_task arguments. --wait polls the task list instead of "
+        "waiting on the thread's own run. Re-running the same title in the "
+        "same project updates the task. --list shows tasks with their short "
+        "ids, and --cancel deletes one by title or id.",
         epilog=f"{SCHEDULE_HELP}. Ex: threads schedule abc12345 "
         "notes/schedules/morning-brief.md 09:00.",
     )
@@ -2566,7 +2604,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="machine holding the thread; homelab is the default",
     )
     schedule_parser.add_argument(
-        "--wait", action="store_true", help="wait for the bind run, then report"
+        "--wait", action="store_true", help="poll for the task, then report"
     )
     schedule_parser.add_argument(
         "--list", action="store_true", help="list scheduled tasks"

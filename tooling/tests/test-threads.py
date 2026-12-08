@@ -1453,6 +1453,17 @@ class ScheduleLabels(unittest.TestCase):
         self.assertEqual(threads.schedule_cell(None), "-")
 
 
+class PollClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    async def sleep(self, seconds):
+        self.now += seconds
+
+
 class ScheduleCommand(unittest.TestCase):
     def setUp(self):
         self.calls = []
@@ -1480,8 +1491,11 @@ class ScheduleCommand(unittest.TestCase):
         (self.root / "prompts").mkdir()
         self.prompt = (self.root / "prompts" / "TITLE.md").resolve()
         self.prompt.write_text("Do the thing.\n")
+        self.clock = PollClock()
         self.install(threads, "picked", self.picked)
         self.install(threads, "homelab", self.homelab)
+        self.install(threads, "time", self.clock)
+        self.install(threads, "asyncio", self.clock)
         self.install(
             threads.t3mcp,
             "run_mcp",
@@ -1523,10 +1537,6 @@ class ScheduleCommand(unittest.TestCase):
             return {"tasks": list(self.tasks)}
         if name == "t3_thread_send":
             return {"sequence": 1, "link": self.send_link}
-        if name == "t3_thread_wait":
-            return {"status": "completed", "timedOut": False}
-        if name == "t3_thread_read":
-            return {"items": []}
         if name == "t3_thread_organize":
             return {"sequence": 1}
         if name == "delete_scheduled_task":
@@ -1556,6 +1566,10 @@ class ScheduleCommand(unittest.TestCase):
         sends = [args for name, args in self.calls if name == "t3_thread_send"]
         self.assertEqual(len(sends), 1)
         return sends[0]
+
+    def full_poll_calls(self):
+        """One pre-send lookup plus one at each tick through the deadline."""
+        return 2 + threads.SCHEDULE_WAIT_SECONDS // threads.SCHEDULE_POLL_SECONDS
 
     def test_missing_thread_refused_with_zero_sends(self):
         self.threads_rows = []
@@ -1670,14 +1684,196 @@ class ScheduleCommand(unittest.TestCase):
             [name for name, _ in self.calls].count("list_scheduled_tasks"), 2
         )
         self.assertIn("t3_thread_send", [name for name, _ in self.calls])
-        self.assertIn("t3_thread_wait", [name for name, _ in self.calls])
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
+        self.assertNotIn("t3_thread_read", [name for name, _ in self.calls])
 
-    def test_wait_without_a_bound_task_names_the_thread(self):
+    def test_wait_polls_until_the_task_appears(self):
+        original = self.call_tool
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "TITLE",
+            "projectId": "p1",
+            "boundThreadId": self.thread_id,
+            "link": self.send_link,
+        }
+        lists = []
+
+        async def call_tool(session, name, arguments):
+            if name == "list_scheduled_tasks":
+                lists.append(arguments)
+                if len(lists) == 3:
+                    return {"tasks": [task]}
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
         status = self.capture(self.schedule_argv("--wait"))
 
         self.assertEqual(status, threads.EXIT_OK)
-        self.assertIn("still setting up", self.stdout)
+        self.assertEqual(len(lists), 3)
+        self.assertEqual(lists[0], lists[1])
         self.assertIn(threads.short(self.thread_id), self.stdout)
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
+
+    def test_wait_finds_a_later_duplicate_bound_to_the_thread(self):
+        original = self.call_tool
+        lists = []
+
+        async def call_tool(session, name, arguments):
+            if name == "list_scheduled_tasks":
+                lists.append(arguments)
+                if len(lists) > 1:
+                    return {
+                        "tasks": [
+                            {
+                                "scheduledTaskId": "scheduled-task:other",
+                                "title": "TITLE",
+                                "projectId": "p1",
+                                "boundThreadId": None,
+                            },
+                            {
+                                "scheduledTaskId": "scheduled-task:mine",
+                                "title": "TITLE",
+                                "projectId": "p1",
+                                "boundThreadId": self.thread_id,
+                            },
+                        ]
+                    }
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(len(lists), 2)
+        self.assertIn("scheduled homelab/01234567", self.stdout)
+
+    def test_wait_says_an_unbound_task_binds_on_the_next_run(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": None,
+            }
+        ]
+
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertIn("without a binding to", self.stdout)
+        self.assertIn("next run", self.stdout)
+        self.assertIn(threads.short(self.thread_id), self.stdout)
+        self.assertEqual(self.clock.now, threads.SCHEDULE_WAIT_SECONDS)
+        self.assertEqual(
+            [name for name, _ in self.calls].count("list_scheduled_tasks"),
+            self.full_poll_calls(),
+        )
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
+
+    def test_wait_without_a_task_says_when_polling_stops(self):
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertIn("no task titled 'TITLE' appeared", self.stdout)
+        self.assertIn("next run", self.stdout)
+        self.assertIn(threads.short(self.thread_id), self.stdout)
+        self.assertEqual(self.clock.now, threads.SCHEDULE_WAIT_SECONDS)
+        self.assertEqual(
+            [name for name, _ in self.calls].count("list_scheduled_tasks"),
+            self.full_poll_calls(),
+        )
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
+
+    def test_wait_stops_when_the_deadline_passes(self):
+        original = self.call_tool
+        lists = []
+
+        async def call_tool(session, name, arguments):
+            if name == "list_scheduled_tasks":
+                lists.append(arguments)
+                if len(lists) == 2:
+                    self.clock.now = threads.SCHEDULE_WAIT_SECONDS
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(len(lists), 2)
+        self.assertIn("no task titled 'TITLE' appeared", self.stdout)
+
+    def test_wait_reports_a_task_taken_by_another_thread(self):
+        original = self.call_tool
+        lists = []
+
+        async def call_tool(session, name, arguments):
+            if name == "list_scheduled_tasks":
+                lists.append(arguments)
+                if len(lists) > 1:
+                    return {
+                        "tasks": [
+                            {
+                                "scheduledTaskId": "scheduled-task:1",
+                                "title": "TITLE",
+                                "projectId": "p1",
+                                "boundThreadId": self.other_thread,
+                            }
+                        ]
+                    }
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        with self.assertRaises(threads.Usage) as caught:
+            self.capture(self.schedule_argv("--wait"))
+
+        self.assertIn("bound to homelab/fedcba98", str(caught.exception))
+        self.assertIn("cancel it first", str(caught.exception))
+        self.assertEqual(len(lists), 2)
+
+    def test_wait_poll_failure_surfaces(self):
+        original = self.call_tool
+        lists = []
+
+        async def call_tool(session, name, arguments):
+            if name == "list_scheduled_tasks":
+                lists.append(arguments)
+                if len(lists) > 1:
+                    raise threads.t3mcp.Failure("task list down")
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        with self.assertRaises(threads.t3mcp.Failure) as caught:
+            self.capture(self.schedule_argv("--wait"))
+
+        self.assertIn("task list down", str(caught.exception))
+        self.assertEqual(len(lists), 2)
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
+
+    def test_wait_json_reports_the_task_without_a_run(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread_id,
+            }
+        ]
+
+        status = self.capture(self.schedule_argv("--wait", "--json"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        text = self.stdout.strip()
+        decoder = json.JSONDecoder()
+        _, end = decoder.raw_decode(text)
+        payload, _ = decoder.raw_decode(text[end:].lstrip())
+        self.assertEqual(payload["task"]["scheduledTaskId"], "scheduled-task:1")
+        self.assertNotIn("items", payload)
+        self.assertNotIn("t3_thread_wait", [name for name, _ in self.calls])
 
     def test_absolute_prompt_passes_through(self):
         status = self.capture(
