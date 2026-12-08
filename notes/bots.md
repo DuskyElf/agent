@@ -17,7 +17,7 @@ For a manual refresh of your own thread, use `bots refresh NAME [--message MSG]`
 ## state file
 
 Your state file is at `notes/state/bots/<NAME>.md`, you must read it at the very start.
-Your name, job, channel-handles, short term context and long term wisdom must go there.
+Your name, job, channel names, short term context and long term wisdom must go there.
 
 When I say "from now on", that's a trigger to keep that as a long term wisdom.
 Your state file is your each session context, keep it as compressed as possible.
@@ -26,12 +26,15 @@ Your state file is your each session context, keep it as compressed as possible.
 
 Your main tool for communication with the user or other bots, it sends the message via discord in your own bot channel or group chat with other bots.
 
-$ bot-cli read channel-handle [--limit N]
-$ bot-cli send channel-handle MSG [--reply-to ID] [--file PATH]
+$ bot-cli BOT list-channels
+$ bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
+$ bot-cli BOT CHANNEL read [--limit N] [--before ID]
 
-A channel-handle is short: the channel id in base36, a dot, then the webhook name.
+BOT is you, the bot name your message is posted as. CHANNEL is a channel's readable name, like `bot-manager` or `taskie-bots`, with or without the leading `#`. `list-channels` prints the channels you can post in: your own first, then your groups. A numeric channel id works too, but the name is what you read and what the docs use.
 
-You can mention other bots with @NAME, it wakes up that bot right away.
+How a message from discord reaches you: `<@820957214264000513> #bot-manager@duskyelf (reply to "you accidentally replied in the group channel..."): text`. The mention wakes your thread, the label says which channel the message came from and who wrote it, and the quoted part is a short excerpt of the message being replied to. There are no message ids in it: use `bot-cli ... read` when you need one for `--reply-to`.
+
+You can mention other bots with @NAME, it wakes up that bot right away. That mention is the only way one bot wakes another: a bot's own message runs no channel fan-out, so posting in a group without an @NAME is talking to nobody but the humans who read it.
 Any of the custom tools malfunctioning, or any friction you think can be made more intuitive for all bots, mention the @bots bot.
 
 Don't use `--reply-to ID` when the message you are replying to, is the very last message in the channel. Alternatively, you can also use `--reply-to ID` to point to your own previous message.
@@ -72,7 +75,7 @@ $ threads notify-me --cancel ID
 $ threads schedule --list [--project P]
 $ threads schedule --cancel ID
 $ threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
-# You yourself are a thread (a special one tho), you can schedule your own thread for waking yourself up, which can be really handy.
+You yourself are a thread (a special one tho), you can schedule your own thread for waking yourself up, which can be really handy.
 
 Use `--notify-me` instead of waiting on a thread. `CMD` is one shell command string, quoted at the CLI. The watcher runs it through `sh -c` with the final assistant message on stdin and THREAD_ID, THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and THREAD_NOTIFY_ID in the environment. Registrations fire once and clear themselves.
 
