@@ -4,9 +4,12 @@
     python3 tooling/tests/test-bots.py
 
 Every case points DISCORD_STATE and BOTS_DIR at temp dirs and injects a fake
-backend plus fake threads recording calls and returning canned answers. Covers
+backend plus fake threads recording calls and returning canned answers, and a
+fake avatar tool writing deterministic bytes for each name and variant. Covers
 create provisioning then starting a thread then registering both commands plus routes
-plus file plus ids, thread failure rolling back the channel, avatar bytes
+plus file plus ids, the generated default avatar plus its variant pick, an
+explicit avatar file skipping the generator, a failing generator creating
+nothing, thread failure rolling back the channel, avatar bytes
 handed through, retire unregistering both with the file kept, group create
 registering the notify command plus add plus remove plus retire roundtrips,
 notify fanning out per member with stdin text while one failure never blocks
@@ -65,7 +68,29 @@ def load(fake_threads=None):
     return module
 
 
-def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None):
+def fake_png(name, variant):
+    return b"\x89PNG-fake-" + f"{name}/{variant}".encode("utf-8")
+
+
+class FakeAvatar:
+    """Deterministic PNG bytes per name and variant, every call recorded."""
+
+    def __init__(self):
+        self.calls = []
+        self.failure = None
+
+    def __call__(self, name, variant, path):
+        self.calls.append((name, variant))
+        if self.failure is not None:
+            raise self.failure
+        with open(path, "wb") as handle:
+            handle.write(fake_png(name, variant))
+
+
+AVATAR = FakeAvatar()
+
+
+def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None, avatar_mod=None):
     out = io.StringIO()
     err = io.StringIO()
     saved_out, saved_err, saved_stdin = sys.stdout, sys.stderr, sys.stdin
@@ -73,12 +98,8 @@ def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None):
     if stdin_text is not None:
         sys.stdin = io.StringIO(stdin_text)
     try:
-        if stdin_text is not None and argv and argv[0] == "notify":
-            code = tool.main(argv, backend, threads_mod)
-        elif threads_mod is not None:
-            code = tool.main(argv, backend, threads_mod)
-        else:
-            code = tool.main(argv, backend)
+        code = tool.main(argv, backend, threads_mod,
+                         AVATAR if avatar_mod is None else avatar_mod)
     finally:
         sys.stdout, sys.stderr, sys.stdin = saved_out, saved_err, saved_stdin
     return code, out.getvalue(), err.getvalue()
@@ -174,6 +195,34 @@ def main():
     check("threads used for threads", "start_thread" in text, True)
     check("notify verb exists", "notify" in text, True)
 
+    # The real pick has to draw from the three styles the tool draws, and walk
+    # them rather than pin one. A fake random keeps the test deterministic.
+    class FakeRandom:
+        """Returns each variant in turn and records the pool it was offered."""
+
+        def __init__(self):
+            self.pools = []
+
+        def choice(self, pool):
+            self.pools.append(tuple(pool))
+            return pool[(len(self.pools) - 1) % len(pool)]
+
+    real_picker = tool.pick_avatar_variant
+    real_random = tool.random
+    check("avatar variants are the three drawn styles",
+          tool.AVATAR_VARIANTS, ("beam", "bauhaus", "ring"))
+    shuffler = FakeRandom()
+    tool.random = shuffler
+    try:
+        picks = [tool.pick_avatar_variant() for _ in range(3)]
+    finally:
+        tool.random = real_random
+    check("the pick draws from the three styles", shuffler.pools,
+          [("beam", "bauhaus", "ring")] * 3)
+    check("the pick walks the styles", picks, ["beam", "bauhaus", "ring"])
+    # Every create below runs on one fixed pick, so the expected bytes are known.
+    tool.pick_avatar_variant = lambda: "ring"
+
     with tempfile.TemporaryDirectory() as tmp:
         state = os.path.join(tmp, "discord")
         bots = os.path.join(tmp, "bots")
@@ -210,7 +259,9 @@ def main():
             check("create mention command", reg_mention[2], tool.notify_mention_command("helper"))
             check("create channel id", reg_channel[1], bot_cid)
             check("create mention name", reg_mention[1], "helper")
-            check("create passes no avatar", fake.calls[0][2], None)
+            check("create draws the default avatar", fake.calls[0][2], fake_png("helper", "ring"))
+            check("create hands the bot name and pick to the tool",
+                  AVATAR.calls[-1], ("helper", "ring"))
             routes = tool.load_routes()
             check("create routes kind bot",
                   routes["channels"].get(bot_cid), {"bots": ["helper"], "kind": "bot"})
@@ -257,19 +308,39 @@ def main():
 
             missing = os.path.join(tmp, "missing.png")
             before = len(fake.calls)
+            drawn = len(AVATAR.calls)
             code, _, err = run_cli(tool, ["create", "ghost", "--avatar", missing], fake, fakes)
             check("missing avatar refused", code, 1)
             check("missing avatar one line", len(err.strip().splitlines()), 1)
             check("missing avatar before backend", len(fake.calls), before)
+            check("explicit avatar skips the generator", len(AVATAR.calls), drawn)
+
+            AVATAR.failure = RuntimeError("rsvg-convert: no such file")
+            try:
+                before = len(fake.calls)
+                starts = len(fakes.start_calls)
+                code, out, err = run_cli(tool, ["create", "ghost"], fake, fakes)
+            finally:
+                AVATAR.failure = None
+            check("failed generator refused", code, 1)
+            check("failed generator one line", len(err.strip().splitlines()), 1)
+            check("failed generator names the tool", "avatar tool failed" in err, True)
+            check("failed generator silent stdout", out, "")
+            check("failed generator before backend", len(fake.calls), before)
+            check("failed generator starts no thread", len(fakes.start_calls), starts)
+            check("failed generator stores nothing",
+                  "ghost" in tool.load_routes()["bots"], False)
 
             good = os.path.join(tmp, "good.bin")
             with open(good, "wb") as handle:
                 handle.write(b"\x00\x01avatar-bytes\xff")
+            drawn = len(AVATAR.calls)
             code, out, _ = run_cli(tool, ["create", "picbot", "--avatar", good], fake, fakes)
             check("avatar create ok", code, 0)
             pic_cid = out.strip()
             check("avatar create channel", pic_cid.isdigit(), True)
             check("avatar bytes handed through", fake.calls[-3][2], b"\x00\x01avatar-bytes\xff")
+            check("avatar file skips the generator", len(AVATAR.calls), drawn)
             with open(os.path.join(bots, "picbot.md"), encoding="utf-8") as handle:
                 pic_body = handle.read()
             check("avatar file records handle",
@@ -554,6 +625,7 @@ def main():
             check("unknown prefix refused in one line",
                   ("malformed" in strict_err, len(strict_err.splitlines())), (True, 1))
         finally:
+            tool.pick_avatar_variant = real_picker
             for key in ("DISCORD_STATE", "BOTS_DIR", "DISCORD_KEYS", "DISCORD_GUILD_ID",
                         "DISCORD_MSG_ID", "DISCORD_REPLY_TO", "DISCORD_MENTION"):
                 os.environ.pop(key, None)

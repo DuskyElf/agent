@@ -8,6 +8,7 @@
 #   python3 ../tests/test-discord.py    the thin discord client's local checks, no service
 #   python3 ../tests/test-discord-service.py  the service helpers and request routing, no network
 #   python3 ../tests/test-bots.py       the bots channel mapping CLI, temp state only, no network
+#   python3 ../tests/test-avatar.py    the avatar CLI's PNG output, needs bin/avatar and rsvg-convert
 #   python3 ../tests/test-bot-cli.py    the bot handle CLI over a fake backend, no network
 #
 # This directory holds `build` and `default.nix`. The tools live one level up,
@@ -160,6 +161,8 @@ let
   # `.example` files stay in the working tree, so editing one of them does not
   # change the hash and force every wrapper to rebuild. Nix does not read
   # .gitignore either, so bytecode directories are left out by the same filter.
+  # `avatar` is left out for the same reason: it is the Go module built just
+  # above from its own source, and a Go edit only has to rebuild that one.
   #
   # This keeps whole directories, so a helper module or a package added later
   # still reaches the store. mkTool throws when a declared tool has no source,
@@ -177,6 +180,7 @@ let
         && name != "tests"
         && name != "examples"
         && name != "build"
+        && name != "avatar"
       else
         !(
           name == "default.nix"
@@ -209,7 +213,26 @@ let
         exec ${pythonEnv}/bin/python ${src}/${name}.py "$@"
       '';
 
+  # avatar draws one 128px PNG per bot name from a small Go CLI over the
+  # vendored boring-avatars-go generators (beam, bauhaus, ring) in
+  # tooling/avatar. The module needs nothing outside the standard library, so
+  # vendorHash is null and the build never reaches the network. rsvg-convert
+  # turns the SVG into the PNG, pinned here so the tool has no PATH dependency.
+  avatarCli = pkgs.buildGoModule {
+    pname = "avatar";
+    version = "0.1.0";
+    src = ../avatar;
+    vendorHash = null;
+  };
+  avatar = pkgs.writeShellScript "avatar" ''
+    export RSVG_CONVERT=${pkgs.librsvg}/bin/rsvg-convert
+    exec ${avatarCli}/bin/avatar "$@"
+  '';
+
   tools = {
+    # avatar is the Go CLI behind every bot picture: bots create runs it when
+    # no --avatar file was given. It only needs rsvg-convert, exported above.
+    inherit avatar;
     fetch = mkTool {
       name = "fetch";
       variables = {
@@ -235,8 +258,6 @@ let
     bots = mkTool { name = "bots"; };
     # bot-cli is what each bot runs: send and read through one saved handle.
     bot-cli = mkTool { name = "bot-cli"; };
-    # puck_pfp draws the Discord bot's profile pictures, standard library only.
-    puck_pfp = mkTool { name = "puck_pfp"; };
     t3mcp = mkTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
     # a default, not an override: a notebook at or above cwd still wins.

@@ -35,16 +35,22 @@ context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
 the clock survives a restart of either side.
 Unknown bots and duplicate adds fail in one line, removing a non-member
-stays silent. Avatar files are read as bytes locally and handed to the
-backend. Uses owned siblings threads and discord, no third-party code.
+stays silent. `create` reads an explicit `--avatar` file as bytes locally and
+hands them to the backend; without one it draws a 128px PNG with the local
+`avatar` tool from the bot name and a random style out of beam, bauhaus and
+ring, so a new bot never keeps Discord's placeholder. Uses owned siblings
+threads and discord, no third-party code.
 """
 
 import argparse
 import base64
 import json
 import os
+import random
 import re
+import subprocess
 import sys
+import tempfile
 import time
 
 import threads as threads_lib
@@ -54,6 +60,10 @@ import discord as discord_backend
 sys.dont_write_bytecode = True
 
 IDLE_DEFAULT_SECONDS = 600
+# The styles the local avatar tool draws. Which one a new bot gets is picked
+# here, at create time, so the tool itself stays a plain function of its input.
+AVATAR_VARIANTS = ("beam", "bauhaus", "ring")
+AVATAR_TIMEOUT_SECONDS = 60
 PROJECT_DEFAULT = "homelab agent"
 # A reply this long ago makes the next message wake the thread with fresh
 # context. The bot's state file hands the work over, so its chat history is
@@ -303,6 +313,50 @@ def read_avatar_bytes(path):
         raise BotsFailed(f"bots: cannot read avatar {path}: {one_line(exc)}"[:300])
 
 
+def pick_avatar_variant():
+    """One of AVATAR_VARIANTS, a fresh pick for each new bot."""
+    return random.choice(AVATAR_VARIANTS)
+
+
+def avatar_error(detail):
+    """The one line every avatar failure prints."""
+    return BotsFailed(f"bots: the avatar tool failed: {one_line(detail)}"[:300])
+
+
+def render_avatar(name, variant, avatar_mod=None):
+    """PNG bytes for NAME, drawn by the local avatar tool.
+
+    avatar_mod replaces the tool call in tests: it takes (name, variant,
+    out_path) and writes the PNG itself.
+    """
+    avatar_mod = avatar_mod or write_avatar_file
+    with tempfile.TemporaryDirectory(prefix="bots-avatar-") as outdir:
+        path = os.path.join(outdir, "avatar.png")
+        try:
+            avatar_mod(name, variant, path)
+        except BotsFailed:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one line whatever it was
+            raise avatar_error(exc)
+        return read_avatar_bytes(path)
+
+
+def write_avatar_file(name, variant, path):
+    """Run the avatar tool once, leaving a 128px PNG at PATH."""
+    tool = os.path.expanduser("~/.pi/agent/bin/avatar")
+    try:
+        done = subprocess.run(
+            [tool, name, "--variant", variant, "--out", path],
+            capture_output=True,
+            text=True,
+            timeout=AVATAR_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise BotsFailed(f"bots: cannot run the avatar tool: {one_line(exc)}"[:300])
+    if done.returncode != 0:
+        raise avatar_error(done.stderr or f"exit {done.returncode}")
+
+
 def read_bot_handles(name):
     """{"channel": handle_or_None, "groups": {gid: handle}, ...} from the bot file."""
     found = {"channel": None, "groups": {}, "thread_id": None, "channel_id": None}
@@ -466,7 +520,7 @@ def command_list(_args, backend=None):
     return 0
 
 
-def command_create(args, backend=None, threads_mod=None):
+def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
     backend = backend if backend is not None else discord_backend
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     name = (args.name or "").strip()
@@ -486,12 +540,15 @@ def command_create(args, backend=None, threads_mod=None):
     routes = load_routes()
     if name in routes["bots"]:
         return fail(f"bots: bot {name!r} already exists")
-    avatar = None
-    if getattr(args, "avatar", None):
-        try:
+    # An explicit file wins. Without one the bot gets a generated picture, so
+    # every new bot has an avatar instead of Discord's placeholder.
+    try:
+        if getattr(args, "avatar", None):
             avatar = read_avatar_bytes(args.avatar)
-        except BotsFailed as exc:
-            return fail(str(exc))
+        else:
+            avatar = render_avatar(name, pick_avatar_variant(), avatar_mod)
+    except BotsFailed as exc:
+        return fail(str(exc))
     try:
         handle = backend.create_channel(name, avatar=avatar)
     except Exception as exc:
@@ -810,7 +867,7 @@ def group_retire(cid, backend=None):
     return 0
 
 
-def main(argv=None, backend=None, threads_mod=None):
+def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
     backend = backend if backend is not None else discord_backend
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     parser = argparse.ArgumentParser(prog="bots", description="Provision bots and group channels.")
@@ -820,7 +877,7 @@ def main(argv=None, backend=None, threads_mod=None):
 
     create = sub.add_parser("create", help="provision a bot channel plus backend entry")
     create.add_argument("name", help="the bot name")
-    create.add_argument("--avatar", help="a file handed to the backend as the avatar bytes")
+    create.add_argument("--avatar", help="a file handed to the backend as the avatar bytes (default: drawn by the avatar tool)")
     create.add_argument("--project", help="the agent project (default homelab agent)")
     create.add_argument("--title", help="the agent thread title (default NAME)")
     create.add_argument("--idle", help="idle seconds before a nudge (default 600)")
@@ -842,7 +899,7 @@ def main(argv=None, backend=None, threads_mod=None):
     if args.command == "list":
         return command_list(args, backend)
     if args.command == "create":
-        return command_create(args, backend, threads_mod)
+        return command_create(args, backend, threads_mod, avatar_mod)
     if args.command == "retire":
         return command_retire(args, backend, threads_mod)
     if args.command == "notify":
