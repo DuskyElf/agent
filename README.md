@@ -1,35 +1,17 @@
 # Pi agent
 
-it's an always on agent that runs on my homelab and proactively manages all my
-running threads, unblocks them, put em on my inbox when they need my attention,
-and even monitors the entire homelab and my calendar.
+A small always-on agent that runs on my homelab. I rant to it on Discord, and it breaks that down into tasks and queues them on one of my machines.
 
-I just rant to it via discord, and it finds a way to break that down into tasks
-and queues them on one of my machines to be done.
+It has been really helpful for getting things done. I tend to have lots of ideas but no clear order for them. It keeps 3 to 5 agents running on each machine, unblocks them, and brings work to my inbox when it needs my attention.
 
-It's been really helpful to get things done. I usually had lots and lots of ideas
-but just didn't know in which order should I start. It keeps 3 - 5 agents running
-on my each machine at any given time.
+It is a DIY setup built from Discord bots, a few Python scripts, and T3Code's MCP. Practical and easy to tweak, rather than a polished platform.
 
 ## Setup
 
-```sh
-tooling/build/build      # the tools onto PATH
-mkdir -p notes/state
-for f in notes/state-template/*.example; do
-  cp "$f" "notes/state/$(basename "$f" .example)"
-done
-threads start heartbeat --task "Snooze until woken. You are the heartbeat."
-threads ps --search heartbeat  # id
-threads schedule <id> notes/schedules/heartbeat.md 30m
-```
+Run tooling/build/build to put the tools on PATH. Use bots create NAME to add a bot. Each bot lives in Discord and talks to its own snoozed T3Code thread.
 
-Secrets are read at run time from `~/.pi/user/<tool>/keys.env`, never from the
-repo.
+Secrets stay in ~/.pi/user/<tool>/keys.env and are never stored in the repo.
 
-## Not a template
+## Notes
 
-The machine names, models, intervals and state templates describe this one
-setup. Renaming a box means `SYSTEM.md`, the schedules and `tooling/models.env`.
-`notes/state/` and `notes/personal/` are gitignored and are the only place
-personal data belongs.
+This repo describes one personal setup, not a template. Machine names, models, and bot identities are specific to this homelab. State and personal files stay in gitignored directories.
