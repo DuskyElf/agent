@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
-"""Tests for the bot-cli handle client, stdlib only, no network.
+"""Tests for the bot-cli channel client, stdlib only, no network.
 
     python3 tooling/tests/test-bot-cli.py
 
-Every case injects a fake backend with channel_send and channel_read and
-records calls. Covers send ok with stdout id and empty stderr, send
-failure as one line exit 1, local refusals before any backend call,
-webhook reply fallbacks with a quote and jump link, quote-first trimming,
-read lines to stdout plus warnings to stderr, helpers with no printing,
-and bad flags exiting 2. No network and no secrets.
+Every case injects a fake backend with channel_send, channel_read,
+channel_list and handle_for and records calls. Covers the acting bot's
+channel forms (list-channels, CHANNEL send, CHANNEL read) with readable
+names, a numeric id and an unknown name, the bot outside a channel, send
+ok with stdout id and empty stderr, send failure as one line exit 1, local
+refusals before any backend call, webhook reply fallbacks with a quote and
+jump link, quote-first trimming, read lines to stdout plus warnings to
+stderr, helpers with no printing, and bad flags exiting 2. No network and
+no secrets.
 """
 
 import contextlib
@@ -42,6 +45,19 @@ class FakeBackend:
         self.send_answer = {"ok": True, "id": "m1"}
         self.read_answer = {"ok": True, "lines": ["[1] me now (reply to none): hi"],
                             "warnings": ["discord: cannot save image for message 1: HTTP 404"]}
+        self.channels = {
+            "123": {"name": "bot-manager", "kind": "bot", "bots": ["bots"]},
+            "124": {"name": "taskie", "kind": "bot", "bots": ["taskie"]},
+            "125": {"name": "taskie-bots", "kind": "group", "bots": ["taskie", "bots"]},
+        }
+
+    def channel_list(self):
+        self.calls.append(("channels",))
+        return self.channels
+
+    def handle_for(self, channel, bot):
+        self.calls.append(("handle_for", channel, bot))
+        return f"{channel}.{bot}"
 
     def channel_send(self, handle, text, reply_to=None, file_paths=None):
         self.calls.append(("send", handle, text, reply_to, list(file_paths or [])))
@@ -97,22 +113,95 @@ def main():
     check("helpers exist", hasattr(tool, "do_send") and hasattr(tool, "do_read"), True)
 
     fake = FakeBackend()
-    code, out, err = run_cli(tool, ["send", "HANDLE1", "hello"], fake)
+
+    # The acting bot's own channel, by readable name.
+    code, out, err = run_cli(tool, ["bots", "bot-manager", "send", "hello"], fake)
+    check("channel send ok exit", code, 0)
+    check("channel send stdout id", out.strip(), "m1")
+    check("channel send stderr empty", err, "")
+    check("channel send resolves the name",
+          [call for call in fake.calls if call[0] == "channels"], [("channels",)])
+    check("channel send posts as the actor",
+          fake.calls[-2:], [("handle_for", "123", "bots"),
+                            ("send", "123.bots", "hello", None, [])])
+
+    # The channel name may carry a #, and a numeric id still resolves.
+    fake.calls.clear()
+    code, out, _ = run_cli(tool, ["bots", "#bot-manager", "send", "hi"], fake)
+    check("a leading # is accepted", (code, out.strip()), (0, "m1"))
+    check("a leading # sends to the same channel", fake.calls[-1][:2],
+          ("send", "123.bots"))
+    fake.calls.clear()
+    code, _, _ = run_cli(tool, ["bots", "125", "send", "in the group"], fake)
+    check("a numeric channel id sends too", (code, fake.calls[-1][:4]),
+          (0, ("send", "125.bots", "in the group", None)))
+    check("a group send resolves the actor",
+          [call for call in fake.calls if call[0] == "handle_for"],
+          [("handle_for", "125", "bots")])
+
+    # A reply on a webhook channel falls back to the quoted post.
+    fake.calls.clear()
+    unsupported = FakeBackend(tool.default_backend.ReplyUnsupported)
+    unsupported.unsupported_reply = True
+    code, _, _ = run_cli(tool, ["bots", "bot-manager", "send", "hi", "--reply-to", "999"],
+                         unsupported)
+    check("channel reply falls back like the handle form", code, 0)
+    check("the fallback posts without the reply id",
+          [call for call in unsupported.calls if call[0] == "send"][-1][:4],
+          ("send", "123.bots", "hi", None))
+
+    # A channel the bot is not in, or one routes never heard of, is refused
+    # before any send.
+    fake.calls.clear()
+    code, _, err = run_cli(tool, ["taskie", "bot-manager", "send", "hi"], fake)
+    check("a bot outside the channel is refused", code, 1)
+    check("the refusal names the bot and channel",
+          ("'taskie'" in err, "'bot-manager'" in err), (True, True))
+    check("a refused send reaches no send", [c[0] for c in fake.calls], ["channels"])
+    fake.calls.clear()
+    code, _, err = run_cli(tool, ["bots", "nowhere", "send", "hi"], fake)
+    check("an unknown channel is refused", code, 1)
+    check("the refusal names the unknown channel", "'nowhere'" in err, True)
+    check("an unknown channel reaches no send", [c[0] for c in fake.calls], ["channels"])
+
+    # Reading needs the channel only, never a webhook name.
+    fake.calls.clear()
+    code, out, err = run_cli(tool, ["taskie", "taskie-bots", "read", "--limit", "5"], fake)
+    check("channel read ok exit", code, 0)
+    check("channel read lines", out.splitlines(), ["[1] me now (reply to none): hi"])
+    check("channel read warnings", err.splitlines(),
+          ["discord: cannot save image for message 1: HTTP 404"])
+    check("channel read asks for the channel",
+          fake.calls[-1], ("read", "125", 5, None))
+
+    # list-channels narrows to the actor, own channel first, or shows them all.
+    fake.calls.clear()
+    code, out, _ = run_cli(tool, ["bots", "list-channels"], fake)
+    check("list-channels ok exit", code, 0)
+    check("list-channels names the bot channels", out.splitlines(),
+          ["#bot-manager bot bots", "#taskie-bots group taskie,bots"])
+    code, out, _ = run_cli(tool, ["taskie", "list-channels"], fake)
+    check("list-channels narrows to the actor", out.splitlines(),
+          ["#taskie bot taskie", "#taskie-bots group taskie,bots"])
+
+    fake.calls.clear()
+    code, out, err = run_cli(tool, ["bots", "bot-manager", "send", "hello"], fake)
     check("send ok exit", code, 0)
     check("send ok stdout id", out.strip(), "m1")
     check("send ok stderr empty", err, "")
-    check("send reaches backend", fake.calls[-1][:4], ("send", "HANDLE1", "hello", None))
-    check("no reply makes one ordinary send", [call[0] for call in fake.calls], ["send"])
+    check("send reaches backend", fake.calls[-1][:4], ("send", "123.bots", "hello", None))
+    check("no reply makes one ordinary send", [call[0] for call in fake.calls],
+          ["channels", "handle_for", "send"])
     check("no reply adds no marker", fake.calls[-1][2], "hello")
 
     native_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "hello", "--reply-to", "999"], native_fake)
+        tool, ["bots", "bot-manager", "send", "hello", "--reply-to", "999"], native_fake)
     check("native reply exits 0", code, 0)
     check("native reply keeps its id", native_fake.calls[-1][:4],
-          ("send", "HANDLE1", "hello", "999"))
+          ("send", "123.bots", "hello", "999"))
     check("native reply skips context lookup", [call[0] for call in native_fake.calls],
-          ["send"])
+          ["channels", "handle_for", "send"])
 
     jump = ("https://discord.com/channels/1579463152360497155/"
             "1579759082838036560/1579808191552950314")
@@ -123,45 +212,47 @@ def main():
     reply_fake.unsupported_reply = True
     reply_fake.context_answer = (source, jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "xyz", "--reply-to", "1579808191552950314"],
+        tool, ["bots", "bot-manager", "send", "xyz", "--reply-to", "1579808191552950314"],
         reply_fake)
     check("bot channel reply exits 0", code, 0)
     check("bot channel reply keeps id", out.strip(), "m1")
     check("bot channel reply stderr empty", err, "")
-    check("bot channel lookup uses the id", reply_fake.calls[1],
-          ("context", "HANDLE1", "1579808191552950314"))
-    check("bot channel first send asks for native reply", reply_fake.calls[0][:4],
-          ("send", "HANDLE1", "xyz", "1579808191552950314"))
-    check("bot channel falls back to quote plus link", reply_fake.calls[2][:4],
-          ("send", "HANDLE1", wanted, None))
+    replies = [call for call in reply_fake.calls if call[0] != "channels"
+               and call[0] != "handle_for"]
+    check("bot channel lookup uses the id", replies[1],
+          ("context", "123.bots", "1579808191552950314"))
+    check("bot channel first send asks for native reply", replies[0][:4],
+          ("send", "123.bots", "xyz", "1579808191552950314"))
+    check("bot channel falls back to quote plus link", replies[2][:4],
+          ("send", "123.bots", wanted, None))
     check("bot channel fallback makes two sends",
           len([call for call in reply_fake.calls if call[0] == "send"]), 2)
 
     reply_fake.calls.clear()
     reply_fake.context_answer = ("first\nsecond", jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "xyz", "--reply-to", "123456"], reply_fake)
     check("each source line gets a quote line", reply_fake.calls[-1][2],
           f"> first\n> second\n^ {jump}\n\nxyz")
 
     reply_fake.calls.clear()
     reply_fake.context_answer = ("", jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "xyz", "--reply-to", "123456"], reply_fake)
     check("unreadable source keeps only the link", reply_fake.calls[-1][2],
           f"^ {jump}\n\nxyz")
 
     reply_fake.calls.clear()
     reply_fake.context_answer = ("", "")
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "xyz", "--reply-to", "123456"], reply_fake)
     check("empty context posts the reply unchanged", reply_fake.calls[-1][2], "xyz")
     check("empty context stderr empty", err, "")
 
     reply_fake.calls.clear()
     reply_fake.context_answer = ("q" * 2100, jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "xyz", "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "xyz", "--reply-to", "123456"], reply_fake)
     trimmed = reply_fake.calls[-1][2]
     check("long quote still posts", code, 0)
     check("long quote fits the limit", tool.unit_len(trimmed) <= 2000, True)
@@ -173,7 +264,7 @@ def main():
     reply_fake.calls.clear()
     reply_fake.context_answer = ("", jump)
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "z" * 1990, "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "z" * 1990, "--reply-to", "123456"], reply_fake)
     trimmed = reply_fake.calls[-1][2]
     check("long reply still posts with a link", code, 0)
     check("long reply fits the limit", tool.unit_len(trimmed) <= 2000, True)
@@ -184,7 +275,7 @@ def main():
     reply_fake.context_answer = (source, jump)
     reply_fake.send_answer = {"ok": False, "error": "discord: send refused"}
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "old question", "--reply-to", "123456"], reply_fake)
+        tool, ["bots", "bot-manager", "send", "old question", "--reply-to", "123456"], reply_fake)
     check("failed fallback refuses", code, 1)
     check("failed fallback one line", len(err.strip().splitlines()), 1)
     check("failed fallback names the refusal", "send refused" in err, True)
@@ -193,63 +284,67 @@ def main():
     bad_id_fake = FakeBackend(tool.default_backend.ReplyUnsupported)
     bad_id_fake.unsupported_reply = True
     code, out, err = run_cli(
-        tool, ["send", "HANDLE1", "hello", "--reply-to", "not-an-id"], bad_id_fake)
+        tool, ["bots", "bot-manager", "send", "hello", "--reply-to", "not-an-id"], bad_id_fake)
     check("malformed reply id refuses", code, 1)
     check("malformed reply id names it", "reply" in err.lower(), True)
     check("malformed reply id is one line", len(err.strip().splitlines()), 1)
-    check("malformed reply id makes no backend call", list(bad_id_fake.calls), [])
+    check("malformed reply id sends nothing",
+          [call for call in bad_id_fake.calls if call[0] == "send"], [])
 
     fake.calls.clear()
     fake.send_answer = {"ok": False, "error": "discord: send needs a message or a file"}
-    code, out, err = run_cli(tool, ["send", "HANDLE1", "hello"], fake)
+    code, out, err = run_cli(tool, ["bots", "bot-manager", "send", "hello"], fake)
     check("send failure exit", code, 1)
     check("send failure one line", len(err.strip().splitlines()), 1)
     check("send failure names send", "send" in err, True)
     fake.send_answer = {"ok": True, "id": "m1"}
 
-    for argv, name in ((["send", "HANDLE1", ""], "empty send"),
-                       (["send", "HANDLE1", "x" * 2001], "over-limit send"),
-                       (["send", "HANDLE1", ""] + ["--file", "/tmp/a"] * 11,
+    for argv, name in ((["bots", "bot-manager", "send", ""], "empty send"),
+                       (["bots", "bot-manager", "send", "x" * 2001], "over-limit send"),
+                       (["bots", "bot-manager", "send", ""] + ["--file", "/tmp/a"] * 11,
                         "too many files")):
         fake.calls.clear()
         code, _, err = run_cli(tool, argv, fake)
         check(f"{name} refused", code, 1)
         check(f"{name} one line", len(err.strip().splitlines()), 1)
-        check(f"{name} before backend", list(fake.calls), [])
+        check(f"{name} before backend",
+              [call for call in fake.calls if call[0] == "send"], [])
 
     fake.calls.clear()
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        answer = tool.do_send(fake, "HANDLE1", "hi", None, [])
+        answer = tool.do_send(fake, "123.bots", "hi", None, [])
     check("helper send returns answer", answer, {"ok": True, "id": "m1"})
     check("helper send prints nothing", (out.getvalue(), err.getvalue()), ("", ""))
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        answer = tool.do_read(fake, "HANDLE1", 10, None)
+        answer = tool.do_read(fake, "123", 10, None)
     check("helper read returns answer", answer, fake.read_answer)
     check("helper read prints nothing", (out.getvalue(), err.getvalue()), ("", ""))
 
     fake.calls.clear()
-    code, out, err = run_cli(tool, ["read", "HANDLE1"], fake)
+    code, out, err = run_cli(tool, ["bots", "bot-manager", "read"], fake)
     check("read ok exit", code, 0)
     check("read stdout lines", out.splitlines(), ["[1] me now (reply to none): hi"])
     check("read stderr warnings", err.splitlines(),
           ["discord: cannot save image for message 1: HTTP 404"])
-    check("read reaches backend", fake.calls[-1], ("read", "HANDLE1", 10, None))
+    check("read reaches backend", fake.calls[-1], ("read", "123", 10, None))
 
     fake.calls.clear()
     fake.read_answer = {"ok": False, "error": "discord: limit must be 1 or more"}
-    code, _, err = run_cli(tool, ["read", "HANDLE1"], fake)
+    code, _, err = run_cli(tool, ["bots", "bot-manager", "read"], fake)
     check("read failure exit", code, 1)
     check("read failure one line", len(err.strip().splitlines()), 1)
     fake.read_answer = {"ok": True, "lines": [], "warnings": []}
 
     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-        for argv in (["send"], ["read"], ["read", "HANDLE1", "--limit", "0"],
-                     ["read", "HANDLE1", "--limit", "soon"], ["frobnicate", "HANDLE1"]):
+        for argv in (["send"], ["read"], ["bots", "bot-manager", "read", "--limit", "0"],
+                     ["bots", "bot-manager", "read", "--limit", "soon"], ["frobnicate", "HANDLE1"],
+                     ["bots"], ["bots", "bot-manager"],
+                     ["bots", "bot-manager", "frobnicate"],
+                     ["bots", "bot-manager", "send", "--limit", "5"]):
             try:
-                tool.main(argv, fake)
-                code = None
+                code = tool.main(argv, fake)
             except SystemExit as exc:
                 code = exc.code
             check(f"bad flags {argv} exit 2", code, 2)
@@ -259,6 +354,10 @@ def main():
     check("default backend is discord", "import discord" in source, True)
     check("mirrors refusal words",
           discord.send_problem("", []) in source or "send_problem" in source, True)
+    check("docstring shows the channel forms",
+          ("bot-cli BOT CHANNEL send" in source,
+           "bot-cli BOT CHANNEL read" in source,
+           "bot-cli BOT list-channels" in source), (True, True, True))
     check("reply-to help says message id", "a message id to reply to" in source, True)
     check("reply-to help says jump link", "jump link on webhook channels" in source, True)
     check("reply-to help drops transport", "Discord message id" in source, False)
