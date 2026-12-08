@@ -166,6 +166,8 @@ if cmd == "list_calendars":
         {"id": "primary@example.com", "summary": "Primary"},
         {"id": "fam@example.com", "summary": "Family"}]}))
 elif cmd == "list_events":
+    if os.environ.get("FAKE_EMPTY_DAY") == "1":
+        print("{}"); sys.exit(0)
     cid = flag(a, "--calendarId")
     ws = datetime.fromisoformat(flag(a, "--startTime"))
     we = datetime.fromisoformat(flag(a, "--endTime"))
@@ -252,7 +254,8 @@ def run(*args, env_extra=None):
     env["FAKE_LOG"] = CALLS
     env["TZ"] = ZONE
     for name in ("FAKE_MODE", "FAKE_ALLDAY", "FAKE_REPEAT",
-                 "FAKE_EMPTY_DELETE", "FAKE_SLOW", "LIFE_TIMEOUT"):
+                 "FAKE_EMPTY_DAY", "FAKE_EMPTY_DELETE", "FAKE_SLOW",
+                 "LIFE_TIMEOUT"):
         env.pop(name, None)
     if env_extra:
         env.update(env_extra)
@@ -325,6 +328,47 @@ def main():
     check("empty cal rejected",
           p.returncode == 2 and "--cal needs a name" in p.stderr, repr(p.stderr))
 
+    p = run("today", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("an empty day says so", p.returncode == 0
+          and p.stdout == "nothing scheduled\n" and p.stderr == "",
+          repr((p.stdout, p.stderr)))
+    p = run("today", "--json", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("an empty day's json is empty", p.returncode == 0
+          and json.loads(p.stdout) == {"events": []}, p.stdout)
+    p = run("week", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("an empty week says so", p.returncode == 0
+          and p.stdout == "nothing scheduled\n", repr(p.stdout))
+    p = run("week", "--json", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("an empty week's json is empty", p.returncode == 0
+          and json.loads(p.stdout) == {"events": []}, p.stdout)
+    p = run("next", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("no next event", p.returncode == 0
+          and p.stdout == "no upcoming events\n", repr(p.stdout))
+    p = run("free", env_extra={"FAKE_EMPTY_DAY": "1"})
+    check("an empty day is all free", p.returncode == 0
+          and p.stdout.splitlines() == [
+              "2026-12-02 08:00-2026-12-02 20:00  free"], repr(p.stdout))
+
+    p = run("calendars")
+    check("calendars text", p.returncode == 0 and p.stdout.splitlines() == [
+        "Primary  primary@example.com",
+        "Family  fam@example.com"], repr(p.stdout))
+    p = run("calendars", "--json")
+    check("calendars json", p.returncode == 0 and json.loads(p.stdout) == {
+        "calendars": [
+            {"summary": "Primary", "id": "primary@example.com"},
+            {"summary": "Family", "id": "fam@example.com"}]}, p.stdout)
+    p = run("calendars", env_extra={"FAKE_MODE": "empty"})
+    check("calendars empty payload says why", p.returncode == 1
+          and "returned no calendars" in p.stderr, repr(p.stderr))
+    p = run("calendars", "--json", env_extra={"FAKE_MODE": "unauth"})
+    check("calendars error json", p.returncode == 1
+          and "auth login calendar" in json.loads(p.stdout)["error"],
+          p.stdout)
+    p = run("--cal", "Family", "calendars")
+    check("cal does not apply to calendars",
+          p.returncode == 2 and "does not apply" in p.stderr, repr(p.stderr))
+
     p = run("week")
     check("week filters bounds", p.returncode == 0 and "Dentist" in p.stdout
           and "Early standup" not in p.stdout, repr(p.stdout))
@@ -395,13 +439,65 @@ def main():
             "--json")
     check("add json", p.returncode == 0 and json.loads(p.stdout) == {
         "ok": True, "id": "new-1", "output": "added Checkup"}, p.stdout)
-    p = run("add", "X", "--when", "tomorrow", "--dur", "10")
-    check("add bad when is usage",
-          p.returncode == 2 and p.stdout == "", repr((p.stdout, p.stderr)))
-    p = run("add", "X", "--when", "tomorrow", "--dur", "10", "--json")
+    reset_log()
+    p = run("add", "Dinner", "--when", "tomorrow 15:00", "--dur", "45")
+    creates = logged("create_event")
+    check("add relative when", p.returncode == 0
+          and p.stdout.strip() == "added Dinner" and creates
+          and flagof(creates[-1], "--startTime") == "2026-12-03T15:00:00"
+          and flagof(creates[-1], "--endTime") == "2026-12-03T15:45:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
+    reset_log()
+    p = run("add", "Coffee", "--when", "today 15:00", "--dur", "20")
+    creates = logged("create_event")
+    check("add relative today", p.returncode == 0 and creates
+          and flagof(creates[-1], "--startTime") == "2026-12-02T15:00:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
+    reset_log()
+    p = run("add", "Dinner", "--when", "2026-12-03 10:00", "--dur", "30")
+    creates = logged("create_event")
+    check("add absolute when still works", p.returncode == 0 and creates
+          and flagof(creates[-1], "--startTime") == "2026-12-03T10:00:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
+    reset_log()
+    p = run("add", "X", "--when", "someday", "--dur", "10")
+    check("add bad when is usage", p.returncode == 2 and p.stdout == ""
+          and not logged("create_event"), repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "someday", "--dur", "10", "--json")
     check("usage never prints json",
           p.returncode == 2 and p.stdout == "" and "life:" in p.stderr,
           repr((p.stdout, p.stderr)))
+    reset_log()
+    p = run("add", "X", "--when", "tomorrow 25:00", "--dur", "10")
+    check("add impossible time is usage", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "lunch tomorrow 15:00", "--dur", "10")
+    check("add when rejects leftover text", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "tomorrow", "--dur", "10")
+    check("add when needs a time", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "tomorrow 15:00 16:00", "--dur", "10")
+    check("add when rejects two times", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "tomorrow 15:00 2026-12-05 10:00",
+            "--dur", "10")
+    check("add when rejects a mixed day", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "X", "--when", "2026-02-30 10:00", "--dur", "10")
+    check("add when rejects an impossible date", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
+    p = run("add", "Tea", "--when", "tomorrow at 15:00", "--dur", "10")
+    creates = logged("create_event")
+    check("add when accepts at", p.returncode == 0 and creates
+          and flagof(creates[-1], "--startTime") == "2026-12-03T15:00:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
     p = run("add", "X", "--when", "2026-12-03 10:00", "--dur",
             "999999999999999999999")
     check("add huge dur is usage",

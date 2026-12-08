@@ -3,6 +3,7 @@
     life today [--cal NAME] [--json]
     life week [--cal NAME] [--json]
     life next [--cal NAME] [--json]
+    life calendars [--json]
     life add TITLE --when "YYYY-MM-DD HH:MM" --dur MINUTES [--cal NAME] [--json]
     life quick "Lunch with Kim tomorrow 12:00" [--cal NAME] [--json]
     life search QUERY [--cal NAME] [--json]
@@ -24,7 +25,10 @@ and quick take at most one. A
 `list_calendars`, resolved to an id first, and an empty --cal is a usage
 mistake. Reads with no --cal cover every calendar; add and quick with no
 --cal create on the primary calendar. `--list` takes one task list the same
-way, by title or id.
+way, by title or id. `calendars` lists what this account can see as
+`summary  id`, since `--cal` takes either. `add --when` takes the absolute
+`YYYY-MM-DD HH:MM` form or a relative day and time such as `tomorrow 15:00`:
+one day and one time, with no leftover text.
 
 Calendar and to-dos are two backends with two vocabularies, and this tool
 is the one place the user's day is asked about. An event is a block of time
@@ -37,7 +41,8 @@ Events print one per line, `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM  title`.
 To-dos print one per line, `[x] when  title  [repeats]`, where
 `when` is the scheduled day with its time when there is one, `due DATE` for
 a deadline, and `-` for a to-do with neither. With --json, a list answers
-{"events": [...]} or {"tasks": [...]}, a write answers {"ok": true, ...},
+{"events": [...]}, {"tasks": [...]} or {"calendars": [...]}, a write
+answers {"ok": true, ...},
 and a failure answers {"error": ...}. A to-do's JSON also carries its task
 list, whether it repeats, and its parent task id; sub-tasks come back flat,
 after the top-level to-dos of their date group. Exit status is 0 when the work
@@ -108,6 +113,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import namedtuple
 from datetime import datetime, timedelta
 
 
@@ -459,8 +465,13 @@ def listed(data, key):
     return chunk
 
 
-def fetch(argv, key):
-    """Every page of a list-shaped response as one list."""
+def fetch(argv, key, missing_ok=False):
+    """Every page of a list-shaped response as one list.
+
+    A missing KEY is an error naming what came back instead, because a
+    blocked or malformed read must never look empty. Callers that know the
+    backend omits KEY for a real empty result pass missing_ok.
+    """
     items = []
     seen = set()
     token = None
@@ -469,7 +480,11 @@ def fetch(argv, key):
         if token:
             page += [GWS.F_PAGE_TOKEN, token]
         data = payload(*page)
-        items.extend(listed(data, key))
+        if missing_ok and key not in data:
+            chunk = []
+        else:
+            chunk = listed(data, key)
+        items.extend(chunk)
         token = data.get(GWS.K_NEXT)
         if not token:
             return items
@@ -523,12 +538,114 @@ def moment(value):
     return None
 
 
-def parse_when(value):
-    """A `--when` value as a datetime, or None."""
+def parse_absolute_when(value):
+    """A `--when` value as an absolute datetime, or None."""
     try:
         return datetime.strptime(str(value).strip(), "%Y-%m-%d %H:%M")
     except (TypeError, ValueError):
         return None
+
+
+def strip_quick_words(text):
+    """TEXT without the date, time and day words quick reads."""
+    text = QUICK_DATE_RE.sub(" ", text)
+    text = QUICK_TIME_RE.sub(" ", text)
+    text = re.sub(r"(?i)\btomorrow\b|\btoday\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" -,.")
+
+
+Guess = namedtuple(
+    "Guess", "day day_named clock time_written bad_date nine_oclock")
+
+
+def guess(text, current):
+    """A Guess from a short date/time phrase.
+
+    day is the written date, today or tomorrow; day_named says one of
+    those was written. clock is (hour, minute) when the written time
+    exists, and time_written says an HH:MM token was there at all.
+    bad_date says a written date does not exist. nine_oclock says a day
+    with no time defaults to 09:00, which today alone does not: the next
+    hour is better than a time already past.
+    """
+    lower = text.lower()
+    date_hit = QUICK_DATE_RE.search(text)
+    tomorrow = "tomorrow" in lower
+    day_named = date_hit is not None or tomorrow or "today" in lower
+    bad_date = False
+    day = None
+    if date_hit:
+        try:
+            day = datetime.strptime(date_hit.group(1), "%Y-%m-%d").date()
+        except ValueError:
+            bad_date = True
+    if day is None:
+        if tomorrow:
+            day = (current + timedelta(days=1)).date()
+        else:
+            day = current.date()
+    time_hit = QUICK_TIME_RE.search(text)
+    clock = None
+    if time_hit:
+        hour = int(time_hit.group(1))
+        minute = int(time_hit.group(2))
+        meridiem = (time_hit.group(3) or "").lower()
+        if meridiem == "pm" and hour < 12:
+            hour += 12
+        if meridiem == "am" and hour == 12:
+            hour = 0
+        if hour <= 23 and minute <= 59:
+            clock = (hour, minute)
+    return Guess(day, day_named, clock, time_hit is not None, bad_date,
+                 date_hit is not None or tomorrow)
+
+
+def guess_start(text, current):
+    """The datetime quick guesses from TEXT, the way it always has."""
+    found = guess(text, current)
+    if found.clock is not None:
+        start = datetime(found.day.year, found.day.month, found.day.day,
+                         *found.clock)
+        if not found.day_named and start <= current:
+            start += timedelta(days=1)
+        return start
+    if found.nine_oclock or (found.time_written and found.day_named):
+        return datetime(found.day.year, found.day.month, found.day.day, 9, 0)
+    return current.replace(minute=0, second=0,
+                           microsecond=0) + timedelta(hours=1)
+
+
+def parse_add_when(value):
+    """An `add --when` value as a datetime, or None.
+
+    The absolute `YYYY-MM-DD HH:MM` form wins. Otherwise this is quick's
+    words, restricted to one day (YYYY-MM-DD, today, tomorrow) and one
+    time (HH:MM with am/pm), both required. Leftover text, a repeated day
+    or time, or a date mixed with today/tomorrow is a usage mistake, so a
+    bad date never writes anything.
+    """
+    absolute = parse_absolute_when(value)
+    if absolute is not None:
+        return absolute
+    text = str(value or "").strip()
+    found = guess(text, now())
+    if (not found.day_named or not found.time_written
+            or found.clock is None or found.bad_date):
+        return None
+    if len(QUICK_DATE_RE.findall(text)) > 1:
+        return None
+    if len(QUICK_TIME_RE.findall(text)) != 1:
+        return None
+    lower = text.lower()
+    if QUICK_DATE_RE.search(text) and ("today" in lower or "tomorrow" in lower):
+        return None
+    if "today" in lower and "tomorrow" in lower:
+        return None
+    # "tomorrow at 15:00" is how people say it; "at" is not leftover text.
+    if strip_quick_words(re.sub(r"(?i)\bat\b", " ", text)):
+        return None
+    return datetime(found.day.year, found.day.month, found.day.day,
+                    *found.clock)
 
 
 def parse_day(value):
@@ -544,7 +661,7 @@ def parse_day(value):
 
 def parse_slot(value):
     """`YYYY-MM-DD[ HH:MM]` as (datetime, time given), or None."""
-    when = parse_when(value)
+    when = parse_absolute_when(value)
     if when is not None:
         return when, True
     day = parse_day(value)
@@ -650,7 +767,8 @@ def events(start_iso, end_iso, cal):
                 GWS.F_PAGE_SIZE, GWS.PAGE_EVENTS]
         if cid:
             argv += [GWS.F_CALENDAR_ID, cid]
-        for obj in fetch(argv, GWS.K_EVENTS):
+        # gwscli leaves "events" out of an empty day's answer.
+        for obj in fetch(argv, GWS.K_EVENTS, missing_ok=True):
             triples.append((cid, obj, norm_event(obj, label)))
     triples.sort(key=lambda triple: (triple[2]["start"], triple[2]["title"]))
     return triples
@@ -729,52 +847,9 @@ def parse_quick(text):
     keeps the day at 09:00. The matched tokens leave the title.
     """
     current = now()
-    lower = text.lower()
-    date_hit = QUICK_DATE_RE.search(text)
-    if date_hit:
-        try:
-            day = datetime.strptime(date_hit.group(1), "%Y-%m-%d").date()
-        except ValueError:
-            day = None
-    else:
-        day = None
-    explicit_tomorrow = "tomorrow" in lower
-    explicit_today = "today" in lower
-    explicit = date_hit is not None or explicit_tomorrow or explicit_today
-    if day is None:
-        if explicit_tomorrow:
-            day = (current + timedelta(days=1)).date()
-        else:
-            day = current.date()
-    time_hit = QUICK_TIME_RE.search(text)
-    if time_hit:
-        hour = int(time_hit.group(1))
-        minute = int(time_hit.group(2))
-        meridiem = (time_hit.group(3) or "").lower()
-        if meridiem == "pm" and hour < 12:
-            hour += 12
-        if meridiem == "am" and hour == 12:
-            hour = 0
-        if hour > 23 or minute > 59:
-            if explicit:
-                start = datetime(day.year, day.month, day.day, 9, 0)
-            else:
-                start = current.replace(minute=0, second=0,
-                                        microsecond=0) + timedelta(hours=1)
-        else:
-            start = datetime(day.year, day.month, day.day, hour, minute)
-            if not explicit and start <= current:
-                start += timedelta(days=1)
-    elif date_hit is not None or explicit_tomorrow:
-        start = datetime(day.year, day.month, day.day, 9, 0)
-    else:
-        start = current.replace(minute=0, second=0,
-                                microsecond=0) + timedelta(hours=1)
+    start = guess_start(text, current)
     end = start + SLOT
-    title = QUICK_DATE_RE.sub(" ", text)
-    title = QUICK_TIME_RE.sub(" ", title)
-    title = re.sub(r"(?i)\btomorrow\b|\btoday\b", " ", title)
-    title = re.sub(r"\s+", " ", title).strip(" -,.")
+    title = strip_quick_words(text)
     if not title:
         title = text.strip()
     return title, start, end
@@ -955,13 +1030,33 @@ def usage_error(message):
 # ---- event commands -------------------------------------------------------
 
 
+def show_agenda(days, cal, as_json):
+    found = agenda(days, cal)
+    if not found and not as_json:
+        print("nothing scheduled")
+        return
+    show_events(found, as_json)
+
+
 def command_today(args):
-    show_events(agenda(1, args.cal), args.json)
+    show_agenda(1, args.cal, args.json)
     return 0
 
 
 def command_week(args):
-    show_events(agenda(7, args.cal), args.json)
+    show_agenda(7, args.cal, args.json)
+    return 0
+
+
+def command_calendars(args):
+    _by_key, ordered = cal_table()
+    if args.json:
+        print(json.dumps({"calendars": [
+            {"summary": summary, "id": cid} for summary, cid in ordered]},
+            indent=1))
+        return 0
+    for summary, cid in ordered:
+        print("%s  %s" % (summary, cid))
     return 0
 
 
@@ -1003,10 +1098,11 @@ def command_add(args):
         return usage_error("add needs a non-empty title")
     if len(args.cal) > 1:
         return usage_error("add takes at most one --cal")
-    start = parse_when(args.when)
+    start = parse_add_when(args.when)
     if start is None:
         return usage_error(
-            'bad --when %r; want "YYYY-MM-DD HH:MM"' % args.when)
+            'bad --when %r; want "YYYY-MM-DD HH:MM" or "tomorrow 15:00"'
+            % args.when)
     try:
         end = start + timedelta(minutes=args.dur)
     except OverflowError:
@@ -1408,9 +1504,15 @@ def build_parser():
     nxt.set_defaults(handler=command_next)
     add_common(nxt)
 
+    cals = commands.add_parser("calendars",
+                               help="list the available calendars")
+    cals.set_defaults(handler=command_calendars)
+    add_json(cals)
+
     add = commands.add_parser("add", help="add a detailed event")
     add.add_argument("title")
-    add.add_argument("--when", required=True, help='"YYYY-MM-DD HH:MM"')
+    add.add_argument("--when", required=True,
+                     help='"YYYY-MM-DD HH:MM", or "tomorrow 15:00"')
     add.add_argument("--dur", type=positive_int, required=True, help="minutes")
     add.set_defaults(handler=command_add)
     add_common(add)
@@ -1565,6 +1667,10 @@ def main(argv=None):
         # --cal is global so it parses here too, but it says nothing about
         # a to-do; ignoring it would silently list every task list.
         sys.stderr.write("life: --cal does not apply to to-dos\n")
+        return 2
+    if args.command == "calendars" and args.cal:
+        # Every calendar is the point of listing them.
+        sys.stderr.write("life: --cal does not apply to calendars\n")
         return 2
     try:
         return args.handler(args)
