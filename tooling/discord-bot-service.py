@@ -13,12 +13,15 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "provision.delete_channel", "channel"} -> {"ok": True}
     {"op": "provision.ensure_webhook", "channel", "name", "avatar_b64"}
         -> {"ok": True}
+    {"op": "provision.webhook_avatar", "channel", "name"}
+        -> {"ok": True, "avatar_b64"}
     {"op": "provision.delete_webhook", "channel", "name"} -> {"ok": True}
     {"op": "registry.register_channel", "channel", "command"} -> {"ok": True}
     {"op": "registry.unregister_channel", "channel"} -> {"ok": True}
     {"op": "registry.register_mention", "name", "command"} -> {"ok": True}
     {"op": "registry.unregister_mention", "name"} -> {"ok": True}
     {"op": "registry.list"} -> {"ok": True, "channels", "mentions"}
+    {"op": "routes.channels"} -> {"ok": True, "channels"}
 
 text is the target message's content, or "" when history cannot read it.
 url is its Discord jump link, built from the message's guild or
@@ -711,21 +714,46 @@ def webhooks_path():
 
 
 def load_webhooks(path=None):
-    """{bot: url} from the state dir, empty on corrupt. Never logs the URL."""
+    """The webhook state from the state dir, empty on corrupt.
+
+    Returns {"channels": {channel: {name: url}}, "names": {name: url}}.
+    "names" holds entries written before webhooks were keyed by channel;
+    it is only a read fallback. Never logs a URL.
+    """
     path = path or webhooks_path()
     try:
         with open(path, encoding="utf-8") as handle:
             raw = json.load(handle)
     except (OSError, ValueError, UnicodeDecodeError):
-        return {}
+        return {"channels": {}, "names": {}}
     if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    for name, url in raw.items():
-        if isinstance(name, str) and name.strip() \
-                and isinstance(url, str) and url.strip():
-            clean[name.strip()] = url.strip()
-    return clean
+        return {"channels": {}, "names": {}}
+    channels = {}
+    names = {}
+    for key, value in raw.items():
+        if key == "channels" and isinstance(value, dict):
+            for channel, per in value.items():
+                if not isinstance(channel, str) or not channel.strip().isdigit():
+                    continue
+                if not isinstance(per, dict):
+                    continue
+                clean = {}
+                for name, url in per.items():
+                    if isinstance(name, str) and name.strip() \
+                            and isinstance(url, str) and url.strip():
+                        clean[name.strip()] = url.strip()
+                if clean:
+                    channels[channel.strip()] = clean
+        elif key == "names" and isinstance(value, dict):
+            for name, url in value.items():
+                if isinstance(name, str) and name.strip() \
+                        and isinstance(url, str) and url.strip():
+                    names[name.strip()] = url.strip()
+        elif isinstance(key, str) and key.strip() \
+                and isinstance(value, str) and value.strip():
+            # The old flat {name: url} shape.
+            names[key.strip()] = value.strip()
+    return {"channels": channels, "names": names}
 
 
 def save_webhooks(data, path=None):
@@ -904,6 +932,26 @@ async def fetch_channel_with_webhooks(client, channel):
     return target, await target.webhooks()
 
 
+async def _webhook_avatar_bytes(hook):
+    """The avatar bytes a webhook already has, or None.
+
+    Discord hands back an Asset, while tests and old callers may hold raw
+    bytes. A failed read is treated as no avatar so an update may still run.
+    """
+    avatar = getattr(hook, "avatar", None)
+    if avatar is None:
+        return None
+    if isinstance(avatar, (bytes, bytearray)):
+        return bytes(avatar)
+    read = getattr(avatar, "read", None)
+    if read is None:
+        return None
+    try:
+        return await read()
+    except Exception:
+        return None
+
+
 def provision_ensure_webhook(channel, wname, avatar_b64):
     want_channel = _check_channel_id(channel)
     if not isinstance(wname, str) or not wname.strip():
@@ -913,17 +961,26 @@ def provision_ensure_webhook(channel, wname, avatar_b64):
     hook_id, url = run_gateway(
         lambda client: _ensure_library_webhook(client, want_channel, want, avatar_data))
     if url:
-        hooks = load_webhooks()
-        hooks[want] = url
-        save_webhooks(hooks)
+        state = load_webhooks()
+        state["channels"].setdefault(want_channel, {})[want] = url
+        # A name-only entry that is this same webhook is now recorded by
+        # channel; drop it so a re-provision leaves nothing stale behind.
+        if state["names"].get(want) == url:
+            del state["names"][want]
+        save_webhooks(state)
     return hook_id
 
 
 async def _ensure_library_webhook(client, want_channel, want, avatar_data):
-    """The (id, url) of this webhook, creating it with the avatar when missing."""
+    """The (id, url) of this webhook, creating or updating its avatar."""
     target, hooks = await fetch_channel_with_webhooks(client, want_channel)
     for hook in hooks:
         if getattr(hook, "name", None) == want:
+            # Existing webhooks used to keep whatever avatar they were made
+            # with. Update only when the wanted bytes differ.
+            if avatar_data is not None \
+                    and await _webhook_avatar_bytes(hook) != avatar_data:
+                await hook.edit(avatar=avatar_data)
             return str(hook.id), getattr(hook, "url", None)
     created = await target.create_webhook(name=want, avatar=avatar_data)
     if not getattr(created, "url", None):
@@ -931,29 +988,62 @@ async def _ensure_library_webhook(client, want_channel, want, avatar_data):
     return str(created.id), created.url
 
 
+def provision_webhook_avatar(channel, wname):
+    """The base64 avatar an existing webhook already has, or None."""
+    want_channel = _check_channel_id(channel)
+    if not isinstance(wname, str) or not wname.strip():
+        raise DiscordFailed("discord: webhook needs a name")
+    return run_gateway(
+        lambda client: _read_library_webhook_avatar(client, want_channel, wname.strip()))
+
+
+async def _read_library_webhook_avatar(client, want_channel, want):
+    try:
+        _, hooks = await fetch_channel_with_webhooks(client, want_channel)
+    except discord.NotFound:
+        return None
+    for hook in hooks:
+        if getattr(hook, "name", None) == want:
+            data = await _webhook_avatar_bytes(hook)
+            if not data:
+                return None
+            return base64.b64encode(data).decode("ascii")
+    return None
+
+
 def provision_delete_webhook(channel, wname):
     want_channel = _check_channel_id(channel)
     if not isinstance(wname, str) or not wname.strip():
         raise DiscordFailed("discord: webhook needs a name")
     want = wname.strip()
-    run_gateway(lambda client: _delete_library_webhook(client, want_channel, want))
-    hooks = load_webhooks()
-    if want in hooks:
-        del hooks[want]
-        save_webhooks(hooks)
+    deleted_url = run_gateway(
+        lambda client: _delete_library_webhook(client, want_channel, want))
+    state = load_webhooks()
+    per = state["channels"].get(want_channel, {})
+    per.pop(want, None)
+    if not per:
+        state["channels"].pop(want_channel, None)
+    # Only the legacy entry for this same webhook is stale.
+    if deleted_url and state["names"].get(want) == deleted_url:
+        del state["names"][want]
+    save_webhooks(state)
 
 
 async def _delete_library_webhook(client, want_channel, want):
+    """Delete this webhook, returning its url when one was deleted."""
     try:
         _, hooks = await fetch_channel_with_webhooks(client, want_channel)
     except discord.NotFound:
-        return
+        return None
+    deleted = None
     for hook in hooks:
         if getattr(hook, "name", None) == want:
             try:
                 await hook.delete()
+                deleted = getattr(hook, "url", None)
             except discord.NotFound:
                 continue
+    return deleted
 
 
 def channel_bots(routes, channel_id):
@@ -1170,12 +1260,20 @@ def webhook_env_key(bot_name):
         char if char.isalnum() else "_" for char in bot_name.upper())
 
 
-def webhook_url(bot_name):
-    """The webhook URL: env first, then webhooks.json. Never logs the URL."""
+def webhook_url(bot_name, channel=None):
+    """The webhook URL: the channel's entry, then env, then a legacy name.
+
+    Never logs the URL.
+    """
+    state = load_webhooks()
+    if channel is not None:
+        url = state["channels"].get(str(channel), {}).get(bot_name)
+        if url:
+            return url
     env = os.environ.get(webhook_env_key(bot_name), "")
     if env:
         return env
-    return load_webhooks().get(bot_name, "")
+    return state["names"].get(bot_name, "")
 
 
 async def send_webhook_message(client, url, display_name, text, channel=None, uploads=None):
@@ -1240,7 +1338,7 @@ def route_send(channel, bot, text, files):
         uploads = read_files(files) if files else []
     except DiscordFailed as exc:
         return {"ok": False, "error": str(exc)}
-    url = webhook_url(chosen)
+    url = webhook_url(chosen, channel)
     if not url:
         return {"ok": False, "error": f"discord: no webhook for bot {chosen!r}"}
     try:
@@ -1393,6 +1491,23 @@ def ipc_provision_ensure_webhook(request):
         return {"ok": False, "error": str(exc)}
 
 
+def ipc_provision_webhook_avatar(request):
+    channel = request.get("channel")
+    wname = request.get("name")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not channel.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(wname, str) or not wname.strip():
+        return {"ok": False, "error": "discord: webhook needs a name"}
+    try:
+        read_keys()
+        avatar_b64 = provision_webhook_avatar(channel.strip(), wname.strip())
+        return {"ok": True, "avatar_b64": avatar_b64}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def ipc_provision_delete_webhook(request):
     channel = request.get("channel")
     wname = request.get("name")
@@ -1513,6 +1628,8 @@ def handle_request(request):
             return ipc_provision_delete_channel(request)
         if request.get("op") == "provision.ensure_webhook":
             return ipc_provision_ensure_webhook(request)
+        if request.get("op") == "provision.webhook_avatar":
+            return ipc_provision_webhook_avatar(request)
         if request.get("op") == "provision.delete_webhook":
             return ipc_provision_delete_webhook(request)
         return {"ok": False, "error": f"discord: unknown op {one_line(request.get('op'))!r}"[:300]}

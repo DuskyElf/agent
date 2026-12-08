@@ -206,7 +206,14 @@ class FakeWebhook:
         self.url = url
         self.avatar = avatar
         self.deleted = False
+        self.edits = []
         self.sent = []
+
+    async def edit(self, **kwargs):
+        if "avatar" in kwargs:
+            self.avatar = kwargs["avatar"]
+            self.edits.append(kwargs["avatar"])
+        return self
 
     async def delete(self):
         self.deleted = True
@@ -975,15 +982,59 @@ def main():
             fake.channels["55"] = hook_channel
             check("existing webhook returns its id",
                   tool.provision_ensure_webhook("55", "helper", None), "71")
-            check("existing webhook saves its url",
-                  tool.load_webhooks(), {"helper": "https://example.test/helper"})
+            check("existing webhook saves its url by channel",
+                  tool.load_webhooks(),
+                  {"channels": {"55": {"helper": "https://example.test/helper"}},
+                   "names": {}})
             avatar_b64 = base64.b64encode(make_png()).decode("ascii")
+            check("existing webhook gains a new avatar in place",
+                  tool.provision_ensure_webhook("55", "helper", avatar_b64), "71")
+            check("existing webhook avatar updated",
+                  hook_channel._webhooks[0].avatar, make_png())
+            check("existing webhook edits once", hook_channel._webhooks[0].edits,
+                  [make_png()])
+            check("same avatar returns the same id",
+                  tool.provision_ensure_webhook("55", "helper", avatar_b64), "71")
+            check("same avatar does not edit again",
+                  len(hook_channel._webhooks[0].edits), 1)
             check("created webhook returns its id",
                   tool.provision_ensure_webhook("55", "newbot", avatar_b64), "700")
             check("created webhook sets the avatar at creation",
                   hook_channel.created_webhooks[0].avatar, make_png())
-            check("created webhook saves its url",
-                  tool.load_webhooks()["newbot"], "https://example.test/newbot")
+            check("created webhook saves its url by channel",
+                  tool.load_webhooks()["channels"]["55"]["newbot"],
+                  "https://example.test/newbot")
+            check("webhook avatar reads back",
+                  tool.provision_webhook_avatar("55", "helper"), avatar_b64)
+            check("missing webhook avatar is None",
+                  tool.provision_webhook_avatar("55", "absent"), None)
+            # The same bot in another channel keeps its own webhook, the
+            # bug where a group overwrote the bot channel.
+            other_channel = FakeChannel(66, webhooks=[
+                FakeWebhook(73, "helper", "https://example.test/group-helper"),
+            ])
+            fake.channels["66"] = other_channel
+            tool.provision_ensure_webhook("66", "helper", avatar_b64)
+            check("bot channel webhook is not replaced",
+                  tool.load_webhooks()["channels"]["55"]["helper"],
+                  "https://example.test/helper")
+            check("group webhook is stored separately",
+                  tool.load_webhooks()["channels"]["66"]["helper"],
+                  "https://example.test/group-helper")
+            # A name-only entry that is the same webhook becomes stale once
+            # the channel entry exists; one for another url is kept.
+            tool.save_webhooks({"channels": {},
+                                "names": {"helper": "https://example.test/helper"}})
+            tool.provision_ensure_webhook("55", "helper", None)
+            check("matching legacy entry is dropped", tool.load_webhooks(),
+                  {"channels": {"55": {"helper": "https://example.test/helper"}},
+                   "names": {}})
+            tool.save_webhooks({"channels": {},
+                                "names": {"helper": "https://example.test/elsewhere"}})
+            tool.provision_ensure_webhook("55", "helper", None)
+            check("different legacy entry is kept",
+                  tool.load_webhooks()["names"],
+                  {"helper": "https://example.test/elsewhere"})
             before_calls = len(fake.calls)
             check("bad avatar fails before any call", tool.handle_request(
                 {"op": "provision.ensure_webhook", "channel": "55",
@@ -998,19 +1049,25 @@ def main():
                 {"op": "provision.delete_webhook", "channel": "55", "name": " "}),
                 {"ok": False, "error": "discord: webhook needs a name"})
 
-            tool.save_webhooks({"helper": "https://example.test/helper",
-                                "other": "https://example.test/other"})
+            tool.save_webhooks({"channels": {"55": {
+                                    "helper": "https://example.test/helper",
+                                    "newbot": "https://example.test/newbot"}},
+                                "names": {"helper": "https://example.test/helper",
+                                          "other": "https://example.test/other"}})
             hook_channel._webhooks.append(FakeWebhook(72, "other", "https://example.test/other"))
             tool.provision_delete_webhook("55", "helper")
             check("delete webhook removes it",
                   [(hook.name, hook.deleted) for hook in hook_channel._webhooks],
                   [("helper", True), ("newbot", False), ("other", False)])
-            check("delete webhook drops its state",
+            check("delete webhook drops only its channel entry",
                   tool.load_webhooks(),
-                  {"other": "https://example.test/other"})
+                  {"channels": {"55": {"newbot": "https://example.test/newbot"}},
+                   "names": {"other": "https://example.test/other"}})
             tool.provision_delete_webhook("404", "other")
-            check("delete webhook on a missing channel still drops state",
-                  tool.load_webhooks(), {})
+            check("delete webhook on a missing channel keeps the legacy fallback",
+                  tool.load_webhooks(),
+                  {"channels": {"55": {"newbot": "https://example.test/newbot"}},
+                   "names": {"other": "https://example.test/other"}})
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway
@@ -1051,16 +1108,62 @@ def main():
             check("bot without webhook refused",
                   tool.route_send("123", None, "hi", []),
                   {"ok": False, "error": "discord: no webhook for bot 'helper'"})
-            tool.save_webhooks({"helper": "https://discord.com/api/webhooks/1/abc"})
+            tool.save_webhooks({"channels": {"123": {
+                                    "helper": "https://discord.com/api/webhooks/1/abc"}},
+                                "names": {}})
             orig_from_url = discord.Webhook.from_url
             sent_hook = FakeWebhook(800, "helper", "https://discord.com/api/webhooks/1/abc")
-            discord.Webhook.from_url = lambda url, **kwargs: sent_hook
+            group_hook = FakeWebhook(801, "helper", "https://discord.com/api/webhooks/2/def")
+            hooks_by_url = {sent_hook.url: sent_hook, group_hook.url: group_hook}
+            discord.Webhook.from_url = lambda url, **kwargs: hooks_by_url.get(url, sent_hook)
             try:
                 reply = tool.handle_request({"op": "send", "text": "hi", "files": [],
                                              "channel": "123"})
                 check("routed send answers with the id", reply, {"ok": True, "id": "800"})
                 check("routed send overrides the username",
                       list(sent_hook.sent), [{"content": "hi", "username": "Helper", "files": []}])
+                # The same bot in a group has its own webhook. A send for the
+                # group must never use the bot channel's webhook.
+                bot_config = {"display_name": "Helper", "project": "proj",
+                              "title": "desk", "idle_seconds": 600}
+                tool.save_routes({"channels": {
+                                      "123": {"bots": ["helper"], "kind": "bot"},
+                                      "124": {"bots": ["helper"], "kind": "group"}},
+                                  "bots": {"helper": bot_config}})
+                tool.save_webhooks({"channels": {
+                                        "123": {"helper": sent_hook.url},
+                                        "124": {"helper": group_hook.url}},
+                                    "names": {}})
+                sent_hook.sent.clear()
+                group_hook.sent.clear()
+                check("group send answers",
+                      tool.route_send("124", None, "group hi", []),
+                      {"ok": True, "id": "800"})
+                check("group send uses the group webhook",
+                      [m["content"] for m in group_hook.sent], ["group hi"])
+                check("group send leaves the bot channel alone", list(sent_hook.sent), [])
+                # Old name-only entries still deliver until re-provisioned.
+                tool.save_webhooks({"channels": {},
+                                    "names": {"helper": sent_hook.url}})
+                sent_hook.sent.clear()
+                check("legacy name-only entry still delivers",
+                      tool.route_send("123", None, "legacy", []),
+                      {"ok": True, "id": "800"})
+                check("legacy send uses the name webhook",
+                      sent_hook.sent[-1]["content"], "legacy")
+                # A channel entry wins over the same bot's legacy entry.
+                tool.save_webhooks({"channels": {"123": {"helper": group_hook.url}},
+                                    "names": {"helper": sent_hook.url}})
+                group_hook.sent.clear()
+                tool.route_send("123", None, "channel wins", [])
+                check("channel entry wins over legacy",
+                      [m["content"] for m in group_hook.sent], ["channel wins"])
+                tool.save_routes({"channels": {"123": {"bots": ["helper"], "kind": "bot"}},
+                                  "bots": {"helper": bot_config}})
+                tool.save_webhooks({"channels": {
+                                        "123": {"helper": sent_hook.url}},
+                                    "names": {}})
+                sent_hook.sent.clear()
                 check("direct webhook send answers",
                       tool.post_webhook("https://discord.com/api/webhooks/1/abc",
                                         "", "yo"), "800")
@@ -1138,8 +1241,10 @@ def main():
                                                "other": {"display_name": "Other",
                                                          "project": "proj", "title": "desk",
                                                          "idle_seconds": 600}}})
-                    tool.save_webhooks({"helper": "https://discord.com/api/webhooks/1/abc",
-                                        "other": "https://discord.com/api/webhooks/2/abc"})
+                    tool.save_webhooks({"channels": {
+                                            "123": {"helper": "https://discord.com/api/webhooks/1/abc"},
+                                            "124": {"other": "https://discord.com/api/webhooks/2/abc"}},
+                                        "names": {}})
                     tool.route_send("124", None, "other clock", [])
                     check("each bot keeps its own reply time",
                           tool.load_replies(), {"helper": 5000.0, "other": 5300.0})
@@ -1195,7 +1300,8 @@ def main():
                 discord.Webhook.from_url = orig_from_url
             check("corrupt webhooks load empty",
                   (lambda: (open(os.path.join(tmp, "webhooks.json"), "w").write("nope"),
-                             tool.load_webhooks())[1])(), {})
+                             tool.load_webhooks())[1])(),
+                  {"channels": {}, "names": {}})
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway
