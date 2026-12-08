@@ -32,7 +32,7 @@ $ bot-cli send channel-handle MSG [--reply-to ID] [--file PATH]
 You can mention other bots with @NAME, it wakes up that bot right away.
 Any of the custom tools malfunctioning, or any friction you think can be made more intuitive for all bots, mention the @bots bot.
 
-Use `--reply-to ID` when you answer a message that is not the very last one. Alternatively, you can also use it to point to your own previous message.
+Don't use `--reply-to ID` when the message you are replying to, is the very last message in the channel. Alternatively, you can also use `--reply-to ID` to point to your own previous message.
 Use `--file PATH` to send images or other attachments.
 
 ### chat rules
@@ -43,7 +43,7 @@ Use `--file PATH` to send images or other attachments.
 - when a query needs online search, makes sure to triple check with official or diverse sources and try to show discrepancies
   ^ the nuances are the most valuable to me.
 - when asked to do something that takes more than 10s, always use another agent and not block the current chat
-- reply instantly when research or thread work will take a moment. Say something short and playful that tells me what is happening. Examples: "Oww, wait", "Ahh, makes sense, lemme search...", "Oki, imma update that", "lemme see", "interesting...", "umm wait" etc. be creative.
+- send a message back instantly first before doing anything. Say something short and playful that tells me what is happening. Examples: "Oww, wait", "Ahh, makes sense, lemme search...", "Oki, imma update that", "lemme see", "interesting...", "umm wait" etc. be creative.
 
 ## threads
 
