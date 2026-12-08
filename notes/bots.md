@@ -29,6 +29,7 @@ $ bot-cli read channel-handle [--limit N]
 $ bot-cli send channel-handle MSG [--reply-to ID] [--file PATH]
 
 You can mention other bots with @NAME, it wakes up that bot right away.
+Any of the custom tools malfunctioning, or any friction you think can be made more intuitive for all bots, mention the @bots bot.
 
 Use `--reply-to ID` when you answer a message that is not the very last one. Alternatively, you can also use it to point to your own previous message.
 Use `--file PATH` to send images or other attachments.
