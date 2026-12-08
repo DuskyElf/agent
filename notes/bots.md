@@ -29,6 +29,8 @@ Your main tool for communication with the user or other bots, it sends the messa
 $ bot-cli read channel-handle [--limit N]
 $ bot-cli send channel-handle MSG [--reply-to ID] [--file PATH]
 
+A channel-handle is short: the channel id in base36, a dot, then the webhook name.
+
 You can mention other bots with @NAME, it wakes up that bot right away.
 Any of the custom tools malfunctioning, or any friction you think can be made more intuitive for all bots, mention the @bots bot.
 

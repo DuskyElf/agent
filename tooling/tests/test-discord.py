@@ -6,11 +6,13 @@
 discord.py carries a second copy of the send limits so a bad send fails in
 the same words whether or not the service is up, and it is standard
 library only. The cases below pin those messages, the --limit parser, the
-socket path, the reply context shape, and the service-down line, which is
-the one a user reads when the unit is not running. No secrets and no
+short handle format plus its legacy decode and bad input, the socket path,
+the reply context shape, and the service-down line, which is the one a user
+reads when the unit is not running. No secrets and no
 socket are needed: the read case points DISCORD_STATE at an empty temp dir.
 """
 
+import base64
 import contextlib
 import importlib.util
 import io
@@ -98,6 +100,37 @@ def main():
     check("limit 1", tool.limit_of("1"), 1)
     check("limit 0", caught(tool.limit_of, "0"), "must be 1 or more")
     check("limit word", caught(tool.limit_of, "soon"), "must be a whole number")
+
+    short = tool._encode_handle("1579759082838036560", "bots")
+    check("short handle is 17 characters", len(short), 17)
+    check("short handle is base36 plus the name", short, "c02xuvtiyqfk.bots")
+    check("short handle roundtrips", tool._split_handle(short),
+          ("1579759082838036560", "bots"))
+    check("short handle splits at the first dot",
+          tool._split_handle("c02xuvtiyqfk.team.helper"),
+          ("1579759082838036560", "team.helper"))
+    legacy = base64.urlsafe_b64encode(
+        json.dumps(["123", "helper"], separators=(",", ":")).encode("utf-8")
+    ).decode("ascii").rstrip("=")
+    check("legacy handle still decodes", tool._split_handle(legacy), ("123", "helper"))
+    check("plain channel id still decodes", tool._split_handle("123"), ("123", None))
+    check("cid_from_handle reads the same pair",
+          tool.cid_from_handle(short), "1579759082838036560")
+    for bad in ("", "   ", ".helper", "abc.", "not-a-handle!!!", "unknown:123"):
+        line = caught(tool._split_handle, bad)
+        check(f"bad handle {bad!r} is one line",
+              (line.startswith("discord: bad handle"), len(line.splitlines())),
+              (True, 1))
+    for bad in ("", "12x", "0"):
+        line = caught(tool._encode_handle, bad, "helper")
+        check(f"bad channel id {bad!r} is one line",
+              (line.startswith("discord: bad channel id"), len(line.splitlines())),
+              (True, 1))
+    for bad in ("", "   ", "team helper"):
+        line = caught(tool._encode_handle, "123", bad)
+        check(f"bad webhook name {bad!r} is one line",
+              (line.startswith("discord: bad webhook name"), len(line.splitlines())),
+              (True, 1))
 
     saved = os.environ.get("DISCORD_STATE")
     with tempfile.TemporaryDirectory() as empty:
@@ -410,6 +443,11 @@ def main():
         _script_roundtrip, tool.group_remove_bot, group, add_handle)
     check("group_remove ok", "error" not in box7, True)
     check("group_remove deletes webhook", seen7[0].get("op"), "provision.delete_webhook")
+    box9, seen9 = backend_roundtrip(
+        _script_roundtrip, tool.group_remove_bot, group, "helper2.0")
+    check("group_remove keeps a dotted bare name", "error" not in box9, True)
+    check("group_remove does not split a bare name",
+          (seen9[0].get("channel"), seen9[0].get("name")), (group, "helper2.0"))
     box8, _ = backend_roundtrip(_script_roundtrip, tool.delete_group, group)
     check("delete_group ok", "error" not in box8, True)
 

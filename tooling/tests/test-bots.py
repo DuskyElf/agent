@@ -21,7 +21,6 @@ new routes shapes. No network and no secrets.
 """
 
 import asyncio
-import base64
 import contextlib
 import importlib.util
 import io
@@ -34,6 +33,8 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLING = os.path.dirname(HERE)
 sys.path.insert(0, TOOLING)
+
+import discord as discord_backend
 
 
 class FakeThreads:
@@ -142,8 +143,7 @@ def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None, avatar_mod=N
 
 
 def encode_handle(cid, name):
-    raw = json.dumps([str(cid), str(name)], separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    return discord_backend._encode_handle(cid, name)
 
 
 class FakeBackend:
@@ -445,7 +445,8 @@ def main():
             check("notify one send", len(fakes.send_calls), 1)
             check("notify thread", fakes.send_calls[0][0], "tid-helper")
             check("notify forward line", fakes.send_calls[0][1],
-                  "[message from discord][m1][replied_to:none]: hello team")
+                  f"[<@820957214264000513> from {group_cid}]"
+                  "[message_id: m1][replied_to: none]: hello team")
 
             code, _, _ = run_cli(tool, ["group", group_cid, "--add", "picbot"], fake, fakes)
             check("second member add ok", code, 0)
@@ -470,7 +471,8 @@ def main():
             check("notify mention one send", len(fakes.send_calls), 1)
             check("notify mention target", fakes.send_calls[0][0], "tid-helper")
             check("notify mention forward line", fakes.send_calls[0][1],
-                  "[message from discord][m3][replied_to:none]: hi mentioned")
+                  "[<@820957214264000513> from helper]"
+                  "[message_id: m3][replied_to: none]: hi mentioned")
 
             # A reply 30 minutes old wakes that bot with fresh context in the
             # same thread: the bot task again, then the forward line. A reply
@@ -501,12 +503,14 @@ def main():
                 check("fresh message is the bot task",
                       old[1].startswith(tool.bot_task("helper")), True)
                 check("fresh message keeps the forward line", old[1].endswith(
-                    "\n\n[message from discord][m4][replied_to:none]: still there"), True)
+                    f"\n\n[<@820957214264000513> from {group_cid}]"
+                    "[message_id: m4][replied_to: none]: still there"), True)
                 check("fresh message names the bot", "`helper` bot" in old[1], True)
                 young = [c for c in fakes.send_calls if c[0] == "tid-picbot"][0]
                 check("notify 29 minutes keeps the session", young[2], False)
                 check("kept session sends the forward line only", young[1],
-                      "[message from discord][m4][replied_to:none]: still there")
+                      f"[<@820957214264000513> from {group_cid}]"
+                      "[message_id: m4][replied_to: none]: still there")
 
                 clock.now += 1
                 fakes.send_calls.clear()
@@ -667,10 +671,16 @@ def main():
             check("notify unknown before backend", len(fake.calls), before)
 
             before = len(fake.calls)
+            os.environ["DISCORD_MSG_ID"] = "m5"
+            os.environ["DISCORD_REPLY_TO"] = "none"
+            fakes.send_calls.clear()
             code, _, err = run_cli(tool, ["notify", "--channel", bot_cid], fake, fakes, "hi")
-            check("notify non-group refused", code, 0)
-            check("notify non-group names group", "not a group" in err, False)
+            check("bot channel notify ok", code, 0)
+            check("bot channel notify names no group", "not a group" in err, False)
             check("notify non-group before backend", len(fake.calls), before)
+            check("bot channel line names the bot", fakes.send_calls[0][1],
+                  "[<@820957214264000513> from helper]"
+                  "[message_id: m5][replied_to: none]: hi")
 
             code, _, _ = run_cli(tool, ["group", group_cid, "--remove", "helper"], fake, fakes)
             check("group remove ok", code, 0)
@@ -772,6 +782,8 @@ def main():
                                                 "idle_seconds": 600}}}, handle)
             check("handle keys stay keyed by raw ids",
                   sorted(tool.load_routes()["channels"]), ["124"])
+            check("short handle reads its channel",
+                  tool.cid_from_handle(encode_handle("124", "helper2")), "124")
             try:
                 tool.cid_from_handle("unknown:123")
                 strict_err = ""

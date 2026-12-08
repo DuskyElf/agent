@@ -18,8 +18,8 @@
 for the bot mention, starts a snoozed thread through threads whose first
 message names notes/bots.md as the system prompt, then maps its
 channel id in routes.json and seeds notes/state/bots/NAME.md when missing.
-The seed file also records the thread id, the channel id, and the opaque
-handles. `retire` unregisters
+The seed file also records the thread id, the channel id, and the
+channel handles. `retire` unregisters
 the channel plus the mention, deletes the bot channel through the backend,
 unmaps the bot everywhere, and keeps the state file as history.
 `group create` provisions one group channel with empty membership and
@@ -30,7 +30,9 @@ file. `notify` is run by the service for one channel message: it reads the
 text on stdin and sends one forward line per thread. `--channel CID` fans
 out to every member of that channel, `--mention NAME` sends to the named
 bot with the channel read from DISCORD_CHANNEL at fire time. Both modes
-build the same forward line, and one failure never blocks the rest.
+build the same forward line, `[<@820957214264000513> from LABEL][message_id:
+M][replied_to: R]: text`, where LABEL is the channel's bot name, the mention
+name, or the channel id for a group, and one failure never blocks the rest.
 A member whose last reply is 30 minutes old or older is woken with fresh
 context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
@@ -51,7 +53,6 @@ threads and discord, no third-party code.
 """
 
 import argparse
-import base64
 import json
 import os
 import random
@@ -296,22 +297,11 @@ def bot_channels(routes, name):
 
 
 def cid_from_handle(handle):
-    """The routing id for an opaque backend handle."""
-    if isinstance(handle, str) and handle.strip():
-        text = handle.strip()
-        if text.isdigit():
-            return text
-        if ":" not in text and "/" not in text and not any(
-            part.isspace() for part in text
-        ):
-            try:
-                pad = "=" * (-len(text) % 4)
-                cid, _ = json.loads(base64.urlsafe_b64decode(text + pad))
-                if isinstance(cid, str) and cid.strip().isdigit():
-                    return cid.strip()
-            except Exception:
-                pass
-    raise BotsFailed("bots: the backend answer was malformed")
+    """The routing id inside a backend handle."""
+    try:
+        return discord_backend.cid_from_handle(handle)
+    except Exception:
+        raise BotsFailed("bots: the backend answer was malformed") from None
 
 
 def read_avatar_bytes(path):
@@ -703,8 +693,24 @@ def command_retire(args, backend=None, threads_mod=None):
     return 0
 
 
-def forward_line(text, msg_id, replied_to):
-    return f"[message from discord][{msg_id}][replied_to:{replied_to}]: {text}"
+# The fixed mention a forwarded line opens with, so every bot sees the same
+# header whoever the Discord author was.
+FORWARD_MENTION = "<@820957214264000513>"
+
+
+def forward_line(label, text, msg_id, replied_to):
+    return (
+        f"[{FORWARD_MENTION} from {label}]"
+        f"[message_id: {msg_id}][replied_to: {replied_to}]: {text}"
+    )
+
+
+def channel_label(routes, cid):
+    """The bot name for a bot channel, else the channel id."""
+    names = channel_bots(routes, cid)
+    if channel_kind(routes, cid) == "bot" and names:
+        return names[0]
+    return cid
 
 
 def command_notify(args, threads_mod=None, stdin=None):
@@ -726,7 +732,6 @@ def command_notify(args, threads_mod=None, stdin=None):
         return 0
     msg_id = (os.environ.get("DISCORD_MSG_ID") or "none").strip() or "none"
     replied_to = (os.environ.get("DISCORD_REPLY_TO") or "none").strip() or "none"
-    line = forward_line(text, msg_id, replied_to)
     routes = load_routes()
     if cid:
         if not valid_channel(cid):
@@ -734,6 +739,7 @@ def command_notify(args, threads_mod=None, stdin=None):
         if cid not in routes["channels"]:
             return fail(f"bots: unknown channel {cid!r}")
         members = list(channel_bots(routes, cid))
+        label = channel_label(routes, cid)
     else:
         if not valid_name(mention):
             return fail("bots: bot needs a name")
@@ -741,6 +747,8 @@ def command_notify(args, threads_mod=None, stdin=None):
             return fail(f"bots: unknown bot {mention!r}")
         _ = (os.environ.get("DISCORD_CHANNEL") or "").strip()
         members = [mention]
+        label = mention
+    line = forward_line(label, text, msg_id, replied_to)
     failures = 0
     now = time.time()
     replies = load_replies()

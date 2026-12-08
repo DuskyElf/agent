@@ -17,9 +17,12 @@ the same names with its own handles.
     unregister_mention(name)
     answer = list_registrations()
 
-Handles are opaque strings. Store them and pass them back, never parse
-them. Unknown handles fail in one line. Service errors raise
-RuntimeError, a dead service raises ServiceDown. No function here prints.
+A handle is the channel id in base36, a dot, then the webhook name; the
+name may contain dots, so split at the first one. Handles written before
+that format are base64 JSON and still decode. Store handles and pass them
+back; parsing stays in this module. Unknown handles fail in one line.
+Service errors raise RuntimeError, a dead service raises ServiceDown. No
+function here prints.
 
 Talk to a channel through the bot service.
 
@@ -185,29 +188,83 @@ def _provision(request):
     return answer
 
 
+_BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def _base36(number):
+    if number <= 0:
+        raise ValueError("base36 needs a positive number")
+    digits = []
+    while number:
+        number, remainder = divmod(number, 36)
+        digits.append(_BASE36[remainder])
+    return "".join(reversed(digits))
+
+
+def _from_base36(text):
+    value = 0
+    if not text:
+        raise ValueError("empty base36")
+    for char in text.lower():
+        index = _BASE36.find(char)
+        if index < 0:
+            raise ValueError(f"bad base36 {text!r}")
+        value = value * 36 + index
+    return value
+
+
+def _bad_handle(handle):
+    raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+
+
+def _webhook_name(name):
+    webhook = str(name).strip() if name is not None else ""
+    if not webhook or any(part.isspace() for part in webhook):
+        raise RuntimeError(f"discord: bad webhook name {name!r}"[:300])
+    return webhook
+
+
 def _encode_handle(channel_id, name):
-    raw = json.dumps([str(channel_id), str(name)], separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    cid = str(channel_id).strip()
+    if not cid.isdigit() or int(cid) <= 0:
+        raise RuntimeError(f"discord: bad channel id {channel_id!r}"[:300])
+    return f"{_base36(int(cid))}.{_webhook_name(name)}"
 
 
 def _split_handle(handle):
-    """(channel_id, name_or_None) for an opaque handle or plain channel id."""
-    if isinstance(handle, str) and handle.strip():
-        text = handle.strip()
-        if any(part.isspace() for part in text):
+    """(channel_id, name_or_None) for a short handle, old handle, or channel id."""
+    if not isinstance(handle, str) or not handle.strip():
+        _bad_handle(handle)
+    text = handle.strip()
+    if any(part.isspace() for part in text):
+        _bad_handle(handle)
+    if text.isdigit():
+        return text, None
+    if "." in text:
+        prefix, _, name = text.partition(".")
+        try:
+            cid = _from_base36(prefix)
+        except ValueError:
+            cid = 0
+        if cid <= 0 or not name:
+            _bad_handle(handle)
+        return str(cid), name
+    if ":" not in text and "/" not in text:
+        # Handles written before the short format: base64 JSON [cid, name].
+        pad = "=" * (-len(text) % 4)
+        try:
+            cid, name = json.loads(base64.urlsafe_b64decode(text + pad))
+            if isinstance(cid, str) and isinstance(name, str):
+                if cid.strip().isdigit() and name.strip():
+                    return cid.strip(), name.strip()
+        except Exception:
             pass
-        elif text.isdigit():
-            return text, None
-        elif ":" not in text and "/" not in text:
-            pad = "=" * (-len(text) % 4)
-            try:
-                cid, name = json.loads(base64.urlsafe_b64decode(text + pad))
-                if isinstance(cid, str) and isinstance(name, str):
-                    if cid.strip().isdigit() and name.strip():
-                        return cid.strip(), name.strip()
-            except Exception:
-                pass
-    raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+    _bad_handle(handle)
+
+
+def cid_from_handle(handle):
+    """The channel id inside a short, legacy or plain handle."""
+    return _split_handle(handle)[0]
 
 
 def _avatar_b64(avatar):
@@ -219,9 +276,9 @@ def _avatar_b64(avatar):
 
 
 def create_channel(name, avatar=None):
-    """Provision a bot channel plus webhook, returning its opaque handle."""
+    """Provision a bot channel plus webhook, returning its handle."""
     avatar_b64 = _avatar_b64(avatar)
-    stripped = name.strip() if isinstance(name, str) else name
+    stripped = _webhook_name(name)
     made = _provision({"op": "provision.create_channel",
                        "name": name, "kind": "bot"})
     cid = made.get("id")
@@ -234,7 +291,7 @@ def create_channel(name, avatar=None):
 
 
 def create_group(name):
-    """Provision a group channel, returning its opaque group id."""
+    """Provision a group channel, returning its channel id."""
     made = _provision({"op": "provision.create_channel",
                        "name": name, "kind": "group"})
     cid = made.get("id")
@@ -261,10 +318,10 @@ def delete_group(group):
 
 
 def group_add_bot(group, name, avatar=None):
-    """Ensure one group webhook, returning its opaque handle."""
+    """Ensure one group webhook, returning its handle."""
     group = _need_channel_id(group)
     avatar_b64 = _avatar_b64(avatar)
-    stripped = name.strip() if isinstance(name, str) else name
+    stripped = _webhook_name(name)
     _provision({"op": "provision.ensure_webhook", "channel": group,
                 "name": stripped, "avatar_b64": avatar_b64})
     return _encode_handle(group, stripped)
@@ -274,14 +331,18 @@ def group_remove_bot(group, handle):
     """Remove one group webhook, tolerating what is already gone."""
     group = _need_channel_id(group)
     try:
-        _, name = _split_handle(handle)
-        bot = name if name is not None else handle
+        cid, name = _split_handle(handle)
+        # A bare dotted bot name also parses as base36, so only trust the
+        # split when it names this group and carries a webhook name.
+        if cid != group or name is None:
+            _bad_handle(handle)
+        bot = name
     except RuntimeError:
         text = handle.strip() if isinstance(handle, str) else ""
         if not text or any(part.isspace() for part in text):
-            raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+            _bad_handle(handle)
         if ":" in text or "/" in text or text.isdigit():
-            raise RuntimeError(f"discord: bad handle {handle!r}"[:300])
+            _bad_handle(handle)
         bot = text
     if not isinstance(bot, str) or not bot.strip():
         raise RuntimeError("discord: bot needs a name")
