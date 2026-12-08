@@ -39,7 +39,8 @@ the clock survives a restart of either side.
 plus the refresh reason with `fresh=True`, so the new session still gets
 `notes/bots.md` as its system prompt. Bots must use it for a manual refresh
 instead of raw `threads send ID MSG --fresh`, which omits that prompt.
-It prints nothing on success.
+On success it prints one confirmation line to stdout. On failure it prints
+nothing there and still reports the error in one line on stderr.
 Unknown bots and duplicate adds fail in one line, removing a non-member
 stays silent. `create` reads an explicit `--avatar` file as bytes locally and
 hands them to the backend; without one it draws a 128px PNG with the local
@@ -778,6 +779,7 @@ def command_refresh(args, threads_mod=None):
         threads_mod.send_text(thread_id.strip(), message, fresh=True)
     except Exception as exc:
         return fail(f"bots: cannot refresh {name!r}: {one_line(exc)}"[:300])
+    print(f"bots: queued refresh for {name}; it takes effect when the bot completes the current task.")
     return 0
 
 
@@ -918,7 +920,7 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
     retire = sub.add_parser("retire", help="delete the bot channel, keep its file")
     retire.add_argument("name", help="the bot name")
 
-    refresh = sub.add_parser("refresh", help="wake a bot with fresh context and the bot task")
+    refresh = sub.add_parser("refresh", help="queue a fresh-context refresh with the bot task")
     refresh.add_argument("name", help="the bot name")
     refresh.add_argument(
         "--message", help=f"why the manual refresh happened (default {MANUAL_REFRESH_MESSAGE})"
