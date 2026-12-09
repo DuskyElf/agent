@@ -4,8 +4,9 @@
     python3 tooling/tests/test-threads.py
 
 Pins the reported state the three views read, the command wiring that keeps a
-launch snoozed, the launch surface with the models.env keys it reads, and the schedule grammar, project and task identity, and
-create/list/cancel calls. The launch itself is a T3 call, so it is tested by
+launch snoozed, the launch surface with the models.env keys it reads, and
+the schedule grammar, project and task identity, and the message/direct
+create, list and cancel calls. The launch itself is a T3 call, so it is tested by
 running `threads start TITLE --server asus --wait` against the real server.
 
 threads.py imports t3mcp, which needs httpx, so this re-executes itself under
@@ -1467,6 +1468,7 @@ class PollClock:
 class ScheduleCommand(unittest.TestCase):
     def setUp(self):
         self.calls = []
+        self.entries = []
         self.stdout = ""
         self.stderr = ""
         self.tasks = []
@@ -1496,11 +1498,11 @@ class ScheduleCommand(unittest.TestCase):
         self.install(threads, "homelab", self.homelab)
         self.install(threads, "time", self.clock)
         self.install(threads, "asyncio", self.clock)
-        self.install(
-            threads.t3mcp,
-            "run_mcp",
-            lambda entry, action: asyncio.run(action(object())),
-        )
+        # No thread session unless a test installs one, so the developer's
+        # own T3 environment never decides a path here.
+        self.install(threads.t3mcp, "thread_entry", lambda: None)
+        self.install(threads.t3mcp, "thread_id", lambda: None)
+        self.install(threads.t3mcp, "run_mcp", self.run_mcp)
         self.install(
             threads.t3mcp,
             "one",
@@ -1514,6 +1516,19 @@ class ScheduleCommand(unittest.TestCase):
         original = getattr(owner, name)
         setattr(owner, name, value)
         self.addCleanup(setattr, owner, name, original)
+
+    def run_mcp(self, entry, action):
+        self.entries.append(entry)
+        return asyncio.run(action(object()))
+
+    def self_session(self, thread_id=None):
+        """Make this process look like it runs in a T3 thread with a session."""
+        entry = {"name": "thread", "url": "http://thread", "token": "t"}
+        self.install(threads.t3mcp, "thread_entry", lambda: entry)
+        self.install(
+            threads.t3mcp, "thread_id", lambda: thread_id or self.thread_id
+        )
+        return entry
 
     def homelab(self):
         return "homelab", {"name": "homelab", "url": "http://homelab", "token": "t"}
@@ -1537,6 +1552,14 @@ class ScheduleCommand(unittest.TestCase):
             return {"tasks": list(self.tasks)}
         if name == "t3_thread_send":
             return {"sequence": 1, "link": self.send_link}
+        if name == "schedule_task":
+            return {
+                "scheduledTaskId": "scheduled-task:new",
+                "boundThreadId": self.thread_id,
+                "nextRunAt": "2027-01-01T03:30:00.000Z",
+                "link": "[TITLE](t3-task://new)",
+                "title": "TITLE",
+            }
         if name == "t3_thread_organize":
             return {"sequence": 1}
         if name == "delete_scheduled_task":
@@ -1661,6 +1684,180 @@ class ScheduleCommand(unittest.TestCase):
         payload = json.loads(sent["message"].rsplit("\n", 1)[-1])
         self.assertEqual(payload["scheduledTaskId"], "scheduled-task:9")
         self.assertTrue(payload["bindToCurrentThread"])
+
+    def test_current_thread_calls_schedule_task_directly(self):
+        entry = self.self_session("mcp:" + self.thread_id)
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        names = [name for name, _ in self.calls]
+        self.assertNotIn("t3_thread_send", names)
+        creates = [args for name, args in self.calls if name == "schedule_task"]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0]["projectId"], "p1")
+        self.assertTrue(creates[0]["bindToCurrentThread"])
+        self.assertTrue(creates[0]["enabled"])
+        self.assertNotIn("environmentId", creates[0])
+        self.assertEqual(self.entries[-1], entry)
+        self.assertIn("scheduled homelab/01234567", self.stdout)
+        self.assertIn("t3-task://new", self.stdout)
+
+    def test_current_thread_json_reports_the_created_task(self):
+        self.self_session()
+
+        status = self.capture(self.schedule_argv("--json"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        payload = json.loads(self.stdout)
+        self.assertEqual(
+            set(payload), {"threadId", "projectId", "taskArguments", "task"}
+        )
+        self.assertEqual(payload["threadId"], self.thread_id)
+        self.assertEqual(payload["projectId"], "p1")
+        self.assertTrue(payload["taskArguments"]["bindToCurrentThread"])
+        self.assertEqual(
+            payload["task"],
+            {
+                "scheduledTaskId": "scheduled-task:new",
+                "boundThreadId": self.thread_id,
+                "nextRunAt": "2027-01-01T03:30:00.000Z",
+                "link": "[TITLE](t3-task://new)",
+            },
+        )
+
+    def test_current_thread_update_carries_the_existing_task_id(self):
+        self.self_session()
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:9",
+                "title": "TITLE",
+                "projectId": "p1",
+                "boundThreadId": self.thread_id,
+            }
+        ]
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        creates = [args for name, args in self.calls if name == "schedule_task"]
+        self.assertEqual(len(creates), 1)
+        self.assertEqual(creates[0]["scheduledTaskId"], "scheduled-task:9")
+        self.assertTrue(creates[0]["bindToCurrentThread"])
+
+    def test_the_self_path_prints_the_thread_link_when_the_task_has_none(self):
+        self.self_session()
+        original = self.call_tool
+
+        async def call_tool(session, name, arguments):
+            payload = await original(session, name, arguments)
+            if name == "schedule_task":
+                payload = dict(payload, link=None)
+            return payload
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(self.stdout.splitlines()[-1], self.send_link)
+
+    def test_thread_session_for_another_target_keeps_the_message_path(self):
+        self.self_session(self.other_thread)
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.send_call()
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_no_thread_session_keeps_the_message_path(self):
+        self.install(threads.t3mcp, "thread_id", lambda: self.thread_id)
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.send_call()
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_a_thread_session_without_a_thread_id_keeps_the_message_path(self):
+        entry = {"name": "thread", "url": "http://thread", "token": "t"}
+        self.install(threads.t3mcp, "thread_entry", lambda: entry)
+
+        status = self.capture(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.send_call()
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_direct_failure_exits_one_without_sending(self):
+        self.self_session()
+        original = self.call_tool
+
+        async def call_tool(session, name, arguments):
+            if name == "schedule_task":
+                raise threads.t3mcp.Failure("schedule_task: title is taken")
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.main_status(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_FAILED)
+        self.assertIn("schedule_task: title is taken", self.stderr)
+        self.assertNotIn("t3_thread_send", [name for name, _ in self.calls])
+
+    def test_a_non_object_schedule_task_answer_exits_one(self):
+        self.self_session()
+        original = self.call_tool
+
+        async def call_tool(session, name, arguments):
+            if name == "schedule_task":
+                return "not\nan object"
+            return await original(session, name, arguments)
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.main_status(self.schedule_argv())
+
+        self.assertEqual(status, threads.EXIT_FAILED)
+        self.assertIn("schedule_task: unexpected answer not an object", self.stderr)
+        self.assertNotIn("\n", self.stderr.strip())
+        self.assertNotIn("t3_thread_send", [name for name, _ in self.calls])
+
+    def test_json_falls_back_to_the_thread_link_and_id(self):
+        self.self_session()
+        original = self.call_tool
+
+        async def call_tool(session, name, arguments):
+            payload = await original(session, name, arguments)
+            if name == "schedule_task":
+                payload = {
+                    key: payload[key]
+                    for key in ("scheduledTaskId", "nextRunAt")
+                }
+            return payload
+
+        self.install(threads.t3mcp, "call_tool", call_tool)
+
+        status = self.capture(self.schedule_argv("--json"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        task = json.loads(self.stdout)["task"]
+        self.assertEqual(task["link"], self.send_link)
+        self.assertEqual(task["boundThreadId"], self.thread_id)
+
+    def test_wait_on_the_self_path_returns_the_created_task_at_once(self):
+        self.self_session()
+
+        status = self.capture(self.schedule_argv("--wait"))
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls].count("list_scheduled_tasks"), 1
+        )
+        self.assertIn("scheduled homelab/01234567", self.stdout)
+        self.assertNotIn("t3_thread_send", [name for name, _ in self.calls])
 
     def test_wait_confirms_bound_task_and_reports_link(self):
         self.tasks = [
@@ -1984,12 +2181,13 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(seen, ["homelab"])
 
     def test_cancel_deletes_and_settles(self):
+        bound = "mcp:launch:0123456789abcdef"
         self.tasks = [
             {
                 "scheduledTaskId": "scheduled-task:1",
                 "title": "TITLE",
                 "enabled": True,
-                "boundThreadId": "thread:abc",
+                "boundThreadId": bound,
                 "schedule": {"type": "interval", "everyMs": 1800000},
                 "lastRunStatus": "never",
             }
@@ -2005,7 +2203,9 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(
             self.calls[1][1], {"scheduledTaskId": "scheduled-task:1"}
         )
-        self.assertEqual(self.calls[2][1]["action"], "settle")
+        self.assertEqual(
+            self.calls[2][1], {"threadId": bound, "action": "settle"}
+        )
 
     def test_cancel_accepts_a_short_task_id(self):
         task_id = "scheduled-task:01234567-89ab-cdef-0123-456789abcdef"

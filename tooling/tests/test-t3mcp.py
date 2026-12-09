@@ -3,9 +3,10 @@
 
     python3 tooling/tests/test-t3mcp.py
 
-Pins the one config entry this client reads, how a label resolves through
-homelab's links, the servers view, and that a tool which takes no environment
-id never receives one. Every test points config_path at a temporary file, so
+Pins the one config entry this client reads, the thread session T3's own
+environment provides, how a label resolves through homelab's links, the
+servers view, and that a tool which takes no environment id never receives
+one. Every test points config_path at a temporary file, so
 the real ~/.pi/user/t3mcp/config.json is never read.
 
 t3mcp needs httpx and mcp, so this re-executes itself under the built
@@ -198,6 +199,65 @@ class ConfigFile(Installs):
             t3mcp.home_entry()
 
         self.assertIn(str(self.path), str(caught.exception))
+
+
+class ThreadEnvironment(unittest.TestCase):
+    """The thread session comes only from T3's own variables."""
+
+    KEYS = ("T3_MCP_URL", "T3_MCP_BEARER_TOKEN", "T3CODE_THREAD_ID")
+
+    def setUp(self):
+        saved = {key: os.environ.get(key) for key in self.KEYS}
+
+        def restore():
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+        self.addCleanup(restore)
+        for key in self.KEYS:
+            os.environ.pop(key, None)
+
+    def test_no_variables_is_no_session(self):
+        self.assertIsNone(t3mcp.thread_entry())
+        self.assertIsNone(t3mcp.thread_id())
+
+    def test_the_url_loses_the_endpoint_run_mcp_appends(self):
+        os.environ["T3_MCP_URL"] = "http://127.0.0.1:3773/mcp"
+        os.environ["T3_MCP_BEARER_TOKEN"] = "thread-token"
+        os.environ["T3CODE_THREAD_ID"] = "mcp:launch:abc"
+
+        self.assertEqual(
+            t3mcp.thread_entry(),
+            {"name": "thread", "url": "http://127.0.0.1:3773", "token": "thread-token"},
+        )
+        self.assertEqual(t3mcp.thread_id(), "mcp:launch:abc")
+
+    def test_a_url_without_the_suffix_passes_through(self):
+        os.environ["T3_MCP_URL"] = "http://127.0.0.1:3773"
+        os.environ["T3_MCP_BEARER_TOKEN"] = "thread-token"
+
+        self.assertEqual(t3mcp.thread_entry()["url"], "http://127.0.0.1:3773")
+
+    def test_a_missing_token_is_no_session(self):
+        os.environ["T3_MCP_URL"] = "http://127.0.0.1:3773/mcp"
+
+        self.assertIsNone(t3mcp.thread_entry())
+
+    def test_a_missing_url_is_no_session(self):
+        os.environ["T3_MCP_BEARER_TOKEN"] = "thread-token"
+
+        self.assertIsNone(t3mcp.thread_entry())
+
+    def test_an_empty_value_counts_as_missing(self):
+        os.environ["T3_MCP_URL"] = ""
+        os.environ["T3_MCP_BEARER_TOKEN"] = "thread-token"
+        os.environ["T3CODE_THREAD_ID"] = ""
+
+        self.assertIsNone(t3mcp.thread_entry())
+        self.assertIsNone(t3mcp.thread_id())
 
 
 class Resolve(Installs):

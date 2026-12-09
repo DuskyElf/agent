@@ -22,6 +22,13 @@ session token from `t3 auth session issue` is not. The file holds
 {"url": ..., "token": ...}; an older file that kept one entry per paired
 server under "servers" still reads its homelab entry.
 
+A process that runs inside a T3 thread also carries T3_MCP_URL, the thread's
+full MCP endpoint, T3_MCP_BEARER_TOKEN, a bearer scoped to that thread, and
+T3CODE_THREAD_ID. thread_entry and thread_id read them, so library code
+running in a thread (threads.py's schedule) can call that thread's own tools
+with no agent. This CLI still opens the config file's session, and outside a
+thread the variables are unset.
+
 Exit status is 0 on success, 1 when the CLI or the tool failed (a tool
 error body still goes to stdout), and 2 for a usage mistake.
 """
@@ -30,6 +37,7 @@ import argparse
 import asyncio
 import datetime
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -86,6 +94,8 @@ CONNECT_TIMEOUT = 30
 #   one             one tool call on a server entry, in a session of its own
 #   resolve         the label, entry and environment id a call runs as
 #   run_mcp         an action run in a session for a server entry
+#   thread_entry    this thread's own session, from the environment, or None
+#   thread_id       the id of the thread this process runs in, or None
 # Everything else in this file, including command_* and main, is internal.
 
 
@@ -133,6 +143,25 @@ def home_entry() -> dict:
             f"{path} has no token for {url}; a T3 MCP bearer token belongs there"
         )
     return {"name": HOME, "url": url, "token": token}
+
+
+def thread_entry() -> dict | None:
+    """This process's own thread session, or None outside a T3 thread.
+
+    The env URL is already the full endpoint, while run_mcp appends /mcp, so
+    the trailing one is stripped here. Either variable missing means there is
+    no session to call: a half-set environment is not a thread.
+    """
+    url = os.environ.get("T3_MCP_URL")
+    token = os.environ.get("T3_MCP_BEARER_TOKEN")
+    if not url or not token:
+        return None
+    return {"name": "thread", "url": url.removesuffix("/mcp"), "token": token}
+
+
+def thread_id() -> str | None:
+    """The id of the T3 thread this process runs in, or None outside one."""
+    return os.environ.get("T3CODE_THREAD_ID") or None
 
 
 def link_ids(home: dict) -> dict[str, str]:

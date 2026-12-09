@@ -86,9 +86,15 @@ stem, prompt text from pointer_prompt for that thread id, the parsed
 schedule object, freshSession true, bindToCurrentThread true, enabled
 true, plus scheduledTaskId when a same-title task already exists in that
 project. A same title bound to a different thread is refused, cancel it
-first. The command sends the target thread one message telling it to call
-schedule_task with exactly those arguments and report back, mode auto so an
-idle or snoozed thread starts, and prints the thread link on send. --wait
+first. When ID is the thread this command itself runs in and T3 gave the
+process a thread MCP session (T3_MCP_URL and T3_MCP_BEARER_TOKEN) with its
+T3CODE_THREAD_ID, it calls schedule_task in that session directly with the
+same arguments and prints the bound task and its link at once, so --wait
+has nothing to poll. Any other target, and a process missing any of the
+three, keeps the message path. The command sends the target thread one
+message telling it to call schedule_task with exactly those arguments and
+report back, mode auto so an idle or snoozed thread starts, and prints the
+thread link on send. --wait
 polls the project's task list for up to 18 seconds because the target thread
 cannot answer while the send request is queued on it. It reports the bound
 thread, or says the task will bind on that thread's next run. --list shows
@@ -312,7 +318,7 @@ def picked(server: str | None) -> tuple[str, dict, str | None]:
 
 
 def homelab() -> tuple[str, dict]:
-    """The homelab entry every call opens on; the schedule verbs only use it."""
+    """The homelab entry every call opens on; schedule uses it to find the target."""
     return DEFAULT_MACHINE, t3mcp.home_entry()
 
 
@@ -2195,6 +2201,25 @@ def command_inbox(args) -> int:
     return EXIT_OK
 
 
+def task_summary(task: dict, thread_id: str, fallback_link: str) -> dict:
+    """How a bound task reads: its own fields, the thread and link as fallbacks."""
+    return {
+        "scheduledTaskId": task.get("scheduledTaskId"),
+        "boundThreadId": task.get("boundThreadId") or thread_id,
+        "nextRunAt": task.get("nextRunAt"),
+        "link": task.get("link") or fallback_link,
+        "title": task.get("title") or "",
+    }
+
+
+def report_scheduled(machine: str, summary: dict) -> None:
+    """The bound-task line and link both schedule paths print."""
+    bound = summary["boundThreadId"]
+    print(f"scheduled {label(machine, bound)}  {summary['title']}".rstrip())
+    if summary["link"]:
+        print(summary["link"])
+
+
 def command_schedule(args) -> int:
     """Bind an existing thread to a scheduled task, or list or cancel."""
     if args.list and args.cancel is not None:
@@ -2217,6 +2242,11 @@ def command_schedule(args) -> int:
             raise Usage(f"{schedule['runAt']} is not in the future")
     thread_machine, thread_prefix = split_thread_ref(thread_ref)
     machine, entry, env = picked(thread_machine or args.server)
+    # The thread this command runs in, when T3 gave it a session. Only a target
+    # that is this same thread takes the direct path; every other target keeps
+    # the message path, so a stray session never hijacks it.
+    self_entry = t3mcp.thread_entry()
+    self_id = t3mcp.thread_id()
 
     async def setup(session):
         raw_ref = thread_ref.strip()
@@ -2291,6 +2321,8 @@ def command_schedule(args) -> int:
             )
         if matches:
             arguments["scheduledTaskId"] = matches[0]["scheduledTaskId"]
+        if self_entry and self_id and bare(thread["threadId"]) == bare(self_id):
+            return project, thread, arguments, None, True
         text = (
             "Call schedule_task with exactly these arguments "
             "and report back the scheduledTaskId and nextRunAt:\n"
@@ -2302,13 +2334,52 @@ def command_schedule(args) -> int:
             {"threadId": thread["threadId"], "message": text, "mode": "auto"},
             env,
         )
-        return project, thread, arguments, sent
+        return project, thread, arguments, sent, False
 
     answer = t3mcp.run_mcp(entry, setup)
     if isinstance(answer, Problem):
         raise Usage(answer.message)
-    project, thread, arguments, sent = answer
+    project, thread, arguments, sent, direct = answer
     thread_id = thread["threadId"]
+    if direct:
+        # No fallback to the message path: a failed direct call is reported as
+        # the tool's own Failure, never retried through an agent. The session is
+        # this thread's own, so the call carries no environment id.
+        task = t3mcp.run_mcp(
+            self_entry,
+            lambda session: call(session, "schedule_task", arguments),
+        )
+        if not isinstance(task, dict):
+            raise t3mcp.Failure(
+                f"schedule_task: unexpected answer {one_line(str(task))}"
+            )
+        # schedule_task returns no link today, so the thread's own link stands
+        # in, the same fallback the --wait report uses.
+        summary = task_summary(task, thread_id, thread.get("link") or "")
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "threadId": thread_id,
+                        "projectId": project["id"],
+                        "taskArguments": arguments,
+                        "task": {
+                            key: summary[key]
+                            for key in (
+                                "scheduledTaskId",
+                                "boundThreadId",
+                                "nextRunAt",
+                                "link",
+                            )
+                        },
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return EXIT_OK
+        report_scheduled(machine, summary)
+        return EXIT_OK
     link = ""
     if isinstance(sent, dict):
         link = sent.get("link") or ""
@@ -2352,11 +2423,7 @@ def command_schedule(args) -> int:
         return EXIT_OK
     thread_label = label(machine, thread_id)
     if bound_to_thread(found, thread_id):
-        bound = found.get("boundThreadId")
-        print(f"scheduled {label(machine, bound)}  {found.get('title') or ''}".rstrip())
-        task_link = found.get("link") or link
-        if task_link:
-            print(task_link)
+        report_scheduled(machine, task_summary(found, thread_id, link))
         return EXIT_OK
     if found is None:
         print(
@@ -2492,7 +2559,8 @@ def command_schedule_cancel(args) -> int:
             env,
         )
         warnings = []
-        thread_id = bare(task["boundThreadId"]) if task.get("boundThreadId") else None
+        # t3_thread_organize wants the id as T3 stores it, mcp: prefix included.
+        thread_id = task.get("boundThreadId")
         if thread_id:
             try:
                 await call(
@@ -2744,10 +2812,12 @@ def build_parser() -> argparse.ArgumentParser:
         "against the thread's own project workspaceRoot, and an absolute "
         "path passes through. The thread binds itself with "
         "bindToCurrentThread, so the command sends it the exact "
-        "schedule_task arguments. --wait polls the task list instead of "
-        "waiting on the thread's own run. Re-running the same title in the "
-        "same project updates the task. --list shows tasks with their short "
-        "ids, and --cancel deletes one by title or id.",
+        "schedule_task arguments; when ID is the thread the command runs in, "
+        "it calls schedule_task there directly instead. --wait polls "
+        "the task list instead of waiting on the thread's own run, and "
+        "returns at once on the direct path. Re-running the same title in "
+        "the same project updates the task. --list shows tasks with their "
+        "short ids, and --cancel deletes one by title or id.",
         epilog=f"{SCHEDULE_HELP}. Ex: threads schedule abc12345 "
         "notes/schedules/morning-brief.md 09:00.",
     )
@@ -2777,7 +2847,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="machine holding the thread; homelab is the default",
     )
     schedule_parser.add_argument(
-        "--wait", action="store_true", help="poll for the task, then report"
+        "--wait",
+        action="store_true",
+        help="poll for the task, then report; returns at once on the direct path",
     )
     schedule_parser.add_argument(
         "--list", action="store_true", help="list scheduled tasks"
