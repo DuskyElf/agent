@@ -49,10 +49,12 @@ class FakeThreads:
         self.send_calls = []
         self.call_calls = []
         self.model_calls = []
+        self.retitle_calls = []
         self.events = []
         self.threads = {}
         self.failures = set()
         self.configure_failure = None
+        self.retitle_error = None
         self.machine = "homelab"
 
     def start_thread(self, project, title, task, heavy=False):
@@ -82,6 +84,12 @@ class FakeThreads:
         if self.configure_failure is not None:
             raise self.configure_failure
         return {"ok": True}
+
+    async def retitle(self, session, thread_id, title, env=None):
+        self.retitle_calls.append((thread_id, title))
+        if self.retitle_error is not None:
+            raise self.retitle_error
+        return {"threadId": thread_id}
 
     def on_agent(self, target, verb, action):
         thread = {"threadId": target}
@@ -162,6 +170,8 @@ class FakeBackend:
         self.calls = []
         self.next_id = 1000
         self.avatars = {}
+        self.channel_names = {}
+        self.failures = {}
 
     def create_channel(self, name, avatar=None):
         assert isinstance(name, str) and name.strip(), f"bad name {name!r}"
@@ -226,6 +236,25 @@ class FakeBackend:
     def unregister_mention(self, name):
         assert isinstance(name, str) and name.strip()
         self.calls.append(("unregister_mention", name))
+        return None
+
+    def rename_channel(self, channel, name):
+        assert isinstance(channel, str) and channel.strip()
+        assert isinstance(name, str) and name.strip()
+        if "rename_channel" in self.failures:
+            raise RuntimeError(self.failures.pop("rename_channel"))
+        self.calls.append(("rename_channel", channel, name))
+        old = self.channel_names.get(channel, channel)
+        self.channel_names[channel] = name
+        return old
+
+    def rename_channel_bot(self, channel, old, new):
+        assert isinstance(channel, str) and channel.strip()
+        assert isinstance(old, str) and old.strip()
+        assert isinstance(new, str) and new.strip()
+        if "rename_channel_bot" in self.failures:
+            raise RuntimeError(self.failures.pop("rename_channel_bot"))
+        self.calls.append(("rename_channel_bot", channel, old, new))
         return None
 
 
@@ -348,7 +377,7 @@ def main():
                 body = handle.read()
             check("file records the channel name",
                   json.loads(tool._RECORD_RE.search(body).group(1)),
-                  {"channel": "helper", "groups": [], "thread_id": "tid-helper"})
+                  {"channel": "helper", "thread_id": "tid-helper"})
             check("file records no channel id", bot_cid in body, False)
 
             before = len(fake.calls)
@@ -456,9 +485,12 @@ def main():
                   ["helper"])
             with open(seed, encoding="utf-8") as handle:
                 after_add = handle.read()
-            check("file records the group name",
-                  json.loads(tool._RECORD_RE.search(after_add).group(1))["groups"],
-                  ["team"])
+            record = json.loads(tool._RECORD_RE.search(after_add).group(1))
+            check("file keeps channel and thread id after a group add",
+                  {key: record.get(key) for key in ("channel", "thread_id")},
+                  {"channel": "helper", "thread_id": "tid-helper"})
+            check("file carries no groups after a group add",
+                  "groups" in record, False)
 
             # Adding a member that is already there re-ensures its entry, so
             # the same command repairs a group webhook made without an avatar.
@@ -787,9 +819,9 @@ def main():
                   tool.load_routes()["channels"][group_cid]["bots"], ["picbot"])
             with open(seed, encoding="utf-8") as handle:
                 after_remove = handle.read()
-            check("file drops the group name",
+            check("file keeps channel and thread id after a group remove",
                   json.loads(tool._RECORD_RE.search(after_remove).group(1)),
-                  {"channel": "helper", "groups": [], "thread_id": "tid-helper"})
+                  {"channel": "helper", "thread_id": "tid-helper"})
 
             before = len(fake.calls)
             code, _, _ = run_cli(tool, ["group", "team", "--remove", "helper"], fake, fakes)
@@ -841,9 +873,12 @@ def main():
             check("group retire unmaps", group_cid in tool.load_routes()["channels"], False)
             with open(seed, encoding="utf-8") as handle:
                 after_gretire = handle.read()
-            check("group retire drops the name from file",
-                  json.loads(tool._RECORD_RE.search(after_gretire).group(1))["groups"],
-                  ["team2"])
+            record = json.loads(tool._RECORD_RE.search(after_gretire).group(1))
+            check("group retire keeps channel and thread id in the file",
+                  {key: record.get(key) for key in ("channel", "thread_id")},
+                  {"channel": "helper", "thread_id": "tid-helper"})
+            check("group retire carries no groups in the file",
+                  "groups" in record, False)
 
             before_unreg = len([c for c in fake.calls if c[0].startswith("unregister")])
             code, _, _ = run_cli(tool, ["retire", "helper"], fake, fakes)
@@ -906,6 +941,188 @@ def main():
             check("bots.py builds no handles",
                   "encode_handle" in open(os.path.join(TOOLING, "bots.py"),
                                           encoding="utf-8").read(), False)
+
+            # A rename moves a bot end to end: routes, registry, backend,
+            # thread title and state file, with nothing half-moved.
+            with open(routes_path, "w", encoding="utf-8") as handle:
+                json.dump({"channels": {
+                    "1001": {"bots": ["helper"], "kind": "bot",
+                             "name": "helper"},
+                    "1002": {"bots": ["other"], "kind": "bot",
+                             "name": "other"},
+                    "1003": {"bots": ["helper", "other"], "kind": "group",
+                             "name": "team"}},
+                    "bots": {
+                        "helper": {"display_name": "helper",
+                                   "project": "homelab agent", "title": "helper",
+                                   "idle_seconds": 600,
+                                   "thread_id": "tid-helper"},
+                        "other": {"display_name": "other",
+                                  "project": "homelab agent", "title": "other",
+                                  "idle_seconds": 600,
+                                  "thread_id": "tid-other"}}}, handle)
+            helper_seed = os.path.join(bots, "helper.md")
+            with open(helper_seed, "w", encoding="utf-8") as handle:
+                handle.write("# helper\nNext: fill in your next step.\n")
+            tool.write_bot_record("helper", "helper", "tid-helper")
+            fake.channel_names = {"1001": "helper", "1002": "other"}
+            fake.calls.clear()
+            fakes.retitle_calls.clear()
+            code, out, err = run_cli(tool, ["rename", "helper", "superbot"],
+                                     fake, fakes)
+            check("rename ok", (code, err), (0, ""))
+            check("rename prints the new label", out.strip(), "superbot")
+            check("rename retitles the thread", tuple(fakes.retitle_calls),
+                  (("tid-helper", "superbot"),))
+            kinds = [c[0] for c in fake.calls]
+            check("rename touches the channel first",
+                  kinds.index("rename_channel") < kinds.index("rename_channel_bot"),
+                  True)
+            check("rename touches the entry before the registry",
+                  kinds.index("rename_channel_bot") < kinds.index("register_channel"),
+                  True)
+            check("rename renames the channel",
+                  ("rename_channel", "1001", "superbot") in fake.calls, True)
+            check("rename renames the bot entry",
+                  ("rename_channel_bot", "1001", "helper", "superbot")
+                  in fake.calls, True)
+            check("rename renames the group entry too",
+                  ("rename_channel_bot", "1003", "helper", "superbot")
+                  in fake.calls, True)
+            check("rename wakes the new task fresh",
+                  any(tid == "tid-helper" and fresh
+                      and "notes/state/bots/superbot.md" in message
+                      for tid, message, fresh in fakes.send_calls), True)
+            check("rename registers the new channel command",
+                  ("register_channel", "1001",
+                   tool.notify_channel_command("superbot")) in fake.calls, True)
+            check("rename registers the new mention",
+                  ("register_mention", "superbot",
+                   tool.notify_mention_command("superbot")) in fake.calls, True)
+            check("rename unregisters the old mention",
+                  ("unregister_mention", "helper") in fake.calls, True)
+            routes = tool.load_routes()
+            check("rename moves the bot key",
+                  ("helper" in routes["bots"], "superbot" in routes["bots"]),
+                  (False, True))
+            check("rename reads superbot everywhere",
+                  (routes["bots"]["superbot"]["display_name"],
+                   routes["bots"]["superbot"]["title"]),
+                  ("superbot", "superbot"))
+            check("rename keeps the thread", routes["bots"]["superbot"]["thread_id"],
+                  "tid-helper")
+            check("rename relabels the channel",
+                  routes["channels"]["1001"]["name"], "superbot")
+            check("rename leaves the other bot alone",
+                  routes["channels"]["1002"],
+                  {"bots": ["other"], "kind": "bot", "name": "other"})
+            check("rename carries group membership",
+                  routes["channels"]["1003"]["bots"], ["superbot", "other"])
+            check("rename keeps the group name",
+                  routes["channels"]["1003"]["name"], "team")
+            check("rename moves the state file",
+                  (os.path.exists(helper_seed),
+                   os.path.exists(os.path.join(bots, "superbot.md"))),
+                  (False, True))
+            with open(os.path.join(bots, "superbot.md"),
+                       encoding="utf-8") as handle:
+                moved = handle.read()
+            check("rename rewrites the file heading",
+                  moved.splitlines()[0], "# superbot")
+            check("rename keeps the file body",
+                  "Next: fill in your next step." in moved, True)
+            record = json.loads(tool._RECORD_RE.search(moved).group(1))
+            check("rename rewrites the channel in the record",
+                  (record["channel"], record["thread_id"]),
+                  ("superbot", "tid-helper"))
+            check("rename carries no groups in the record",
+                  "groups" in record, False)
+
+            before = len(fake.calls)
+            code, _, err = run_cli(tool, ["rename", "helper", " "],
+                                    fake, fakes)
+            check("rename blank refused", code, 1)
+            check("rename blank one line", len(err.strip().splitlines()), 1)
+            check("rename blank before backend", len(fake.calls), before)
+            check("rename blank names the need", "needs a new name" in err, True)
+            code, _, err = run_cli(tool, ["rename", "superbot", "other"],
+                                    fake, fakes)
+            check("rename onto a name refused", code, 1)
+            check("rename onto a name one line", len(err.strip().splitlines()), 1)
+            check("rename onto a name before backend", len(fake.calls), before)
+            check("rename onto a name names it", "'other'" in err, True)
+            code, _, err = run_cli(tool, ["rename", "ghost", "superbot"],
+                                    fake, fakes)
+            check("rename unknown refused", code, 1)
+            check("rename unknown one line", len(err.strip().splitlines()), 1)
+            check("rename unknown before backend", len(fake.calls), before)
+            check("rename unknown names it", "'ghost'" in err, True)
+
+            # A failed step rolls every earlier step back and names the step.
+            fake.failures["rename_channel_bot"] = "the entry refused"
+            before_routes = tool.load_routes()
+            code, _, err = run_cli(tool, ["rename", "other", "newbot"],
+                                    fake, fakes)
+            check("rename failure refused", code, 1)
+            check("rename failure names the step",
+                  ("rename the bot entry" in err, "the entry refused" in err),
+                  (True, True))
+            check("rename failure rolls the channel back",
+                  fake.calls[-1], ("rename_channel", "1002", "other"))
+            check("rename failure keeps routes",
+                  tool.load_routes(), before_routes)
+            check("rename failure keeps the old key",
+                  ("other" in tool.load_routes()["bots"],
+                   "newbot" in tool.load_routes()["bots"]), (True, False))
+            check("rename failure keeps the state file",
+                  os.path.exists(os.path.join(bots, "newbot.md")), False)
+            fakes.retitle_calls.clear()
+            fakes.retitle_error = RuntimeError("threads: the update was refused")
+            code, _, err = run_cli(tool, ["rename", "other", "newbot"],
+                                    fake, fakes)
+            fakes.retitle_error = None
+            check("rename thread failure refused", code, 1)
+            check("rename thread failure names the step",
+                  "retitle the thread" in err, True)
+            check("rename thread failure unregisters the new mention",
+                  ("unregister_mention", "newbot") in fake.calls, True)
+            check("rename thread failure restores the old mention",
+                  ("register_mention", "other",
+                   tool.notify_mention_command("other")) in fake.calls, True)
+            check("rename thread failure keeps routes",
+                  tool.load_routes(), before_routes)
+            fakes.failures.add("tid-other")
+            code, _, err = run_cli(tool, ["rename", "other", "newbot"],
+                                    fake, fakes)
+            fakes.failures.discard("tid-other")
+            check("rename wake failure refused", code, 1)
+            check("rename wake failure names the step",
+                  "wake the thread" in err, True)
+            check("rename wake failure retitles back",
+                  ("tid-other", "other") in tuple(fakes.retitle_calls), True)
+            check("rename wake failure re-wakes the old task fresh",
+                  any("Rename to `newbot` failed" in message and fresh
+                      for _, message, fresh in fakes.send_calls), True)
+            check("rename wake failure keeps routes",
+                  tool.load_routes(), before_routes)
+            with open(os.path.join(bots, "other.md"), "w",
+                       encoding="utf-8") as handle:
+                handle.write("# other\n")
+            with open(os.path.join(bots, "newbot.md"), "w",
+                       encoding="utf-8") as handle:
+                handle.write("# newbot\n")
+            before = len(fake.calls)
+            code, _, err = run_cli(tool, ["rename", "other", "newbot"],
+                                    fake, fakes)
+            check("rename onto a state file refused", code, 1)
+            check("rename onto a state file one line",
+                  len(err.strip().splitlines()), 1)
+            check("rename onto a state file before backend",
+                  len(fake.calls), before)
+            check("rename onto a state file names it", "already exists" in err,
+                  True)
+            os.remove(os.path.join(bots, "other.md"))
+            os.remove(os.path.join(bots, "newbot.md"))
 
             # A channel name is the public form: readable, stable, and the
             # same one bot-cli and the forwarded line use.

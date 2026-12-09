@@ -3,6 +3,7 @@
 
     bots list
     bots create NAME [--avatar A.png] [--project P] [--title T] [--idle S]
+    bots rename OLD NEW
     bots retire NAME
     bots refresh NAME [--message MSG]
     bots group create NAME
@@ -21,8 +22,7 @@ thread on the heavy model, registers
 NAME` for the bot mention, starts a snoozed thread through threads whose
 first message names notes/bots.md as the system prompt, then maps its
 channel id in routes.json and seeds notes/state/bots/NAME.md when missing.
-The seed file also records the thread id, the channel name and the group
-names, which are a note for the bot to read: routes.json stays the routing
+The seed file also records the thread id and the channel name, which is a note for the bot to read: routes.json stays the routing
 truth. `retire` unregisters
 the channel plus the mention, deletes the bot channel through the backend,
 unmaps the bot everywhere, and keeps the state file as history.
@@ -30,8 +30,7 @@ unmaps the bot everywhere, and keeps the state file as history.
 its readable name, and registers `bin/bots notify --channel CHANNEL` for it.
 `group retire` deletes the group channel. `group CHANNEL --add/--remove`
 edits one group channel membership through the backend, gives the group
-entry the same avatar as the bot's own channel, and records the group name
-in the bot file. Adding a bot that is already a member re-ensures its entry
+entry the same avatar as the bot's own channel. Adding a bot that is already a member re-ensures its entry
 instead of refusing, so the same command repairs a group entry made without
 an avatar. `notify` is run by the service for one channel
 message: it reads the text on stdin and sends one forward line per thread.
@@ -67,6 +66,7 @@ threads and discord, no third-party code.
 
 import argparse
 import base64
+import copy
 import datetime
 import json
 import os
@@ -416,7 +416,7 @@ def write_avatar_file(name, variant, path):
 
 
 def read_bot_record(name):
-    """{"channel": name_or_None, "groups": [name], "thread_id": id}.
+    """{"channel": name_or_None, "thread_id": id}.
 
     The record is the comment `bots` writes at the end of the bot file: a
     note for the bot to read, never the routing truth. routes.json holds
@@ -424,7 +424,7 @@ def read_bot_record(name):
     written before channels had names still holds handles here; the next
     write replaces them.
     """
-    found = {"channel": None, "groups": [], "thread_id": None}
+    found = {"channel": None, "thread_id": None}
     try:
         with open(bot_path(name), encoding="utf-8") as handle:
             text = handle.read()
@@ -442,22 +442,14 @@ def read_bot_record(name):
     channel = raw.get("channel")
     if isinstance(channel, str) and channel.strip():
         found["channel"] = channel.strip()
-    groups = raw.get("groups")
-    if isinstance(groups, dict):
-        # The old shape keyed groups by channel id; only the names matter now.
-        found["groups"] = [name for name in groups.values()
-                           if isinstance(name, str) and name.strip()]
-    elif isinstance(groups, list):
-        found["groups"] = [name.strip() for name in groups
-                           if isinstance(name, str) and name.strip()]
     thread_id = raw.get("thread_id")
     if isinstance(thread_id, str) and thread_id.strip():
         found["thread_id"] = thread_id.strip()
     return found
 
 
-def write_bot_record(name, channel, groups, thread_id=_KEEP):
-    """Record this bot's channel name, its group names, and its thread id."""
+def write_bot_record(name, channel, thread_id=_KEEP):
+    """Record this bot's channel name and its thread id."""
     path = bot_path(name)
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, mode=0o700, exist_ok=True)
@@ -479,7 +471,7 @@ def write_bot_record(name, channel, groups, thread_id=_KEEP):
     if thread_id is _KEEP:
         thread_id = previous["thread_id"]
     text = _RECORD_RE.sub("", text).rstrip() + "\n"
-    payload = {"channel": channel, "groups": sorted(groups)}
+    payload = {"channel": channel}
     if isinstance(thread_id, str) and thread_id.strip():
         payload["thread_id"] = thread_id.strip()
     text += "\n<!-- bots-handles: " + json.dumps(payload) + " -->\n"
@@ -665,7 +657,7 @@ def command_create(args, backend=None, threads_mod=None, avatar_mod=None):
         routes["channels"][cid] = {"bots": [name], "kind": "bot", "name": channel}
         save_routes(routes)
         seed_bot_file(name)
-        write_bot_record(name, channel, [], thread_id)
+        write_bot_record(name, channel, thread_id)
     except Exception as exc:
         try:
             backend.unregister_mention(name)
@@ -693,7 +685,6 @@ def command_retire(args, backend=None, threads_mod=None):
     routes = load_routes()
     if name not in routes["bots"]:
         return fail(f"bots: unknown bot {name!r}")
-    stored = read_bot_record(name)
     owned = [
         cid for cid, entry in routes["channels"].items()
         if entry.get("kind") == "bot" and name in entry.get("bots", [])
@@ -732,8 +723,181 @@ def command_retire(args, backend=None, threads_mod=None):
             del routes["channels"][cid]
     routes["bots"].pop(name, None)
     save_routes(routes)
-    write_bot_record(name, None, [])
+    write_bot_record(name, None)
     return 0
+
+
+def retitle_bot_thread(threads_mod, thread_id, title):
+    """Rename a bot thread through the threads library; raise BotsFailed."""
+
+    async def action(session, env, machine, thread):
+        return await threads_mod.retitle(session, thread_id, title, env)
+
+    try:
+        threads_mod.on_agent(thread_id, "rename", action)
+    except Exception as exc:  # noqa: BLE001 - one line whatever it was
+        raise BotsFailed(f"bots: cannot retitle thread: {one_line(exc)}"[:300])
+    return None
+
+
+def command_rename(args, backend=None, threads_mod=None):
+    backend = backend if backend is not None else discord_backend
+    threads_mod = threads_mod if threads_mod is not None else threads_lib
+    old = (args.old or "").strip() if isinstance(args.old, str) else ""
+    new = (args.new or "").strip() if isinstance(args.new, str) else ""
+    if not valid_name(new):
+        return fail("bots: rename needs a new name")
+    if not channels_lib.slugify(new):
+        return fail("bots: channel name is empty")
+    routes = load_routes()
+    if old not in routes["bots"]:
+        return fail(f"bots: unknown bot {old!r}")
+    if new in routes["bots"]:
+        return fail(f"bots: bot {new!r} already exists")
+    config = routes["bots"][old]
+    thread_id = config.get("thread_id")
+    if not isinstance(thread_id, str) or not thread_id.strip():
+        return fail(f"bots: cannot rename {old!r}: missing thread")
+    thread_id = thread_id.strip()
+    old_title = config.get("title")
+    if not isinstance(old_title, str) or not old_title.strip():
+        old_title = old
+    owned = [cid for cid, entry in routes["channels"].items()
+             if entry.get("kind") == "bot" and old in entry.get("bots", [])]
+    if not owned:
+        return fail(f"bots: cannot rename {old!r}: no channel")
+    grouped = [cid for cid, entry in routes["channels"].items()
+               if entry.get("kind") == "group" and old in entry.get("bots", [])]
+    if os.path.exists(bot_path(new)) and os.path.exists(bot_path(old)):
+        return fail(f"bots: cannot rename {old!r}: state file for {new!r} "
+                      "already exists")
+    new_label = channels_lib.new_channel_name(new)
+    old_commands = {cid: notify_channel_command(channel_label(routes, cid))
+                    for cid in owned}
+    new_channel_command = notify_channel_command(new_label)
+    old_mention_command = notify_mention_command(old)
+    new_mention_command = notify_mention_command(new)
+    # Every remote step below records its undo, so a later failure rolls the
+    # earlier ones back and the bot is never half-renamed. The fresh wake is
+    # the last remote step: a live session keeps the task it started with,
+    # so the renamed bot must restart on the new task before the commit,
+    # or a queued wake recreates the old state file as a ghost. Local file
+    # writes are the commit point and run last.
+    finished = []
+    step = "rename the channel"
+    old_names = {}
+    try:
+        for cid in owned:
+            old_names[cid] = backend.rename_channel(cid, new_label)
+            finished.append(("channel", cid))
+        step = "rename the bot entry"
+        for cid in owned + grouped:
+            backend.rename_channel_bot(cid, old, new)
+            finished.append(("entry", cid))
+        step = "update the registry"
+        for cid in owned:
+            backend.unregister_channel(cid)
+            backend.register_channel(cid, new_channel_command)
+            finished.append(("registry-channel", cid))
+        backend.register_mention(new, new_mention_command)
+        finished.append(("mention",))
+        backend.unregister_mention(old)
+        step = "retitle the thread"
+        retitle_bot_thread(threads_mod, thread_id, new)
+        finished.append(("thread",))
+        step = "wake the thread"
+        threads_mod.send_text(thread_id, bot_wake_message(
+            new, f"Renamed from `{old}` to `{new}`."), fresh=True)
+    except BotsFailed as exc:
+        rollback_rename(backend, threads_mod, finished, old_names,
+                        old_commands, old_mention_command, new,
+                        old, old_title, thread_id)
+        return fail(f"bots: cannot rename {old!r}: {step}: {one_line(exc)}"[:300])
+    except Exception as exc:  # noqa: BLE001 - one line whatever it was
+        rollback_rename(backend, threads_mod, finished, old_names,
+                        old_commands, old_mention_command, new,
+                        old, old_title, thread_id)
+        return fail(f"bots: cannot rename {old!r}: {step}: {backend_error(exc)}"[:300])
+    step = "save the routes"
+    try:
+        renamed = copy.deepcopy(routes)
+        entry = renamed["bots"].pop(old)
+        entry["display_name"] = new
+        entry["title"] = new
+        renamed["bots"][new] = entry
+        for cid, channel in renamed["channels"].items():
+            members = channel.get("bots", [])
+            if old in members:
+                channel["bots"] = [new if name == old else name for name in members]
+            if cid in owned:
+                channel["name"] = new_label
+        save_routes(renamed)
+        step = "move the state file"
+        move_bot_file(old, new)
+        write_bot_record(new, new_label, thread_id)
+    except Exception as exc:  # noqa: BLE001 - rollback restores remote state
+        rollback_rename(backend, threads_mod, finished, old_names,
+                        old_commands, old_mention_command, new,
+                        old, old_title, thread_id)
+        try:
+            if os.path.exists(bot_path(new)) and not os.path.exists(bot_path(old)):
+                os.replace(bot_path(new), bot_path(old))
+        except OSError:
+            pass
+        try:
+            save_routes(routes)
+        except Exception:
+            pass
+        return fail(f"bots: cannot rename {old!r}: {step}: {backend_error(exc)}"[:300])
+    print(new_label)
+    return 0
+
+
+def rollback_rename(backend, threads_mod, finished, old_names, old_commands,
+                    old_mention_command, new, old, old_title, thread_id):
+    """Undo finished rename steps, newest first; best effort, silent."""
+    for step in reversed(finished):
+        try:
+            if step[0] == "thread":
+                retitle_bot_thread(threads_mod, thread_id, old_title)
+                threads_mod.send_text(
+                    thread_id,
+                    bot_wake_message(old, f"Rename to `{new}` failed."),
+                    fresh=True)
+            elif step[0] == "mention":
+                try:
+                    backend.unregister_mention(new)
+                except Exception:
+                    pass
+                backend.register_mention(old, old_mention_command)
+            elif step[0] == "registry-channel":
+                backend.register_channel(step[1], old_commands[step[1]])
+            elif step[0] == "entry":
+                backend.rename_channel_bot(step[1], new, old)
+            elif step[0] == "channel":
+                backend.rename_channel(step[1], old_names.get(step[1], old))
+        except Exception:
+            pass
+
+
+def move_bot_file(old, new):
+    """Move a bot state file, rewriting its `# OLD` heading when it has one."""
+    old_path = bot_path(old)
+    new_path = bot_path(new)
+    try:
+        with open(old_path, encoding="utf-8") as handle:
+            text = handle.read()
+    except (OSError, UnicodeDecodeError):
+        return
+    lines = text.splitlines(keepends=True)
+    if lines and lines[0].strip() == f"# {old}":
+        lines[0] = f"# {new}\n"
+        text = "".join(lines)
+        tmp = old_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, old_path)
+    os.replace(old_path, new_path)
 
 
 # What a forwarded line opens with. The send is what wakes a thread; this
@@ -957,8 +1121,7 @@ def command_group(args, backend=None):
             members.append(name)
             entry["bots"] = members
         save_routes(routes)
-        write_bot_record(name, bot_channel_name(routes, name),
-                         bot_group_names(routes, name))
+        write_bot_record(name, bot_channel_name(routes, name))
         return 0
     if name in members:
         try:
@@ -967,8 +1130,7 @@ def command_group(args, backend=None):
             return fail(backend_error(exc))
         entry["bots"] = [m for m in members if m != name]
         save_routes(routes)
-        write_bot_record(name, bot_channel_name(routes, name),
-                         bot_group_names(routes, name))
+        write_bot_record(name, bot_channel_name(routes, name))
     return 0
 
 
@@ -1032,8 +1194,7 @@ def group_retire(target, backend=None):
     routes["channels"].pop(cid, None)
     save_routes(routes)
     for member in members:
-        write_bot_record(member, bot_channel_name(routes, member),
-                         bot_group_names(routes, member))
+        write_bot_record(member, bot_channel_name(routes, member))
     return 0
 
 
@@ -1051,6 +1212,10 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
     create.add_argument("--project", help="the agent project (default homelab agent)")
     create.add_argument("--title", help="the agent thread title (default NAME)")
     create.add_argument("--idle", help="idle seconds before a nudge (default 600)")
+
+    rename = sub.add_parser("rename", help="move a bot to a new name")
+    rename.add_argument("old", help="the bot name now")
+    rename.add_argument("new", help="the bot name wanted")
 
     retire = sub.add_parser("retire", help="delete the bot channel, keep its file")
     retire.add_argument("name", help="the bot name")
@@ -1083,6 +1248,8 @@ def main(argv=None, backend=None, threads_mod=None, avatar_mod=None):
         return command_list(args, backend)
     if args.command == "create":
         return command_create(args, backend, threads_mod, avatar_mod)
+    if args.command == "rename":
+        return command_rename(args, backend, threads_mod)
     if args.command == "retire":
         return command_retire(args, backend, threads_mod)
     if args.command == "refresh":
