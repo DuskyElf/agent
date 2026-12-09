@@ -14,11 +14,13 @@ One long-running TypeScript service, started once, that owns:
 - **Threads and notifications**: T3 thread listing, watching, completion notifications, and the scheduled task list.
 - **The tool surface**: every command that exists today, answered in-process or routed to whatever it wraps.
 
-Bots reach it through a Pi extension tool named `custom-tooling`, and through one command of the same name on the path for humans and for prompt files. Nothing else.
+**A bot reaches it through a Pi tool named `custom-tooling` and nothing else.** Not bash, not a binary on the path, not a heredoc: a tool call, the way `subagent` is a tool call. That is his rule and it removes a whole class of bug by construction, because there is no shell to eat a backtick, a `$` or a quote before the tool sees the text.
+
+**Humans get one command of the same name** on the path, to try a tool by hand. That command is not a bot's route to anything, and nothing a bot does may depend on it.
 
 ## The three decisions that make it different from MCP
 
-1. **The context carries an index, not a catalog.** A model sees `custom-tooling` and a short list of tool names. It asks for detail on demand with `custom-tooling <tool> --help`, which prints the same usage line the tool has always printed: `search QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]`. Same shape, same defaults, no schema dump.
+1. **The context carries an index, not a catalog.** A model sees the `custom-tooling` tool and a short list of tool names. Each call carries the command line the tool has always had, `search QUERY... --limit 10`, split like a shell would with no shell involved; `custom-tooling` with no arguments returns the index, and `custom-tooling <tool> --help` returns the flags. Same shape, same defaults, no schema dump. When the tool lands, the `$ command` blocks in `notes/bots.md` become the tool's argument shapes rather than shell lines.
 
 2. **The system prompt is injected, not read.** `t3_thread_launch` has no systemPrompt parameter, and it does not need one: a Pi extension can set the prompt from `before_agent_start`. When a bot session starts, the extension asks the service "which bot is this thread" and injects `notes/bots.md` plus that bot's state file as the system prompt. A worker thread gets `notes/threads.md`. The first-turn file read, and the cold start after a 30 minute gap, both disappear.
 
