@@ -15,6 +15,8 @@ work there.
                           [--wait]
     threads schedule --list [--project P]
     threads schedule --cancel ID
+    threads schedule --disable ID
+    threads schedule --enable ID
     threads wait ID [--timeout S=120{>0}]
     threads read ID [--limit N=10{1..100}] [--no-toolcalls] [--full[=C{1..20000}]]
     threads send ID [MSG|-] [--fresh] [--wait] [--notify-me CMD]
@@ -100,6 +102,8 @@ cannot answer while the send request is queued on it. It reports the bound
 thread, or says the task will bind on that thread's next run. --list shows
 every task with its short id, and --cancel TITLE, a short id, or a full id
 deletes one and leaves its thread alone, so the same thread can schedule again.
+--disable pauses one by title or id and --enable resumes it; both keep its
+prompt, schedule, title and thread binding and flip enabled only.
 
     threads schedule abc12345 notes/schedules/morning-brief.md 09:00
 
@@ -1757,6 +1761,25 @@ async def snooze(session, thread_id: str, env: str | None = None) -> dict:
     )
 
 
+async def retitle(session, thread_id: str, title: str, env: str | None = None) -> dict:
+    """Rename a thread's title; the update answer.
+
+    The rename action is the live one: t3_thread_update takes
+    {"action": "rename", "title": ...}, confirmed against the tool schema
+    2026-12-09 (its other action is regenerate_title).
+    """
+    return await call(
+        session,
+        "t3_thread_update",
+        {
+            "threadId": thread_id,
+            "action": "rename",
+            "title": title,
+        },
+        env,
+    )
+
+
 def start_arguments(machine, title, task, project, heavy, mode):
     """t3_thread_launch arguments; raises Usage on a blank project or task."""
     arguments = {
@@ -2221,13 +2244,24 @@ def report_scheduled(machine: str, summary: dict) -> None:
 
 
 def command_schedule(args) -> int:
-    """Bind an existing thread to a scheduled task, or list or cancel."""
-    if args.list and args.cancel is not None:
-        raise Usage("--list and --cancel are separate; pick one")
+    """Bind an existing thread to a scheduled task, or list, cancel, pause or resume."""
+    modes = [
+        ("--list", args.list),
+        ("--cancel", args.cancel is not None),
+        ("--disable", args.disable is not None),
+        ("--enable", args.enable is not None),
+    ]
+    chosen = [name for name, on in modes if on]
+    if len(chosen) > 1:
+        raise Usage(f"{' and '.join(chosen)} are separate; pick one")
     if args.list:
         return command_schedule_list(args)
     if args.cancel is not None:
         return command_schedule_cancel(args)
+    if args.disable is not None:
+        return command_schedule_set_enabled(args, False)
+    if args.enable is not None:
+        return command_schedule_set_enabled(args, True)
     thread_ref = args.id
     if thread_ref is None or args.prompt is None or args.schedule is None:
         raise Usage("schedule needs ID PROMPT and SCHEDULE, or --list / --cancel ID")
@@ -2575,6 +2609,64 @@ def command_schedule_cancel(args) -> int:
     return EXIT_OK
 
 
+def command_schedule_set_enabled(args, enabled: bool) -> int:
+    """Pause or resume a homelab schedule by title or id and keep its task.
+
+    The update echoes the listed task's title, prompt and schedule and flips
+    enabled only. schedule_task keeps whatever the update leaves out, so the
+    thread binding stays as it was; a task with no binding gains none.
+    """
+    verb = "--enable" if enabled else "--disable"
+    word = "resumed" if enabled else "paused"
+    if args.id is not None or args.prompt is not None or args.schedule is not None:
+        raise Usage(f"{verb} takes a task title or id, not ID PROMPT or SCHEDULE")
+    if args.project is not None and args.project.strip():
+        raise Usage(f"{verb} looks a task up by title or id; leave --project out")
+    wanted = (args.enable if enabled else args.disable).strip()
+    if not wanted:
+        raise Usage(f"{verb} needs a title or task id")
+    _, entry = homelab()
+    env = None
+    tasks = t3mcp.one(entry, "list_scheduled_tasks").get("tasks") or []
+    matches = task_matches(tasks, wanted)
+    if not matches:
+        raise Usage(f"no scheduled task matches {wanted!r}")
+    if len(matches) > 1:
+        lines = [f"{len(matches)} scheduled tasks match {wanted!r}:"]
+        lines += [
+            f"  {task.get('scheduledTaskId')}  {task.get('title')}"
+            for task in matches
+        ]
+        lines.append("pass a short id to choose one")
+        raise Usage("\n".join(lines))
+    task = matches[0]
+    arguments = {
+        "scheduledTaskId": task["scheduledTaskId"],
+        "enabled": enabled,
+    }
+    for key in ("title", "prompt", "schedule"):
+        if key in task:
+            arguments[key] = task[key]
+
+    async def update(session):
+        return await call(session, "schedule_task", arguments, env)
+
+    updated = t3mcp.run_mcp(entry, update)
+    if args.json:
+        print(
+            json.dumps(
+                {"updated": updated, "task": task},
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        return EXIT_OK
+    print(
+        f"{word} {task.get('scheduledTaskId')}  {task.get('title') or ''}".rstrip()
+    )
+    return EXIT_OK
+
+
 def positive(text: str) -> int:
     """An argparse count that has to be 1 or more."""
     value = int(text)
@@ -2784,7 +2876,8 @@ def build_parser() -> argparse.ArgumentParser:
     start_parser.set_defaults(handler=command_start)
 
     # Schedule uses ID for two domains. The positional ID is a thread ref.
-    # The --cancel ID is a scheduled task title, short id, or full id.
+    # The --cancel, --disable and --enable IDs are scheduled task titles,
+    # short ids, or full ids.
     schedule_parser = commands.add_parser(
         "schedule",
         parents=[common],
@@ -2799,7 +2892,9 @@ def build_parser() -> argparse.ArgumentParser:
         "the task list instead of waiting on the thread's own run, and "
         "returns at once on the direct path. Re-running the same title in "
         "the same project updates the task. --list shows tasks with their "
-        "short ids, and --cancel deletes one by title or id.",
+        "short ids, and --cancel deletes one by title or id. --disable pauses "
+        "one by title or id and --enable resumes it; both keep its prompt, "
+        "schedule, title and thread binding and flip enabled only.",
         epilog=f"{SCHEDULE_HELP}. Ex: threads schedule abc12345 "
         "notes/schedules/morning-brief.md 09:00.",
     )
@@ -2840,6 +2935,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--cancel",
         metavar="ID",
         help="delete a task by title, short id, or full id",
+    )
+    schedule_parser.add_argument(
+        "--disable",
+        metavar="ID",
+        help="pause a task by title, short id, or full id; "
+        "keeps its prompt, schedule, title and thread",
+    )
+    schedule_parser.add_argument(
+        "--enable",
+        metavar="ID",
+        help="resume a task by title, short id, or full id; "
+        "keeps its prompt, schedule, title and thread",
     )
     schedule_parser.set_defaults(handler=command_schedule)
 

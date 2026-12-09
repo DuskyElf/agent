@@ -139,6 +139,35 @@ class Snooze(unittest.TestCase):
         )
 
 
+class Retitle(unittest.TestCase):
+    def test_retitle_renames_through_the_update_action(self):
+        calls = []
+
+        async def fake(session, name, arguments):
+            calls.append((name, arguments))
+            return {"threadId": "thread-1"}
+
+        original = threads.t3mcp.call_tool
+        threads.t3mcp.call_tool = fake
+        self.addCleanup(setattr, threads.t3mcp, "call_tool", original)
+
+        asyncio.run(threads.retitle(object(), "thread-1", "superbot"))
+
+        self.assertEqual(
+            calls,
+            [
+                (
+                    "t3_thread_update",
+                    {
+                        "threadId": "thread-1",
+                        "action": "rename",
+                        "title": "superbot",
+                    },
+                )
+            ],
+        )
+
+
 class CommandWiring(unittest.TestCase):
     def setUp(self):
         self.calls = []
@@ -2258,6 +2287,157 @@ class ScheduleCommand(unittest.TestCase):
             self.capture(["schedule", "--cancel", "dup"])
 
         self.assertIn("2 scheduled tasks match", str(caught.exception))
+
+    def scheduled_task(self, enabled=True, bound=True):
+        task = {
+            "scheduledTaskId": "scheduled-task:1",
+            "title": "TITLE",
+            "enabled": enabled,
+            "projectId": "p1",
+            "prompt": "Read `x` and carry out what it says.",
+            "schedule": {"type": "interval", "everyMs": 1800000},
+        }
+        if bound:
+            task["boundThreadId"] = self.thread_id
+        return task
+
+    def schedule_updates(self):
+        return [args for name, args in self.calls if name == "schedule_task"]
+
+    def test_disable_sends_an_update_with_the_same_fields_and_prints_paused(self):
+        self.tasks = [self.scheduled_task()]
+
+        status = self.capture(["schedule", "--disable", "TITLE"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(
+            [name for name, _ in self.calls],
+            ["list_scheduled_tasks", "schedule_task"],
+        )
+        self.assertEqual(
+            self.schedule_updates(),
+            [
+                {
+                    "scheduledTaskId": "scheduled-task:1",
+                    "enabled": False,
+                    "title": "TITLE",
+                    "prompt": "Read `x` and carry out what it says.",
+                    "schedule": {"type": "interval", "everyMs": 1800000},
+                }
+            ],
+        )
+        self.assertIn("paused scheduled-task:1  TITLE", self.stdout)
+        self.assertEqual(self.stderr, "")
+
+    def test_enable_flips_a_paused_task_back_to_true(self):
+        self.tasks = [self.scheduled_task(enabled=False)]
+
+        status = self.capture(["schedule", "--enable", "TITLE"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(len(self.schedule_updates()), 1)
+        self.assertTrue(self.schedule_updates()[0]["enabled"])
+        self.assertEqual(self.schedule_updates()[0]["title"], "TITLE")
+        self.assertEqual(
+            self.schedule_updates()[0]["schedule"],
+            {"type": "interval", "everyMs": 1800000},
+        )
+        self.assertIn("resumed scheduled-task:1  TITLE", self.stdout)
+        self.assertEqual(self.stderr, "")
+
+    def test_toggle_unknown_title_exits_two_without_an_update(self):
+        status = self.main_status(["schedule", "--disable", "MISSING"])
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("no scheduled task matches 'MISSING'", self.stderr)
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+        self.assertNotIn(
+            "delete_scheduled_task", [name for name, _ in self.calls]
+        )
+
+    def test_toggle_refuses_two_titles(self):
+        self.tasks = [
+            {"scheduledTaskId": "scheduled-task:a", "title": "DUP"},
+            {"scheduledTaskId": "scheduled-task:b", "title": "dup"},
+        ]
+
+        with self.assertRaises(threads.Usage) as caught:
+            self.capture(["schedule", "--disable", "dup"])
+
+        self.assertIn("2 scheduled tasks match", str(caught.exception))
+        self.assertNotIn("schedule_task", [name for name, _ in self.calls])
+
+    def test_disable_with_cancel_exits_two(self):
+        status = self.main_status(
+            ["schedule", "--disable", "TITLE", "--cancel", "TITLE"]
+        )
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("separate; pick one", self.stderr)
+        self.assertEqual(self.calls, [])
+
+    def test_disable_with_enable_exits_two(self):
+        status = self.main_status(
+            ["schedule", "--disable", "TITLE", "--enable", "TITLE"]
+        )
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("separate; pick one", self.stderr)
+        self.assertEqual(self.calls, [])
+
+    def test_disable_with_list_exits_two(self):
+        status = self.main_status(["schedule", "--disable", "TITLE", "--list"])
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("separate; pick one", self.stderr)
+        self.assertEqual(self.calls, [])
+
+    def test_disable_refuses_a_bind_positional(self):
+        status = self.main_status(
+            ["schedule", "abc12345", "prompts/T.md", "30m",
+             "--disable", "TITLE"]
+        )
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("not ID PROMPT or SCHEDULE", self.stderr)
+        self.assertEqual(self.calls, [])
+
+    def test_disable_refuses_project(self):
+        status = self.main_status(
+            ["schedule", "--disable", "TITLE", "--project", "P"]
+        )
+
+        self.assertEqual(status, threads.EXIT_USAGE)
+        self.assertIn("leave --project out", self.stderr)
+        self.assertEqual(self.calls, [])
+
+    def test_disable_json_carries_the_task(self):
+        self.tasks = [self.scheduled_task()]
+
+        status = self.capture(["schedule", "--disable", "TITLE", "--json"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        payload = json.loads(self.stdout)
+        self.assertEqual(set(payload), {"updated", "task"})
+        self.assertEqual(payload["task"]["scheduledTaskId"], "scheduled-task:1")
+        self.assertEqual(
+            payload["updated"]["scheduledTaskId"], "scheduled-task:new"
+        )
+        self.assertNotIn(
+            "delete_scheduled_task", [name for name, _ in self.calls]
+        )
+
+    def test_disable_without_a_binding_sends_no_binding(self):
+        self.tasks = [self.scheduled_task(bound=False)]
+
+        status = self.capture(["schedule", "--disable", "TITLE"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        self.assertEqual(len(self.schedule_updates()), 1)
+        self.assertNotIn("boundThreadId", self.schedule_updates()[0])
+        self.assertNotIn("bindToCurrentThread", self.schedule_updates()[0])
+        self.assertFalse(self.schedule_updates()[0]["enabled"])
+        self.assertIn("paused scheduled-task:1  TITLE", self.stdout)
 
     def test_dash_id_uses_the_stripped_parse_value(self):
         ref = threads.short(self.thread_id)
