@@ -16,7 +16,7 @@ TMP=""
 SRV_PID=""
 STUB_PID=""
 DISCORD_PID=""
-STUB_PID=""
+ATPROTO_PID=""
 
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n  %s\n' "$1" "$2"; }
 pass() { PASS=$((PASS + 1)); printf 'ok %s\n' "$1"; }
@@ -25,6 +25,7 @@ cleanup() {
   if [ -n "$SRV_PID" ] && kill -0 "$SRV_PID" 2>/dev/null; then kill "$SRV_PID" 2>/dev/null; fi
   if [ -n "$STUB_PID" ] && kill -0 "$STUB_PID" 2>/dev/null; then kill "$STUB_PID" 2>/dev/null; fi
   if [ -n "$DISCORD_PID" ] && kill -0 "$DISCORD_PID" 2>/dev/null; then kill "$DISCORD_PID" 2>/dev/null; fi
+  if [ -n "${ATPROTO_PID:-}" ] && kill -0 "$ATPROTO_PID" 2>/dev/null; then kill "$ATPROTO_PID" 2>/dev/null; fi
   if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
@@ -331,6 +332,144 @@ restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 call bot-cli bots list-channels
 [ $CODE -eq 0 ] && [[ "$OUT" == *"#bot-manager bot bots"* ]] && pass "bot-cli service recovered" || fail "bot-cli service recovered" "code=$CODE out=$OUT"
+
+# atproto parity against a stub appview. atproto has no bin/ entry by
+# decision, so the Python side runs as `python3 tooling/atproto.py`; the
+# refresh itself runs through a driver that points the same module at the
+# stub and at a temp index, the same two redirections the service honors.
+# Nothing here touches the real index or the real keys.
+REAL_INDEX="$AGENT/notes/state/atproto-index.md"
+REAL_SUM=""
+[ -f "$REAL_INDEX" ] && REAL_SUM=$(sha1sum "$REAL_INDEX" | cut -d' ' -f1)
+APORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+AMODE="$TMP/atproto-mode"
+printf 'happy\n' >"$AMODE"
+python3 "$AGENT/custom-tooling/stub-atproto-server.py" "$APORT" "$AMODE" >"$TMP/atproto-stub.log" 2>&1 &
+ATPROTO_PID=$!
+sleep 0.5
+if ! kill -0 "$ATPROTO_PID" 2>/dev/null; then fail "atproto-stub-start" "stub died: $(cat "$TMP/atproto-stub.log")"; exit 1; fi
+printf 'BSKY_HANDLE=duskyelf.com\n' >"$TMP/atproto.env"
+export CUSTOM_TOOLING_ATPROTO_URL="http://127.0.0.1:$APORT/xrpc"
+export CUSTOM_TOOLING_ATPROTO_INDEX="$TMP/atproto-index.md"
+export ATPROTO_KEYS="$TMP/atproto.env"
+restart_service
+wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
+
+# The Python refresh, pointed at the same stub and the same temp index.
+atproto_py() {
+  PY_OUT=$(ATPROTO_STUB_URL="http://127.0.0.1:$APORT/xrpc" ATPROTO_INDEX="$TMP/atproto-index.md" ATPROTO_KEYS_FILE="$TMP/atproto.env" AGENT="$AGENT" python3 - 2>"$TMP/py-err" <<'PYEOF'
+import os, sys
+sys.path.insert(0, os.path.join(os.environ["AGENT"], "tooling"))
+sys.dont_write_bytecode = True
+import atproto
+atproto.BASE_URL = os.environ["ATPROTO_STUB_URL"]
+atproto.INDEX_PATH = os.environ["ATPROTO_INDEX"]
+os.environ["ATPROTO_KEYS"] = os.environ["ATPROTO_KEYS_FILE"]
+sys.exit(atproto.main(["refresh"]))
+PYEOF
+); PY_CODE=$?
+  PY_ERR=$(cat "$TMP/py-err")
+}
+
+# The index the refresh rewrites matches apart from its moving stamp:
+# line 1 is the stamp, line 3 is the generated time, the rest is exact.
+atproto_files_match() {
+  local first="$1" second="$2" name="$3"
+  local stamp='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]05:30 [|] public reads: .* [|] not read: .*likes, colibri$'
+  head -n 1 "$first" | grep -Eq "$stamp" || { fail "$name" "first stamp off: $(head -n 1 "$first")"; return; }
+  head -n 1 "$second" | grep -Eq "$stamp" || { fail "$name" "second stamp off: $(head -n 1 "$second")"; return; }
+  if cmp -s <(tail -n +4 "$first") <(tail -n +4 "$second"); then
+    pass "$name"
+  else
+    fail "$name" "body differs past the stamp"
+  fi
+}
+
+atproto_parity() {
+  local name="$1" want_mode="$2"
+  printf '%s\n' "$want_mode" >"$AMODE"
+  rm -f "$TMP/atproto-index.md"
+  atproto_py
+  local py_code="$PY_CODE" py_out="$PY_OUT" py_err="$PY_ERR"
+  [ -f "$TMP/atproto-index.md" ] && cp "$TMP/atproto-index.md" "$TMP/atproto-py.md" || rm -f "$TMP/atproto-py.md"
+  rm -f "$TMP/atproto-index.md"
+  call atproto refresh
+  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
+    pass "$name"
+  else
+    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
+    return
+  fi
+  if [ "$py_code" -eq 0 ]; then
+    [ -f "$TMP/atproto-index.md" ] && cp "$TMP/atproto-index.md" "$TMP/atproto-ts.md" || rm -f "$TMP/atproto-ts.md"
+    if [ -f "$TMP/atproto-py.md" ] && [ -f "$TMP/atproto-ts.md" ]; then
+      atproto_files_match "$TMP/atproto-py.md" "$TMP/atproto-ts.md" "$name file"
+    else
+      fail "$name file" "missing index copy"
+    fi
+  else
+    [ ! -f "$TMP/atproto-index.md" ] && pass "$name keeps the old file" || fail "$name keeps the old file" "index was written on failure"
+  fi
+}
+
+# Python CLI parity without the network: --help and usage refusals.
+atproto_cli_parity() {
+  local name="$1"
+  shift
+  local py_out py_err py_code
+  py_out=$(python3 "$AGENT/tooling/atproto.py" "$@" 2>"$TMP/py-err"); py_code=$?
+  py_err=$(cat "$TMP/py-err")
+  call atproto "$@"
+  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
+    pass "$name"
+  else
+    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
+  fi
+}
+
+atproto_cli_parity "atproto --help" --help
+atproto_cli_parity "atproto refresh --help" refresh --help
+atproto_cli_parity "atproto no args"
+atproto_cli_parity "atproto bad verb" likes
+atproto_cli_parity "atproto refresh extra arg" refresh extra
+atproto_parity "atproto refresh happy" happy
+atproto_parity "atproto one feed error" feed-error
+atproto_parity "atproto own feed error" own-fail
+atproto_parity "atproto profile unread" profile-fail
+atproto_parity "atproto follows refuse" follows-fail
+
+# The handle comes from the keys file on both, and the secret never leaks
+# into stdout, stderr or the index.
+printf 'BSKY_HANDLE=other.test\nBSKY_APP_PASSWORD=supersecret-value-xyz\n' >"$TMP/atproto.env"
+printf 'happy\n' >"$AMODE"
+rm -f "$TMP/atproto-index.md"
+atproto_py
+call atproto refresh
+[ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ] && pass "atproto handle parity" || fail "atproto handle parity" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT]"
+if [[ "$OUT$ERR" == *"supersecret"* ]] || { [ -f "$TMP/atproto-index.md" ] && grep -q "supersecret" "$TMP/atproto-index.md"; }; then
+  fail "atproto secret stays out" "secret leaked"
+else
+  pass "atproto secret stays out"
+fi
+[[ "$OUT" == *"wrote"* ]] && pass "atproto other handle runs" || fail "atproto other handle runs" "out=[$OUT]"
+
+# An unreadable keys file warns and the pass still runs, on both.
+rm -f "$TMP/atproto.env"
+mkdir -p "$TMP/atproto.env"
+printf 'happy\n' >"$AMODE"
+rm -f "$TMP/atproto-index.md"
+atproto_py
+call atproto refresh
+[ "$CODE" -eq 0 ] && [ "$PY_CODE" -eq 0 ] && [[ "$ERR" == *"atproto"*"cannot read"* ]] && [[ "$PY_ERR" == *"atproto"*"cannot read"* ]] && pass "atproto unreadable keys warns" || fail "atproto unreadable keys warns" "code=$CODE/$PY_CODE err=[$ERR] pyerr=[$PY_ERR]"
+rm -rf "$TMP/atproto.env"
+printf 'BSKY_HANDLE=duskyelf.com\n' >"$TMP/atproto.env"
+
+if [ -n "$REAL_SUM" ]; then
+  NOW_SUM=$(sha1sum "$REAL_INDEX" | cut -d' ' -f1)
+  [ "$NOW_SUM" = "$REAL_SUM" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index was rewritten"
+else
+  [ ! -f "$REAL_INDEX" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index appeared"
+fi
 
 printf '\npass=%d fail=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
