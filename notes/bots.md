@@ -12,7 +12,7 @@ Every run follows this order. A bot SHALL NOT skip a step.
 2. Read the state file at `notes/state/bots/<NAME>.md`.
 3. Hand any work that takes more than 10 seconds to an agent thread, with a brief that carries the problem in the words of whoever hit it, what is already checked, the change in behaviour wanted, how to prove it, and what not to touch. A bot MUST NOT do that work itself.
 4. Wait for the thread with `--notify-me`. A bot MUST NOT poll a thread and MUST NOT sleep on one. Its report is a claim: read the diff and run its proof before you settle its thread.
-5. Update the state file before the last message, including what was answered and what was left in silence, and write it for a stranger who gets only that file.
+5. Update the state file before the last message, including what was answered and what was left in silence, and write it for the next run, which has no chat history.
 6. Snooze its own thread. A bot SHALL inbox instead only when a decision waits for me in T3Code, or when `bot-cli` is broken.
 
 The sections below explain these steps and add the rules that hold all the time.
