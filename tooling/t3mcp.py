@@ -113,7 +113,8 @@ def home_entry() -> dict:
     The file holds the flat shape {"url": ..., "token": ...}. An older file
     kept one entry per paired server under "servers"; its homelab entry still
     reads, and nothing here writes that shape again. A malformed entry is a
-    Failure naming the file, never a traceback.
+    Failure naming the file, never a traceback. The entry names where its
+    token came from in "token_source", so expired_message can explain a 401.
     """
     path = config_path()
     try:
@@ -142,7 +143,7 @@ def home_entry() -> dict:
         raise Failure(
             f"{path} has no token for {url}; a T3 MCP bearer token belongs there"
         )
-    return {"name": HOME, "url": url, "token": token}
+    return {"name": HOME, "url": url, "token": token, "token_source": "config"}
 
 
 def thread_entry() -> dict | None:
@@ -150,13 +151,20 @@ def thread_entry() -> dict | None:
 
     The env URL is already the full endpoint, while run_mcp appends /mcp, so
     the trailing one is stripped here. Either variable missing means there is
-    no session to call: a half-set environment is not a thread.
+    no session to call: a half-set environment is not a thread. The entry
+    names where its token came from in "token_source", so expired_message
+    can explain a 401.
     """
     url = os.environ.get("T3_MCP_URL")
     token = os.environ.get("T3_MCP_BEARER_TOKEN")
     if not url or not token:
         return None
-    return {"name": "thread", "url": url.removesuffix("/mcp"), "token": token}
+    return {
+        "name": "thread",
+        "url": url.removesuffix("/mcp"),
+        "token": token,
+        "token_source": "thread",
+    }
 
 
 def thread_id() -> str | None:
@@ -201,6 +209,17 @@ def resolve(requested: str | None) -> tuple[str, dict, str | None]:
 
 
 def expired_message(entry: dict) -> str:
+    """The 401 text for an entry, worded for where its token came from.
+
+    A config token may have expired, so the message points at the file. T3
+    issues a thread token for one run, so the message says a new run
+    gets a fresh one and names no file.
+    """
+    if entry.get("token_source") == "thread":
+        return (
+            "the thread's own MCP token was refused; "
+            "a new run gets a fresh one"
+        )
     return (
         f"the session for {entry['name']} was refused; the bearer token in "
         f"{config_path()} may have expired"

@@ -67,7 +67,12 @@ import httpx  # noqa: E402,F401  (the wrapper's interpreter provides it)
 import t3mcp  # noqa: E402
 from mcp.types import CallToolResult, TextContent  # noqa: E402
 
-HOME_ENTRY = {"name": "homelab", "url": "http://homelab:3773", "token": "test-token"}
+HOME_ENTRY = {
+    "name": "homelab",
+    "url": "http://homelab:3773",
+    "token": "test-token",
+    "token_source": "config",
+}
 
 
 def load_threads():
@@ -107,7 +112,12 @@ class ConfigFile(Installs):
 
         self.assertEqual(
             t3mcp.home_entry(),
-            {"name": "homelab", "url": "http://elsewhere:3773", "token": "flat-token"},
+            {
+                "name": "homelab",
+                "url": "http://elsewhere:3773",
+                "token": "flat-token",
+                "token_source": "config",
+            },
         )
 
     def test_a_missing_url_falls_back_to_localhost(self):
@@ -132,7 +142,12 @@ class ConfigFile(Installs):
 
         self.assertEqual(
             t3mcp.home_entry(),
-            {"name": "homelab", "url": "http://old:3773", "token": "old-token"},
+            {
+                "name": "homelab",
+                "url": "http://old:3773",
+                "token": "old-token",
+                "token_source": "config",
+            },
         )
 
     def test_a_missing_file_names_the_path_and_the_url(self):
@@ -231,7 +246,12 @@ class ThreadEnvironment(unittest.TestCase):
 
         self.assertEqual(
             t3mcp.thread_entry(),
-            {"name": "thread", "url": "http://127.0.0.1:3773", "token": "thread-token"},
+            {
+                "name": "thread",
+                "url": "http://127.0.0.1:3773",
+                "token": "thread-token",
+                "token_source": "thread",
+            },
         )
         self.assertEqual(t3mcp.thread_id(), "mcp:launch:abc")
 
@@ -258,6 +278,37 @@ class ThreadEnvironment(unittest.TestCase):
 
         self.assertIsNone(t3mcp.thread_entry())
         self.assertIsNone(t3mcp.thread_id())
+
+
+class ExpiredMessage(Installs):
+    def test_the_config_token_points_at_the_config_file(self):
+        message = t3mcp.expired_message(dict(HOME_ENTRY))
+
+        self.assertIn("may have expired", message)
+        self.assertIn(str(t3mcp.config_path()), message)
+
+    def test_a_linked_label_keeps_the_config_wording(self):
+        # resolve() renames homelab's entry for a link and keeps its token.
+        entry = dict(HOME_ENTRY, name="asus")
+
+        message = t3mcp.expired_message(entry)
+
+        self.assertIn("may have expired", message)
+        self.assertIn(str(t3mcp.config_path()), message)
+
+    def test_the_thread_token_names_a_fresh_run_instead(self):
+        entry = {
+            "name": "thread",
+            "url": "http://127.0.0.1:3773",
+            "token": "thread-token",
+            "token_source": "thread",
+        }
+
+        message = t3mcp.expired_message(entry)
+
+        self.assertIn("thread's own MCP token was refused", message)
+        self.assertIn("new run gets a fresh one", message)
+        self.assertNotIn(str(t3mcp.config_path()), message)
 
 
 class Resolve(Installs):
