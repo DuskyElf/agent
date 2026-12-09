@@ -4,7 +4,7 @@ One run, from a bug report to a pushed commit, annotated. `notes/bots.md` holds 
 
 ## The report
 
-> `threads schedule d43c4445 notes/schedules/taskie-1400.md 2026-12-09T14:00:00+05:30` sends me *Call schedule_task with exactly these arguments* and `bindToCurrentThread: true`. My tool set is read, write, edit, bash, subagent. No schedule_task, so nothing gets created.
+> `threads schedule d43c4445 notes/personal/schedules/taskie-1400.md 2026-12-09T14:00:00+05:30` sends me *Call schedule_task with exactly these arguments* and `bindToCurrentThread: true`. My tool set is read, write, edit, bash, subagent. No schedule_task, so nothing gets created.
 
 Two accurate facts and one wrong theory, all in one message. The facts needed checking and the theory needed dropping before anything was written down.
 
