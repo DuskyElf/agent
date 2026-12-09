@@ -23,6 +23,7 @@ new routes shapes. No network and no secrets.
 import asyncio
 import base64
 import contextlib
+import datetime
 import functools
 import importlib.util
 import io
@@ -131,7 +132,7 @@ AVATAR = FakeAvatar()
 
 # The fixed arrival stamp every forward line below carries, so the expected
 # lines stay exact while live lines carry the current local time.
-FIXED_ARRIVAL = "2026-12-09T11:40+05:30"
+FIXED_ARRIVAL = "09 Dec 11:40"
 
 
 def run_cli(tool, argv, backend, threads_mod=None, stdin_text=None, avatar_mod=None):
@@ -531,10 +532,12 @@ def main():
             check("a missing author still labels", tool.forward_line("helper", "hi", ""),
                   f"<from:discord> #helper@unknown at {FIXED_ARRIVAL}: hi")
             live = real_forward("helper", "hi", "duskyelf")
-            check("the live stamp is local time with offset, minute precision",
-                  bool(re.match(r"^<from:discord> #helper@duskyelf at "
-                                r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}[+-]\d{2}:\d{2}: hi$",
-                                live)), True)
+            expected_stamp = datetime.datetime.now().astimezone().strftime("%d %b %H:%M")
+            check("the live stamp is local time, day month hour minute",
+                  (bool(re.match(r"^<from:discord> #helper@duskyelf at "
+                                r"\d{2} [A-Z][a-z]{2} \d{2}:\d{2}: hi$",
+                                live)),
+                   expected_stamp in live), (True, True))
             os.environ.pop("DISCORD_REPLY_TEXT", None)
 
             code, _, _ = run_cli(tool, ["group", "team", "--add", "picbot"], fake, fakes)

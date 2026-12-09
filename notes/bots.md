@@ -101,9 +101,9 @@ $ bot-cli BOT CHANNEL read [--limit N] [--before ID]
 
 A message from Discord reaches a bot in this shape:
 
-    <from:discord> #bot-manager@duskyelf at 2026-12-09T11:40+05:30 (reply to "you accidentally replied in the group channel..."): text
+    <from:discord> #bot-manager@duskyelf at 09 Dec 11:40 (reply to "you accidentally replied in the group channel..."): text
 
-Read the parts as follows. The send wakes the thread. `<from:discord>` says the message came from Discord, not from another agent. `#bot-manager@duskyelf` says the channel and the person who wrote it. `at 2026-12-09T11:40+05:30` is local time when the message was forwarded, and it is the only clock in a run. The bracket quotes a short excerpt of the message being answered, `(reply text unreadable)` when that text could not be read, and no bracket at all when the message is not a reply. There are no message ids in what a bot receives, so a bot SHALL read the channel when it needs one for `--reply-to`.
+Read the parts as follows. The send wakes the thread. `<from:discord>` says the message came from Discord, not from another agent. `#bot-manager@duskyelf` says the channel and the person who wrote it. `at 09 Dec 11:40` is local time (day, month, hour, minute) when the message was forwarded, and it is the only clock in a run. The bracket quotes a short excerpt of the message being answered, `(reply text unreadable)` when that text could not be read, and no bracket at all when the message is not a reply. There are no message ids in what a bot receives, so a bot SHALL read the channel when it needs one for `--reply-to`.
 
 1. A bot SHALL NOT pass `--reply-to ID` when the message it answers is the last one in the channel.
 2. A bot MAY pass `--reply-to ID` to point at an older message, or at its own previous message.

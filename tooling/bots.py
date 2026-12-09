@@ -41,7 +41,7 @@ fire time. A bot's own message runs only its mentions, so one bot wakes
 another by asking for it by name. Both modes build the same forward line,
 `<from:discord> #CHANNEL@AUTHOR at AT (reply to "QUOTE"): text`, where
 CHANNEL is the channel's readable name and AUTHOR is DISCORD_AUTHOR, the
-poster's name. AT is the local time the line is built, with its offset,
+poster's name. AT is the local time the line is built, like 09 Dec 11:52,
 minute precision. QUOTE is a short one-line excerpt of the replied-to
 message, from DISCORD_REPLY_TEXT, and is left out with its bracket when
 this is no reply. A reply whose text could not be read carries
@@ -768,17 +768,17 @@ def excerpt(text, limit=EXCERPT_CHARS):
 def forward_line(label, text, author, reply_text=None, at=None):
     """The one line a bot thread wakes on.
 
-    `<from:discord> #bot-manager@duskyelf at 2026-12-09T11:40+05:30
+    `<from:discord> #bot-manager@duskyelf at 09 Dec 11:40
     (reply to "you accidentally..."): text`. The send wakes the thread,
     the marker says the message came from discord, the label says which
     channel it came from, the author says who wrote it, the stamp says when
-    the line was built, in local time with its offset, and the excerpt
+    the line was built, in local time as day month hour minute, and the excerpt
     replaces the ids a bot cannot read. reply_text is None when this is not
     a reply, and then the line carries no bracket at all. at pins the stamp
     in tests; live it is the current local time, minute precision.
     """
     stamp = (at if at is not None else datetime.datetime.now().astimezone()
-             .isoformat(timespec="minutes"))
+             .strftime("%d %b %H:%M"))
     head = f"{FORWARD_SOURCE} #{label}@{one_line(author) or 'unknown'} at {stamp}"
     if reply_text is not None:
         quote = excerpt(reply_text)
