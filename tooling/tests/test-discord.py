@@ -570,6 +570,24 @@ def main():
     check("unregister_mention ok", "error" not in box, True)
     check("unregister_mention payload", seen[0],
           {"op": "registry.unregister_mention", "name": "helper"})
+
+    def _script_rename(req, _n):
+        if req.get("op") == "provision.rename_channel":
+            return {"ok": True, "old_name": "bot-manager"}
+        if req.get("op") == "provision.rename_webhook":
+            return {"ok": True}
+        return {"ok": False, "error": "discord: unknown op"}
+
+    box, seen = backend_roundtrip(_script_rename, tool.rename_channel, "123", "superbot")
+    check("rename_channel ok", box.get("value"), "bot-manager")
+    check("rename_channel payload", seen[0],
+          {"op": "provision.rename_channel", "channel": "123", "name": "superbot"})
+    box, seen = backend_roundtrip(
+        _script_rename, tool.rename_channel_bot, "123", "bots", "superbot")
+    check("rename_channel_bot ok", "error" not in box, True)
+    check("rename_channel_bot payload", seen[0],
+          {"op": "provision.rename_webhook", "channel": "123",
+           "old_name": "bots", "new_name": "superbot"})
     box, seen = backend_roundtrip(_script_registry, tool.list_registrations)
     check("list payload", seen[0], {"op": "registry.list"})
     check("list answer", box.get("value"),
@@ -596,6 +614,15 @@ def main():
     kind, msg, seen = _refused(tool.unregister_channel, "general")
     check("unregister bad channel refused", (kind, msg, seen),
           ("RuntimeError", "discord: channel must be a channel id", []))
+    kind, msg, seen = _refused(tool.rename_channel, "general", "superbot")
+    check("rename bad channel refused", (kind, msg, seen),
+          ("RuntimeError", "discord: channel must be a channel id", []))
+    kind, msg, seen = _refused(tool.rename_channel, "123", "   ")
+    check("rename empty name refused", (kind, msg, seen),
+          ("RuntimeError", "discord: channel name is empty", []))
+    kind, msg, seen = _refused(tool.rename_channel_bot, "123", "bots", "  ")
+    check("rename entry empty name refused", (kind, msg, seen),
+          ("RuntimeError", "discord: bad webhook name '  '", []))
     kind, msg, seen = _refused(tool.register_mention, "  ", "echo m")
     check("register empty name refused", (kind, msg, seen),
           ("RuntimeError", "discord: name needs a name", []))

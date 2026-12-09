@@ -6,6 +6,8 @@ the same names with its own channels.
     channel = create_channel(name, avatar=None)
     delete_group(channel)
     delete_channel(channel, name)
+    rename_channel(channel, name) -> old name
+    rename_channel_bot(channel, old, new)
     group_add_bot(group, name, avatar=None)
     group_remove_bot(group, name)
     avatar_b64 = bot_avatar(channel, name)
@@ -345,6 +347,28 @@ def group_remove_bot(group, name):
     group = _need_channel_id(group)
     _provision({"op": "provision.delete_webhook",
                 "channel": group, "name": _webhook_name(name)})
+    return None
+
+
+def rename_channel(channel, name):
+    """Rename a channel, returning its previous name."""
+    cid = _need_channel_id(channel)
+    wanted = str(name).strip() if isinstance(name, str) else ""
+    if not wanted:
+        raise RuntimeError("discord: channel name is empty")
+    answer = _provision({"op": "provision.rename_channel",
+                         "channel": cid, "name": wanted})
+    old_name = answer.get("old_name")
+    if not isinstance(old_name, str):
+        raise RuntimeError("discord: the channel answer was malformed")
+    return old_name
+
+
+def rename_channel_bot(channel, old, new):
+    """Rename one bot's entry in a channel, moving its stored URL with it."""
+    cid = _need_channel_id(channel)
+    answer = _provision({"op": "provision.rename_webhook", "channel": cid,
+                         "old_name": _webhook_name(old), "new_name": _webhook_name(new)})
     return None
 
 

@@ -1,7 +1,7 @@
 """One bot's Discord, addressed by readable channel names.
 
     bot-cli BOT list-channels
-    bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
+    bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]
     bot-cli BOT CHANNEL read [--limit N=10{1..}] [--before ID]
 
 BOT is the bot running the command, the one the message is posted as.
@@ -45,6 +45,14 @@ PROG = "bot-cli"
 
 # The two verbs a channel form takes.
 VERBS = ("send", "read")
+
+
+def stdin_text():
+    """stdin to end of input, minus the one trailing newline a heredoc adds."""
+    text = sys.stdin.read()
+    if text.endswith("\n"):
+        text = text[:-1]
+    return text
 
 
 def one_line(text):
@@ -228,6 +236,9 @@ def command_list_channels(actor, backend=None):
 def command_send(args, backend=None):
     backend = backend if backend is not None else default_backend
     text = args.msg
+    if text == "-":
+        text = stdin_text()
+        args.msg = text
     paths = args.file or []
     problem = default_backend.send_problem(text, paths)
     if problem:
@@ -284,8 +295,9 @@ def command_read(args, backend=None):
 
 def add_send_flags(parser):
     """The flags a send takes, after the message."""
-    parser.add_argument("msg", nargs="?",
-                        help="the message text, may be left out when --file is given")
+    parser.add_argument("msg", nargs="?", default="",
+                        help="the message text, or - to read it from stdin "
+                             "minus one trailing newline; may be left out when --file is given")
     parser.add_argument("--reply-to",
                         help="a message id to reply to, quoted with a jump link on webhook channels")
     parser.add_argument("--file", action="append", metavar="PATH",
@@ -330,7 +342,7 @@ def usage_note(actor=None, channel=None):
     else:
         print(f"{PROG}: {actor} {channel} needs send or read", file=sys.stderr)
     print(f"usage: {PROG} BOT list-channels", file=sys.stderr)
-    print(f"       {PROG} BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]",
+    print(f"       {PROG} BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]",
           file=sys.stderr)
     print(f"       {PROG} BOT CHANNEL read [--limit N] [--before ID]",
           file=sys.stderr)

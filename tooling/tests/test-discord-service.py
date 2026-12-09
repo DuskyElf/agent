@@ -140,6 +140,11 @@ class FakeChannel:
             raise self.typing_error
         return FakeTyping()
 
+    async def edit(self, **kwargs):
+        if "name" in kwargs:
+            self.name = kwargs["name"]
+        return self
+
     async def send(self, content=None, **kwargs):
         self.sent.append({"content": content, **kwargs})
         return FakeMessage(900 + len(self.sent), content=content or "")
@@ -215,6 +220,8 @@ class FakeWebhook:
         if "avatar" in kwargs:
             self.avatar = kwargs["avatar"]
             self.edits.append(kwargs["avatar"])
+        if "name" in kwargs:
+            self.name = kwargs["name"]
         return self
 
     async def delete(self):
@@ -494,6 +501,46 @@ def main():
                       [["sh", "-c", mentions[name]] for name in want])
                 check(f"{label} env",
                       [c["env"].get("DISCORD_MENTION") for c in calls], want)
+
+            # Discord matches a typed mention without regard to case while
+            # the registry key keeps the bot's own casing.
+            check("mention lookup keeps the exact key",
+                  tool.mention_command({"superbot": "echo sb"}, "superbot"),
+                  ("superbot", "echo sb"))
+            check("mention lookup folds the typed case",
+                  tool.mention_command({"superbot": "echo sb"}, "SuperBot"),
+                  ("superbot", "echo sb"))
+            check("mention lookup settles a folded draw by name",
+                  tool.mention_command({"bbb": "echo b", "AAA": "echo a"}, "aAa"),
+                  ("AAA", "echo a"))
+            check("mention lookup misses",
+                  tool.mention_command({"superbot": "echo sb"}, "ghost"),
+                  (None, None))
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": {"superbot": "echo superbot"}})
+            calls.clear()
+            fired = watcher.handle_group(
+                _post("22", "@SuperBot hi", "taskie", None), "123")
+            check("a differently cased mention still fires", fired,
+                  ["mention:superbot"])
+            check("the typed mention reaches its command",
+                  [c["env"].get("DISCORD_MENTION") for c in calls],
+                  ["SuperBot"])
+            tool.save_routes({"channels": {
+                "123": {"bots": ["superbot"], "kind": "group",
+                        "name": "team"}}, "bots": {}})
+            calls.clear()
+            fired = watcher.handle_group(_NS(id="23", content="@SuperBot hi",
+                                            attachments=[], reference=None,
+                                            author=_NS(id=111, bot=False,
+                                                       name="duskyelf"),
+                                            webhook_id=None), "123")
+            check("a folded mention in the fan-out is skipped", fired,
+                  ["channel:123"])
+            if os.path.exists(tool.routes_path()):
+                os.remove(tool.routes_path())
+            tool.save_registry({"channels": {"123": "echo chan"},
+                                "mentions": mentions})
 
             # A mention inside a channel the fan-out already reached is the
             # same wake twice, so the channel command stands in for it.
@@ -1194,6 +1241,115 @@ def main():
                   tool.load_webhooks(),
                   {"channels": {"55": {"newbot": "https://example.test/newbot"}},
                    "names": {"other": "https://example.test/other"}})
+            # Renaming a channel edits the Discord name and reports the old
+            # one, so a rollback can put it back.
+            rename_channel = FakeChannel(77, name="bot-manager")
+            fake.channels["77"] = rename_channel
+            check("rename channel returns the old name",
+                  tool.provision_rename_channel("77", "superbot"),
+                  "bot-manager")
+            check("rename channel edits the name",
+                  rename_channel.name, "superbot")
+            check("rename channel with the same name is a no-op",
+                  tool.provision_rename_channel("77", "superbot"), "superbot")
+            check("rename channel slugifies",
+                  tool.provision_rename_channel("77", "Super Bot"), "superbot")
+            check("rename channel stores the slug", rename_channel.name,
+                  "super-bot")
+            for bad in ("!!!", "   "):
+                try:
+                    tool.provision_rename_channel("77", bad)
+                    line = ""
+                except Exception as exc:  # noqa: BLE001
+                    line = str(exc)
+                check(f"rename channel {bad!r} is one line", line,
+                      "discord: channel name is empty")
+            try:
+                tool.provision_rename_channel("404", "superbot")
+                line = ""
+            except Exception as exc:  # noqa: BLE001
+                line = str(exc)
+            check("rename channel on a missing channel names it", line,
+                  "discord: unknown channel 404")
+            check("rename channel blanks the id", tool.handle_request(
+                {"op": "provision.rename_channel", "channel": " ",
+                 "name": "superbot"}),
+                {"ok": False, "error": "discord: channel needs an id"})
+            check("rename channel blanks the name", tool.handle_request(
+                {"op": "provision.rename_channel", "channel": "77",
+                 "name": "  "}),
+                {"ok": False, "error": "discord: channel name is empty"})
+            check("rename channel answers the old name", tool.handle_request(
+                {"op": "provision.rename_channel", "channel": "77",
+                 "name": "superbot"}),
+                {"ok": True, "old_name": "super-bot"})
+            # Renaming a bot entry edits the webhook in place, so the stored
+            # URL survives, and a stale duplicate never stays behind.
+            hook_channel = FakeChannel(78, name="superbot", webhooks=[
+                FakeWebhook(71, "bots", "https://example.test/bots"),
+            ])
+            fake.channels["78"] = hook_channel
+            tool.save_webhooks({"channels": {"78": {
+                                    "bots": "https://example.test/bots"}},
+                                "names": {}})
+            check("rename entry returns the hook id",
+                  tool.provision_rename_webhook("78", "bots", "superbot"),
+                  "71")
+            check("rename entry edits the name",
+                  hook_channel._webhooks[0].name, "superbot")
+            check("rename entry moves the stored url", tool.load_webhooks(),
+                  {"channels": {"78": {
+                      "superbot": "https://example.test/bots"}},
+                   "names": {}})
+            hook_channel._webhooks.append(
+                FakeWebhook(72, "bots", "https://example.test/dup"))
+            tool.save_webhooks({"channels": {"78": {
+                                    "bots": "https://example.test/bots"}},
+                                "names": {}})
+            tool.provision_rename_webhook("78", "bots", "superbot")
+            check("rename entry drops the stale duplicate",
+                  [(hook.name, hook.deleted) for hook in hook_channel._webhooks],
+                  [("superbot", True), ("superbot", False)])
+            check("rename entry keeps the survivor url", tool.load_webhooks(),
+                  {"channels": {"78": {
+                      "superbot": "https://example.test/dup"}},
+                   "names": {}})
+            fake.channels["80"] = FakeChannel(80, webhooks=[])
+            try:
+                tool.provision_rename_webhook("80", "ghost", "superbot")
+                line = ""
+            except Exception as exc:  # noqa: BLE001
+                line = str(exc)
+            check("rename entry on a missing name names it", line,
+                  "discord: unknown webhook 'ghost'")
+            # A past ensure that already made the new name adopts it, so a
+            # retry after a half-moved rename still lands.
+            adopt_channel = FakeChannel(79, webhooks=[
+                FakeWebhook(73, "superbot", "https://example.test/sb"),
+            ])
+            fake.channels["79"] = adopt_channel
+            tool.save_webhooks({"channels": {}, "names": {}})
+            check("rename entry adopts the made name",
+                  tool.provision_rename_webhook("79", "bots", "superbot"),
+                  "73")
+            check("rename entry stores the adopted url", tool.load_webhooks(),
+                  {"channels": {"79": {
+                      "superbot": "https://example.test/sb"}},
+                   "names": {}})
+            check("rename entry blanks the channel", tool.handle_request(
+                {"op": "provision.rename_webhook", "channel": "general",
+                 "old_name": "bots", "new_name": "superbot"}),
+                {"ok": False, "error": "discord: channel must be a channel id"})
+            check("rename entry blanks the old name", tool.handle_request(
+                {"op": "provision.rename_webhook", "channel": "78",
+                 "old_name": "  ", "new_name": "superbot"}),
+                {"ok": False,
+                 "error": "discord: webhook old name needs a name"})
+            check("rename entry blanks the new name", tool.handle_request(
+                {"op": "provision.rename_webhook", "channel": "78",
+                 "old_name": "bots", "new_name": "  "}),
+                {"ok": False,
+                 "error": "discord: webhook new name needs a name"})
     finally:
         tool.read_keys = _orig_read_keys
         tool.run_gateway = _orig_run_gateway

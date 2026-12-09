@@ -11,7 +11,11 @@ error. discord.py speaks this protocol; nothing else should have to.
     {"op": "provision.ensure_category", "name"} -> {"ok": True, "id"}
     {"op": "provision.create_channel", "name", "kind"} -> {"ok": True, "id"}
     {"op": "provision.delete_channel", "channel"} -> {"ok": True}
+    {"op": "provision.rename_channel", "channel", "name"}
+        -> {"ok": True, "old_name"}
     {"op": "provision.ensure_webhook", "channel", "name", "avatar_b64"}
+        -> {"ok": True}
+    {"op": "provision.rename_webhook", "channel", "old_name", "new_name"}
         -> {"ok": True}
     {"op": "provision.webhook_avatar", "channel", "name"}
         -> {"ok": True, "avatar_b64"}
@@ -937,6 +941,26 @@ async def _delete_library_channel(client, want):
         pass
 
 
+def provision_rename_channel(cid, name):
+    """Rename a channel, returning its previous name."""
+    want = _check_channel_id(cid)
+    slug = slugify(name) if isinstance(name, str) else ""
+    if not slug:
+        raise DiscordFailed("discord: channel name is empty")
+    return run_gateway(lambda client: _rename_library_channel(client, want, slug))
+
+
+async def _rename_library_channel(client, want, slug):
+    try:
+        target = await client.fetch_channel(int(want))
+    except discord.NotFound:
+        raise DiscordFailed(f"discord: unknown channel {want}")
+    old = getattr(target, "name", None) or ""
+    if old != slug:
+        await target.edit(name=slug)
+    return old
+
+
 async def fetch_channel_with_webhooks(client, channel):
     """The (channel, webhooks) pair for one channel id."""
     target = await client.fetch_channel(int(channel))
@@ -1057,6 +1081,63 @@ async def _delete_library_webhook(client, want_channel, want):
     return deleted
 
 
+def provision_rename_webhook(channel, old, new):
+    """Rename one channel webhook, moving its stored URL with it."""
+    want_channel = _check_channel_id(channel)
+    for label, value in (("old", old), ("new", new)):
+        if not isinstance(value, str) or not value.strip():
+            raise DiscordFailed(f"discord: webhook {label} name needs a name")
+    return run_gateway(lambda client: _rename_library_webhook(
+        client, want_channel, old.strip(), new.strip()))
+
+
+async def _rename_library_webhook(client, want_channel, old, new):
+    try:
+        _, hooks = await fetch_channel_with_webhooks(client, want_channel)
+    except discord.NotFound:
+        raise DiscordFailed(f"discord: unknown channel {want_channel}")
+    olds = [hook for hook in hooks if getattr(hook, "name", None) == old]
+    dups = [hook for hook in hooks if getattr(hook, "name", None) == new]
+    if not olds:
+        if dups:
+            # A past ensure already made the new name; adopt it instead of
+            # failing, so a retry after a half-moved rename still lands.
+            _move_webhook_state(want_channel, old, new, getattr(dups[0], "url", None))
+            return str(dups[0].id)
+        raise DiscordFailed(f"discord: unknown webhook {old!r}"[:300])
+    hook = olds[0]
+    if old != new:
+        await hook.edit(name=new)
+        for extra in olds[1:] + dups:
+            try:
+                await extra.delete()
+            except discord.NotFound:
+                continue
+    _move_webhook_state(want_channel, old, new, getattr(hook, "url", None))
+    return str(hook.id)
+
+
+def _move_webhook_state(channel, old, new, url):
+    """Move one webhook URL from the old name to the new one. Never logs it.
+
+    The surviving webhook's own URL wins. A deleted duplicate's stored URL
+    must never stand in for it.
+    """
+    state = load_webhooks()
+    per = state["channels"].get(str(channel), {})
+    stored = per.pop(old, None)
+    kept = (url or "") or (stored or "")
+    if kept:
+        per[new] = kept
+    if per:
+        state["channels"][str(channel)] = per
+    else:
+        state["channels"].pop(str(channel), None)
+    if old in state["names"]:
+        state["names"][new] = state["names"].pop(old)
+    save_webhooks(state)
+
+
 def channel_bots(routes, channel_id):
     """The bot list for one channel, old bare-list shape included."""
     entry = routes.get("channels", {}).get(str(channel_id))
@@ -1093,6 +1174,23 @@ def mention_tokens(text):
             seen.add(core)
             found.append(core)
     return found
+
+
+def mention_command(mentions, token):
+    """(key, command) for a mention token, exact first then case-insensitive.
+
+    Discord matches a typed mention without regard to case while the registry
+    key keeps the bot's own casing, so @SuperBot must still reach `superbot`.
+    A folded draw between two keys settles on the earlier name, never on
+    dict order.
+    """
+    if token in mentions:
+        return token, mentions[token]
+    folded = token.casefold()
+    for key in sorted(mentions):
+        if key.casefold() == folded:
+            return key, mentions[key]
+    return None, None
 
 
 GATEWAY_WAIT = 15
@@ -1214,22 +1312,24 @@ class Watcher:
             else:
                 skipped.append("channel command (bot post)")
         # A mention inside a channel the fan-out already reached would wake
-        # that bot twice for one message.
-        reached = set(channel_members(channel_id)) if fanned_out else set()
+        # that bot twice for one message. The reach check folds case like the
+        # registry lookup, since neither follows the typed casing.
+        reached = {name.casefold() for name in channel_members(channel_id)} \
+            if fanned_out else set()
         own = str(getattr(author, "name", "") or "").strip()
         for token in mention_tokens(text):
             if bot_post and token.casefold() == own.casefold():
                 # The poster's own name, not the body, so it can be named.
                 skipped.append(f"self mention {one_line(own)}")
                 continue
-            if token in reached:
+            if token.casefold() in reached:
                 skipped.append(f"mention:{token} (in the channel fan-out)")
                 continue
-            cmd = mentions.get(token)
-            if not cmd:
+            key, cmd = mention_command(mentions, token)
+            if cmd is None:
                 unknown += 1
                 continue
-            run(f"mention:{token}", cmd, token)
+            run(f"mention:{key}", cmd, token)
         if unknown:
             # The name itself came from the body, so only count it.
             skipped.append(f"unknown mentions {unknown}")
@@ -1580,6 +1680,43 @@ def ipc_provision_delete_webhook(request):
         return {"ok": False, "error": str(exc)}
 
 
+def ipc_provision_rename_channel(request):
+    channel = request.get("channel")
+    name = request.get("name")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not channel.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(name, str) or not name.strip():
+        return {"ok": False, "error": "discord: channel name is empty"}
+    try:
+        read_keys()
+        old_name = provision_rename_channel(channel.strip(), name.strip())
+        return {"ok": True, "old_name": old_name}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+def ipc_provision_rename_webhook(request):
+    channel = request.get("channel")
+    old = request.get("old_name")
+    new = request.get("new_name")
+    if not isinstance(channel, str) or not channel.strip():
+        return {"ok": False, "error": "discord: channel needs an id"}
+    if not channel.strip().isdigit():
+        return {"ok": False, "error": "discord: channel must be a channel id"}
+    if not isinstance(old, str) or not old.strip():
+        return {"ok": False, "error": "discord: webhook old name needs a name"}
+    if not isinstance(new, str) or not new.strip():
+        return {"ok": False, "error": "discord: webhook new name needs a name"}
+    try:
+        read_keys()
+        provision_rename_webhook(channel.strip(), old.strip(), new.strip())
+        return {"ok": True}
+    except DiscordFailed as exc:
+        return {"ok": False, "error": str(exc)}
+
+
 def clean_registry_name(value):
     """Stripped mention name, or "" for a blank or malformed value."""
     if not isinstance(value, str):
@@ -1707,8 +1844,12 @@ def handle_request(request):
             return ipc_provision_create_channel(request)
         if request.get("op") == "provision.delete_channel":
             return ipc_provision_delete_channel(request)
+        if request.get("op") == "provision.rename_channel":
+            return ipc_provision_rename_channel(request)
         if request.get("op") == "provision.ensure_webhook":
             return ipc_provision_ensure_webhook(request)
+        if request.get("op") == "provision.rename_webhook":
+            return ipc_provision_rename_webhook(request)
         if request.get("op") == "provision.webhook_avatar":
             return ipc_provision_webhook_avatar(request)
         if request.get("op") == "provision.delete_webhook":

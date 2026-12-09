@@ -82,16 +82,22 @@ class FakeBackend:
         return self.context_answer
 
 
-def run_cli(tool, argv, backend):
+def run_cli(tool, argv, backend, stdin_words=None):
     out = io.StringIO()
     err = io.StringIO()
-    saved_out, saved_err = sys.stdout, sys.stderr
+    saved_out, saved_err, saved_in = sys.stdout, sys.stderr, sys.stdin
     sys.stdout, sys.stderr = out, err
+    if stdin_words is not None:
+        sys.stdin = io.StringIO(stdin_words)
     try:
         code = tool.main(argv, backend)
     finally:
-        sys.stdout, sys.stderr = saved_out, saved_err
+        sys.stdout, sys.stderr, sys.stdin = saved_out, saved_err, saved_in
     return code, out.getvalue(), err.getvalue()
+
+
+def run_cli_stdin(tool, argv, backend, words):
+    return run_cli(tool, argv, backend, words)
 
 
 def main():
@@ -138,6 +144,52 @@ def main():
     check("a group send resolves the actor",
           [call for call in fake.calls if call[0] == "handle_for"],
           [("handle_for", "125", "bots")])
+
+    # `-` reads the message from stdin, whole, minus one trailing newline.
+    fake.calls.clear()
+    code, out, err = run_cli_stdin(tool, ["bots", "bot-manager", "send", "-"], fake,
+        "the value is `jn8c8guve8fa1ke7irk44outac` and $HOME is literal\n")
+    check("stdin send ok exit", code, 0)
+    check("stdin send stdout id", out.strip(), "m1")
+    check("stdin send stderr empty", err, "")
+    sends = [call for call in fake.calls if call[0] == "send"]
+    check("stdin send reaches backend once", len(sends), 1)
+    check("stdin send keeps backticks and dollars verbatim", sends[0][2],
+          "the value is `jn8c8guve8fa1ke7irk44outac` and $HOME is literal")
+
+    fake.calls.clear()
+    code, out, _ = run_cli_stdin(tool, ["bots", "bot-manager", "send", "-"], fake,
+        "first line\n\nthird line\n")
+    check("multi-line stdin ok exit", code, 0)
+    sends = [call for call in fake.calls if call[0] == "send"]
+    check("multi-line stdin keeps inner newlines", sends[0][2],
+          "first line\n\nthird line")
+
+    fake.calls.clear()
+    code, out, err = run_cli_stdin(
+        tool, ["bots", "bot-manager", "send", "-"], fake, "")
+    check("empty stdin refused", code, 1)
+    check("empty stdin names the need", err.strip(),
+          "discord: send needs a message or a file")
+    check("empty stdin reaches no send",
+          [call for call in fake.calls if call[0] == "send"], [])
+
+    fake.calls.clear()
+    code, out, err = run_cli_stdin(
+        tool, ["bots", "bot-manager", "send", "-", "--file", os.path.abspath(__file__)],
+        fake, "")
+    check("empty stdin with a file is allowed", code, 0)
+    sends = [call for call in fake.calls if call[0] == "send"]
+    check("empty stdin with a file sends empty text", [send[2] for send in sends], [""])
+
+    # The positional message still posts, backticks and dollars untouched.
+    fake.calls.clear()
+    code, out, err = run_cli(
+        tool, ["bots", "bot-manager", "send", "the value is `abc` and $HOME stays"],
+        fake)
+    check("positional message still posts", (code, out.strip(), err), (0, "m1", ""))
+    check("positional message passes through verbatim", fake.calls[-1][2],
+          "the value is `abc` and $HOME stays")
 
     # A reply on a webhook channel falls back to the quoted post.
     fake.calls.clear()
@@ -342,7 +394,8 @@ def main():
                      ["bots", "bot-manager", "read", "--limit", "soon"], ["frobnicate", "HANDLE1"],
                      ["bots"], ["bots", "bot-manager"],
                      ["bots", "bot-manager", "frobnicate"],
-                     ["bots", "bot-manager", "send", "--limit", "5"]):
+                     ["bots", "bot-manager", "send", "--limit", "5"],
+                     ["bots", "bot-manager", "send", "-", "--limit", "5"]):
             try:
                 code = tool.main(argv, fake)
             except SystemExit as exc:
@@ -371,6 +424,9 @@ def main():
           ("bot-cli BOT CHANNEL send" in source,
            "bot-cli BOT CHANNEL read" in source,
            "bot-cli BOT list-channels" in source), (True, True, True))
+    check("msg help says - reads stdin", "or - to read it from stdin" in source, True)
+    check("msg help says one newline goes", "minus one trailing newline" in source, True)
+    check("usage says MSG|-", "[MSG|-]" in source, True)
     check("reply-to help says message id", "a message id to reply to" in source, True)
     check("reply-to help says jump link", "jump link on webhook channels" in source, True)
     check("reply-to help drops transport", "Discord message id" in source, False)
