@@ -4,13 +4,14 @@
     life week [--cal NAME] [--json]
     life next [--cal NAME] [--json]
     life calendars [--json]
-    life add TITLE --when "YYYY-MM-DD HH:MM" --dur MINUTES [--cal NAME] [--json]
+    life add TITLE --when "YYYY-MM-DD HH:MM" --dur MINUTES [--repeat RULE]
+                   [--cal NAME] [--json]
     life quick "Lunch with Kim tomorrow 12:00" [--cal NAME] [--json]
     life search QUERY [--cal NAME] [--json]
     life delete TITLE [--cal NAME] [--json]
     life free [--cal NAME] [--json]
     life reschedule TITLE --when "YYYY-MM-DD[ HH:MM]" [--dur MINUTES]
-                          [--cal NAME] [--json]
+                          [--series] [--cal NAME] [--json]
     life tasks list [--list NAME] [--all] [--json]
     life tasks add TITLE [--for "YYYY-MM-DD[ HH:MM]"] [--due YYYY-MM-DD]
                          [--list NAME] [--json]
@@ -27,8 +28,14 @@ mistake. Reads with no --cal cover every calendar; add and quick with no
 --cal create on the primary calendar. `--list` takes one task list the same
 way, by title or id. `calendars` lists what this account can see as
 `summary  id`, since `--cal` takes either. `add --when` takes the absolute
-`YYYY-MM-DD HH:MM` form or a relative day and time such as `tomorrow 15:00`:
-one day and one time, with no leftover text.
+`YYYY-MM-DD HH:MM` form, a relative day and time such as `tomorrow 15:00`,
+or a bare time such as `18:00`, which means today at that time and tomorrow
+when it already passed today: one day and one time, with no leftover text.
+`--repeat` names the series kind: `daily`, `weekdays`, `weekly`, or `none`
+for one event, which is the default. `quick` reads the same repeat words in
+the sentence, so `yoga daily 18:00` repeats daily and the repeat words leave
+the title the way `today` and `tomorrow` already do; two different repeat
+words in one string is a usage mistake.
 
 Calendar and to-dos are two backends with two vocabularies, and this tool
 is the one place the user's day is asked about. An event is a block of time
@@ -37,13 +44,17 @@ deadline. The event commands sit at the top level, because that is what a
 day question is about; the to-do commands sit under `tasks` so that one
 verb never silently means two different things.
 
-Events print one per line, `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM  title`.
+Events print one per line, `YYYY-MM-DD HH:MM-YYYY-MM-DD HH:MM  title`, with
+a trailing `  [repeats]` when the event repeats.
 To-dos print one per line, `[x] when  title  [repeats]`, where
 `when` is the scheduled day with its time when there is one, `due DATE` for
 a deadline, and `-` for a to-do with neither. With --json, a list answers
 {"events": [...]}, {"tasks": [...]} or {"calendars": [...]}, a write
 answers {"ok": true, ...},
-and a failure answers {"error": ...}. A to-do's JSON also carries its task
+and a failure answers {"error": ...}. An event's JSON carries whether it
+repeats and the series id to patch for the whole series, which is the
+recurring id when set and the event's own id otherwise. A to-do's JSON
+also carries its task
 list, whether it repeats, and its parent task id; sub-tasks come back flat,
 after the top-level to-dos of their date group. Exit status is 0 when the work
 finished, 1 when gwscli failed, when a policy block stopped it, or when
@@ -53,7 +64,9 @@ never prints JSON.
 Matching by title: `delete` and `tasks complete` take every match, because
 that is the cleanup the user asked for, and say how many. `reschedule` moves
 the earliest match from today on, because moving is about one thing; the
-output names the new time. A recurring task's whole series is a delete
+output names the new time, and `--series` moves the whole series by patching
+its master instead of the one occurrence. A recurring task's whole
+series is a delete
 target too, but gwscli policy blocks `delete_task --deleteSeries`
 (ACTION_BLOCKED), so the series ends by writing its recurrence an end date
 and then deleting this occurrence, which is the closest the backend allows.
@@ -65,8 +78,10 @@ A to-do with only a deadline keeps that kind of date, so `tasks reschedule`
 moves its deadline; a clock time given with it rides on a scheduled date
 beside it, which is how gwscli says to write a deadline that has a time.
 
-`reschedule` moves one occurrence of a repeating event, not the series, as
-`update_event` has no series flag. An all-day event moves whole days: the
+`reschedule` moves one occurrence of a repeating event unless `--series` is
+given, which moves the whole series to the new time with its rule untouched;
+`update_event` has no repeat flag, so the series moves by patching the
+master's start. An all-day event moves whole days: the
 number of days is kept, `--when` says the first new day, and `--dur` is a
 usage mistake there. A timed event keeps its time of day when `--when` names
 only a day, and keeps its length unless `--dur` says otherwise.
@@ -84,8 +99,10 @@ unbounded. Bounds are host-local; keep the host time zone on the calendar
 zone.
 
 Backend mapping (official gwscli, `calendar` and `tasks` services): events
-read through `list_events`, search through `search_events` or `list_events`,
-writes through `create_event`, `update_event` and `delete_event`. To-dos
+read through `list_events`, which answers `recurrence` and
+`recurringEventId` for a series, search through `search_events` or
+`list_events`, writes through `create_event` with `--recurrenceData`,
+`update_event` and `delete_event`. To-dos
 read through `list_tasks` (filtered by task list, and by completion state
 for --all), lists through `list_task_lists`, writes through `create_task`,
 `update_task`, `complete_task` and `delete_task`. Task dates go with
@@ -156,6 +173,7 @@ class GWS:
     F_TIME_ZONE = "--timeZone"
     F_UPDATE_SERIES = "--updateSeries"
     F_RECURRENCE = "--recurrenceRule"
+    F_RECURRENCE_DATA = "--recurrenceData"
 
     ORDER_START = "startTime"
     PAGE_EVENTS = "250"
@@ -185,6 +203,8 @@ class GWS:
     K_DEADLINE_DATE = "deadlineDate"
     K_TASK_LIST_ID = "taskListId"
     K_RECURRENCE = "recurrenceRule"
+    K_RECURRENCE_LIST = "recurrence"
+    K_RECURRING_ID = "recurringEventId"
     K_END_DATE = "endDate"
     K_COUNT_LIMIT = "countLimit"
     K_POSITION = "position"
@@ -204,6 +224,20 @@ DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 DT_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})")
 QUICK_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 QUICK_TIME_RE = re.compile(r"(\d{1,2}):(\d{2})\s*([AaPp][Mm])?")
+REPEAT_DAILY_RE = re.compile(r"(?i)\bevery\s+day\b|\bdaily\b")
+REPEAT_WEEKDAYS_RE = re.compile(r"(?i)\bevery\s+weekday\b"
+                                  r"|\bweekdays?\b")
+REPEAT_WEEKLY_RE = re.compile(r"(?i)\bevery\s+week\b|\bweekly\b")
+REPEAT_RULES = {
+    "daily": "RRULE:FREQ=DAILY",
+    "weekdays": "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+    "weekly": "RRULE:FREQ=WEEKLY",
+}
+REPEAT_RES = (
+    ("daily", REPEAT_DAILY_RE),
+    ("weekdays", REPEAT_WEEKDAYS_RE),
+    ("weekly", REPEAT_WEEKLY_RE),
+)
 
 CALL_TIMEOUT = 60
 DAY_START = (8, 0)
@@ -620,8 +654,9 @@ def parse_add_when(value):
 
     The absolute `YYYY-MM-DD HH:MM` form wins. Otherwise this is quick's
     words, restricted to one day (YYYY-MM-DD, today, tomorrow) and one
-    time (HH:MM with am/pm), both required. Leftover text, a repeated day
-    or time, or a date mixed with today/tomorrow is a usage mistake, so a
+    time, or to one bare time, which means today at that time and
+    tomorrow when it already passed. Leftover text, a repeated day or
+    time, or a date mixed with today/tomorrow is a usage mistake, so a
     bad date never writes anything.
     """
     absolute = parse_absolute_when(value)
@@ -629,8 +664,25 @@ def parse_add_when(value):
         return absolute
     text = str(value or "").strip()
     found = guess(text, now())
-    if (not found.day_named or not found.time_written
-            or found.clock is None or found.bad_date):
+    if found.bad_date:
+        return None
+    if not found.day_named:
+        # A bare time means today at that time, tomorrow past it.
+        if (found.time_written and found.clock is not None
+                and len(QUICK_TIME_RE.findall(text)) == 1
+                and not QUICK_DATE_RE.search(text)):
+            lower = text.lower()
+            if "today" not in lower and "tomorrow" not in lower:
+                cleaned = re.sub(r"(?i)\bat\b", " ", text)
+                if not strip_quick_words(cleaned):
+                    current = now()
+                    start = datetime(current.year, current.month,
+                                     current.day, *found.clock)
+                    if start <= current:
+                        start += timedelta(days=1)
+                    return start
+        return None
+    if (not found.time_written or found.clock is None):
         return None
     if len(QUICK_DATE_RE.findall(text)) > 1:
         return None
@@ -696,16 +748,23 @@ def zone():
 
 
 def norm_event(obj, calendar):
-    """A gwscli event as {start, end, title, calendar, id}."""
+    """A gwscli event as {start, end, title, calendar, id, repeats, series}."""
     if not isinstance(obj, dict):
         return {"start": "", "end": "", "title": "",
-                "calendar": calendar, "id": ""}
+                "calendar": calendar, "id": "",
+                "repeats": False, "series": ""}
+    eid = str(obj.get(GWS.K_ID, "") or "")
+    repeats = bool(obj.get(GWS.K_RECURRENCE_LIST)
+                     or obj.get(GWS.K_RECURRING_ID))
+    series = str(obj.get(GWS.K_RECURRING_ID, "") or "") or eid
     return {
         "start": endpoint(obj.get(GWS.K_START)),
         "end": endpoint(obj.get(GWS.K_END)),
         "title": str(obj.get(GWS.K_SUMMARY, "") or ""),
         "calendar": calendar,
-        "id": str(obj.get(GWS.K_ID, "") or ""),
+        "id": eid,
+        "repeats": repeats,
+        "series": series,
     }
 
 
@@ -814,7 +873,10 @@ def show_events(events_, as_json):
         when = event["start"]
         if event["start"] and event["end"]:
             when = "%s-%s" % (event["start"], event["end"])
-        print(("%s  %s" % (when, event["title"])).strip())
+        line = (("%s  %s" % (when, event["title"])).strip())
+        if event.get("repeats"):
+            line = (line + "  [repeats]").strip()
+        print(line)
 
 
 def matches(triples, needle):
@@ -823,7 +885,7 @@ def matches(triples, needle):
             if triple[2]["id"] and needle in triple[2]["title"].lower()]
 
 
-def create_event(title, start, end, cal):
+def create_event(title, start, end, cal, repeat="none"):
     """Create one event; return its id."""
     argv = [GWS.CALENDAR, GWS.CREATE_EVENT,
             GWS.F_SUMMARY, title,
@@ -832,27 +894,36 @@ def create_event(title, start, end, cal):
         _label, cid = resolve_cals([cal])[0]
         if cid:
             argv += [GWS.F_CALENDAR_ID, cid]
+    if repeat != "none":
+        argv += [GWS.F_RECURRENCE_DATA, REPEAT_RULES[repeat]]
     return str(payload(*argv).get(GWS.K_ID, "") or "")
 
 
 def parse_quick(text):
-    """A quick-add string as (title, start, end); 30 minutes at the guess.
+    """A quick-add string as (title, start, end, repeat).
 
-    gwscli has no natural-language quick-add, so this reads an optional
-    YYYY-MM-DD, an optional HH:MM with optional am/pm, and the words
-    today and tomorrow. A bare date means 09:00 that day; a bare
-    tomorrow means 09:00 tomorrow; neither date nor time means the next
-    full hour. A time with no date that already passed rolls to
-    tomorrow, unless the day was named. An invalid time with a named day
-    keeps the day at 09:00. The matched tokens leave the title.
+    Reads an optional date, an optional time, today and tomorrow, and
+    one repeat kind: daily, weekdays or weekly with their every forms.
+    The start is 30 minutes at the usual guess, and every matched token
+    leaves the title. Two kinds in one string is a usage mistake.
     """
+    found = [(name, exp) for name, exp in REPEAT_RES
+             if exp.search(text)]
+    if len(found) > 1:
+        raise ValueError("two repeat words")
+    repeat = found[0][0] if found else "none"
     current = now()
     start = guess_start(text, current)
     end = start + SLOT
-    title = strip_quick_words(text)
+    words = text
+    for _name, exp in REPEAT_RES:
+        words = exp.sub(" ", words)
+    title = strip_quick_words(words)
+    if not title:
+        title = re.sub(r"\s+", " ", words).strip(" -,.")
     if not title:
         title = text.strip()
-    return title, start, end
+    return title, start, end, repeat
 
 
 # ---- to-dos ---------------------------------------------------------------
@@ -1101,16 +1172,18 @@ def command_add(args):
     start = parse_add_when(args.when)
     if start is None:
         return usage_error(
-            'bad --when %r; want "YYYY-MM-DD HH:MM" or "tomorrow 15:00"'
-            % args.when)
+            'bad --when %r; want "YYYY-MM-DD HH:MM",'
+            ' "tomorrow 15:00" or "18:00"' % args.when)
     try:
         end = start + timedelta(minutes=args.dur)
     except OverflowError:
         return usage_error("--dur %d is too large" % args.dur)
     cal = args.cal[0] if args.cal else ""
-    created = create_event(args.title, start, end, cal)
+    created = create_event(args.title, start, end, cal,
+                           args.repeat)
     output = "added %s" % args.title
-    report(args.json, {"ok": True, "id": created, "output": output}, output)
+    report(args.json, {"ok": True, "id": created, "output": output},
+           output)
     return 0
 
 
@@ -1120,14 +1193,17 @@ def command_quick(args):
     if len(args.cal) > 1:
         return usage_error("quick takes at most one --cal")
     try:
-        title, start, end = parse_quick(args.text)
-    except (OverflowError, ValueError):
+        title, start, end, repeat = parse_quick(args.text)
+    except OverflowError:
         return usage_error("quick cannot place %r on the calendar"
                            % args.text)
+    except ValueError:
+        return usage_error("quick takes at most one repeat word")
     cal = args.cal[0] if args.cal else ""
-    created = create_event(title, start, end, cal)
+    created = create_event(title, start, end, cal, repeat)
     output = "added %s" % title
-    report(args.json, {"ok": True, "id": created, "output": output}, output)
+    report(args.json, {"ok": True, "id": created, "output": output},
+           output)
     return 0
 
 
@@ -1222,6 +1298,8 @@ def command_free(args):
             "title": "free",
             "calendar": "",
             "id": "",
+            "repeats": False,
+            "series": "",
         }
         for start, end in free
     ]
@@ -1244,7 +1322,14 @@ def command_reschedule(args):
         return usage_error("reschedule takes at most one --cal")
     slot = parse_slot(args.when)
     if slot is None:
-        return usage_error('bad --when %r; want "YYYY-MM-DD HH:MM"' % args.when)
+        # A bare time re-times to today at that time, tomorrow
+        # past it, the way `add --when` reads it.
+        bare = parse_add_when(args.when)
+        if bare is not None:
+            slot = (bare, True)
+    if slot is None:
+        return usage_error('bad --when %r; want "YYYY-MM-DD[ HH:MM]"'
+                           ' or "HH:MM"' % args.when)
     moved, timed = slot
     first = day_start(now().date())
     triples = events(iso(first), iso(first + timedelta(days=YEAR)), args.cal)
@@ -1252,9 +1337,15 @@ def command_reschedule(args):
     if not found:
         raise RuntimeError("no events matching %r in the next year" % title)
     # Moving is about one thing: the earliest match from today on. The
-    # output names the new time, and --json carries the id.
+    # output names the new time, and --json carries the id. With
+    # --series the master's start moves, so the whole series re-times
+    # with its rule untouched; without it one occurrence moves.
     cid, _obj, event = found[0]
-    argv = [GWS.CALENDAR, GWS.UPDATE_EVENT, GWS.F_EVENT_ID, event["id"]]
+    if args.series and not event.get("repeats"):
+        return usage_error("%s does not repeat; move it without"
+                           " --series" % event["title"])
+    target = event["series"] if args.series else event["id"]
+    argv = [GWS.CALENDAR, GWS.UPDATE_EVENT, GWS.F_EVENT_ID, target]
     if cid:
         argv += [GWS.F_CALENDAR_ID, cid]
     if DATE_RE.match(event["start"] or ""):
@@ -1298,7 +1389,8 @@ def command_reschedule(args):
         output = "moved %s to %s" % (event["title"],
                                      moved.strftime("%Y-%m-%d %H:%M"))
     payload(*argv)
-    report(args.json, {"ok": True, "id": event["id"], "output": output}, output)
+    report(args.json, {"ok": True, "id": target, "output": output},
+           output)
     return 0
 
 
@@ -1509,16 +1601,32 @@ def build_parser():
     cals.set_defaults(handler=command_calendars)
     add_json(cals)
 
-    add = commands.add_parser("add", help="add a detailed event")
+    add = commands.add_parser(
+        "add", help="add a detailed event, once or repeating",
+        description="Add an event. --when takes YYYY-MM-DD HH:MM, "
+                    "tomorrow 15:00, or a bare 18:00 for today at that "
+                    "time, tomorrow past it. --repeat writes the series: "
+                    "daily, weekdays, weekly, or none.")
     add.add_argument("title")
     add.add_argument("--when", required=True,
-                     help='"YYYY-MM-DD HH:MM", or "tomorrow 15:00"')
-    add.add_argument("--dur", type=positive_int, required=True, help="minutes")
+                     help='"YYYY-MM-DD HH:MM", "tomorrow 15:00",'
+                     ' or "18:00"')
+    add.add_argument("--dur", type=positive_int, required=True,
+                     help="minutes")
+    add.add_argument("--repeat", default="none",
+                     choices=["none", "daily", "weekdays",
+                              "weekly"],
+                     help="series kind; none is one event")
     add.set_defaults(handler=command_add)
     add_common(add)
 
     quick = commands.add_parser(
-        "quick", help="add an event from a short date and time guess")
+        "quick", help="add an event from a short guess, once or "
+        "repeating",
+        description="Add an event from a guess. Reads a date, a time, "
+                    "today and tomorrow, plus daily, weekdays, weekly, "
+                    "every day, every weekday and every week, which leave "
+                    "the title; two kinds is a usage mistake.")
     quick.add_argument("text")
     quick.set_defaults(handler=command_quick)
     add_common(quick)
@@ -1556,19 +1664,23 @@ def build_parser():
 
     move = commands.add_parser(
         "reschedule",
-        help="move the earliest event whose title contains the text",
-        description="Move one event. TEXT is a case-insensitive substring; the "
-                    "earliest match from today on moves, and a repeating "
-                    "event moves that one occurrence. A timed event keeps its "
-                    "length unless --dur says otherwise, and keeps its time of "
-                    "day when --when names only a day. An all-day event moves "
-                    "whole days, keeping how many. Exits 1 when nothing "
-                    "matches.",
+        help="move one event, or a whole series with --series",
+        description="Move one event. TEXT is a case-insensitive "
+                    "substring; the earliest match from today on moves. "
+                    "One occurrence moves; --series patches the master "
+                    "so the series re-times with its rule untouched. A "
+                    "timed event keeps its length unless --dur says "
+                    "otherwise, and keeps its time of day when --when "
+                    "names only a day. An all-day event moves whole days, "
+                    "keeping how many. Exits 1 when nothing matches.",
     )
     move.add_argument("title", help="substring of the event title to move")
     move.add_argument("--when", required=True,
-                      help='"YYYY-MM-DD HH:MM", or "YYYY-MM-DD" for a day only')
+                      help='"YYYY-MM-DD[ HH:MM]", or "HH:MM" for today,'
+                      ' tomorrow past it')
     move.add_argument("--dur", type=positive_int, help="minutes")
+    move.add_argument("--series", action="store_true",
+                      help="move the whole series, not one occurrence")
     move.set_defaults(handler=command_reschedule)
     add_common(move)
 

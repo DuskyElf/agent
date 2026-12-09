@@ -139,6 +139,14 @@ e4 = {"id": "e4", "summary": "Holiday", "start": {"date": today.isoformat()},
 e7 = {"id": "e7", "summary": "Conference",
       "start": {"date": (today + timedelta(days=1)).isoformat()},
       "end": {"date": (today + timedelta(days=2)).isoformat()}}
+e8m = {"id": "e8m", "summary": "Daily sync",
+       "start": {"dateTime": dt(18, 0, today - timedelta(days=30))},
+       "end": {"dateTime": dt(18, 30, today - timedelta(days=30))},
+       "recurrence": ["RRULE:FREQ=DAILY"]}
+e8i = {"id": "e8i", "summary": "Daily sync",
+       "start": {"dateTime": dt(18, 0)}, "end": {"dateTime": dt(18, 30)},
+       "recurrence": ["RRULE:FREQ=DAILY"],
+       "recurringEventId": "e8m"}
 
 TASKS = [
     {"id": "t1", "title": "File taxes", "taskListId": "~default",
@@ -171,8 +179,12 @@ elif cmd == "list_events":
     cid = flag(a, "--calendarId")
     ws = datetime.fromisoformat(flag(a, "--startTime"))
     we = datetime.fromisoformat(flag(a, "--endTime"))
-    pool = ([e2] if cid == "fam@example.com"
-            else [e0, e6, e1, e5, e3, e7] if cid == "primary@example.com" else [])
+    if cid == "fam@example.com":
+        pool = [e2]
+    elif cid == "primary@example.com":
+        pool = [e0, e6, e1, e5, e8i, e3, e7]
+    else:
+        pool = []
     if os.environ.get("FAKE_ALLDAY") == "1":
         pool = [e0, e4, e5, e7] if cid == "primary@example.com" else pool
     emit("events", [e for e in pool if overlap(e, ws, we)])
@@ -181,9 +193,13 @@ elif cmd == "search_events":
     print(json.dumps({"events": [e for e in [e1, e2, e3]
                                  if q in e["summary"].lower()]}))
 elif cmd == "create_event":
-    print(json.dumps({"id": "new-1", "summary": flag(a, "--summary") or "",
-                      "start": {"dateTime": flag(a, "--startTime") or ""},
-                      "end": {"dateTime": flag(a, "--endTime") or ""}}))
+    rec = flag(a, "--recurrenceData")
+    out = {"id": "new-1", "summary": flag(a, "--summary") or "",
+           "start": {"dateTime": flag(a, "--startTime") or ""},
+           "end": {"dateTime": flag(a, "--endTime") or ""}}
+    if rec is not None:
+        out["recurrence"] = [rec]
+    print(json.dumps(out))
 elif cmd == "update_event":
     print(json.dumps({"id": flag(a, "--eventId") or "",
                       "start": {"dateTime": flag(a, "--startTime") or ""},
@@ -304,15 +320,25 @@ def main():
     p = run("today")
     check("today exact lines", p.returncode == 0 and p.stdout.splitlines() == [
         "2026-12-02 09:00-2026-12-02 10:00  Morning standup",
-        "2026-12-02 12:00-2026-12-02 12:30  Lunch with Kim"], repr(p.stdout))
+        "2026-12-02 12:00-2026-12-02 12:30  Lunch with Kim",
+        "2026-12-02 18:00-2026-12-02 18:30  Daily sync  [repeats]"],
+        repr(p.stdout))
 
     p = run("today", "--json")
     data = json.loads(p.stdout)
     check("today json shape", p.returncode == 0 and set(data) == {"events"}
-          and set(data["events"][0]) == {"start", "end", "title", "calendar", "id"},
-          p.stdout[:200])
+          and set(data["events"][0]) == {"start", "end", "title",
+                                           "calendar", "id", "repeats",
+                                           "series"},
+          p.stdout[:300])
     check("today json labels",
-          [e["calendar"] for e in data["events"]] == ["Primary", "Family"],
+          [e["calendar"] for e in data["events"]] == ["Primary", "Family",
+                                                          "Primary"],
+          p.stdout[:300])
+    check("today repeats", p.returncode == 0
+          and data["events"][-1]["repeats"] is True
+          and data["events"][-1]["series"] == "e8m"
+          and data["events"][-1]["title"] == "Daily sync",
           p.stdout[:300])
 
     p = run("--json", "today")
@@ -374,7 +400,7 @@ def main():
           and "Early standup" not in p.stdout, repr(p.stdout))
     p = run("week", "--json")
     check("week json", p.returncode == 0
-          and len(json.loads(p.stdout)["events"]) == 4, p.stdout[:200])
+          and len(json.loads(p.stdout)["events"]) == 5, p.stdout[:200])
     p = run("next")
     check("next skips started", p.returncode == 0 and p.stdout.strip() ==
           "2026-12-02 09:00  Morning standup  in 49m", repr(p.stdout))
@@ -402,6 +428,16 @@ def main():
     kinds = [json.loads(line)[1] for line in open(CALLS)]
     check("search cal avoids search_events",
           "list_events" in kinds and "search_events" not in kinds, repr(kinds))
+    p = run("search", "daily sync", "--cal", "Primary")
+    check("search cal shows repeats", p.returncode == 0
+          and p.stdout.splitlines() == [
+              "2026-12-02 18:00-2026-12-02 18:30  Daily sync  [repeats]"],
+          repr(p.stdout))
+    p = run("search", "daily sync", "--cal", "Primary", "--json")
+    data = json.loads(p.stdout)
+    check("search cal json repeats", p.returncode == 0
+          and data["events"][0]["repeats"] is True
+          and data["events"][0]["series"] == "e8m", p.stdout[:200])
     p = run("search", "kim", "--json")
     data = json.loads(p.stdout)
     check("search json", p.returncode == 0
@@ -414,7 +450,8 @@ def main():
     check("free counts ongoing as busy", p.returncode == 0
           and p.stdout.splitlines() == [
               "2026-12-02 10:00-2026-12-02 12:00  free",
-              "2026-12-02 12:30-2026-12-02 20:00  free"], repr(p.stdout))
+              "2026-12-02 12:30-2026-12-02 18:00  free",
+              "2026-12-02 18:30-2026-12-02 20:00  free"], repr(p.stdout))
     p = run("free", "--json")
     slots = json.loads(p.stdout)["events"]
     check("free json", p.returncode == 0 and slots[0]["title"] == "free"
@@ -508,6 +545,57 @@ def main():
     p = run("add", "  ", "--when", "2026-12-03 10:00", "--dur", "30", "--json")
     check("add empty guarded json", p.returncode == 2 and p.stdout == "",
           repr((p.stdout, p.stderr)))
+    reset_log()
+    p = run("add", "Standup", "--when", "2026-12-03 09:00",
+            "--dur", "30", "--repeat", "daily")
+    creates = logged("create_event")
+    check("add repeat daily", p.returncode == 0 and creates
+          and flagof(creates[-1], "--recurrenceData") ==
+          "RRULE:FREQ=DAILY", repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("add", "Standup", "--when", "2026-12-03 09:00",
+            "--dur", "30", "--repeat", "weekdays")
+    creates = logged("create_event")
+    check("add repeat weekdays", creates
+          and flagof(creates[-1], "--recurrenceData") ==
+          "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
+          repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("add", "Review", "--when", "2026-12-03 09:00",
+            "--dur", "30", "--repeat", "weekly")
+    creates = logged("create_event")
+    check("add repeat weekly", creates
+          and flagof(creates[-1], "--recurrenceData") ==
+          "RRULE:FREQ=WEEKLY",
+          repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("add", "Once", "--when", "2026-12-03 09:00",
+            "--dur", "30", "--repeat", "none")
+    creates = logged("create_event")
+    check("add repeat none sends nothing", p.returncode == 0
+          and creates and not has(creates[-1], "--recurrenceData"),
+          repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("add", "Once", "--when", "2026-12-03 09:00",
+            "--dur", "30")
+    creates = logged("create_event")
+    check("add no repeat sends nothing", p.returncode == 0
+          and creates and not has(creates[-1], "--recurrenceData"),
+          repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("add", "Evening", "--when", "18:00", "--dur", "30")
+    creates = logged("create_event")
+    check("add bare time is today", p.returncode == 0 and creates
+          and flagof(creates[-1], "--startTime") ==
+          "2026-12-02T18:00:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
+    reset_log()
+    p = run("add", "Early", "--when", "06:00", "--dur", "30")
+    creates = logged("create_event")
+    check("add passed time is tomorrow", p.returncode == 0 and creates
+          and flagof(creates[-1], "--startTime") ==
+          "2026-12-03T06:00:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
 
     reset_log()
     p = run("quick", "Lunch with Kim tomorrow 12:00", "--json")
@@ -534,6 +622,29 @@ def main():
     check("quick past the calendar is usage", p.returncode == 2
           and p.stdout == "" and "cannot place" in p.stderr
           and "Traceback" not in p.stderr, repr((p.stdout, p.stderr)))
+    reset_log()
+    p = run("quick", "standup every weekday 9:30")
+    creates = logged("create_event")
+    check("quick weekday repeat", p.returncode == 0 and creates
+          and flagof(creates[-1], "--recurrenceData") ==
+          "RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+          and flagof(creates[-1], "--summary") == "standup"
+          and flagof(creates[-1], "--startTime") ==
+          "2026-12-02T09:30:00",
+          repr((p.stdout, creates[-1:] if creates else [])))
+    reset_log()
+    p = run("quick", "yoga daily 18:00")
+    creates = logged("create_event")
+    check("quick daily repeat", creates
+          and flagof(creates[-1], "--recurrenceData") ==
+          "RRULE:FREQ=DAILY"
+          and flagof(creates[-1], "--summary") == "yoga",
+          repr(creates[-1:] if creates else []))
+    reset_log()
+    p = run("quick", "yoga daily weekly 18:00")
+    check("quick two repeats is usage", p.returncode == 2
+          and p.stdout == "" and not logged("create_event"),
+          repr((p.stdout, p.stderr)))
 
     reset_log()
     p = run("delete", "lunch with kim")
@@ -635,6 +746,30 @@ def main():
     check("reschedule all-day past the calendar is usage",
           p.returncode == 2 and "no room" in p.stderr
           and "Traceback" not in p.stderr, repr(p.stderr))
+    reset_log()
+    p = run("reschedule", "daily sync", "--when", "2026-12-04 19:00",
+            "--series")
+    updates = logged("update_event")
+    check("reschedule series patches master", p.returncode == 0
+          and updates and flagof(updates[-1], "--eventId") == "e8m"
+          and flagof(updates[-1], "--startTime") ==
+          "2026-12-04T19:00:00"
+          and flagof(updates[-1], "--endTime") ==
+          "2026-12-04T19:30:00",
+          repr((p.stdout, updates[-1:] if updates else [])))
+    reset_log()
+    p = run("reschedule", "daily sync", "--when", "2026-12-04 19:00")
+    updates = logged("update_event")
+    check("reschedule one occurrence patches instance",
+          p.returncode == 0 and updates
+          and flagof(updates[-1], "--eventId") == "e8i",
+          repr(updates[-1:] if updates else []))
+    reset_log()
+    p = run("reschedule", "dentist", "--when", "2026-12-04 10:00",
+            "--series")
+    check("reschedule series on single is usage", p.returncode == 2
+          and p.stdout == "" and "does not repeat" in p.stderr
+          and not logged("update_event"), repr((p.stdout, p.stderr)))
 
     # ---- to-dos: reading ----
     p = run("tasks", "list")
