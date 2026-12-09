@@ -11,14 +11,30 @@ runs. notify.json is 0600 and holds the command strings, so it never goes in
 public logs. The socket is 0600 too. `notify-me --list` shows ids, targets and
 states but never commands.
 
-Each tick lists threads through threads.py's own t3mcp path. A status in
-threads.WORKING_STATUSES means the run is still open and the registration is
-left alone. Any other status counts as done. A `notify-me ID -- CMD`
-registration fires on the first tick that sees a finished thread, including
-one that was already finished when it was registered. A start or send
-registration waits until it has seen the run working, or until T3 reports a
-terminal status, so the brief idle state between dispatch and run does not
-fire early.
+The loop sleeps with no timeout while no registration is armed or firing,
+so an empty registry costs no thread list at all; register() wakes it, and
+the loop polls on its normal schedule whenever at least one registration is
+armed. A status in threads.WORKING_STATUSES means the run is still open and
+the registration is left alone. Any other status counts as done. A
+`notify-me ID -- CMD` registration fires on the first tick that sees a
+finished thread, including one that was already finished when it was
+registered. A start or send registration waits until it has seen the run
+working, or until T3 reports a terminal status, so the brief idle state
+between dispatch and run does not fire early. A start or send registration
+on a thread that settles idle without ever showing work gets one check
+after WAIT_GRACE_SECONDS: that window is only meant to skip the dispatch
+snapshot. The registration recorded the target's latest run id at dispatch,
+so a different run id now means a run began since and the command fires,
+even when that run left no assistant text, while an unchanged run id means
+the thread never ran and the registration is dropped with one log line. The
+firing text is the new run's own messages, passed into the spawn so a later
+run cannot swap it. A target that stays out of the thread list is
+dropped after MISSING_GRACE_SECONDS, so a deleted thread or a typo stops
+costing a poll, but a tick whose machine list failed does not age the miss
+at all. Both graces run on a monotonic clock, so a wall-clock step never
+expires them retroactively. An ambiguous prefix is never dropped: it stays armed until a
+human narrows it, since dropping it would lose a ping the narrower id would
+have delivered.
 
 Firing is one-shot. Before spawning the command the service flips the
 registration to `firing` and writes a claim file with a gate. It holds the
@@ -71,6 +87,24 @@ POLL_SECONDS = 5
 SHORT = 8
 READ_ITEMS = 20
 REQUEST_BYTES = 65536
+
+# A start or send registration exists to skip the brief idle snapshot between
+# dispatch and the run appearing, which is seconds. Past this grace the daemon
+# reads the final message: a run that left one still fires, while a thread
+# that never ran at all is dropped. A target that stays out of the thread
+# list is dropped after its own grace instead. Both are a whole number
+# of ticks (24 at POLL_SECONDS).
+WAIT_GRACE_SECONDS = 120
+MISSING_GRACE_SECONDS = 120
+
+# Set whenever new work may exist for the loop. register() is the only
+# writer that can create work, so it sets this; the loop clears it before each
+# wait and rechecks the registry, so no wakeup is lost.
+_WORK = threading.Event()
+
+# No baselineRunId field: the register-time snapshot failed, or the row
+# predates baselines. Never written to the registry; only used as a default.
+BASELINE_UNKNOWN = object()
 
 # The child owns one claim file. It writes `started` while holding the lock,
 # then execs the user's command with the same stdin and environment. If the
@@ -239,23 +273,34 @@ def register(target: str, command: str, wait_for_working: bool = False) -> str:
     target, command = target.strip(), command.strip()
     if not target or not command:
         raise ValueError("register needs a target and a command")
-    registration_id = uuid.uuid4().hex
+    # The run baseline for the grace check: the target's latestRunId right
+    # now, so a run that starts after dispatch reads as changed. Only a
+    # waitForWorking registration ever consults it, so only that path pays
+    # for the snapshot; a failed snapshot leaves the baseline unknown and
+    # the registration is still created.
+    baseline = (
+        baseline_run_id(target) if wait_for_working else BASELINE_UNKNOWN
+    )
+    record = {
+        "id": uuid.uuid4().hex,
+        "target": target,
+        "command": command,
+        "state": "armed",
+        "waitForWorking": bool(wait_for_working),
+        "seenWorking": False,
+        "createdAt": now(),
+        "createdMonotonic": time.monotonic(),
+        "token": None,
+        "lastError": None,
+    }
+    if baseline is not BASELINE_UNKNOWN:
+        record["baselineRunId"] = baseline
+    registration_id = record["id"]
     with registry_lock():
         payload = load_registry()
-        payload["registrations"].append(
-            {
-                "id": registration_id,
-                "target": target,
-                "command": command,
-                "state": "armed",
-                "waitForWorking": bool(wait_for_working),
-                "seenWorking": False,
-                "createdAt": now(),
-                "token": None,
-                "lastError": None,
-            }
-        )
+        payload["registrations"].append(record)
         save_registry(payload)
+    _WORK.set()
     return registration_id
 
 
@@ -455,8 +500,13 @@ def clear_error(item: dict) -> None:
             save_registry(payload)
 
 
-def list_threads() -> dict[str, list[dict]]:
-    """One t3_thread_list page set per machine, through threads.py's path."""
+def list_threads() -> tuple[dict[str, list[dict]], set[str]]:
+    """One t3_thread_list page set per machine, through threads.py's path.
+
+    Returns the snapshots plus the machines whose list failed. A failed
+    machine reads as an empty list, so callers check membership in the
+    failure set before treating an absence as real.
+    """
     routes = threads.routed_entries()
 
     def fetch(name, entry, env):
@@ -466,13 +516,50 @@ def list_threads() -> dict[str, list[dict]]:
 
     answers = threads.spread(fetch, routes)
     snapshots = {}
+    failed = set()
     for (name, _, _), (_, answer) in zip(routes, answers):
         if isinstance(answer, threads.t3mcp.Failure):
             log(f"{name} thread list failed: {answer}")
             snapshots[name] = []
+            failed.add(name)
         else:
             snapshots[name] = answer
-    return snapshots
+    return snapshots, failed
+
+
+def list_failed_for(item: dict, failed: set[str]) -> bool:
+    """Whether the registration's machine(s) failed this tick: skip aging.
+
+    A prefixed target resolves to one machine; an unprefixed target is only
+    skipped when every candidate machine failed. Anything else answered, so
+    an absence on the answered machines is real.
+    """
+    machine, _ = threads.split_thread_ref(item.get("target") or "")
+    if machine:
+        return machine in failed
+    return all(name in failed for name in threads.MACHINES)
+
+
+def baseline_run_id(target: str):
+    """The target's latestRunId right now, or BASELINE_UNKNOWN.
+
+    Best effort: a failed list, an ambiguous prefix, or a target that is
+    not listed leaves the baseline unknown rather than failing registration.
+    A strict None return means the thread is listed and has no run.
+    """
+    try:
+        snapshots, failed = list_threads()
+    except Exception:  # noqa: BLE001 - registration matters more than its baseline
+        return BASELINE_UNKNOWN
+    if list_failed_for({"target": target}, failed):
+        return BASELINE_UNKNOWN
+    try:
+        found = find_thread({"target": target}, snapshots)
+    except LookupError:
+        return BASELINE_UNKNOWN
+    if found is None:
+        return BASELINE_UNKNOWN
+    return found[1].get("latestRunId")
 
 
 def find_thread(item: dict, snapshots: dict[str, list[dict]]):
@@ -504,8 +591,14 @@ def find_thread(item: dict, snapshots: dict[str, list[dict]]):
     raise LookupError(f"{item['target']} matches {len(matches)} threads")
 
 
-def final_message(machine: str, thread: dict) -> str:
-    """The last assistant message of the finished run, or the last item."""
+def final_message(machine: str, thread: dict, strict: bool = False) -> str:
+    """The last assistant message of the finished run, or the last item.
+
+    Strict mode returns an empty string when the run left no assistant
+    message instead of falling back to other messages: the caller already
+    decided this run is the one to announce, so an older run's text would
+    be a wrong ping.
+    """
     _, entry, route_env = threads.picked(machine)
 
     async def read(session):
@@ -530,6 +623,8 @@ def final_message(machine: str, thread: dict) -> str:
         from_run = [item for item in assistant if item.get("runId") == run_id]
         if from_run:
             assistant = from_run
+        elif strict:
+            return ""
     chosen = (assistant or items)[-1:] if (assistant or items) else []
     if not chosen:
         return ""
@@ -590,13 +685,20 @@ def finish_command(process, registration_id: str, token: str) -> None:
     unlink_claim_if_token(registration_id, token)
 
 
-def fire(item: dict, machine: str, thread: dict):
-    """Claim one completion and start its command; return the reaper thread."""
-    try:
-        message = final_message(machine, thread)
-    except Exception as error:  # noqa: BLE001 - keep the daemon alive
-        note_error(item, f"final message failed: {error}")
-        return None
+def fire(item: dict, machine: str, thread: dict, message: str | None = None):
+    """Claim one completion and start its command; return the reaper thread.
+
+    message is the pre-read command stdin. When None it is read here, which
+    is the normal path; the stale-wait path passes the text it already based
+    its decision on, so a run that starts between the check and the spawn
+    cannot swap the text out from under it.
+    """
+    if message is None:
+        try:
+            message = final_message(machine, thread)
+        except Exception as error:  # noqa: BLE001 - keep the daemon alive
+            note_error(item, f"final message failed: {error}")
+            return None
     token = uuid.uuid4().hex
     with registry_lock():
         payload = load_registry()
@@ -695,6 +797,130 @@ def mark_working(item: dict) -> None:
     clear_error(item)
 
 
+def mono_age(item: dict, field: str) -> float | None:
+    """Seconds since a monotonic stamp, or None when missing or unparsable.
+
+    Missing means not-expired by policy: a forward wall-clock step must
+    never expire a grace retroactively, and a stamp that cannot be read
+    fails closed into waiting, not into a drop.
+    """
+    try:
+        return time.monotonic() - float(item.get(field))
+    except (TypeError, ValueError):
+        return None
+
+
+def restamp(item: dict, field: str) -> None:
+    """Clamp a future monotonic stamp to now after a clock step."""
+    with registry_lock():
+        payload = load_registry()
+        current = record_of(payload, item["id"])
+        if current is not None:
+            current[field] = time.monotonic()
+            save_registry(payload)
+
+
+def wait_grace_expired(item: dict) -> bool:
+    """Whether a dispatched run has been unseen for longer than the grace."""
+    age = mono_age(item, "createdMonotonic")
+    if age is None:
+        return False
+    if age < 0:
+        restamp(item, "createdMonotonic")
+        return False
+    return age >= WAIT_GRACE_SECONDS
+
+
+def clear_missing(item: dict) -> None:
+    """Forget a past miss now that the target is listed again."""
+    if not item.get("notFoundSince") and item.get("notFoundSinceMono") is None:
+        return
+    with registry_lock():
+        payload = load_registry()
+        current = record_of(payload, item["id"])
+        if current is not None and (
+            current.pop("notFoundSince", None) is not None
+            or current.pop("notFoundSinceMono", None) is not None
+        ):
+            save_registry(payload)
+
+
+def drop_missing(item: dict) -> bool:
+    """Drop a target missing past grace. True means stop processing it."""
+    with registry_lock():
+        payload = load_registry()
+        current = record_of(payload, item["id"])
+        if current is None or current.get("state") != "armed":
+            return True
+        if current.get("notFoundSinceMono") is None:
+            current["notFoundSince"] = now()
+            current["notFoundSinceMono"] = time.monotonic()
+            save_registry(payload)
+            return False
+        try:
+            age = time.monotonic() - float(current["notFoundSinceMono"])
+        except (TypeError, ValueError):
+            return False
+        if age < 0:
+            current["notFoundSince"] = now()
+            current["notFoundSinceMono"] = time.monotonic()
+            save_registry(payload)
+            return False
+        if age < MISSING_GRACE_SECONDS:
+            return False
+        payload["registrations"] = [
+            entry for entry in payload["registrations"] if entry is not current
+        ]
+        save_registry(payload)
+    log(f"{item['id'][:SHORT]} {item['target']} not in thread list, dropping")
+    return True
+
+
+def resolve_stale_wait(item: dict, machine: str, thread: dict):
+    """Fire or drop a dispatched run never seen working, past the grace.
+
+    The decision is the run baseline, not the message text: the registration
+    recorded the target's latestRunId at dispatch, so a different run id now
+    means a run began since, and an unchanged one means the thread never ran.
+    A new run fires even when it left no assistant text, because that is
+    exactly the completion worth announcing; an unchanged run is dropped with
+    one log line and the command never spawns. The firing text is the new
+    run's own messages read strictly, and it is passed into fire() so a run
+    that starts between the check and the spawn cannot swap it. Without a
+    baseline the text is all there is, so a non-empty message fires and an
+    empty one drops, as before. Returns the command reaper, or None when
+    nothing was spawned.
+    """
+    run_id = thread.get("latestRunId")
+    baseline = item.get("baselineRunId", BASELINE_UNKNOWN)
+    if baseline is not BASELINE_UNKNOWN and run_id == baseline:
+        with registry_lock():
+            payload = load_registry()
+            payload["registrations"] = [
+                entry for entry in payload["registrations"] if entry["id"] != item["id"]
+            ]
+            save_registry(payload)
+        log(f"{item['id'][:SHORT]} dispatch went nowhere, thread never ran, dropping")
+        return None
+    strict = baseline is not BASELINE_UNKNOWN
+    try:
+        message = final_message(machine, thread, strict=strict)
+    except Exception as error:  # noqa: BLE001 - keep the daemon alive
+        note_error(item, f"final message failed: {error}")
+        return None
+    if not message and not strict:
+        with registry_lock():
+            payload = load_registry()
+            payload["registrations"] = [
+                entry for entry in payload["registrations"] if entry["id"] != item["id"]
+            ]
+            save_registry(payload)
+        log(f"{item['id'][:SHORT]} dispatch went nowhere, thread never ran, dropping")
+        return None
+    log(f"{item['id'][:SHORT]} run never seen, grace expired, firing")
+    return fire(item, machine, thread, message=message)
+
+
 def tick() -> list[threading.Thread]:
     """One poll. Returns command reapers so tests can wait deterministically."""
     recover_claims()
@@ -706,7 +932,7 @@ def tick() -> list[threading.Thread]:
         ]
     if not armed:
         return []
-    snapshots = list_threads()
+    snapshots, failed = list_threads()
     reapers = []
     for item in armed:
         try:
@@ -715,14 +941,26 @@ def tick() -> list[threading.Thread]:
             note_error(item, error)
             continue
         if found is None:
+            # A failed list is not an absence: the registration only ages on
+            # ticks where its machine actually answered.
+            if list_failed_for(item, failed):
+                continue
+            if drop_missing(item):
+                continue
             note_error(item, f"{item['target']} is not in the thread list")
             continue
+        clear_missing(item)
         machine, thread = found
         if not is_done(thread):
             mark_working(item)
             continue
         if waiting_for_run(item, thread):
-            clear_error(item)
+            if wait_grace_expired(item):
+                reaper = resolve_stale_wait(item, machine, thread)
+                if reaper is not None:
+                    reapers.append(reaper)
+            else:
+                clear_error(item)
             continue
         reaper = fire(item, machine, thread)
         if reaper is not None:
@@ -730,13 +968,61 @@ def tick() -> list[threading.Thread]:
     return reapers
 
 
-def poll_forever() -> None:
+def has_pending() -> bool:
+    """Whether the loop owes anyone a poll: an armed or firing registration."""
+    with registry_lock():
+        payload = load_registry()
+    return any(
+        item.get("state") in ("armed", "firing")
+        for item in payload["registrations"]
+    )
+
+
+def wait_for_work(timeout: float | None, stop: threading.Event | None) -> bool:
+    """Wait for new work or the timeout. False means the stop event fired."""
+    if stop is None:
+        _WORK.wait(timeout)
+        return True
+    if timeout is None:
+        while not stop.is_set():
+            if _WORK.wait(0.05):
+                return True
+        return False
+    deadline = time.monotonic() + timeout
+    while not stop.is_set():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        if _WORK.wait(min(remaining, 0.05)):
+            return True
+    return False
+
+
+def poll_forever(stop: threading.Event | None = None) -> None:
+    """Poll while work exists; sleep with no timeout while nothing is armed.
+
+    The no-timeout wait starts only after a tick found nothing pending, and a
+    firing registration counts as pending, so recover_claims() always gets
+    its ticks until every claim resolves. stop is for tests; production
+    passes nothing and runs until the process dies.
+    """
     while True:
+        if stop is not None and stop.is_set():
+            return
         try:
             tick()
         except Exception as error:  # noqa: BLE001 - one tick must not kill the daemon
             log(f"poll failed: {error}")
-        time.sleep(POLL_SECONDS)
+        if stop is not None and stop.is_set():
+            return
+        _WORK.clear()
+        try:
+            pending = has_pending()
+        except Exception as error:  # noqa: BLE001 - a bad registry still owes a retry
+            log(f"poll failed: {error}")
+            pending = True
+        if not wait_for_work(POLL_SECONDS if pending else None, stop):
+            return
 
 
 def command_service() -> int:

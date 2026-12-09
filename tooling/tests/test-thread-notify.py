@@ -18,6 +18,8 @@ import re
 import shlex
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -103,6 +105,7 @@ class Watcher(unittest.TestCase):
         self.final_text = "final answer"
         self.tool_calls = []
         service.ensure_state()
+        service._WORK.clear()
 
         async def fake_call_tool(session, name, arguments):
             self.tool_calls.append((name, arguments))
@@ -112,6 +115,8 @@ class Watcher(unittest.TestCase):
                     "nextCursor": None,
                 }
             if name == "t3_thread_read":
+                if self.final_text is None:
+                    return {"items": []}
                 return {
                     "items": [
                         {
@@ -324,6 +329,201 @@ class CommandFailure(Watcher):
         self.assertIn("exited 7", lines[0])
         self.assertNotIn("never-for-the-log", errors.getvalue())
         self.assertNotIn(command, errors.getvalue())
+        self.assertEqual(service.listing(), [])
+
+
+class IdleAndGrace(Watcher):
+    """No polling while nothing is armed; graces bound stuck registrations."""
+
+    def backdate_mono(self, field, seconds_ago):
+        with service.registry_lock():
+            payload = service.load_registry()
+            payload["registrations"][0][field] = time.monotonic() - seconds_ago
+            service.save_registry(payload)
+
+    def drop_field(self, field):
+        with service.registry_lock():
+            payload = service.load_registry()
+            del payload["registrations"][0][field]
+            service.save_registry(payload)
+
+    def test_empty_registry_lists_no_threads(self):
+        with mock.patch.object(
+            service, "list_threads", side_effect=AssertionError("must not poll")
+        ):
+            self.assertEqual(service.tick(), [])
+
+    def test_loop_sleeps_while_nothing_is_armed(self):
+        calls = []
+        real_tick = service.tick
+
+        def counting():
+            calls.append(1)
+            return real_tick()
+
+        stop = threading.Event()
+        service._WORK.clear()
+        with (
+            mock.patch.object(service, "tick", counting),
+            mock.patch.object(service, "POLL_SECONDS", 0.05),
+        ):
+            runner = threading.Thread(
+                target=service.poll_forever, kwargs={"stop": stop}, daemon=True
+            )
+            runner.start()
+            time.sleep(0.3)
+            stop.set()
+            service._WORK.set()
+            runner.join(timeout=5)
+        self.assertFalse(runner.is_alive(), "loop thread did not stop")
+        self.assertEqual(calls, [1])
+
+    def test_register_wakes_the_loop(self):
+        calls = []
+
+        def counting():
+            calls.append(1)
+            return []
+
+        stop = threading.Event()
+        service._WORK.clear()
+        with mock.patch.object(service, "tick", counting):
+            runner = threading.Thread(
+                target=service.poll_forever, kwargs={"stop": stop}, daemon=True
+            )
+            runner.start()
+            deadline = time.monotonic() + 5
+            while not calls and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(calls, "loop did not take its first tick")
+            service.register(TARGET, "true")
+            deadline = time.monotonic() + 5
+            while len(calls) < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            stop.set()
+            service._WORK.set()
+            runner.join(timeout=5)
+        self.assertFalse(runner.is_alive(), "loop thread did not stop")
+        self.assertGreaterEqual(len(calls), 2, "register did not wake the loop")
+
+    def test_settled_idle_fires_after_the_grace_and_not_before(self):
+        output = self.root / "message"
+        self.visible = [daemon_thread("idle", latestRunId="run-9")]
+        service.register(TARGET, f"cat > {shlex.quote(str(output))}", True)
+        self.visible = [daemon_thread("idle")]
+
+        self.tick()
+
+        self.assertFalse(output.exists(), "fired before the grace expired")
+        self.backdate_mono("createdMonotonic", 300)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.tick()
+        self.assertEqual(output.read_text(encoding="utf-8"), self.final_text)
+        lines = errors.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, errors.getvalue())
+        self.assertIn("grace", lines[0])
+
+    def test_grace_fires_for_a_new_run_with_no_message(self):
+        output = self.root / "message"
+        self.final_text = None
+        self.visible = [daemon_thread("idle", latestRunId="run-9")]
+        service.register(TARGET, f"cat > {shlex.quote(str(output))}", True)
+        self.visible = [daemon_thread("idle")]
+        self.backdate_mono("createdMonotonic", 300)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.tick()
+        self.assertTrue(output.exists(), "dropped a run that did begin")
+        self.assertEqual(output.read_text(encoding="utf-8"), "")
+        lines = errors.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, errors.getvalue())
+        self.assertIn("grace", lines[0])
+
+    def test_settled_idle_with_no_message_is_dropped_after_the_grace(self):
+        output = self.root / "message"
+        self.visible = [daemon_thread("idle")]
+        service.register(TARGET, f"cat > {shlex.quote(str(output))}", True)
+
+        self.tick()
+
+        self.assertFalse(output.exists())
+        self.assertEqual(len(service.listing()), 1)
+        self.backdate_mono("createdMonotonic", 300)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.tick()
+        self.assertFalse(output.exists(), "spawned a command for a run that never began")
+        self.assertEqual(service.listing(), [])
+        self.assertFalse(
+            [call for call in self.tool_calls if call[0] == "t3_thread_read"],
+            "read messages for a run that never began",
+        )
+        lines = errors.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, errors.getvalue())
+        self.assertIn("never ran", lines[0])
+
+    def test_unreadable_monotonic_stamp_never_expires_the_grace(self):
+        output = self.root / "message"
+        self.visible = [daemon_thread("idle", latestRunId="run-9")]
+        service.register(TARGET, f"cat > {shlex.quote(str(output))}", True)
+        self.visible = [daemon_thread("idle")]
+        self.drop_field("createdMonotonic")
+
+        self.tick()
+
+        self.assertFalse(output.exists())
+        self.assertEqual(len(service.listing()), 1, "expired on a missing stamp")
+        with service.registry_lock():
+            payload = service.load_registry()
+            payload["registrations"][0]["createdMonotonic"] = time.monotonic() + 999
+            service.save_registry(payload)
+
+        self.tick()
+
+        self.assertFalse(output.exists())
+        self.assertEqual(len(service.listing()), 1, "expired on a future stamp")
+        with service.registry_lock():
+            stamped = service.load_registry()["registrations"][0]["createdMonotonic"]
+        self.assertLess(abs(stamped - time.monotonic()), 5, "future stamp was not clamped")
+
+    def test_missing_target_is_dropped_after_the_grace(self):
+        service.register("homelab/deadbeef", "true")
+        self.visible = []
+
+        self.tick()
+
+        self.assertEqual(len(service.listing()), 1, "dropped before the grace expired")
+        self.backdate_mono("notFoundSinceMono", 300)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.tick()
+        self.assertEqual(service.listing(), [])
+        lines = errors.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, errors.getvalue())
+        self.assertIn("dropping", lines[0])
+
+    def test_missing_target_is_not_dropped_while_its_machine_fails(self):
+        service.register("homelab/deadbeef", "true")
+        self.visible = []
+
+        self.tick()
+
+        self.assertEqual(len(service.listing()), 1)
+        self.backdate_mono("notFoundSinceMono", 300)
+        errors = io.StringIO()
+        with mock.patch.object(
+            service, "list_threads", return_value=({}, {"homelab"})
+        ):
+            with contextlib.redirect_stderr(errors):
+                self.tick()
+        self.assertEqual(
+            len(service.listing()),
+            1,
+            "dropped on a failed list, not a real absence",
+        )
+        self.assertNotIn("dropping", errors.getvalue())
+        self.tick()
         self.assertEqual(service.listing(), [])
 
 
