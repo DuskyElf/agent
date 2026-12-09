@@ -74,8 +74,10 @@ def load():
 
 
 class FakeAuthor:
-    def __init__(self, username="dusky", global_name=None):
-        self.username = username
+    # The real library names the poster `name`; `global_name` is the
+    # display name. A webhook post carries the bot name in `name`.
+    def __init__(self, name="dusky", global_name=None):
+        self.name = name
         self.global_name = global_name
 
 
@@ -912,6 +914,17 @@ def main():
             with open(os.path.join(tmp, "attachments", "5-0-pic.png"), "rb") as handle:
                 check("channel read saves the image", handle.read(), b"PNGDATA")
             check("channel read passes the limit", other.history_kwargs["limit"], 10)
+            # A bot's post carries its readable name, the same name a
+            # forward line would show, never "?".
+            bots_channel = FakeChannel(126, messages=[
+                FakeMessage(11, content="@taskie go",
+                            author=FakeAuthor(name="taskie")),
+            ])
+            fake.channels["126"] = bots_channel
+            check("a bot post reads with its name",
+                  tool.handle_request({"op": "read", "limit": 10,
+                                       "channel": "126"})["lines"],
+                  ["[11] taskie 2026-12-07T00:00:00+00:00 (reply to none): @taskie go"])
 
             reply = tool.handle_request({"op": "read", "limit": 5, "channel": "123",
                                          "before": "42"})

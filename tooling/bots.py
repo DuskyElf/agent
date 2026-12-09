@@ -39,11 +39,14 @@ message: it reads the text on stdin and sends one forward line per thread.
 NAME` sends to the named bot with the channel read from DISCORD_CHANNEL at
 fire time. A bot's own message runs only its mentions, so one bot wakes
 another by asking for it by name. Both modes build the same forward line,
-`<from:discord> #CHANNEL@AUTHOR (reply to "QUOTE"): text`, where
+`<from:discord> #CHANNEL@AUTHOR at AT (reply to "QUOTE"): text`, where
 CHANNEL is the channel's readable name and AUTHOR is DISCORD_AUTHOR, the
-poster's name. QUOTE is a short one-line excerpt of the replied-to message,
-from DISCORD_REPLY_TEXT, and is left out when this is no reply. One failure
-never blocks the rest.
+poster's name. AT is the local time the line is built, with its offset,
+minute precision. QUOTE is a short one-line excerpt of the replied-to
+message, from DISCORD_REPLY_TEXT, and is left out with its bracket when
+this is no reply. A reply whose text could not be read carries
+(reply text unreadable) instead of a quote. One failure never blocks
+the rest.
 A member whose last reply is 30 minutes old or older is woken with fresh
 context: the same thread id, the bot task again, then the forward line.
 The service records that reply time in replies.json after each post, so
@@ -64,6 +67,7 @@ threads and discord, no third-party code.
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import random
@@ -761,21 +765,29 @@ def excerpt(text, limit=EXCERPT_CHARS):
     return flat.replace('"', '\\"')
 
 
-def forward_line(label, text, author, reply_text=None):
+def forward_line(label, text, author, reply_text=None, at=None):
     """The one line a bot thread wakes on.
 
-    `<from:discord> #bot-manager@duskyelf (reply to "you accidentally..."):
-    text`. The send wakes the thread, the marker says the message came from
-    discord, the label says which channel it came from, the author says who
-    wrote it, and the excerpt replaces the ids a bot cannot read.
-    reply_text is None when this is not a reply.
+    `<from:discord> #bot-manager@duskyelf at 2026-12-09T11:40+05:30
+    (reply to "you accidentally..."): text`. The send wakes the thread,
+    the marker says the message came from discord, the label says which
+    channel it came from, the author says who wrote it, the stamp says when
+    the line was built, in local time with its offset, and the excerpt
+    replaces the ids a bot cannot read. reply_text is None when this is not
+    a reply, and then the line carries no bracket at all. at pins the stamp
+    in tests; live it is the current local time, minute precision.
     """
-    head = f"{FORWARD_SOURCE} #{label}@{one_line(author) or 'unknown'}"
+    stamp = (at if at is not None else datetime.datetime.now().astimezone()
+             .isoformat(timespec="minutes"))
+    head = f"{FORWARD_SOURCE} #{label}@{one_line(author) or 'unknown'} at {stamp}"
     if reply_text is not None:
         quote = excerpt(reply_text)
-        # A reply whose text could not be read says none, unquoted, so it
-        # never reads as a message that said the word.
-        head = f"{head} (reply to {f'\"{quote}\"' if quote else 'none'})"
+        if quote:
+            head = f"{head} (reply to \"{quote}\")"
+        else:
+            # A reply whose text could not be read names that, unquoted,
+            # so it never reads as a message that said the word none.
+            head = f"{head} (reply text unreadable)"
     return f"{head}: {text}"
 
 

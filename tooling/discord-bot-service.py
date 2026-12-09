@@ -282,7 +282,12 @@ def send_problem(text, paths, channel=None, bot=None):
 
 def format_message(message):
     author = getattr(message, "author", None)
-    name = getattr(author, "global_name", None) or getattr(author, "username", None) or "?"
+    # The library calls the poster's name `name`; `username` was never an
+    # attribute, so webhook and bot posts fell through to "?". This is the
+    # same name the watcher forwards as DISCORD_AUTHOR, so a read shows who
+    # the forward line would name.
+    name = (getattr(author, "name", None)
+            or getattr(author, "global_name", None) or "?")
     reference = getattr(message, "reference", None)
     reply = getattr(reference, "message_id", None) or "none"
     if reply == "none":
