@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { zkTool } from "./tools-zk.ts";
 import { searchTool } from "./tools-search.ts";
+import { botCliTool } from "./tools-bot-cli.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -15,12 +16,22 @@ export interface ToolReply {
   exitCode?: number;
 }
 
+export interface ToolContext {
+  /** Carried stdin for commands whose argv names `-`; absent on Pi tool calls. */
+  stdin?: string;
+  /** Terminal columns the human CLI sees; absent means the 80-column default. */
+  width?: number;
+}
+
 export interface ToolDef {
   name: string;
   description: string;
   usage: string;
+  /** Return true to let `tool --help` flow through run, for tools whose
+   * `--help` alone is a usage refusal rather than help text. */
+  helpThroughRun?: boolean;
   help: () => string | Promise<string>;
-  run: (args: string[]) => Promise<ToolReply>;
+  run: (args: string[], ctx?: ToolContext) => Promise<ToolReply>;
 }
 
 const MAX_LINE_BYTES = 256 * 1024;
@@ -121,7 +132,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -156,7 +167,7 @@ function isHelpFlag(args: string[]): boolean {
   return args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 }
 
-export async function dispatch(command: string): Promise<ToolReply> {
+export async function dispatch(command: string, stdin?: string, width?: number): Promise<ToolReply> {
   let argv: string[];
   try {
     argv = splitCommand(command);
@@ -176,7 +187,7 @@ export async function dispatch(command: string): Promise<ToolReply> {
   if (!tool) {
     return { ok: false, error: `unknown tool ${toolName}; custom-tooling lists: ${TOOLS.map((entry) => entry.name).join(", ")}` };
   }
-  if (isHelpFlag(toolArgs)) {
+  if (isHelpFlag(toolArgs) && !tool.helpThroughRun) {
     try {
       return { ok: true, text: await tool.help() };
     } catch (error) {
@@ -184,8 +195,16 @@ export async function dispatch(command: string): Promise<ToolReply> {
     }
   }
   try {
-    const reply = await tool.run(toolArgs);
-    if (reply.ok) return { ok: true, text: reply.text ?? "", exitCode: reply.exitCode ?? 0 };
+    const reply = await tool.run(toolArgs, { stdin, width });
+    if (reply.ok) {
+      return {
+        ok: true,
+        text: reply.text ?? "",
+        // A warning line travels beside stdout, the way read warnings do.
+        ...(reply.error === undefined ? {} : { error: reply.error }),
+        exitCode: reply.exitCode ?? 0,
+      };
+    }
     return { ok: false, text: reply.text, error: reply.error, exitCode: reply.exitCode ?? 1 };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error), exitCode: 1 };
@@ -193,7 +212,12 @@ export async function dispatch(command: string): Promise<ToolReply> {
 }
 
 /** Send one command to a running service and read its one-line reply. */
-export function sendCommand(command: string, timeoutMs = 45000): Promise<ToolReply> {
+export function sendCommand(
+  command: string,
+  stdin?: string,
+  width?: number,
+  timeoutMs = 45000,
+): Promise<ToolReply> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath());
     const timer = setTimeout(() => {
@@ -202,7 +226,7 @@ export function sendCommand(command: string, timeoutMs = 45000): Promise<ToolRep
     }, timeoutMs);
     let buffer = "";
     sock.on("connect", () => {
-      sock.write(JSON.stringify({ command }) + "\n");
+      sock.write(JSON.stringify({ command, ...(stdin === undefined ? {} : { stdin }), ...(width === undefined ? {} : { width }) }) + "\n");
     });
     sock.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf-8");
@@ -253,7 +277,13 @@ async function handleLine(line: string): Promise<ToolReply> {
   if (typeof command !== "string") {
     return { ok: false, error: "request needs a command string" };
   }
-  const reply = await dispatch(command);
+  const stdin = (request as Record<string, unknown>).stdin;
+  const width = (request as Record<string, unknown>).width;
+  const reply = await dispatch(
+    command,
+    typeof stdin === "string" ? stdin : undefined,
+    typeof width === "number" ? width : undefined,
+  );
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
   return reply;

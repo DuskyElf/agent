@@ -1,15 +1,44 @@
 #!/home/duskyelf/.nix-profile/bin/node
 // Human route to the custom-tooling service. Bots never use this; they call
 // the custom-tooling Pi tool instead. Same socket, same command shape.
+import fs from "node:fs";
 import { sendCommand, socketPath } from "../client.ts";
 
-const command = process.argv.slice(2).join(" ").trim()
-  ? `custom-tooling ${process.argv.slice(2).join(" ")}`
-  : "custom-tooling";
+/** Quote one argv word so the service's shell-free split reads it back whole. */
+function shellQuote(word) {
+  if (word.length > 0 && /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  return `'${word.replace(/'/g, `'"'"'`)}'`;
+}
+
+const words = process.argv.slice(2);
+const command = words.length > 0 ? `custom-tooling ${words.map(shellQuote).join(" ")}` : "custom-tooling";
+
+// A lone `-` names stdin, the way the Python CLIs read it. Carry it in the
+// request; a Pi tool call has no stdin to carry, so the route refuses `-`.
+let stdin = undefined;
+if (words.includes("-")) {
+  try {
+    stdin = fs.readFileSync(0, "utf-8");
+  } catch {
+    stdin = "";
+  }
+}
 
 let reply;
+/** Terminal columns the way shutil sizes Python help: COLUMNS, then the
+ * tty, then 80. Sent so the service wraps usage and help like argparse. */
+function termColumns() {
+  const raw = process.env.COLUMNS;
+  if (raw !== undefined && /^\s*[+-]?\d+\s*$/.test(raw)) {
+    const n = parseInt(raw, 10);
+    if (n > 0) return n;
+  }
+  if (process.stdout.isTTY && process.stdout.columns > 0) return process.stdout.columns;
+  return 80;
+}
+
 try {
-  reply = await sendCommand(command);
+  reply = await sendCommand(command, stdin, termColumns());
 } catch (error) {
   const detail = error instanceof Error ? error.message : String(error);
   process.stderr.write(`custom-tooling: the service is not answering at ${socketPath()}: ${detail}\n`);

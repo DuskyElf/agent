@@ -17,7 +17,12 @@ export function socketPath(): string {
 }
 
 /** Send one command to the service and read its one-line reply. */
-export function sendCommand(command: string, timeoutMs = 45000): Promise<ToolReply> {
+export function sendCommand(
+  command: string,
+  stdin?: string,
+  width?: number,
+  timeoutMs = 45000,
+): Promise<ToolReply> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath());
     const timer = setTimeout(() => {
@@ -26,7 +31,7 @@ export function sendCommand(command: string, timeoutMs = 45000): Promise<ToolRep
     }, timeoutMs);
     let buffer = "";
     sock.on("connect", () => {
-      sock.write(JSON.stringify({ command }) + "\n");
+      sock.write(JSON.stringify({ command, ...(stdin === undefined ? {} : { stdin }), ...(width === undefined ? {} : { width }) }) + "\n");
     });
     sock.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf-8");
