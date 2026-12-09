@@ -99,7 +99,7 @@ polls the project's task list for up to 18 seconds because the target thread
 cannot answer while the send request is queued on it. It reports the bound
 thread, or says the task will bind on that thread's next run. --list shows
 every task with its short id, and --cancel TITLE, a short id, or a full id
-deletes one and settles its thread.
+deletes one and leaves its thread alone, so the same thread can schedule again.
 
     threads schedule abc12345 notes/schedules/morning-brief.md 09:00
 
@@ -2527,7 +2527,7 @@ def command_schedule_list(args) -> int:
 
 
 def command_schedule_cancel(args) -> int:
-    """Delete a homelab schedule by title or id and settle the thread it bound."""
+    """Delete a homelab schedule by title or id and leave its thread alone."""
     if args.id is not None or args.prompt is not None or args.schedule is not None:
         raise Usage("--cancel takes a task title or id, not ID PROMPT or SCHEDULE")
     if args.project is not None and args.project.strip():
@@ -2535,7 +2535,7 @@ def command_schedule_cancel(args) -> int:
     wanted = args.cancel.strip()
     if not wanted:
         raise Usage("--cancel needs a title or task id")
-    machine, entry = homelab()
+    _, entry = homelab()
     env = None
     tasks = t3mcp.one(entry, "list_scheduled_tasks").get("tasks") or []
     matches = task_matches(tasks, wanted)
@@ -2552,34 +2552,18 @@ def command_schedule_cancel(args) -> int:
     task = matches[0]
 
     async def remove(session):
-        deleted = await call(
+        return await call(
             session,
             "delete_scheduled_task",
             {"scheduledTaskId": task["scheduledTaskId"]},
             env,
         )
-        warnings = []
-        # t3_thread_organize wants the id as T3 stores it, mcp: prefix included.
-        thread_id = task.get("boundThreadId")
-        if thread_id:
-            try:
-                await call(
-                    session,
-                    "t3_thread_organize",
-                    {"threadId": thread_id, "action": "settle"},
-                    env,
-                )
-            except t3mcp.Failure as error:
-                warnings.append(
-                    f"could not settle {label(machine, thread_id)}: {error}"
-                )
-        return deleted, warnings
 
-    deleted, warnings = t3mcp.run_mcp(entry, remove)
+    deleted = t3mcp.run_mcp(entry, remove)
     if args.json:
         print(
             json.dumps(
-                {"deleted": deleted, "task": task, "warnings": warnings},
+                {"deleted": deleted, "task": task},
                 indent=2,
                 ensure_ascii=False,
             )
@@ -2588,8 +2572,6 @@ def command_schedule_cancel(args) -> int:
     print(
         f"cancelled {task.get('scheduledTaskId')}  {task.get('title') or ''}".rstrip()
     )
-    for warning in warnings:
-        print(f"threads: {warning}", file=sys.stderr)
     return EXIT_OK
 
 

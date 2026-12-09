@@ -2180,7 +2180,7 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(seen, ["homelab"])
 
-    def test_cancel_deletes_and_settles(self):
+    def test_cancel_deletes_and_leaves_the_thread_alone(self):
         bound = "mcp:launch:0123456789abcdef"
         self.tasks = [
             {
@@ -2198,13 +2198,36 @@ class ScheduleCommand(unittest.TestCase):
         self.assertEqual(status, threads.EXIT_OK)
         self.assertEqual(
             [name for name, _ in self.calls],
-            ["list_scheduled_tasks", "delete_scheduled_task", "t3_thread_organize"],
+            ["list_scheduled_tasks", "delete_scheduled_task"],
         )
         self.assertEqual(
             self.calls[1][1], {"scheduledTaskId": "scheduled-task:1"}
         )
+        self.assertIn("cancelled scheduled-task:1", self.stdout)
+        self.assertEqual(self.stderr, "")
+
+    def test_cancel_json_reports_the_deletion_only(self):
+        self.tasks = [
+            {
+                "scheduledTaskId": "scheduled-task:1",
+                "title": "TITLE",
+                "enabled": True,
+                "boundThreadId": "mcp:launch:0123456789abcdef",
+                "schedule": {"type": "interval", "everyMs": 1800000},
+                "lastRunStatus": "never",
+            }
+        ]
+
+        status = self.capture(["schedule", "--cancel", "TITLE", "--json"])
+
+        self.assertEqual(status, threads.EXIT_OK)
+        payload = json.loads(self.stdout)
         self.assertEqual(
-            self.calls[2][1], {"threadId": bound, "action": "settle"}
+            set(payload), {"deleted", "task"}
+        )
+        self.assertEqual(payload["task"]["scheduledTaskId"], "scheduled-task:1")
+        self.assertNotIn(
+            "t3_thread_organize", [name for name, _ in self.calls]
         )
 
     def test_cancel_accepts_a_short_task_id(self):
