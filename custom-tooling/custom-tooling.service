@@ -1,0 +1,15 @@
+[Unit]
+Description=custom-tooling service (Pi tool socket)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/duskyelf/.nix-profile/bin/node /home/duskyelf/.pi/agent/custom-tooling/service.ts
+Environment=PATH=/home/duskyelf/.pi/agent/bin:/home/duskyelf/.nix-profile/bin:/run/current-system/sw/bin
+Environment=ZK_NOTEBOOK_DIR=%h/.pi/agent/notes
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,21 @@
+#!/home/duskyelf/.nix-profile/bin/node
+// Human route to the custom-tooling service. Bots never use this; they call
+// the custom-tooling Pi tool instead. Same socket, same command shape.
+import { sendCommand, socketPath } from "../client.ts";
+
+const command = process.argv.slice(2).join(" ").trim()
+  ? `custom-tooling ${process.argv.slice(2).join(" ")}`
+  : "custom-tooling";
+
+let reply;
+try {
+  reply = await sendCommand(command);
+} catch (error) {
+  const detail = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`custom-tooling: the service is not answering at ${socketPath()}: ${detail}\n`);
+  process.exit(1);
+}
+// Same streams and status the Python tool would have used.
+if (reply.text) process.stdout.write(reply.text + (reply.text.endsWith("\n") ? "" : "\n"));
+if (reply.error) process.stderr.write(reply.error + (reply.error.endsWith("\n") ? "" : "\n"));
+process.exit(reply.exitCode ?? (reply.ok ? 0 : 1));

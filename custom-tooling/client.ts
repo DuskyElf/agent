@@ -1,0 +1,60 @@
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+export interface ToolReply {
+  ok: boolean;
+  text?: string;
+  error?: string;
+  exitCode?: number;
+}
+
+export function socketPath(): string {
+  const dir =
+    process.env.CUSTOM_TOOLING_STATE_DIR ||
+    path.join(os.homedir(), ".pi", "agent", ".tmp", "custom-tooling");
+  return path.join(dir, "custom-tooling.sock");
+}
+
+/** Send one command to the service and read its one-line reply. */
+export function sendCommand(command: string, timeoutMs = 45000): Promise<ToolReply> {
+  return new Promise((resolve, reject) => {
+    const sock = net.createConnection(socketPath());
+    const timer = setTimeout(() => {
+      sock.destroy();
+      reject(new Error("timed out waiting for the service"));
+    }, timeoutMs);
+    let buffer = "";
+    sock.on("connect", () => {
+      sock.write(JSON.stringify({ command }) + "\n");
+    });
+    sock.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString("utf-8");
+      const at = buffer.indexOf("\n");
+      if (at < 0) {
+        if (buffer.length > 256 * 1024) {
+          clearTimeout(timer);
+          sock.destroy();
+          reject(new Error("the service sent a reply past the size cap"));
+        }
+        return;
+      }
+      clearTimeout(timer);
+      sock.end();
+      try {
+        const reply = JSON.parse(buffer.slice(0, at));
+        if (typeof reply !== "object" || reply === null || typeof reply.ok !== "boolean") {
+          reject(new Error("the service sent a bad reply"));
+          return;
+        }
+        resolve(reply as ToolReply);
+      } catch {
+        reject(new Error("the service sent a bad reply"));
+      }
+    });
+    sock.on("error", (error: Error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
