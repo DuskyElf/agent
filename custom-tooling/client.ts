@@ -9,6 +9,12 @@ export interface ToolReply {
   exitCode?: number;
 }
 
+/** Quote one argv word so the service's shell-free split reads it back whole. */
+export function quoteArgument(word: string): string {
+  if (word.length > 0 && /^[A-Za-z0-9_@%+=:,./-]+$/.test(word)) return word;
+  return `'${word.replace(/'/g, `'"'"'`)}'`;
+}
+
 export function socketPath(): string {
   const dir =
     process.env.CUSTOM_TOOLING_STATE_DIR ||
