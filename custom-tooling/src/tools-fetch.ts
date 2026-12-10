@@ -985,7 +985,7 @@ interface BrowserPayload {
 /** Render one page in Crawl4AI's Chromium through the wrapped child. The
  * browser it starts dies with that process. */
 async function runBrowser(url: string, wantImages: boolean, log: Sink): Promise<BrowserPayload> {
-  const driver = new URL("./fetch-browser.py", import.meta.url).pathname;
+  const driver = new URL("../fetch-browser.py", import.meta.url).pathname;
   const captured = await spawnCapture(browserPython(), [driver, url, wantImages ? "1" : ""], null, browserEnv());
   const stderr = captured.stderr.toString("utf-8");
   if (stderr) log(stderr);

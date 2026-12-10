@@ -71,7 +71,7 @@ const MISSING_GRACE_SECONDS = 120;
 const SHORT = 8;
 const REQUEST_BYTES = 65536;
 const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
-const CHILD = path.join(path.dirname(new URL(import.meta.url).pathname), "notify-child.mjs");
+const CHILD = path.join(path.dirname(new URL(import.meta.url).pathname), "../notify-child.mjs");
 /** Temp files carry a dot and this prefix, so a sweep can tell them apart. */
 const TEMP_PREFIX = ".tmp-";
 

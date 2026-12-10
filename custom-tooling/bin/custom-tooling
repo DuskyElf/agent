@@ -2,7 +2,7 @@
 // Human route to the custom-tooling service. Bots never use this; they call
 // the custom-tooling Pi tool instead. Same socket, same command shape.
 import fs from "node:fs";
-import { quoteArgument, sendCommand, socketPath } from "../client.ts";
+import { quoteArgument, sendCommand, socketPath } from "../src/client.ts";
 
 const words = process.argv.slice(2);
 const command = words.length > 0 ? `custom-tooling ${words.map(quoteArgument).join(" ")}` : "custom-tooling";

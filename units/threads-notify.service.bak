@@ -1,5 +1,5 @@
 # Retired by the custom-tooling cut-over: the completion registry and the T3
-# poller are custom-tooling/service.ts's notify component now, and they bind
+# poller are custom-tooling/src/service.ts's notify component now, and they bind
 # the same 0600 socket under ~/.pi/agent/.tmp/threads. Two daemons on one
 # registry is the failure this retirement prevents.
 #

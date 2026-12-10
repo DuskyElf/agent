@@ -27,7 +27,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pyRepr } from "../py-text.ts";
+import { pyRepr } from "../src/py-text.ts";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
