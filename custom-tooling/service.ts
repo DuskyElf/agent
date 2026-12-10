@@ -7,6 +7,8 @@ import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { atprotoTool } from "./tools-atproto.ts";
 import { threadsTool } from "./tools-threads.ts";
+import { discordTool } from "./tools-discord.ts";
+import { startDiscordService } from "./discord-service.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -134,7 +136,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, discordTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -291,6 +293,8 @@ async function handleLine(line: string): Promise<ToolReply> {
   return reply;
 }
 
+const shutdownHooks: Array<() => Promise<void>> = [];
+
 export function serve(): net.Server {
   const dir = stateDir();
   fs.mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -348,8 +352,21 @@ export function serve(): net.Server {
       process.exit(1);
     }
     log(`listening at ${sock}`);
+    // The Discord component takes its own forwarder lock before it binds
+    // anything: when another forwarder holds it, this one stays out.
+    void startDiscordService().then(
+      (component) => {
+        if (component) shutdownHooks.push(component.close);
+      },
+      (error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`),
+    );
   });
-  const shutdown = () => {
+  const shutdown = async () => {
+    // Let a component give back what it holds (a socket, a lock) before the
+    // process goes; the timer keeps a stuck one from holding the exit open.
+    for (const hook of shutdownHooks.splice(0)) {
+      await hook().catch(() => undefined);
+    }
     server.close(() => {
       try {
         fs.unlinkSync(sock);
@@ -360,8 +377,8 @@ export function serve(): net.Server {
     });
     setTimeout(() => process.exit(0), 2000).unref();
   };
-  process.on("SIGTERM", shutdown);
-  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
   return server;
 }
 

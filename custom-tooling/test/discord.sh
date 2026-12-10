@@ -1,0 +1,731 @@
+#!/usr/bin/env bash
+# Discord service parity: the ported component in custom-tooling/service.ts
+# against the python spec, through a stub Discord API and gateway.
+#
+# Started here, killed here: a stub API (REST, webhooks, one websocket gateway),
+# the custom-tooling service with the discord component on, and the python
+# oracle that runs tooling/discord-bot-service.py itself with its own fakes over
+# the same world. The suite compares ipc answers, state files, fan-out commands,
+# fan-out log lines, the gateway handshake and resume, every bin/discord verb,
+# every refusal it can reach, and that bin/bot-cli still speaks the socket.
+#
+# Nothing here touches the real state dir, the real keys or the running bridge:
+# DISCORD_STATE, DISCORD_KEYS and CUSTOM_TOOLING_STATE_DIR are throwaway paths,
+# and the token the stub sees is one this file makes up.
+
+# The body stays unindented: its heredocs are written verbatim, and a
+# heredoc terminator only closes at the start of a line.
+discord_suite() {
+  # Count from here: the harness counters already hold every earlier suite.
+  local base_pass=$PASS base_fail=$FAIL
+DS=$(mktemp -d "${TMPDIR:-/tmp}/ct-discord.XXXXXX")
+DPID=""
+SPID=""
+STATE="$DS/state"
+KEYS="$DS/keys.env"
+STUBLOG="$DS/stub.jsonl"
+WORLD="$DS/world.json"
+UPLOAD="$DS/upload.txt"
+MARKER="$DS/fanout.txt"
+CHECK="$DS/check.py"
+DSVC=""
+DSVC2=""
+DSVC3=""
+DSVC4=""
+
+dkill() {
+  for _pid in "$DPID" "$SPID" "$DSVC" "$DSVC2" "$DSVC3" "$DSVC4"; do
+    if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then kill "$_pid" 2>/dev/null; fi
+  done
+  sleep 0.2
+  for _pid in "$DPID" "$SPID" "$DSVC" "$DSVC2" "$DSVC3" "$DSVC4"; do
+    if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then kill -9 "$_pid" 2>/dev/null; fi
+  done
+  rm -rf "$DS"
+}
+
+dfail() { fail "$1" "$2"; }
+dok() { pass "$1"; }
+
+# dcheck NAME DETAIL SCRIPT ARGS...: pass when the checker exits 0.
+dcheck() {
+  local name="$1" detail="$2"
+  shift 2
+  if python3 "$@" >"$DS/check.out" 2>"$DS/check.err"; then
+    dok "$name"
+  else
+    dfail "$name" "${detail}: $(head -4 "$DS/check.out" "$DS/check.err" 2>/dev/null | tr '\n' ' ')"
+  fi
+}
+
+DSTUB="$AGENT/custom-tooling/test/stub-discord-api.py"
+ORACLE="$AGENT/custom-tooling/test/discord-oracle.py"
+IPCC="$AGENT/custom-tooling/test/discord-ipc.py"
+PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+ORACLE_PY=$(grep -o '^exec [^ ]*python[^ ]*' "$AGENT/bin/discord-bot-service" 2>/dev/null | cut -d' ' -f2)
+
+DPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+mkdir -p "$STATE" "$DS/pystate"
+printf 'DISCORD_BOT_TOKEN=stub-token-discord-suite\nDISCORD_USER_ID=111\n' >"$KEYS"
+
+# dseed: the seeded state files the ported service reads, from the world.
+dseed() {
+  rm -rf "$STATE/attachments"
+  rm -f "$STATE/routes.json" "$STATE/webhooks.json" "$STATE/commands.json" "$STATE/replies.json"
+  python3 - "$WORLD" "$STATE" <<'PYSEED'
+import json
+import sys
+
+world = json.load(open(sys.argv[1], encoding="utf-8"))
+state = sys.argv[2]
+seed = world["seed"]
+json.dump(seed["routes"], open(f"{state}/routes.json", "w"))
+json.dump(seed["webhooks"], open(f"{state}/webhooks.json", "w"))
+json.dump(seed["commands"], open(f"{state}/commands.json", "w"))
+PYSEED
+}
+printf 'upload body for the port test\n' >"$UPLOAD"
+: >"$STUBLOG"
+: >"$MARKER"
+
+cat >"$DS/post.py" <<'PYEOF'
+"""Send one gateway dispatch or a world tweak to the stub, then read the answer."""
+import sys
+import urllib.request
+
+port, path, body = sys.argv[1], sys.argv[2], sys.argv[3]
+request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body.encode(),
+                                 headers={"Content-Type": "application/json"})
+urllib.request.urlopen(request, timeout=5).read()
+PYEOF
+
+cat >"$CHECK" <<'PYEOF'
+"""Checks for the discord suite: each exits 0 when the port matches the spec."""
+
+import json
+import sys
+
+
+def records(path):
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+def first(path, name):
+    for record in records(path):
+        if record.get("ev") == name:
+            return record
+    return {}
+
+
+def main():
+    what = sys.argv[1]
+    if what == "identify-intents":
+        print(first(sys.argv[2], "identify").get("intents"))
+        return 0 if first(sys.argv[2], "identify").get("intents") == 33281 else 1
+    if what == "identify-token":
+        seen = first(sys.argv[2], "identify").get("token")
+        print(seen)
+        return 0 if seen == sys.argv[3] else 1
+    if what == "heartbeats":
+        beats = [record for record in records(sys.argv[2]) if record.get("ev") == "heartbeat"]
+        print([(beat.get("seq")) for beat in beats][:6])
+        return 0 if len(beats) >= 2 and all(beat.get("seq") == 1 for beat in beats) else 1
+    if what == "resume":
+        resumes = [record for record in records(sys.argv[2]) if record.get("ev") == "resume"]
+        print(resumes[-1:] or "none")
+        return 0 if resumes and resumes[-1].get("session_id") == "stub-session" \
+            and int(resumes[-1].get("seq") or 0) >= 1 else 1
+    if what == "ops":
+        py = json.load(open(sys.argv[2], encoding="utf-8"))["answers"]
+        ts = json.load(open(sys.argv[3], encoding="utf-8"))["answers"]
+        bad = [f"op {index}: py={py[index]!r} ts={ts[index]!r}"
+               for index in range(min(len(py), len(ts))) if py[index] != ts[index]]
+        if len(py) != len(ts):
+            bad.append(f"count {len(py)} vs {len(ts)}")
+        print("\n".join(bad[:6]))
+        return 0 if not bad else 1
+    if what == "files":
+        expected = json.load(open(sys.argv[2], encoding="utf-8"))
+        state = sys.argv[3]
+        problems = []
+        for name in ("webhooks.json", "commands.json", "routes.json"):
+            if name not in expected:
+                continue
+            try:
+                got = json.load(open(f"{state}/{name}", encoding="utf-8"))
+            except OSError:
+                problems.append(f"{name} missing")
+                continue
+            if got != expected[name]:
+                problems.append(f"{name}: got {got!r} wanted {expected[name]!r}")
+        try:
+            replies = json.load(open(f"{state}/replies.json", encoding="utf-8"))
+        except OSError:
+            problems.append("replies.json missing")
+            replies = None
+        if replies is not None:
+            wanted = expected.get("replies.json") or {}
+            if sorted(replies) != sorted(wanted):
+                problems.append(f"replies keys {sorted(replies)} vs {sorted(wanted)}")
+            if any(isinstance(value, bool) or not isinstance(value, (int, float))
+                   for value in replies.values()):
+                problems.append("replies values are not epoch seconds")
+        print("\n".join(problems)[:900])
+        return 0 if not problems else 1
+    if what == "fanout-runs":
+        expected = json.load(open(sys.argv[2], encoding="utf-8"))["runs"]
+        runs = [line.rstrip("\n").split("\t")
+                for line in open(sys.argv[3], encoding="utf-8") if line.strip()]
+        print(f"py={expected!r}\nts={runs!r}"[:900])
+        return 0 if expected == runs else 1
+    if what == "fanout-log":
+        expected = json.load(open(sys.argv[2], encoding="utf-8"))["stderr"]
+        got = [line.rstrip("\n") for line in open(sys.argv[3], encoding="utf-8")]
+        print(f"py={expected!r}\nts={got!r}"[:900])
+        return 0 if expected == got else 1
+    if what == "post":
+        posts = [record for record in records(sys.argv[2]) if record.get("ev") == "post"]
+        print(posts[:6])
+        return 0 if posts else 1
+    if what == "post-file":
+        posts = [record for record in records(sys.argv[2]) if record.get("ev") == "post"]
+        wanted = sys.argv[3]
+        got = [post for post in posts if post.get("files") and post["files"][0][0] == wanted]
+        print(got[:2] or posts[:2])
+        return 0 if got else 1
+    print(f"unknown check {what}")
+    return 1
+
+
+sys.exit(main())
+PYEOF
+
+# The world both sides act on: guild, channels, webhooks, messages, the seeded
+# state files, the ipc requests, and the messages the gateway will dispatch.
+python3 - "$WORLD" "$DPORT" "$UPLOAD" "$MARKER" "$PNG_B64" <<'PYEOF'
+import json
+import sys
+
+world_path, port, upload, marker, png_b64 = sys.argv[1:6]
+port = int(port)
+stub = f"http://127.0.0.1:{port}"
+
+marker_cmd = (
+    "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "
+    '"$DISCORD_CHANNEL" "$DISCORD_MSG_ID" "$DISCORD_AUTHOR" "$DISCORD_REPLY_TO" '
+    '"$DISCORD_MENTION" "$DISCORD_REPLY_TEXT" "$(cat)" >> ' + marker
+)
+
+routes = {
+    "channels": {
+        "100": {"bots": ["bots"], "kind": "bot", "name": "bot-manager"},
+        "102": {"bots": ["bots", "taskie"], "kind": "group", "name": "taskie-bots"},
+        "55": {"bots": ["helper"], "kind": "bot"},
+    },
+    "bots": {
+        "bots": {"display_name": "bots", "project": "proj", "title": "desk",
+                 "idle_seconds": 600},
+        "taskie": {"display_name": "taskie", "project": "proj", "title": "taskie",
+                   "idle_seconds": 600},
+        "helper": {"display_name": "Helper", "project": "proj", "title": "helper",
+                   "idle_seconds": 600},
+    },
+}
+webhooks = {"channels": {
+    "100": {"bots": "https://discord.com/api/webhooks/71/tok-71"},
+    "102": {"bots": "https://discord.com/api/webhooks/73/tok-73",
+            "taskie": "https://discord.com/api/webhooks/72/tok-72"},
+}, "names": {}}
+commands = {"channels": {"100": marker_cmd},
+            "mentions": {"bots": marker_cmd, "taskie": marker_cmd}}
+
+ops = [
+    {"op": "provision.ensure_category", "name": "Bots"},
+    {"op": "provision.ensure_category", "name": "Groups"},
+    {"op": "provision.create_channel", "name": "Live Check!", "kind": "bot"},
+    {"op": "provision.create_channel", "name": "Feed", "kind": "group"},
+    {"op": "provision.ensure_webhook", "channel": "400", "name": "bots", "avatar_b64": None},
+    {"op": "provision.webhook_avatar", "channel": "400", "name": "bots"},
+    {"op": "provision.ensure_webhook", "channel": "400", "name": "bots", "avatar_b64": png_b64},
+    {"op": "provision.webhook_avatar", "channel": "400", "name": "bots"},
+    {"op": "provision.rename_webhook", "channel": "400", "old_name": "bots",
+     "new_name": "superbot"},
+    {"op": "provision.rename_channel", "channel": "400", "name": "Super Bot"},
+    {"op": "provision.delete_webhook", "channel": "400", "name": "superbot"},
+    {"op": "provision.delete_channel", "id": "401"},
+    {"op": "provision.delete_channel", "id": "404"},
+    {"op": "routes.channels"},
+    {"op": "registry.register_channel", "channel": "100", "command": "echo chan"},
+    {"op": "registry.register_mention", "name": "@helper", "command": "echo mention"},
+    {"op": "registry.list"},
+    {"op": "send", "text": "hello from the port", "files": [], "channel": "100"},
+    {"op": "send", "text": "with a file", "files": [upload], "channel": "100"},
+    {"op": "send", "text": "as taskie", "files": [], "channel": "102", "bot": "taskie"},
+    {"op": "read", "limit": 10, "channel": "100"},
+    {"op": "read", "limit": 1, "before": "6", "channel": "100"},
+    {"op": "reply.context", "channel": "100", "reply_to": "5"},
+    {"op": "reply.context", "channel": "100", "reply_to": "9"},
+    {"op": "reply.context", "channel": "100", "reply_to": "1579808191552950314"},
+    {"op": "read", "limit": 4, "channel": "100"},
+    {"op": "send", "text": "   ", "files": []},
+    {"op": "send", "text": "x" * 2001, "files": []},
+    {"op": "send", "text": "hi", "files": [], "channel": "100", "reply_to": "5"},
+    {"op": "send", "text": "hi", "files": [], "channel": "999"},
+    {"op": "send", "text": "hi", "files": [], "channel": "100", "bot": "nope"},
+    {"op": "send", "text": "hi", "files": [], "channel": "general"},
+    {"op": "send", "text": "hi", "files": "nope"},
+    {"op": "read", "limit": "soon", "channel": "100"},
+    {"op": "read", "limit": 0, "channel": "100"},
+    {"op": "read", "channel": "general"},
+    {"op": "read", "limit": 10},
+    {"op": "reply.context", "channel": "100", "reply_to": "soon"},
+    {"op": "registry.register_mention", "name": "two words", "command": "echo m"},
+    {"op": "registry.register_mention", "name": "   ", "command": "echo m"},
+    {"op": "registry.register_channel", "channel": "abc", "command": "echo c"},
+    {"op": "registry.register_channel", "channel": "100", "command": "  "},
+    {"op": "registry.unregister_channel", "channel": "100"},
+    {"op": "registry.unregister_mention", "name": "helper"},
+    {"op": "registry.register_channel", "channel": "100", "command": marker_cmd},
+    {"op": "registry.register_mention", "name": "helper", "command": marker_cmd},
+    {"op": "provision.ensure_webhook", "channel": "100", "name": "x", "avatar_b64": "!!"},
+    {"op": "provision.ensure_webhook", "channel": "100", "name": "x", "avatar_b64": 7},
+    {"op": "provision.rename_webhook", "channel": "100", "old_name": " ", "new_name": "x"},
+    {"op": "provision.create_channel", "name": "!!!", "kind": "bot"},
+    {"op": "provision.create_channel", "name": "feed", "kind": "x"},
+    {"op": "provision.delete_channel", "id": " "},
+    {"op": "provision.ensure_category", "name": "  "},
+    {"op": "watch"},
+    [1, 2],
+]
+
+fanout = [
+    # A user's message: the channel command runs, the mention inside the
+    # fan-out is skipped because the channel already reached that bot.
+    {"id": "30", "channel": "100", "content": "hello @helper there",
+     "author_id": 111, "author_name": "duskyelf", "author_bot": False,
+     "webhook_id": None, "reference": None, "reply_text": ""},
+    # A webhook post that mentions one bot: only that mention runs.
+    {"id": "31", "channel": "100", "content": "zzbodyzz @taskie go",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # A group post with no mention reaches nobody.
+    {"id": "32", "channel": "102", "content": "just a status line",
+     "author_id": 222, "author_name": "taskie", "author_bot": True,
+     "webhook_id": "w2", "reference": None, "reply_text": ""},
+    # A bot mentioning itself and a stranger: no run, both skips logged.
+    {"id": "33", "channel": "100", "content": "@bots hi @ghost",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # Somebody who is not the user and not a bot never wakes anything.
+    {"id": "34", "channel": "100", "content": "@taskie hello",
+     "author_id": 999, "author_name": "stranger", "author_bot": False,
+     "webhook_id": None, "reference": None, "reply_text": ""},
+    # A reply carries the text it answers into the command's environment.
+    {"id": "35", "channel": "102", "content": "sorry, wrong channel",
+     "author_id": 111, "author_name": "duskyelf", "author_bot": False,
+     "webhook_id": None, "reference": "99", "reply_text": "you replied in the group"},
+    # An attachment-only message reports its attachments, nothing else.
+    {"id": "36", "channel": "102", "content": "", "author_id": 111,
+     "author_name": "duskyelf", "author_bot": False, "webhook_id": None,
+     "reference": None, "reply_text": "", "attachment_names": ["note.txt"]},
+]
+
+world = {
+    "user_id": "111",   # the human the watcher answers
+    "bot_id": "900",    # this bot's own account, whose posts never fan out
+    "guild": {"id": "9", "name": "Stub Guild"},
+    "heartbeat_ms": 120,
+    "channels": {
+        "31": {"name": "Bots", "type": 4},
+        "32": {"name": "Other", "type": 4},
+        "100": {"name": "bot-manager", "type": 0},
+        "102": {"name": "taskie-bots", "type": 0},
+        "55": {"name": "helper", "type": 0},
+    },
+    "webhooks": {
+        "100": [{"id": "71", "name": "bots", "token": "tok-71"}],
+        "102": [{"id": "73", "name": "bots", "token": "tok-73"},
+                {"id": "72", "name": "taskie", "token": "tok-72"}],
+        "55": [{"id": "74", "name": "helper", "token": "tok-74"}],
+    },
+    "message_ids": ["800", "801", "802"],
+    "messages": {
+        "100": [
+            {"id": "5", "content": "hello there", "timestamp": "2026-12-07T00:00:00+00:00",
+             "author": {"username": "duskyelf"}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+            {"id": "1579808191552950314", "content": "snowflake target",
+             "timestamp": "2026-12-07T00:03:00+00:00",
+             "author": {"username": "duskyelf"}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+            {"id": "1579808191552950315", "content": "one past it",
+             "timestamp": "2026-12-07T00:04:00+00:00",
+             "author": {"username": "duskyelf"},
+             "reference": {"message_id": "1579808191552950314"},
+             "referenced_message": {"id": "1579808191552950314",
+                                    "content": "snowflake target"},
+             "attachments": [], "guild_id": "9"},
+            {"id": "1579808191552950316", "content": "attached only",
+             "timestamp": "2026-12-07T00:05:00+00:00",
+             "author": {"username": "duskyelf"}, "reference": None,
+             "referenced_message": {"id": "1579808191552950314",
+                                    "content": "snowflake target"},
+             "attachments": [], "guild_id": "9"},
+            {"id": "6", "content": "second line\nwrapped",
+             "timestamp": "2026-12-07T00:01:00+00:00",
+             "author": {"username": "bots", "bot": True},
+             "reference": {"message_id": "5"},
+             "referenced_message": {"id": "5", "content": "hello there"},
+             "attachments": [{"filename": "pic.png", "content_type": "image/png",
+                              "url": f"{stub}/cdn/pic.png"}], "guild_id": "9"},
+        ],
+    },
+    "files": {"pic.png": {"text": "img", "type": "image/png"}},
+    "seed": {"routes": routes, "webhooks": webhooks, "commands": commands},
+    "ops": ops,
+    "fanout": fanout,
+}
+with open(world_path, "w", encoding="utf-8") as handle:
+    json.dump(world, handle)
+PYEOF
+
+python3 - "$WORLD" "$DS/ops.json" <<'PYEOF'
+import json
+import sys
+
+world = json.load(open(sys.argv[1], encoding="utf-8"))
+json.dump(world["ops"], open(sys.argv[2], "w", encoding="utf-8"))
+json.dump(world["fanout"], open(sys.argv[2] + ".fanout", "w", encoding="utf-8"))
+PYEOF
+
+dseed
+
+python3 "$DSTUB" "$DPORT" "$WORLD" "$STUBLOG" >"$DS/stub.out" 2>&1 &
+DPID=$!
+sleep 0.6
+if ! kill -0 "$DPID" 2>/dev/null; then
+  dfail "discord stub start" "stub died: $(cat "$DS/stub.out")"
+  dkill
+  return 1
+fi
+
+export DISCORD_STATE="$STATE"
+export DISCORD_KEYS="$KEYS"
+export DISCORD_GUILD_ID="9"
+export CUSTOM_TOOLING_DISCORD=1
+export CUSTOM_TOOLING_DISCORD_API="http://127.0.0.1:$DPORT/api/v10"
+export CUSTOM_TOOLING_STATE_DIR="$DS/ct"
+
+node "$AGENT/custom-tooling/service.ts" >"$DS/svc.log" 2>&1 &
+DSVC=$!
+wait_for_discord() {
+  for _ in $(seq 1 100); do [ -S "$STATE/ipc.sock" ] && return 0; sleep 0.1; done
+  return 1
+}
+wait_for_discord || {
+  dfail "discord service start" "no socket: $(cat "$DS/svc.log")"
+  dkill
+  return 1
+}
+for _ in $(seq 1 100); do grep -q '"identify"' "$STUBLOG" 2>/dev/null && break; sleep 0.1; done
+sleep 0.4
+
+dcli() { "$AGENT/custom-tooling/bin/custom-tooling" discord "$@"; }
+
+# --- the gateway: identify, heartbeat, ready --------------------------------
+dcheck "gateway identify asks for guilds, messages and content" "intents" "$CHECK" identify-intents "$STUBLOG"
+dcheck "gateway identify carries the token from the keys file" "token" "$CHECK" identify-token "$STUBLOG" stub-token-discord-suite
+grep -q "discord: service: listens to guilds" "$DS/svc.log" &&
+  dok "gateway ready is logged" || dfail "gateway ready" "$(head -5 "$DS/svc.log")"
+dcheck "gateway heartbeat beats on the hello interval with the last seq" "beats" "$CHECK" heartbeats "$STUBLOG"
+
+# --- the fan-out: exactly the mentioned bot, nothing else -------------------
+if [ -z "$ORACLE_PY" ] || [ ! -x "$ORACLE_PY" ]; then
+  dfail "discord oracle python" "no interpreter in bin/discord-bot-service"
+else
+  # The python oracle and the port run the same registry commands: the oracle
+  # fakes the subprocess, the port really runs it and writes the same fields.
+  : >"$MARKER"
+  "$ORACLE_PY" "$ORACLE" fanout "$WORLD" "$DS/pystate" >"$DS/fanout-py.json" 2>"$DS/fanout-py.err"
+  python3 - "$DS/ops.json.fanout" >"$DS/fanout-msgs.jsonl" <<'PYEOF'
+import json
+import sys
+
+for item in json.load(open(sys.argv[1], encoding="utf-8")):
+    message = {
+        "id": item["id"],
+        "channel_id": item["channel"],
+        "content": item.get("content") or "",
+        "author": {"id": item.get("author_id"), "username": item.get("author_name"),
+                   "bot": bool(item.get("author_bot"))},
+        "webhook_id": item.get("webhook_id"),
+        "attachments": [{"filename": name, "content_type": "text/plain"}
+                        for name in item.get("attachment_names") or []],
+        "timestamp": "2026-12-07T00:00:00+00:00",
+    }
+    if item.get("reference"):
+        message["reference"] = {"message_id": item["reference"]}
+    if item.get("reply_text"):
+        message["referenced_message"] = {"id": item["reference"],
+                                         "content": item["reply_text"]}
+    print(json.dumps({"t": "MESSAGE_CREATE", "d": message}))
+PYEOF
+  while IFS= read -r message; do
+    BEFORE=$(wc -l <"$MARKER")
+    python3 "$DS/post.py" "$DPORT" /stub/dispatch "$message"
+    for _ in $(seq 1 60); do
+      [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
+      sleep 0.1
+    done
+  done <"$DS/fanout-msgs.jsonl"
+  sleep 0.5
+  dcheck "fan-out runs the same commands with the same env and stdin" "runs" \
+    "$CHECK" fanout-runs "$DS/fanout-py.json" "$MARKER"
+  grep -E '^discord: service: message ' "$DS/svc.log" >"$DS/fanout-ts.log"
+  dcheck "fan-out logs the same one line per message" "log" \
+    "$CHECK" fanout-log "$DS/fanout-py.json" "$DS/fanout-ts.log"
+  ! grep -q "zzbodyzz" "$DS/svc.log" &&
+    dok "fan-out log keeps the message body out" ||
+    dfail "fan-out log body" "the message text reached the log"
+  ! grep -q "	32	" "$MARKER" &&
+    dok "a group post with no mention reaches nobody" ||
+    dfail "group post silence" "message 32 ran a command"
+  grep -q "msg=32 ran=none" "$DS/svc.log" &&
+    dok "the silent group post is logged as ran=none" ||
+    dfail "group post log" "$(grep 'msg=32' "$DS/svc.log" | head -2)"
+  grep -q "msg=31 ran=mention:taskie" "$DS/svc.log" &&
+    dok "a webhook mention wakes exactly the one bot named" ||
+    dfail "mention fan-out" "$(grep 'msg=31' "$DS/svc.log" | head -2)"
+fi
+
+# --- resume: a dropped socket comes back with the session and the sequence ---
+python3 "$DS/post.py" "$DPORT" /stub/drop '{}'
+for _ in $(seq 1 120); do
+  grep -q '"ev": "resume"' "$STUBLOG" 2>/dev/null && break
+  sleep 0.1
+done
+dcheck "gateway resumes with the session id and the last seq" "resume" "$CHECK" resume "$STUBLOG"
+
+BEFORE=$(wc -l <"$MARKER")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch \
+  '{"t": "MESSAGE_CREATE", "d": {"id": "37", "channel_id": "100", "content": "@taskie still here", "author": {"id": "222", "username": "bots", "bot": true}, "webhook_id": "w1", "attachments": [], "timestamp": "2026-12-07T00:02:00+00:00"}}'
+for _ in $(seq 1 100); do
+  [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
+  sleep 0.1
+done
+if [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && grep -q "^100	37	" "$MARKER"; then
+  dok "a dispatch after the resume reaches the fan-out once"
+else
+  dfail "dispatch after resume" "marker=$(head -8 "$MARKER")"
+fi
+
+# --- the ipc ops against the python spec ------------------------------------
+# The bot's own posts are not dispatches: the python client dropped them above
+# the watcher (test-discord-service.py, "own message never dispatches").
+BEFORE=$(wc -l <"$MARKER")
+LOGGED=$(grep -c '^discord: service: message ' "$DS/svc.log")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch \
+  '{"t": "MESSAGE_CREATE", "d": {"id": "40", "channel_id": "100", "content": "@taskie own post", "author": {"id": "900", "username": "superbot", "bot": true}, "attachments": [], "timestamp": "2026-12-07T00:07:00+00:00"}}'
+sleep 0.8
+if [ "$(wc -l <"$MARKER")" -eq "$BEFORE" ] && [ "$(grep -c '^discord: service: message ' "$DS/svc.log")" -eq "$LOGGED" ]; then
+  dok "the bot's own post never reaches the fan-out"
+else
+  dfail "own post" "marker=$(tail -2 "$MARKER")"
+fi
+
+# The gateway does not always attach the message a reply answers. The python
+# client fetched it then; the port must too. This runs on the port alone: the
+# oracle's fan-out fixture takes the answered text as an input.
+BEFORE=$(wc -l <"$MARKER")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch \
+  '{"t": "MESSAGE_CREATE", "d": {"id": "39", "channel_id": "100", "content": "fetched reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "reference": {"message_id": "5"}, "attachments": [], "timestamp": "2026-12-07T00:06:00+00:00"}}'
+for _ in $(seq 1 100); do
+  [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
+  sleep 0.1
+done
+if awk -F'\t' '$1 == "100" && $2 == "39" && $4 == "5" && $6 == "hello there"' "$MARKER" | grep -q .; then
+  dok "a reply the gateway did not attach is fetched for its text"
+else
+  dfail "fetched reply text" "$(tail -3 "$MARKER")"
+fi
+
+if [ -n "$ORACLE_PY" ] && [ -x "$ORACLE_PY" ]; then
+  dseed
+  "$ORACLE_PY" "$ORACLE" ops "$WORLD" "$STATE" >"$DS/ops-py.json" 2>"$DS/ops-py.err"
+  if [ ! -s "$DS/ops-py.json" ]; then
+    dfail "discord oracle ops" "$(tail -4 "$DS/ops-py.err")"
+  else
+    python3 - "$DS/ops-py.json" "$DS/py-files.json" <<'PYEOF'
+import json
+import sys
+
+payload = json.load(open(sys.argv[1], encoding="utf-8"))
+json.dump(payload["files"], open(sys.argv[2], "w", encoding="utf-8"))
+PYEOF
+    # The same state dir, the same seed files, then the same requests.
+    dseed
+    python3 "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
+    dcheck "every ipc op answers exactly the python service's answer" "answers" \
+      "$CHECK" ops "$DS/ops-py.json" "$DS/ops-ts.json"
+    dcheck "webhooks.json, replies.json and commands.json match the python files" "files" \
+      "$CHECK" files "$DS/py-files.json" "$STATE"
+  fi
+fi
+
+# --- every bin/discord verb, the python CLI against the ported socket --------
+dparity() {
+  local name="$1"
+  shift
+  local py_out py_err py_code ts_out ts_err ts_code
+  py_out=$("$AGENT/bin/discord" "$@" 2>"$DS/py-err")
+  py_code=$?
+  py_err=$(cat "$DS/py-err")
+  ts_out=$(dcli "$@" 2>"$DS/ts-err")
+  ts_code=$?
+  ts_err=$(cat "$DS/ts-err")
+  if [ "$py_code" -eq "$ts_code" ] && [ "$py_out" = "$ts_out" ] && [ "$py_err" = "$ts_err" ]; then
+    dok "$name"
+  else
+    dfail "$name" "code=$ts_code/$py_code out=[$ts_out]/[$py_out] err=[$ts_err]/[$py_err]"
+  fi
+}
+
+dparity "discord --help" --help
+dparity "discord send --help" send --help
+dparity "discord read --help" read --help
+dparity "discord register-channel --help" register-channel --help
+dparity "discord unregister-channel --help" unregister-channel --help
+dparity "discord register-mention --help" register-mention --help
+dparity "discord unregister-mention --help" unregister-mention --help
+dparity "discord registrations --help" registrations --help
+dparity "discord no args"
+dparity "discord bad verb" frobnicate
+dparity "discord unknown option" --bogus
+dparity "discord send without a channel" send hi
+dparity "discord send bad channel" send hi --channel x
+dparity "discord send unknown flag" send --bogus hi
+dparity "discord send stray positional" send hi extra --channel 100
+dparity "discord send repeated channel takes the last" send hi --channel 100 --channel 999
+dparity "discord read repeated limit takes the last" read --channel 100 --limit 2 --limit 1
+dparity "discord send takes a text that looks like a flag" send -- hello --channel 100
+dparity "discord send empty reply id posts" send "empty reply id" --channel 100 --as bots --reply-to ""
+dparity "discord read inline zero limit" read --channel 100 --limit=0
+dparity "discord send a directory as a file" send hi --channel 100 --file "$DS"
+dparity "discord send emoji past the limit" send "$(python3 -c 'print("🌙"*1001)')" --channel 100
+dparity "discord send over long" send "$(python3 -c 'print("x"*2001)')" --channel 100
+dparity "discord send blank" send "" --channel 100
+dparity "discord send reply refused" send hi --channel 100 --reply-to 5
+dparity "discord send missing file" send hi --channel 100 --file "$DS/absent.txt"
+dparity "discord read missing channel" read
+dparity "discord read bad limit" read --limit 0
+dparity "discord read word limit" read --limit soon
+dparity "discord read missing value" read --limit
+dparity "discord register-channel missing command" register-channel 100
+dparity "discord register-mention multi word" register-mention "two words" "echo m"
+dparity "discord registrations" registrations
+dparity "discord send happy" send "port parity message" --channel 100 --as bots
+dparity "discord send file" send --channel 100 --as bots --file "$UPLOAD" "with a file"
+dparity "discord read happy" read --channel 100
+dparity "discord read before" read --channel 100 --limit 1 --before 6
+dparity "discord read unknown channel" read --channel 999
+dparity "discord register-channel happy" register-channel 55 "echo registered"
+dparity "discord unregister-channel happy" unregister-channel 55
+dparity "discord register-mention happy" register-mention @helper "echo mention"
+dparity "discord unregister-mention happy" unregister-mention helper
+
+dcli send "ordering check" --channel 100 --as bots >/dev/null 2>&1
+ORDER=$(dcli registrations)
+printf '%s\n' "$ORDER" | head -1 | grep -q '^channel ' &&
+  dok "registrations lists channels first" || dfail "registrations order" "$ORDER"
+dcheck "the ported service really posted the messages" "posts" "$CHECK" post "$STUBLOG"
+grep -q '"content": "port parity message"' "$STUBLOG" &&
+  dok "the ported send really posted its text" ||
+  dfail "ported send content" "the stub never saw the message text"
+dcheck "the file upload reached the webhook with its name" "upload" \
+  "$CHECK" post-file "$STUBLOG" "upload.txt"
+
+# --- bin/bot-cli keeps working against the ported socket --------------------
+BOTLIST=$("$AGENT/bin/bot-cli" bots list-channels 2>"$DS/bot-err")
+BOTCODE=$?
+if [ $BOTCODE -eq 0 ] && printf '%s\n' "$BOTLIST" | grep -q '#bot-manager'; then
+  dok "bin/bot-cli lists channels through the ported service"
+else
+  dfail "bin/bot-cli list" "code=$BOTCODE out=$BOTLIST err=$(cat "$DS/bot-err")"
+fi
+BOTSEND=$("$AGENT/bin/bot-cli" bots bot-manager send "through the ported socket" 2>"$DS/bot-err")
+BOTCODE=$?
+if [ $BOTCODE -eq 0 ] && printf '%s' "$BOTSEND" | grep -Eq '^[0-9]+$'; then
+  dok "bin/bot-cli sends through the ported service"
+else
+  dfail "bin/bot-cli send" "code=$BOTCODE out=$BOTSEND err=$(cat "$DS/bot-err")"
+fi
+BOTREAD=$("$AGENT/bin/bot-cli" bots bot-manager read 2>"$DS/bot-err")
+BOTCODE=$?
+if [ $BOTCODE -eq 0 ] && printf '%s' "$BOTREAD" | grep -q 'hello there'; then
+  dok "bin/bot-cli reads through the ported service"
+else
+  dfail "bin/bot-cli read" "code=$BOTCODE out=$BOTREAD err=$(cat "$DS/bot-err")"
+fi
+
+# --- one forwarder per state dir -------------------------------------------
+CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/service.ts" >"$DS/svc2.log" 2>&1 &
+DSVC2=$!
+for _ in $(seq 1 80); do [ -S "$DS/ct2/custom-tooling.sock" ] && break; sleep 0.1; done
+sleep 0.8
+grep -q "discord: another forwarder holds $STATE/watch.lock" "$DS/svc2.log" &&
+  dok "a second forwarder names the lock and stays out" ||
+  dfail "forwarder lock" "$(cat "$DS/svc2.log")"
+[ ! -S "$DS/ct2/ipc.sock" ] &&
+  dok "the second forwarder leaves the socket alone" ||
+  dfail "forwarder socket" "a second ipc.sock appeared"
+dcli registrations >/dev/null 2>&1 &&
+  dok "the first forwarder still answers" ||
+  dfail "first forwarder" "stopped answering"
+kill "$DSVC2" 2>/dev/null
+DSVC2=""
+
+# --- a missing keys file waits, and says so once ----------------------------
+CUSTOM_TOOLING_STATE_DIR="$DS/ct3" DISCORD_STATE="$DS/state3" DISCORD_KEYS="$DS/absent.env" \
+  node "$AGENT/custom-tooling/service.ts" >"$DS/svc3.log" 2>&1 &
+DSVC3=$!
+for _ in $(seq 1 120); do
+  grep -q "waits for secrets, retrying" "$DS/svc3.log" 2>/dev/null && break
+  sleep 0.1
+done
+sleep 0.6
+WARNS=$(grep -c "waits for secrets, retrying" "$DS/svc3.log" 2>/dev/null)
+[ "$WARNS" = "1" ] &&
+  dok "missing secrets log once and the socket still answers" ||
+  dfail "missing secrets" "waits logged $WARNS times: $(head -4 "$DS/svc3.log")"
+grep -q "discord: no secrets at $DS/absent.env" "$DS/svc3.log" &&
+  dok "missing secrets name the file" || dfail "missing secrets line" "$(head -4 "$DS/svc3.log")"
+
+# --- a rejected token waits on the slower clock -----------------------------
+python3 "$DS/post.py" "$DPORT" /stub/world '{"user_mode": "401"}'
+CUSTOM_TOOLING_STATE_DIR="$DS/ct4" DISCORD_STATE="$DS/state4" \
+  node "$AGENT/custom-tooling/service.ts" >"$DS/svc4.log" 2>&1 &
+DSVC4=$!
+for _ in $(seq 1 120); do
+  grep -q "the token was rejected, retrying" "$DS/svc4.log" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q "discord: service: the token was rejected, retrying" "$DS/svc4.log" &&
+  dok "a rejected token retries on the slower clock" ||
+  dfail "token rejection" "$(head -6 "$DS/svc4.log")"
+python3 "$DS/post.py" "$DPORT" /stub/world '{"user_mode": "ok"}'
+
+# --- nothing secret reaches a log -------------------------------------------
+if grep -q "stub-token-discord-suite" "$DS/svc.log" "$DS/svc2.log" "$DS/svc3.log" "$DS/svc4.log" 2>/dev/null; then
+  dfail "the token stays out of the logs" "the token appeared in a service log"
+else
+  dok "the token stays out of the logs"
+fi
+
+dkill
+printf 'discord suite pass=%d fail=%d\n' "$((PASS - base_pass))" "$((FAIL - base_fail))"
+[ "$FAIL" -eq 0 ]
+
+}
+
+discord_suite

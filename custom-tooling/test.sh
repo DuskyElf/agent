@@ -5,7 +5,7 @@
 # Runs with no network and no credentials: search answers from a local stub.
 set -u
 
-AGENT="$HOME/.pi/agent"
+AGENT="${CUSTOM_TOOLING_REPO:-$HOME/.pi/agent}"
 SVC="$AGENT/custom-tooling/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
@@ -599,3 +599,8 @@ printf 'happy\n' >"$TMODE"
 
 printf '\npass=%d fail=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
+
+for _suite in "$AGENT"/custom-tooling/test/*.sh; do
+  [ -f "$_suite" ] || continue
+  . "$_suite"
+done
