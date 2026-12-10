@@ -10,14 +10,19 @@ SVC="$AGENT/custom-tooling/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
 
-# bin/ is installed, not checked in, so a fresh worktree has none of it and
-# every parity assertion would fail on a missing oracle. Say so once instead.
-_HAVE_BIN=0
-for _entry in "$AGENT"/bin/*; do
-  if [ -x "$_entry" ]; then _HAVE_BIN=1; break; fi
+# bin/ is installed, not checked in, so a checkout has none of it and every
+# parity assertion would fail on a missing oracle. The suites call these nine
+# through $AGENT/bin, so name the ones that are missing instead of failing
+# once per case on them. fetch stays off the list because the fetch suite
+# resolves its own wrapper, falling back to the main worktree's bin/.
+BIN_ORACLES="bot-cli bots discord discord-bot-service life search threads threads-notify-service zk"
+_MISSING=""
+for _oracle in $BIN_ORACLES; do
+  _entry="$AGENT/bin/$_oracle"
+  if [ ! -x "$_entry" ] || [ -d "$_entry" ]; then _MISSING="$_MISSING $_oracle"; fi
 done
-if [ "$_HAVE_BIN" -eq 0 ]; then
-  printf 'custom-tooling: %s/bin has no executables; link the installed bin/ into the checkout, or set CUSTOM_TOOLING_REPO to one that has it\n' "$AGENT" >&2
+if [ -n "$_MISSING" ]; then
+  printf 'custom-tooling: %s/bin is missing%s; link the installed bin/ into the checkout, or set CUSTOM_TOOLING_REPO to one that has it\n' "$AGENT" "$_MISSING" >&2
   exit 2
 fi
 
