@@ -391,11 +391,11 @@ fi
 # throwaway config file under a throwaway HOME and prefers its own
 # T3_MCP_URL and T3_MCP_BEARER_TOKEN from its environment. The bearer is
 # fake and no assertion echoes it; nothing touches the real token or index.
-TSTUB="$AGENT/custom-tooling/stub-threads-server.py"
+TSTUB="$AGENT/custom-tooling/test/stubs/threads-server.ts"
 TPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 TMODE="$TMP/threads-mode"
 printf 'happy\n' >"$TMODE"
-python3 "$TSTUB" "$TPORT" "$TMODE" >"$TMP/threads-stub.log" 2>&1 &
+node "$TSTUB" "$TPORT" "$TMODE" >"$TMP/threads-stub.log" 2>&1 &
 THREADS_PID=$!
 sleep 0.5
 if ! kill -0 "$THREADS_PID" 2>/dev/null; then fail "threads-stub-start" "stub died: $(cat "$TMP/threads-stub.log")"; exit 1; fi
