@@ -229,7 +229,7 @@ ncheck() {
 # The stub and the daemon.
 NPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 nworld running
-python3 "$AGENT/custom-tooling/stub-notify-server.py" "$NPORT" "$NWORLD" >"$NT/stub.log" 2>&1 &
+node "$AGENT/custom-tooling/test/stubs/notify-server.ts" "$NPORT" "$NWORLD" >"$NT/stub.log" 2>&1 &
 NSTUB=$!
 sleep 0.5
 kill -0 "$NSTUB" 2>/dev/null || fail "notify stub started" "stub died: $(cat "$NT/stub.log")"

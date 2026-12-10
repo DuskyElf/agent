@@ -14,6 +14,8 @@
   // bin/custom-tooling has no extension, and tsc will not put an
   // extensionless file in the program, so it sits outside this project.
   // ESLint lints it with the TypeScript parser, and the client.ts it imports
-  // is checked here.
+  // is checked here. The same holds for test/golden.ts and test/stubs/*.ts:
+  // node runs them directly with type stripping and no build step, so they
+  // stay outside this project too.
   "include": ["src/*.ts"]
 }

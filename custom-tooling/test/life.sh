@@ -5,15 +5,15 @@
 # against goldens/life.json, and for backend cases the exact argv handed
 # to gwscli, frozen beside the answer. CT_RECORD_GOLDEN=1 re-freezes.
 #
-# The fake is $TMP/life/gwscli: a two-line exec into stub-gwscli.py, which
+# The fake is $TMP/life/gwscli: a two-line exec into test/stubs/gwscli.ts, which
 # records every argv it sees in $GWS_LOG and answers from $GWS_ANSWERS.
 # Nothing here touches Google, the real GWSCLI or a credential.
 #
 LIFE_DIR="$TMP/life"
 mkdir -p "$LIFE_DIR"
 LIFE_FAKE="$LIFE_DIR/gwscli"
-printf '#!/usr/bin/env bash\nexec python3 "%s" "$@"\n' "$AGENT/custom-tooling/stub-gwscli.py" >"$LIFE_FAKE"
-printf '#!/usr/bin/env bash\nexec python3 "%s" "$@"\n' "$AGENT/custom-tooling/stub-gwscli.py" >"$LIFE_FAKE"
+printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$AGENT/custom-tooling/test/stubs/gwscli.ts" >"$LIFE_FAKE"
+printf '#!/usr/bin/env bash\nexec node "%s" "$@"\n' "$AGENT/custom-tooling/test/stubs/gwscli.ts" >"$LIFE_FAKE"
 chmod +x "$LIFE_FAKE"
 
 export GWSCLI="$LIFE_FAKE"

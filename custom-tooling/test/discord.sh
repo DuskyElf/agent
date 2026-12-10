@@ -60,7 +60,7 @@ dcheck() {
 }
 
 DSTUB="$AGENT/custom-tooling/test/stub-discord-api.py"
-IPCC="$AGENT/custom-tooling/test/discord-ipc.py"
+IPCC="$AGENT/custom-tooling/test/stubs/discord-ipc.ts"
 export DISCORD_GOLDEN="$AGENT/custom-tooling/test/goldens/discord.json"
 DISCORD_CLI_GOLDEN="$AGENT/custom-tooling/test/goldens/discord-cli.json"
 PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
@@ -605,7 +605,7 @@ else
 fi
 
 dseed
-python3 "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
+node "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
 if [ ! -s "$DS/ops-ts.json" ]; then
   dfail "discord ipc ops" "$(tail -4 "$DS/ops-ts.err")"
 else
