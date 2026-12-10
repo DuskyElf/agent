@@ -214,8 +214,9 @@ async function searchTinyfish(key: string, query: string, limit: number, freshne
     { headers: { "X-API-Key": key } },
     timeoutMs,
   )) as { results: Array<Record<string, unknown>> };
-  void limit;
-  return (data.results || []).map((item) => ({
+  // tinyfish has no count parameter, so the cap is applied here: a caller
+  // asking for three gets three, whatever the service decided to send.
+  return (data.results || []).slice(0, limit).map((item) => ({
     title: textOf(item.title),
     url: textOf(item.url),
     content: clean(item.snippet),

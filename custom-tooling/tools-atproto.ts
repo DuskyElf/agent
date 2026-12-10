@@ -57,7 +57,11 @@ class XrpcError extends Error {}
 class SettingsError extends Error {}
 
 function repoRoot(): string {
-  return path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  // The notes tree is the installed one, never the module's: the service runs
+  // from a store copy of custom-tooling/, so a path built from import.meta
+  // lands under /nix/store, where there are no notes to write.
+  const fromEnv = (process.env.CUSTOM_TOOLING_REPO || "").trim();
+  return fromEnv.length > 0 ? fromEnv : path.join(os.homedir(), ".pi", "agent");
 }
 
 function baseUrl(): string {

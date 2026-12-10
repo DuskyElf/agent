@@ -728,11 +728,12 @@ const ERRNO_TEXT: Record<string, [number, string]> = {
  * `timeoutSeconds()` seconds, and every failure leaves here as one
  * sentence.
  */
-function run(argv: string[]): string {
+function run(argv: string[], input?: string): string {
   const command = [binary(), ...argv];
   const limit = timeoutSeconds();
   const probe = spawnSync(command[0]!, command.slice(1), {
-    stdio: ["ignore", "pipe", "pipe"],
+    stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    input,
     encoding: "utf-8",
     timeout: Math.round(limit * 1000),
     maxBuffer: 64 * 1024 * 1024,
@@ -898,6 +899,19 @@ function payload(...argv: string[]): Record<string, unknown> {
 /** A write's answer, tolerating an empty body but never an error one. */
 function accept(...argv: string[]): Record<string, unknown> {
   const body = run(argv);
+  if (!body.trim()) return {};
+  return parsed(body);
+}
+
+/** A delete, answered once.
+ *
+ * gwscli asks on stdin before it removes anything, and with stdin closed it
+ * reports the request as blocked by policy. `life delete` exists to remove the
+ * event a title matched without asking, so the prompt is answered here and
+ * only here: every other gwscli call still runs with stdin closed.
+ */
+function acceptDelete(...argv: string[]): Record<string, unknown> {
+  const body = run(argv, "ALLOW_ONCE\n");
   if (!body.trim()) return {};
   return parsed(body);
 }
@@ -2399,7 +2413,7 @@ function commandDelete(values: Values, cal: string[]): void {
   for (const [cid, , event] of found) {
     const argv = [CALENDAR, DELETE_EVENT, F_EVENT_ID, event.id];
     if (cid) argv.push(F_CALENDAR_ID, cid);
-    accept(...argv);
+    acceptDelete(...argv);
   }
   const output = `deleted ${found.length} event(s) matching ${query}`;
   report(Boolean(values.json), { ok: true, deleted: found.length, output }, output);
@@ -2621,7 +2635,7 @@ function commandTasksDelete(values: Values): void {
       target = endSeries(raw, task);
       ended++;
     }
-    accept(TASKS, DELETE_TASK, F_TASK_ID, target);
+    acceptDelete(TASKS, DELETE_TASK, F_TASK_ID, target);
   }
   let output = `deleted ${found.length} task(s) matching ${query}`;
   if (ended) output += ` and ended ${ended} repeating series`;
