@@ -48,7 +48,11 @@ PY
 }
 
 life_env() {
-  # The service reads the backend from its own environment.
+  # The service reads the backend from its own environment. Every suite before
+  # this one exports a state dir of its own (discord.sh:418, fetch.sh:97), and
+  # the service binds into whatever it inherits, so name ours again rather
+  # than inherit one that was killed with its suite.
+  export CUSTOM_TOOLING_STATE_DIR="$TMP/state"
   restart_service
   wait_for_sock || { fail "life-service-restart" "no socket after restart"; exit 1; }
 }
