@@ -7,6 +7,7 @@ import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { atprotoTool } from "./tools-atproto.ts";
 import { threadsTool } from "./tools-threads.ts";
+import { lifeTool } from "./tools-life.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -134,7 +135,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, lifeTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
