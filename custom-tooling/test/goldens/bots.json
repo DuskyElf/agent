@@ -1,0 +1,347 @@
+{
+ "bots-bots-create-after-double-dash": {
+  "code": 0,
+  "err": "",
+  "out": "dashed"
+ },
+ "bots-bots-create-avatar-tool-fails": {
+  "code": 1,
+  "err": "bots: the avatar tool failed: boom",
+  "out": ""
+ },
+ "bots-bots-create-avatar-tool-writes-nothing": {
+  "code": 1,
+  "err": "bots: cannot read avatar /tmp/bots-avatar-X/avatar.png: [Errno 2] No such file or directory: '/tmp/bots-avatar-X/avatar.png'",
+  "out": ""
+ },
+ "bots-bots-create-channel-refused": {
+  "code": 1,
+  "err": "discord: the stub refused the request",
+  "out": ""
+ },
+ "bots-bots-create-draws-its-avatar": {
+  "code": 0,
+  "err": "",
+  "out": "drawnbot"
+ },
+ "bots-bots-create-empty-name": {
+  "code": 1,
+  "err": "bots: channel name is empty",
+  "out": ""
+ },
+ "bots-bots-create-existing": {
+  "code": 1,
+  "err": "bots: bot 'alpha' already exists",
+  "out": ""
+ },
+ "bots-bots-create-extra-after-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: beta",
+  "out": ""
+ },
+ "bots-bots-create-extra-before-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: two --",
+  "out": ""
+ },
+ "bots-bots-create-launch-fails": {
+  "code": 1,
+  "err": "bots: cannot start thread: t3_thread_launch: launch_failed: the stub refused the launch",
+  "out": ""
+ },
+ "bots-bots-create-mention-refused": {
+  "code": 1,
+  "err": "discord: the stub refused the request",
+  "out": ""
+ },
+ "bots-bots-create-name-with-a-space": {
+  "code": 1,
+  "err": "bots: bot needs a name",
+  "out": ""
+ },
+ "bots-bots-create-unknown-project": {
+  "code": 1,
+  "err": "bots: cannot start thread: homelab MCP call failed: no project on homelab matches 'Nope'; it has: Test Project /tmp/threads-test homelab agent /tmp/threads-bots",
+  "out": ""
+ },
+ "bots-bots-create-unreadable-avatar": {
+  "code": 1,
+  "err": "bots: cannot read avatar __TMP__/bots/missing.png: [Errno 2] No such file or directory: '__TMP__/bots/missing.png'",
+  "out": ""
+ },
+ "bots-bots-create-with-a-file-avatar": {
+  "code": 0,
+  "err": "",
+  "out": "newbot"
+ },
+ "bots-bots-create-with-flags": {
+  "code": 0,
+  "err": "",
+  "out": "flagged"
+ },
+ "bots-bots-create-word-idle": {
+  "code": 1,
+  "err": "bots: idle must be a whole number of seconds",
+  "out": ""
+ },
+ "bots-bots-create-zero-idle": {
+  "code": 1,
+  "err": "bots: idle must be 1 or more seconds",
+  "out": ""
+ },
+ "bots-bots-group-add-an-existing-member": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-group-add-recovers-an-avatar": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-group-after-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: alpha",
+  "out": ""
+ },
+ "bots-bots-group-create": {
+  "code": 0,
+  "err": "",
+  "out": "team2"
+ },
+ "bots-bots-group-create-empty-name": {
+  "code": 1,
+  "err": "bots: group create needs a value",
+  "out": ""
+ },
+ "bots-bots-group-create-with-a-member-flag": {
+  "code": 1,
+  "err": "bots: group create and retire take no --add or --remove",
+  "out": ""
+ },
+ "bots-bots-group-create-without-a-value": {
+  "code": 1,
+  "err": "bots: group create needs a value",
+  "out": ""
+ },
+ "bots-bots-group-on-a-bot-channel": {
+  "code": 1,
+  "err": "bots: channel 'alpha' is not a group channel",
+  "out": ""
+ },
+ "bots-bots-group-remove-a-member": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-group-remove-a-non-member": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-group-retire": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-group-retire-a-bot-channel": {
+  "code": 1,
+  "err": "bots: channel 'alpha' is not a group channel",
+  "out": ""
+ },
+ "bots-bots-group-retire-unknown-channel": {
+  "code": 1,
+  "err": "bots: unknown channel 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-group-unknown-bot": {
+  "code": 1,
+  "err": "bots: unknown bot 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-group-unknown-channel": {
+  "code": 1,
+  "err": "bots: unknown channel 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-group-with-no-member-flag": {
+  "code": 1,
+  "err": "bots: group needs --add BOT or --remove BOT",
+  "out": ""
+ },
+ "bots-bots-list": {
+  "code": 0,
+  "err": "",
+  "out": "alpha display=alpha project=homelab agent title=alpha idle=600 channels=alpha,team\nbeta display=beta project=homelab agent title=beta idle=600 channels=team\nbots display=bots project=homelab agent title=bots idle=600 channels=bot-manager\ngamma display=gamma project=homelab agent title=gamma idle=600 channels=gamma\ngroup empty bots=-\ngroup team bots=alpha,beta"
+ },
+ "bots-bots-list-after-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: -- extra",
+  "out": ""
+ },
+ "bots-bots-list-flag-before-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: --bogus -- extra",
+  "out": ""
+ },
+ "bots-bots-list-positional-before-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: extra --",
+  "out": ""
+ },
+ "bots-bots-list-trailing-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: --",
+  "out": ""
+ },
+ "bots-bots-notify-a-mention": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-a-reply": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-after-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: -- b",
+  "out": ""
+ },
+ "bots-bots-notify-an-unreadable-reply": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-both-targets": {
+  "code": 1,
+  "err": "bots: notify needs --channel CHANNEL or --mention NAME",
+  "out": ""
+ },
+ "bots-bots-notify-empty-channel": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-empty-stdin": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-fan-out": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-member-without-a-thread": {
+  "code": 1,
+  "err": "bots: cannot notify 'gamma': missing thread",
+  "out": ""
+ },
+ "bots-bots-notify-needs-a-target": {
+  "code": 1,
+  "err": "bots: notify needs --channel CHANNEL or --mention NAME",
+  "out": ""
+ },
+ "bots-bots-notify-send-refused": {
+  "code": 1,
+  "err": "bots: cannot notify 'alpha': homelab: t3_thread_send: send_failed: the stub refused the write\nbots: cannot notify 'beta': homelab: t3_thread_send: send_failed: the stub refused the write",
+  "out": ""
+ },
+ "bots-bots-notify-unknown-bot": {
+  "code": 1,
+  "err": "bots: unknown bot 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-notify-unknown-channel": {
+  "code": 1,
+  "err": "bots: unknown channel 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-refresh": {
+  "code": 0,
+  "err": "",
+  "out": "bots: queued refresh for alpha; it takes effect when the bot completes the current task."
+ },
+ "bots-bots-refresh-bot-without-a-thread": {
+  "code": 1,
+  "err": "bots: cannot refresh 'gamma': missing thread",
+  "out": ""
+ },
+ "bots-bots-refresh-empty-name": {
+  "code": 1,
+  "err": "bots: bot needs a name",
+  "out": ""
+ },
+ "bots-bots-refresh-extra-after-double-dash": {
+  "code": 2,
+  "err": "usage: bots [-h] {list,create,rename,retire,refresh,group,notify} ...\nbots: error: unrecognized arguments: beta",
+  "out": ""
+ },
+ "bots-bots-refresh-unknown-bot": {
+  "code": 1,
+  "err": "bots: unknown bot 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-refresh-with-a-message": {
+  "code": 0,
+  "err": "",
+  "out": "bots: queued refresh for beta; it takes effect when the bot completes the current task."
+ },
+ "bots-bots-refresh-write-refused": {
+  "code": 1,
+  "err": "bots: cannot refresh 'alpha': homelab: t3_thread_configure: send_failed: the stub refused the write",
+  "out": ""
+ },
+ "bots-bots-rename-bot-without-a-thread": {
+  "code": 1,
+  "err": "bots: cannot rename 'gamma': missing thread",
+  "out": ""
+ },
+ "bots-bots-rename-empty-new-name": {
+  "code": 1,
+  "err": "bots: rename needs a new name",
+  "out": ""
+ },
+ "bots-bots-rename-first-positional-only": {
+  "code": 2,
+  "err": "usage: bots rename [-h] old new\nbots rename: error: the following arguments are required: new",
+  "out": ""
+ },
+ "bots-bots-rename-happy": {
+  "code": 0,
+  "err": "",
+  "out": "zeta"
+ },
+ "bots-bots-rename-onto-an-existing-bot": {
+  "code": 1,
+  "err": "bots: bot 'beta' already exists",
+  "out": ""
+ },
+ "bots-bots-rename-over-an-existing-state-file": {
+  "code": 1,
+  "err": "bots: cannot rename 'alpha': state file for 'alpha2' already exists",
+  "out": ""
+ },
+ "bots-bots-rename-unknown-bot": {
+  "code": 1,
+  "err": "bots: unknown bot 'nosuch'",
+  "out": ""
+ },
+ "bots-bots-retire-empty-name": {
+  "code": 1,
+  "err": "bots: bot needs a name",
+  "out": ""
+ },
+ "bots-bots-retire-happy": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-retire-unknown-bot": {
+  "code": 1,
+  "err": "bots: unknown bot 'nosuch'",
+  "out": ""
+ }
+}

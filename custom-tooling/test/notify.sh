@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # The completion daemon: `threads notify-me` against a fake T3 endpoint.
 #
-# The Python daemon and the service's own daemon run side by side over the
-# same stub world, each on its own registry directory, and every CLI line is
-# compared byte for byte. The firing checks run against the service daemon
-# with a 0.2 s tick; both graces stay at the Python 120 s and the test fakes
-# the clock by planting old monotonic stamps in the registry, the same field
-# the Python daemon writes.
+# The service's daemon runs over a stub world on its own registry directory,
+# and every CLI line is asserted against the frozen answer in
+# goldens/notify.json (ids and stamps normalised away). The firing checks
+# run against the daemon with a 0.2 s tick; the grace stays at 120 s and
+# the test fakes the clock by planting old monotonic stamps in the registry.
 #
 # A planted registry only reaches the loop through a restart: a daemon whose
 # registry holds nothing armed sleeps with no timeout, exactly like the Python
@@ -16,15 +15,13 @@
 # stub answers on 127.0.0.1 and every state directory is under $NT.
 
 NCLI="$PWD/custom-tooling/bin/custom-tooling"
-NPY="$AGENT/bin/threads"
 NT=$(mktemp -d)
 NTSDIR="$NT/ts"
-NPDIR="$NT/py"
+NOTIFY_GOLDEN="$AGENT/custom-tooling/test/goldens/notify.json"
 NTS_STATE="$NT/state"
 NWORLD="$NT/world.json"
 NSTUB=""
 NTS_PID=""
-NPY_PID=""
 
 nstop() {
   [ -n "$1" ] && kill -0 "$1" 2>/dev/null && kill "$1" 2>/dev/null
@@ -43,7 +40,6 @@ nwait_until() {
   return 1
 }
 
-npy() { THREADS_NOTIFY_STATE_DIR="$NPDIR" "$NPY" "$@"; }
 nts() { CUSTOM_TOOLING_STATE_DIR="$NTS_STATE" THREADS_NOTIFY_STATE_DIR="$NTSDIR" "$NCLI" "$@"; }
 nregs() {
   python3 -c 'import json,sys
@@ -206,26 +202,29 @@ socket.on("data", (chunk) => {
 });' "$2"
 }
 
-# Every assertion: the Python CLI on the Python daemon against the service's
-# CLI on the service's daemon, normalized only for ids and stamps.
-nparity() {
+# Every CLI assertion: the service's CLI on its daemon, normalised only for
+# ids and stamps, against the frozen answer.
+nslug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+ncheck() {
   local name="$1"
   shift
-  local py_out py_code py_err ts_out ts_code ts_err
-  py_out=$(npy notify-me "$@" 2>"$NT/py-err"); py_code=$?
-  py_err=$(cat "$NT/py-err")
+  local ts_out ts_code ts_err
   ts_out=$(nts threads notify-me "$@" 2>"$NT/ts-err"); ts_code=$?
   ts_err=$(cat "$NT/ts-err")
-  if [ "$py_code" = "$ts_code" ] &&
-    [ "$(nnormalize "$py_out")" = "$(nnormalize "$ts_out")" ] &&
-    [ "$(nnormalize "$py_err")" = "$(nnormalize "$ts_err")" ]; then
+  nnormalize "$ts_out" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+  nnormalize "$ts_err" | sed -e "s|$NT|__NT__|g" >"$NT/g.err"
+  local mode=check
+  [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
+  # nnormalize strips trailing newlines through the pipe; record and check
+  # both see that same text.
+  if python3 "$CT_GOLDEN_PY" "$mode" "$NOTIFY_GOLDEN" "notify-$(nslug "$name")" "$ts_code" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
     pass "$name"
   else
-    fail "$name" "code=$ts_code/$py_code out=[$ts_out]/[$py_out] err=[$ts_err]/[$py_err]"
+    fail "$name" "code=$ts_code out=[$ts_out] err=[$ts_err] $(head -2 "$NT/g.log" | tr '\n' ' ')"
   fi
 }
 
-# The stub and both daemons.
+# The stub and the daemon.
 NPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 nworld running
 python3 "$AGENT/custom-tooling/stub-notify-server.py" "$NPORT" "$NWORLD" >"$NT/stub.log" 2>&1 &
@@ -235,23 +234,6 @@ kill -0 "$NSTUB" 2>/dev/null || fail "notify stub started" "stub died: $(cat "$N
 
 mkdir -p "$NT/home/.pi/user/t3mcp"
 printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-notify"}' "$NPORT" >"$NT/home/.pi/user/t3mcp/config.json"
-# The interpreter the oracle's mcp client needs. bin/threads-notify-service is
-# the service's register/list/cancel client now, so the Python side takes the
-# interpreter from the one wrapper that still runs Python: t3mcp, whose env
-# carries mcp.
-NINTERPRETER=$(sed -n 's/^exec \([^ ]*python[^ ]*\) .*/\1/p' "$AGENT/bin/t3mcp")
-[ -x "${NINTERPRETER:-}" ] || NINTERPRETER=python3
-
-nstart_py() {
-  # A daemon killed by a signal leaves its socket file behind; the caller
-  # stops it first, so the file is stale and would answer the next client
-  # with a refusal while the new daemon is still binding.
-  rm -f "$NPDIR/notify.sock"
-  HOME="$NT/home" THREADS_NOTIFY_STATE_DIR="$NPDIR" "$NINTERPRETER" "$AGENT/tooling/threads-notify-service.py" >>"$NT/py.log" 2>&1 &
-  NPY_PID=$!
-  nwait_socket "$NPDIR/notify.sock"
-}
-
 nstart_ts() {
   rm -f "$NTS_STATE/custom-tooling.sock" "$NTSDIR/notify.sock"
   CUSTOM_TOOLING_STATE_DIR="$NTS_STATE" THREADS_NOTIFY_STATE_DIR="$NTSDIR" CUSTOM_TOOLING_NOTIFY_POLL=0.2 \
@@ -261,15 +243,13 @@ nstart_ts() {
   nwait_socket "$NTS_STATE/custom-tooling.sock" && nwait_socket "$NTSDIR/notify.sock"
 }
 
-nreset "$NPDIR"
 nreset "$NTSDIR"
 mkdir -p "$NTS_STATE"
-nstart_py
 nstart_ts
-if [ -S "$NPDIR/notify.sock" ] && [ -S "$NTSDIR/notify.sock" ] && [ -S "$NTS_STATE/custom-tooling.sock" ]; then
-  pass "notify daemons started"
+if [ -S "$NTSDIR/notify.sock" ] && [ -S "$NTS_STATE/custom-tooling.sock" ]; then
+  pass "notify daemon started"
 else
-  fail "notify daemons started" "py=$(cat "$NT/py.log") ts=$(cat "$NT/ts-run.log")"
+  fail "notify daemon started" "ts=$(cat "$NT/ts-run.log")"
 fi
 NSOCK_MODE=$(stat -c %a "$NTSDIR/notify.sock" 2>/dev/null)
 [ "$NSOCK_MODE" = "600" ] && pass "notify socket is 0600" || fail "notify socket is 0600" "got $NSOCK_MODE"
@@ -286,34 +266,37 @@ else
   fail "notify daemon takes no arguments" "code=$NREF_TS_CODE out=[$NREF_TS]"
 fi
 
-# Usage, help and the empty list: same words, same stream, same status.
-NPHELP=$("$NPY" notify-me -h 2>&1)
-NTHELP=$(nts threads notify-me -h 2>&1)
-[ "$NPHELP" = "$NTHELP" ] && pass "notify-me --help" || fail "notify-me --help" "text differs"
-nparity "notify-me bad flag" --bogus
-nparity "notify-me needs id"
-nparity "notify-me cancel needs value" --cancel
-nparity "notify-me needs a command" AAA11111
-nparity "notify-me separator with no command" AAA11111 --
-nparity "notify-me reserved option after id" AAA11111 --list
-nparity "notify-me list with id" --list AAA11111
-nparity "notify-me list with cancel" --list --cancel x
-nparity "notify-me cancel with command" --cancel x AAA11111
-nparity "notify-me list empty" --list
+# Usage, help and the empty list: frozen words, stream and status.
+NTHELP=$(nts threads notify-me -h 2>&1); NTHELP_CODE=$?
+printf '%s' "$NTHELP" >"$NT/g.out.raw"
+printf '%s' "" >"$NT/g.err.raw"
+sed -e "s|$NT|__NT__|g" "$NT/g.out.raw" >"$NT/g.out"
+: >"$NT/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-help" "$NTHELP_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 && pass "notify-me --help" || fail "notify-me --help" "$(head -2 "$NT/g.log" | tr '\n' ' ')"
+ncheck "notify-me bad flag" --bogus
+ncheck "notify-me needs id"
+ncheck "notify-me cancel needs value" --cancel
+ncheck "notify-me needs a command" AAA11111
+ncheck "notify-me separator with no command" AAA11111 --
+ncheck "notify-me reserved option after id" AAA11111 --list
+ncheck "notify-me list with id" --list AAA11111
+ncheck "notify-me list with cancel" --list --cancel x
+ncheck "notify-me cancel with command" --cancel x AAA11111
+ncheck "notify-me list empty" --list
 for NPROBE in '{"op":"frobnicate"}' '{"op":"cancel","id":""}' '{"op":"register","target":"AAA","command":"  "}' \
   '{"op":"register","target":"","command":"x"}'; do
-  NRAW_PY=$(nraw "$NPDIR/notify.sock" "$NPROBE")
   NRAW_TS=$(nraw "$NTSDIR/notify.sock" "$NPROBE")
-  if [ "$NRAW_PY" = "$NRAW_TS" ]; then
-    pass "notify socket $NPROBE"
-  else
-    fail "notify socket $NPROBE" "py=[$NRAW_PY] ts=[$NRAW_TS]"
-  fi
+  printf '%s' "$NRAW_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+  : >"$NT/g.err"
+  _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+  python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-socket-$(nslug "$NPROBE")" 0 "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+    pass "notify socket $NPROBE" || fail "notify socket $NPROBE" "ts=[$NRAW_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 done
-nparity "notify-me unknown cancel" --cancel zzz
-nparity "notify-me empty id" "" -- echo hi
+ncheck "notify-me unknown cancel" --cancel zzz
+ncheck "notify-me empty id" "" -- echo hi
 
-# A daemon that answers nothing: the same refusal both sides. The service
+# A daemon that answers nothing: one refusal. The service
 # instance below serves no daemon (a scratch state dir with no
 # THREADS_NOTIFY_STATE_DIR), and a home with no watcher directory leaves the
 # client with nowhere to connect.
@@ -323,14 +306,15 @@ mkdir -p "$NDOWN_STATE" "$NDOWN_HOME"
 HOME="$NDOWN_HOME" CUSTOM_TOOLING_STATE_DIR="$NDOWN_STATE" node "$AGENT/custom-tooling/service.ts" >"$NT/down.log" 2>&1 &
 NDOWN_PID=$!
 nwait_socket "$NDOWN_STATE/custom-tooling.sock"
-NODAEMON_PY=$(HOME="$NDOWN_HOME" THREADS_NOTIFY_STATE_DIR="$NDOWN_HOME/.pi/agent/.tmp/threads" "$NPY" notify-me --list 2>&1)
-NODAEMON_PY_CODE=$?
 NODAEMON_TS=$(CUSTOM_TOOLING_STATE_DIR="$NDOWN_STATE" "$NCLI" threads notify-me --list 2>&1)
 NODAEMON_TS_CODE=$?
-if [ "$NODAEMON_PY" = "$NODAEMON_TS" ] && [ "$NODAEMON_PY_CODE" = "$NODAEMON_TS_CODE" ]; then
+printf '%s' "$NODAEMON_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+: >"$NT/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+if python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-daemon-down" "$NODAEMON_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
   pass "notify daemon down refusal"
 else
-  fail "notify daemon down refusal" "code=$NODAEMON_TS_CODE/$NODAEMON_PY_CODE out=[$NODAEMON_TS]/[$NODAEMON_PY]"
+  fail "notify daemon down refusal" "code=$NODAEMON_TS_CODE out=[$NODAEMON_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 fi
 nstop "$NDOWN_PID"
 
@@ -351,74 +335,58 @@ fi
 nstop "$NSCRATCH_PID"
 
 # Register, list and cancel: the ids and stamps are the only moving parts.
-NREG_PY=$(npy notify-me AAA11111 -- 'echo hi' 2>&1)
-NREG_PY_CODE=$?
-NREG_TS=$(nts threads notify-me AAA11111 -- 'echo hi' 2>&1)
-NREG_TS_CODE=$?
-if [ "$NREG_PY_CODE" = "$NREG_TS_CODE" ] && [ "$(nnormalize "$NREG_PY")" = "$(nnormalize "$NREG_TS")" ]; then
-  pass "notify-me register"
-else
-  fail "notify-me register" "code=$NREG_TS_CODE/$NREG_PY_CODE out=[$NREG_TS]/[$NREG_PY]"
-fi
+NREG_TS=$(nts threads notify-me AAA11111 -- 'echo hi' 2>&1); NREG_TS_CODE=$?
+nnormalize "$NREG_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+: >"$NT/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-register" "$NREG_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+  pass "notify-me register" || fail "notify-me register" "code=$NREG_TS_CODE out=[$NREG_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 [[ "$NREG_TS" =~ ^registered\ completion\ notification\ [0-9a-f]{8}\ for\ AAA11111$ ]] &&
   pass "notify-me register line shape" || fail "notify-me register line shape" "got [$NREG_TS]"
 NTS_ID=$(nts threads notify-me --list | awk '{print $1}' | head -1)
-NPY_ID=$(npy notify-me --list | awk '{print $1}' | head -1)
-if [ "$(nts threads notify-me --list | tail -1 | awk '{print $2, $3}')" = "AAA11111 armed" ] &&
-  [ "$(npy notify-me --list | tail -1 | awk '{print $2, $3}')" = "AAA11111 armed" ]; then
+if [ "$(nts threads notify-me --list | tail -1 | awk '{print $2, $3}')" = "AAA11111 armed" ]; then
   pass "notify-me list row"
 else
-  fail "notify-me list row" "ts=[$(nts threads notify-me --list)] py=[$(npy notify-me --list)]"
+  fail "notify-me list row" "ts=[$(nts threads notify-me --list)]"
 fi
 NLIST_TS=$(nts threads notify-me --list)
 [[ "$NLIST_TS" == *"echo hi"* ]] && fail "notify-me list hides commands" "command printed: $NLIST_TS" || pass "notify-me list hides commands"
 NREG_MODE=$(stat -c %a "$NTSDIR/notify.json" 2>/dev/null)
 [ "$NREG_MODE" = "600" ] && pass "notify registry is 0600" || fail "notify registry is 0600" "got $NREG_MODE"
-NCANCEL_PY=$(npy notify-me --cancel "$NPY_ID" 2>&1)
-NCANCEL_PY_CODE=$?
-NCANCEL_TS=$(nts threads notify-me --cancel "$NTS_ID" 2>&1)
-NCANCEL_TS_CODE=$?
-if [ "$NCANCEL_PY_CODE" = "$NCANCEL_TS_CODE" ] && [ "$(nnormalize "$NCANCEL_PY")" = "$(nnormalize "$NCANCEL_TS")" ]; then
-  pass "notify-me cancel"
-else
-  fail "notify-me cancel" "code=$NCANCEL_TS_CODE/$NCANCEL_PY_CODE out=[$NCANCEL_TS]/[$NCANCEL_PY]"
-fi
+NCANCEL_TS=$(nts threads notify-me --cancel "$NTS_ID" 2>&1); NCANCEL_TS_CODE=$?
+nnormalize "$NCANCEL_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+: >"$NT/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-cancel" "$NCANCEL_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+  pass "notify-me cancel" || fail "notify-me cancel" "code=$NCANCEL_TS_CODE out=[$NCANCEL_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 [ "$(nregs "$NTSDIR")" = "0" ] && pass "notify-me cancel removed it" || fail "notify-me cancel removed it" "registry still has $(nregs "$NTSDIR")"
-[ "$(npy notify-me --list)" = "no completion notifications" ] && pass "notify-me list after cancel" || fail "notify-me list after cancel" "got [$(npy notify-me --list)]"
+[ "$(nts threads notify-me --list)" = "no completion notifications" ] && pass "notify-me list after cancel" || fail "notify-me list after cancel" "got [$(nts threads notify-me --list)]"
 
 # A `--` anywhere turns off the reserved-word check, and only one is dropped:
 # argparse's REMAINDER reads the rest of the line as the command. These
 # register, so they go after the empty-list checks.
-nparity "notify-me reserved option with separator" AAA11111 --list --
-nparity "notify-me cancel reserved with separator" AAA11111 --cancel -- x
-nparity "notify-me separator before id" -- AAA11111 --list --
+ncheck "notify-me reserved option with separator" AAA11111 --list --
+ncheck "notify-me cancel reserved with separator" AAA11111 --cancel -- x
+ncheck "notify-me separator before id" -- AAA11111 --list --
 
 # The id can arrive on stdin, the way every threads verb reads `-`.
-NSTDIN_PY=$(printf 'AAA11111\n' | npy notify-me - -- echo hi 2>&1)
-NSTDIN_PY_CODE=$?
-NSTDIN_TS=$(printf 'AAA11111\n' | nts threads notify-me - -- echo hi 2>&1)
-NSTDIN_TS_CODE=$?
-if [ "$NSTDIN_PY_CODE" = "$NSTDIN_TS_CODE" ] && [ "$(nnormalize "$NSTDIN_PY")" = "$(nnormalize "$NSTDIN_TS")" ]; then
-  pass "notify-me id from stdin"
-else
-  fail "notify-me id from stdin" "code=$NSTDIN_TS_CODE/$NSTDIN_PY_CODE out=[$NSTDIN_TS]/[$NSTDIN_PY]"
-fi
+NSTDIN_TS=$(printf 'AAA11111\n' | nts threads notify-me - -- echo hi 2>&1); NSTDIN_TS_CODE=$?
+nnormalize "$NSTDIN_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
+: >"$NT/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-id-from-stdin" "$NSTDIN_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+  pass "notify-me id from stdin" || fail "notify-me id from stdin" "code=$NSTDIN_TS_CODE out=[$NSTDIN_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 
 # Two ids that share a prefix: whichever matches more than one is ambiguous.
-# The registry is planted with both daemons stopped, so no tick can rewrite
+# The registry is planted with the daemon stopped, so no tick can rewrite
 # it under the plant.
 nstop_ts() { nstop "$NTS_PID"; }
 nstop_ts
-nstop "$NPY_PID"
-nreset "$NPDIR"
 nreset "$NTSDIR"
-nplant "$NPDIR" id=aaa11111aaaaaaaaaaaaaaaaaaaaaaaa target=AAA
-nplant "$NPDIR" id=aaa22222bbbbbbbbbbbbbbbbbbbbbbbb target=AAA
 nplant "$NTSDIR" id=aaa11111aaaaaaaaaaaaaaaaaaaaaaaa target=AAA
 nplant "$NTSDIR" id=aaa22222bbbbbbbbbbbbbbbbbbbbbbbb target=AAA
-nstart_py
 nstart_ts
-nparity "notify-me cancel ambiguous" --cancel aaa
+ncheck "notify-me cancel ambiguous" --cancel aaa
 
 # A finished run fires once, into a file, with the message on stdin and the
 # THREAD_* environment `threads notify-me` promises.
@@ -660,24 +628,13 @@ sleep 0.8
 [ "$(nregs "$NTSDIR")" = "1" ] && [ "$(nfirst "$NTSDIR" lastError)" = '"AMB matches 2 threads"' ] &&
   pass "an ambiguous prefix stays armed" || fail "an ambiguous prefix stays armed" "registry $(nregs "$NTSDIR") error $(nfirst "$NTSDIR" lastError)"
 
-# The Python daemon runs the same fire-once scenario: same stdin, same
-# environment apart from its own id, same empty registry afterwards.
+# The same fire-once scenario, asserted on the service daemon alone: the
+# registration line shape, the stdin and environment the command saw, and
+# the empty registry afterwards.
 nstop_ts
-nstop "$NPY_PID"
 nworld completed
-nreset "$NPDIR"
 nreset "$NTSDIR"
-nstart_py
 nstart_ts
-NPSIDE="$NT/pyside"
-mkdir -p "$NPSIDE"
-rm -f "$NPSIDE/out" "$NPSIDE/env"
-NPYREG=$(npy notify-me RUN00001 -- "cat > '$NPSIDE/out'; env | grep '^THREAD_' | sort > '$NPSIDE/env'" 2>&1)
-if nwait_until "[ -s '$NPSIDE/env' ]"; then
-  pass "python daemon fires on a finished thread"
-else
-  fail "python daemon fires on a finished thread" "log $(tail -3 "$NT/py.log")"
-fi
 NTSIDE="$NT/tsside"
 mkdir -p "$NTSIDE"
 rm -f "$NTSIDE/out" "$NTSIDE/env"
@@ -687,26 +644,30 @@ if nwait_until "[ -s '$NTSIDE/env' ]"; then
 else
   fail "service daemon fires on a finished thread" "log $(tail -3 "$NT/ts-run.log")"
 fi
-[ "$(nnormalize "$NPYREG")" = "$(nnormalize "$NTSREG")" ] &&
-  pass "both daemons print the same registration line" ||
-  fail "both daemons print the same registration line" "py=[$NPYREG] ts=[$NTSREG]"
-if diff "$NPSIDE/out" "$NTSIDE/out" >/dev/null 2>&1 &&
-  diff <(nnormalize "$(cat "$NPSIDE/env")") <(nnormalize "$(cat "$NTSIDE/env")") >/dev/null 2>&1; then
-  pass "both daemons pass the same stdin and environment"
+if [[ "$(nnormalize "$NTSREG")" =~ ^registered\ completion\ notification\ ID\ for\ RUN00001$ ]]; then
+  pass "the registration line names the run"
 else
-  fail "both daemons pass the same stdin and environment" "out [$(cat "$NPSIDE/out")]/[$(cat "$NTSIDE/out")] env [$(cat "$NPSIDE/env")]/[$(cat "$NTSIDE/env")]"
+  fail "the registration line names the run" "got [$NTSREG]"
 fi
-nwait_until "[ \"\$(nregs '$NPDIR')\" = 0 ]"
+NEXPECT_ENV="THREAD_ID=mcp:thread:home:RUN00001
+THREAD_LINK=t3-thread://homelab/RUN00001
+THREAD_MACHINE=homelab
+THREAD_RUN_ID=run-1
+THREAD_STATUS=completed
+THREAD_TITLE=the watched run"
+if [ "$(cat "$NTSIDE/out" 2>/dev/null)" = "the first answer" ] &&
+  diff <(grep -v '^THREAD_NOTIFY_ID=' "$NTSIDE/env") <(printf '%s\n' "$NEXPECT_ENV") >/dev/null 2>&1; then
+  pass "the fired run passes its answer and THREAD_* env"
+else
+  fail "the fired run passes its answer and THREAD_* env" "out [$(cat "$NTSIDE/out" 2>/dev/null)] env [$(tr '\n' ' ' <"$NTSIDE/env" 2>/dev/null)]"
+fi
 nwait_until "[ \"\$(nregs '$NTSDIR')\" = 0 ]"
-if diff <(nnormalize "$(cat "$NPDIR/notify.json")") <(nnormalize "$(cat "$NTSDIR/notify.json")") >/dev/null 2>&1; then
-  pass "both daemons leave the same registry"
-else
-  fail "both daemons leave the same registry" "py=$(cat "$NPDIR/notify.json") ts=$(cat "$NTSDIR/notify.json")"
-fi
+[ "$(nregs "$NTSDIR")" = "0" ] &&
+  pass "the fired run leaves an empty registry" ||
+  fail "the fired run leaves an empty registry" "registry $(nregs "$NTSDIR")"
 
-# Leave nothing behind: the stub and both daemons stop here, no trap.
+# Leave nothing behind: the stub and the daemon stop here, no trap.
 nstop "$NTS_PID"
-nstop "$NPY_PID"
 nstop "$NSTUB"
 rm -rf "$NT"
 

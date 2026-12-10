@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Discord service parity: the ported component in custom-tooling/service.ts
-# against the python spec, through a stub Discord API and gateway.
+# Discord service suite, through a stub Discord API and gateway.
 #
-# Started here, killed here: a stub API (REST, webhooks, one websocket gateway),
-# the custom-tooling service with the discord component on, and the python
-# oracle that runs tooling/discord-bot-service.py itself with its own fakes over
-# the same world. The suite compares ipc answers, state files, fan-out commands,
-# fan-out log lines, the gateway handshake and resume, every bin/discord verb,
-# every refusal it can reach, and that bin/bot-cli still speaks the socket.
+# Started here, killed here: a stub API (REST, webhooks, one websocket
+# gateway) and the custom-tooling service with the discord component on.
+# The suite asserts the gateway handshake and resume, the fan-out commands
+# and log lines, every ipc answer and state file, and every discord verb,
+# against the frozen expectations in goldens/discord.json and
+# goldens/discord-cli.json. CT_RECORD_GOLDEN=1 re-freezes the CLI answers;
+# the ipc and fan-out goldens were frozen from the behaviour the service
+# was built to, and change only with a reviewed edit.
 #
-# Nothing here touches the real state dir, the real keys or the running bridge:
-# DISCORD_STATE, DISCORD_KEYS and CUSTOM_TOOLING_STATE_DIR are throwaway paths,
-# and the token the stub sees is one this file makes up.
+# Nothing here touches the real state dir, the real keys or the running
+# bridge: DISCORD_STATE, DISCORD_KEYS and CUSTOM_TOOLING_STATE_DIR are
+# throwaway paths, and the token the stub sees is one this file makes up.
 
 # The body stays unindented: its heredocs are written verbatim, and a
 # heredoc terminator only closes at the start of a line.
@@ -59,19 +60,16 @@ dcheck() {
 }
 
 DSTUB="$AGENT/custom-tooling/test/stub-discord-api.py"
-ORACLE="$AGENT/custom-tooling/test/discord-oracle.py"
 IPCC="$AGENT/custom-tooling/test/discord-ipc.py"
+export DISCORD_GOLDEN="$AGENT/custom-tooling/test/goldens/discord.json"
+DISCORD_CLI_GOLDEN="$AGENT/custom-tooling/test/goldens/discord-cli.json"
 PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
-# The interpreter the Python oracle needs. bin/discord-bot-service is gone with
-# the flip: the gateway is a component of the service now, so the interpreter
-# comes from the one wrapper that still runs Python, which is the same env.
-ORACLE_PY=$(grep -o '^exec [^ ]*python[^ ]*' "$AGENT/bin/t3mcp" 2>/dev/null | cut -d' ' -f2)
 
 DPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-mkdir -p "$STATE" "$DS/pystate"
+mkdir -p "$STATE"
 printf 'DISCORD_BOT_TOKEN=stub-token-discord-suite\nDISCORD_USER_ID=111\n' >"$KEYS"
 
-# dseed: the seeded state files the ported service reads, from the world.
+# dseed: the seeded state files the service reads, from the world.
 dseed() {
   rm -rf "$STATE/attachments"
   rm -f "$STATE/routes.json" "$STATE/webhooks.json" "$STATE/commands.json" "$STATE/replies.json"
@@ -103,10 +101,16 @@ urllib.request.urlopen(request, timeout=5).read()
 PYEOF
 
 cat >"$CHECK" <<'PYEOF'
-"""Checks for the discord suite: each exits 0 when the port matches the spec."""
+"""Checks for the discord suite: each exits 0 when the service matches the frozen golden."""
 
 import json
+import os
 import sys
+
+
+def golden():
+    with open(os.environ["DISCORD_GOLDEN"], encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def records(path):
@@ -140,17 +144,19 @@ def main():
         return 0 if resumes and resumes[-1].get("session_id") == "stub-session" \
             and int(resumes[-1].get("seq") or 0) >= 1 else 1
     if what == "ops":
-        py = json.load(open(sys.argv[2], encoding="utf-8"))["answers"]
-        ts = json.load(open(sys.argv[3], encoding="utf-8"))["answers"]
-        bad = [f"op {index}: py={py[index]!r} ts={ts[index]!r}"
-               for index in range(min(len(py), len(ts))) if py[index] != ts[index]]
-        if len(py) != len(ts):
-            bad.append(f"count {len(py)} vs {len(ts)}")
+        want = golden()["opsAnswers"]
+        ts = json.load(open(sys.argv[2], encoding="utf-8"))["answers"]
+        ts = json.loads(json.dumps(ts).replace(sys.argv[3], "__DS__"))
+        bad = [f"op {index}: got={ts[index]!r} want={want[index]!r}"
+               for index in range(min(len(want), len(ts))) if want[index] != ts[index]]
+        if len(want) != len(ts):
+            bad.append(f"count {len(want)} vs {len(ts)}")
         print("\n".join(bad[:6]))
         return 0 if not bad else 1
     if what == "files":
-        expected = json.load(open(sys.argv[2], encoding="utf-8"))
-        state = sys.argv[3]
+        expected = golden()["opsFiles"]
+        state = sys.argv[2]
+        run_dir = sys.argv[3]
         problems = []
         for name in ("webhooks.json", "commands.json", "routes.json"):
             if name not in expected:
@@ -160,6 +166,7 @@ def main():
             except OSError:
                 problems.append(f"{name} missing")
                 continue
+            got = json.loads(json.dumps(got).replace(run_dir, "__DS__"))
             if got != expected[name]:
                 problems.append(f"{name}: got {got!r} wanted {expected[name]!r}")
         try:
@@ -177,15 +184,15 @@ def main():
         print("\n".join(problems)[:900])
         return 0 if not problems else 1
     if what == "fanout-runs":
-        expected = json.load(open(sys.argv[2], encoding="utf-8"))["runs"]
+        expected = golden()["fanoutRuns"]
         runs = [line.rstrip("\n").split("\t")
-                for line in open(sys.argv[3], encoding="utf-8") if line.strip()]
-        print(f"py={expected!r}\nts={runs!r}"[:900])
+                for line in open(sys.argv[2], encoding="utf-8") if line.strip()]
+        print(f"want={expected!r}\ngot={runs!r}"[:900])
         return 0 if expected == runs else 1
     if what == "fanout-log":
-        expected = json.load(open(sys.argv[2], encoding="utf-8"))["stderr"]
-        got = [line.rstrip("\n") for line in open(sys.argv[3], encoding="utf-8")]
-        print(f"py={expected!r}\nts={got!r}"[:900])
+        expected = golden()["fanoutLog"]
+        got = [line.rstrip("\n") for line in open(sys.argv[2], encoding="utf-8")]
+        print(f"want={expected!r}\ngot={got!r}"[:900])
         return 0 if expected == got else 1
     if what == "post":
         posts = [record for record in records(sys.argv[2]) if record.get("ev") == "post"]
@@ -454,13 +461,7 @@ done
 dcheck "gateway heartbeat beats on the hello interval with the last seq" "beats" "$CHECK" heartbeats "$STUBLOG"
 
 # --- the fan-out: exactly the mentioned bot, nothing else -------------------
-if [ -z "$ORACLE_PY" ] || [ ! -x "$ORACLE_PY" ]; then
-  dfail "discord oracle python" "no interpreter in bin/t3mcp"
-else
-  # The python oracle and the port run the same registry commands: the oracle
-  # fakes the subprocess, the port really runs it and writes the same fields.
   : >"$MARKER"
-  "$ORACLE_PY" "$ORACLE" fanout "$WORLD" "$DS/pystate" >"$DS/fanout-py.json" 2>"$DS/fanout-py.err"
   python3 - "$DS/ops.json.fanout" >"$DS/fanout-msgs.jsonl" <<'PYEOF'
 import json
 import sys
@@ -493,11 +494,11 @@ PYEOF
     done
   done <"$DS/fanout-msgs.jsonl"
   sleep 0.5
-  dcheck "fan-out runs the same commands with the same env and stdin" "runs" \
-    "$CHECK" fanout-runs "$DS/fanout-py.json" "$MARKER"
+  dcheck "fan-out runs the expected commands with the same env and stdin" "runs" \
+    "$CHECK" fanout-runs "$MARKER"
   grep -E '^discord: service: message ' "$DS/svc.log" >"$DS/fanout-ts.log"
-  dcheck "fan-out logs the same one line per message" "log" \
-    "$CHECK" fanout-log "$DS/fanout-py.json" "$DS/fanout-ts.log"
+  dcheck "fan-out logs one expected line per message" "log" \
+    "$CHECK" fanout-log "$DS/fanout-ts.log"
   ! grep -q "zzbodyzz" "$DS/svc.log" &&
     dok "fan-out log keeps the message body out" ||
     dfail "fan-out log body" "the message text reached the log"
@@ -510,7 +511,6 @@ PYEOF
   grep -q "msg=31 ran=mention:taskie" "$DS/svc.log" &&
     dok "a webhook mention wakes exactly the one bot named" ||
     dfail "mention fan-out" "$(grep 'msg=31' "$DS/svc.log" | head -2)"
-fi
 
 # --- resume: a dropped socket comes back with the session and the sequence ---
 # Count the resumes first. A socket that reconnected earlier in the run leaves
@@ -551,9 +551,8 @@ else
   dfail "own post" "marker=$(tail -2 "$MARKER")"
 fi
 
-# The gateway does not always attach the message a reply answers. The python
-# client fetched it then; the port must too. This runs on the port alone: the
-# oracle's fan-out fixture takes the answered text as an input.
+# The gateway does not always attach the message a reply answers. The
+# service must fetch it for the command's environment.
 BEFORE=$(wc -l <"$MARKER")
 python3 "$DS/post.py" "$DPORT" /stub/dispatch \
   '{"t": "MESSAGE_CREATE", "d": {"id": "39", "channel_id": "100", "content": "fetched reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "reference": {"message_id": "5"}, "attachments": [], "timestamp": "2026-12-07T00:06:00+00:00"}}'
@@ -567,122 +566,112 @@ else
   dfail "fetched reply text" "$(tail -3 "$MARKER")"
 fi
 
-if [ -n "$ORACLE_PY" ] && [ -x "$ORACLE_PY" ]; then
-  dseed
-  "$ORACLE_PY" "$ORACLE" ops "$WORLD" "$STATE" >"$DS/ops-py.json" 2>"$DS/ops-py.err"
-  if [ ! -s "$DS/ops-py.json" ]; then
-    dfail "discord oracle ops" "$(tail -4 "$DS/ops-py.err")"
-  else
-    python3 - "$DS/ops-py.json" "$DS/py-files.json" <<'PYEOF'
-import json
-import sys
-
-payload = json.load(open(sys.argv[1], encoding="utf-8"))
-json.dump(payload["files"], open(sys.argv[2], "w", encoding="utf-8"))
-PYEOF
-    # The same state dir, the same seed files, then the same requests.
-    dseed
-    python3 "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
-    dcheck "every ipc op answers exactly the python service's answer" "answers" \
-      "$CHECK" ops "$DS/ops-py.json" "$DS/ops-ts.json"
-    dcheck "webhooks.json, replies.json and commands.json match the python files" "files" \
-      "$CHECK" files "$DS/py-files.json" "$STATE"
-  fi
+dseed
+python3 "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
+if [ ! -s "$DS/ops-ts.json" ]; then
+  dfail "discord ipc ops" "$(tail -4 "$DS/ops-ts.err")"
+else
+  dcheck "every ipc op answers the frozen answers" "answers" \
+    "$CHECK" ops "$DS/ops-ts.json" "$DS"
+  dcheck "webhooks.json, replies.json and commands.json match the frozen files" "files" \
+    "$CHECK" files "$STATE" "$DS"
 fi
 
-# --- every bin/discord verb, the python CLI against the ported socket --------
-dparity() {
+# --- every discord verb through the client, against the frozen answers --------
+dslug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+dcli_check() {
   local name="$1"
   shift
-  local py_out py_err py_code ts_out ts_err ts_code
-  py_out=$("$AGENT/bin/discord" "$@" 2>"$DS/py-err")
-  py_code=$?
-  py_err=$(cat "$DS/py-err")
+  local ts_out ts_err ts_code
   ts_out=$(dcli "$@" 2>"$DS/ts-err")
   ts_code=$?
   ts_err=$(cat "$DS/ts-err")
-  if [ "$py_code" -eq "$ts_code" ] && [ "$py_out" = "$ts_out" ] && [ "$py_err" = "$ts_err" ]; then
+  printf '%s' "$ts_out" | sed -e "s|$DS|__DS__|g" >"$DS/g.out"
+  printf '%s' "$ts_err" | sed -e "s|$DS|__DS__|g" >"$DS/g.err"
+  local mode=check
+  [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
+  if python3 "$CT_GOLDEN_PY" "$mode" "$DISCORD_CLI_GOLDEN" "discord-$(dslug "$name")" "$ts_code" "$DS/g.out" "$DS/g.err" >"$DS/g.log" 2>&1; then
     dok "$name"
   else
-    dfail "$name" "code=$ts_code/$py_code out=[$ts_out]/[$py_out] err=[$ts_err]/[$py_err]"
+    dfail "$name" "code=$ts_code out=[$ts_out] err=[$ts_err] $(head -2 "$DS/g.log" | tr '\n' ' ')"
   fi
 }
 
-dparity "discord --help" --help
-dparity "discord send --help" send --help
-dparity "discord read --help" read --help
-dparity "discord register-channel --help" register-channel --help
-dparity "discord unregister-channel --help" unregister-channel --help
-dparity "discord register-mention --help" register-mention --help
-dparity "discord unregister-mention --help" unregister-mention --help
-dparity "discord registrations --help" registrations --help
-dparity "discord no args"
-dparity "discord bad verb" frobnicate
-dparity "discord unknown option" --bogus
-dparity "discord send without a channel" send hi
-dparity "discord send bad channel" send hi --channel x
-dparity "discord send unknown flag" send --bogus hi
-dparity "discord send stray positional" send hi extra --channel 100
-dparity "discord send repeated channel takes the last" send hi --channel 100 --channel 999
-dparity "discord read repeated limit takes the last" read --channel 100 --limit 2 --limit 1
-dparity "discord send takes a text that looks like a flag" send -- hello --channel 100
-dparity "discord send empty reply id posts" send "empty reply id" --channel 100 --as bots --reply-to ""
-dparity "discord read inline zero limit" read --channel 100 --limit=0
-dparity "discord send a directory as a file" send hi --channel 100 --file "$DS"
-dparity "discord send emoji past the limit" send "$(python3 -c 'print("🌙"*1001)')" --channel 100
-dparity "discord send over long" send "$(python3 -c 'print("x"*2001)')" --channel 100
-dparity "discord send blank" send "" --channel 100
-dparity "discord send reply refused" send hi --channel 100 --reply-to 5
-dparity "discord send missing file" send hi --channel 100 --file "$DS/absent.txt"
-dparity "discord read missing channel" read
-dparity "discord read bad limit" read --limit 0
-dparity "discord read word limit" read --limit soon
-dparity "discord read missing value" read --limit
-dparity "discord register-channel missing command" register-channel 100
-dparity "discord register-mention multi word" register-mention "two words" "echo m"
-dparity "discord registrations" registrations
-dparity "discord send happy" send "port parity message" --channel 100 --as bots
-dparity "discord send file" send --channel 100 --as bots --file "$UPLOAD" "with a file"
-dparity "discord read happy" read --channel 100
-dparity "discord read before" read --channel 100 --limit 1 --before 6
-dparity "discord read unknown channel" read --channel 999
-dparity "discord register-channel happy" register-channel 55 "echo registered"
-dparity "discord unregister-channel happy" unregister-channel 55
-dparity "discord register-mention happy" register-mention @helper "echo mention"
-dparity "discord unregister-mention happy" unregister-mention helper
+dcli_check "discord --help" --help
+dcli_check "discord send --help" send --help
+dcli_check "discord read --help" read --help
+dcli_check "discord register-channel --help" register-channel --help
+dcli_check "discord unregister-channel --help" unregister-channel --help
+dcli_check "discord register-mention --help" register-mention --help
+dcli_check "discord unregister-mention --help" unregister-mention --help
+dcli_check "discord registrations --help" registrations --help
+dcli_check "discord no args"
+dcli_check "discord bad verb" frobnicate
+dcli_check "discord unknown option" --bogus
+dcli_check "discord send without a channel" send hi
+dcli_check "discord send bad channel" send hi --channel x
+dcli_check "discord send unknown flag" send --bogus hi
+dcli_check "discord send stray positional" send hi extra --channel 100
+dcli_check "discord send repeated channel takes the last" send hi --channel 100 --channel 999
+dcli_check "discord read repeated limit takes the last" read --channel 100 --limit 2 --limit 1
+dcli_check "discord send takes a text that looks like a flag" send -- hello --channel 100
+dcli_check "discord send empty reply id posts" send "empty reply id" --channel 100 --as bots --reply-to ""
+dcli_check "discord read inline zero limit" read --channel 100 --limit=0
+dcli_check "discord send a directory as a file" send hi --channel 100 --file "$DS"
+dcli_check "discord send emoji past the limit" send "$(python3 -c 'print("🌙"*1001)')" --channel 100
+dcli_check "discord send over long" send "$(python3 -c 'print("x"*2001)')" --channel 100
+dcli_check "discord send blank" send "" --channel 100
+dcli_check "discord send reply refused" send hi --channel 100 --reply-to 5
+dcli_check "discord send missing file" send hi --channel 100 --file "$DS/absent.txt"
+dcli_check "discord read missing channel" read
+dcli_check "discord read bad limit" read --limit 0
+dcli_check "discord read word limit" read --limit soon
+dcli_check "discord read missing value" read --limit
+dcli_check "discord register-channel missing command" register-channel 100
+dcli_check "discord register-mention multi word" register-mention "two words" "echo m"
+dcli_check "discord registrations" registrations
+dcli_check "discord send happy" send "port check message" --channel 100 --as bots
+dcli_check "discord send file" send --channel 100 --as bots --file "$UPLOAD" "with a file"
+dcli_check "discord read happy" read --channel 100
+dcli_check "discord read before" read --channel 100 --limit 1 --before 6
+dcli_check "discord read unknown channel" read --channel 999
+dcli_check "discord register-channel happy" register-channel 55 "echo registered"
+dcli_check "discord unregister-channel happy" unregister-channel 55
+dcli_check "discord register-mention happy" register-mention @helper "echo mention"
+dcli_check "discord unregister-mention happy" unregister-mention helper
 
 dcli send "ordering check" --channel 100 --as bots >/dev/null 2>&1
 ORDER=$(dcli registrations)
 printf '%s\n' "$ORDER" | head -1 | grep -q '^channel ' &&
   dok "registrations lists channels first" || dfail "registrations order" "$ORDER"
-dcheck "the ported service really posted the messages" "posts" "$CHECK" post "$STUBLOG"
-grep -q '"content": "port parity message"' "$STUBLOG" &&
-  dok "the ported send really posted its text" ||
-  dfail "ported send content" "the stub never saw the message text"
+dcheck "the service really posted the messages" "posts" "$CHECK" post "$STUBLOG"
+grep -q '"content": "port check message"' "$STUBLOG" &&
+  dok "the send really posted its text" ||
+  dfail "send content" "the stub never saw the message text"
 dcheck "the file upload reached the webhook with its name" "upload" \
   "$CHECK" post-file "$STUBLOG" "upload.txt"
 
-# --- bin/bot-cli keeps working against the ported socket --------------------
-BOTLIST=$("$AGENT/bin/bot-cli" bots list-channels 2>"$DS/bot-err")
+# --- bot-cli keeps working through the client against this socket --------------------
+BOTLIST=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots list-channels 2>"$DS/bot-err")
 BOTCODE=$?
 if [ $BOTCODE -eq 0 ] && printf '%s\n' "$BOTLIST" | grep -q '#bot-manager'; then
-  dok "bin/bot-cli lists channels through the ported service"
+  dok "bot-cli lists channels through the service"
 else
-  dfail "bin/bot-cli list" "code=$BOTCODE out=$BOTLIST err=$(cat "$DS/bot-err")"
+  dfail "bot-cli list" "code=$BOTCODE out=$BOTLIST err=$(cat "$DS/bot-err")"
 fi
-BOTSEND=$("$AGENT/bin/bot-cli" bots bot-manager send "through the ported socket" 2>"$DS/bot-err")
+BOTSEND=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots bot-manager send "through the service socket" 2>"$DS/bot-err")
 BOTCODE=$?
 if [ $BOTCODE -eq 0 ] && printf '%s' "$BOTSEND" | grep -Eq '^[0-9]+$'; then
-  dok "bin/bot-cli sends through the ported service"
+  dok "bot-cli sends through the service"
 else
-  dfail "bin/bot-cli send" "code=$BOTCODE out=$BOTSEND err=$(cat "$DS/bot-err")"
+  dfail "bot-cli send" "code=$BOTCODE out=$BOTSEND err=$(cat "$DS/bot-err")"
 fi
-BOTREAD=$("$AGENT/bin/bot-cli" bots bot-manager read 2>"$DS/bot-err")
+BOTREAD=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots bot-manager read 2>"$DS/bot-err")
 BOTCODE=$?
 if [ $BOTCODE -eq 0 ] && printf '%s' "$BOTREAD" | grep -q 'hello there'; then
-  dok "bin/bot-cli reads through the ported service"
+  dok "bot-cli reads through the service"
 else
-  dfail "bin/bot-cli read" "code=$BOTCODE out=$BOTREAD err=$(cat "$DS/bot-err")"
+  dfail "bot-cli read" "code=$BOTCODE out=$BOTREAD err=$(cat "$DS/bot-err")"
 fi
 
 # --- one forwarder per state dir -------------------------------------------

@@ -1,0 +1,1394 @@
+{
+ "life-life-abbreviated-cal": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
+ },
+ "life-life-abbreviated-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
+ },
+ "life-life-abbreviated-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": []\n}"
+ },
+ "life-life-add-absolute": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Dentist\", \"--startTime\", \"2026-12-11T15:00:00\", \"--endTime\", \"2026-12-11T15:45:00\"]\n"
+  },
+  "out": "added Dentist"
+ },
+ "life-life-add-bad-dur": {
+  "code": 2,
+  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --dur: must be a whole number of minutes",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-bad-repeat": {
+  "code": 2,
+  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --repeat: invalid choice: 'hourly' (choose from 'none', 'daily', 'weekdays', 'weekly')",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-bad-when": {
+  "code": 2,
+  "err": "life: bad --when 'soon'; want \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\" or \"18:00\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-bare-time": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Walk\", \"--startTime\", \"2026-12-10T18:00:00\", \"--endTime\", \"2026-12-10T18:30:00\"]\n"
+  },
+  "out": "added Walk"
+ },
+ "life-life-add-bare-time-past": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Walk\", \"--startTime\", \"2026-12-11T08:00:00\", \"--endTime\", \"2026-12-11T08:30:00\"]\n"
+  },
+  "out": "added Walk"
+ },
+ "life-life-add-daily-writes-recurrenceData": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Standup\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:15:00\", \"--recurrenceData\", \"RRULE:FREQ=DAILY\"]\n"
+  },
+  "out": "added Standup"
+ },
+ "life-life-add-empty-title": {
+  "code": 2,
+  "err": "life: add needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-h-wins": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\n\nAdd an event. --when takes YYYY-MM-DD HH:MM, tomorrow 15:00, or a bare 18:00\nfor today at that time, tomorrow past it. --repeat writes the series: daily,\nweekdays, weekly, or none.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --when WHEN           \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\", or \"18:00\"\n  --dur DUR             minutes\n  --repeat {none,daily,weekdays,weekly}\n                        series kind; none is one event\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat for several"
+ },
+ "life-life-add-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\n\nAdd an event. --when takes YYYY-MM-DD HH:MM, tomorrow 15:00, or a bare 18:00\nfor today at that time, tomorrow past it. --repeat writes the series: daily,\nweekdays, weekly, or none.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --when WHEN           \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\", or \"18:00\"\n  --dur DUR             minutes\n  --repeat {none,daily,weekdays,weekly}\n                        series kind; none is one event\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat for several"
+ },
+ "life-life-add-huge-dur": {
+  "code": 2,
+  "err": "life: --dur 60 is too large",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Dentist\", \"--startTime\", \"2026-12-11T15:00:00\", \"--endTime\", \"2026-12-11T15:45:00\"]\n"
+  },
+  "out": "{\"ok\": true, \"id\": \"new1\", \"output\": \"added Dentist\"}"
+ },
+ "life-life-add-leftover-text": {
+  "code": 2,
+  "err": "life: bad --when 'lunch 15:00'; want \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\" or \"18:00\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-missing-dur": {
+  "code": 2,
+  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: the following arguments are required: --dur",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-missing-required": {
+  "code": 2,
+  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: the following arguments are required: title, --when, --dur",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-none-writes-no-recurrence": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"OneOff\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:15:00\"]\n"
+  },
+  "out": "added OneOff"
+ },
+ "life-life-add-stray-flag": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --bogus",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-tomorrow": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Lunch\", \"--startTime\", \"2026-12-11T12:00:00\", \"--endTime\", \"2026-12-11T13:00:00\"]\n"
+  },
+  "out": "added Lunch"
+ },
+ "life-life-add-tomorrow-at": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Call\", \"--startTime\", \"2026-12-11T15:00:00\", \"--endTime\", \"2026-12-11T15:30:00\"]\n"
+  },
+  "out": "added Call"
+ },
+ "life-life-add-two-cals": {
+  "code": 2,
+  "err": "life: add takes at most one --cal",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-add-weekdays-writes-recurrenceData": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Pushups\", \"--startTime\", \"2026-12-11T07:00:00\", \"--endTime\", \"2026-12-11T07:10:00\", \"--recurrenceData\", \"RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR\"]\n"
+  },
+  "out": "added Pushups"
+ },
+ "life-life-add-weekly-writes-recurrenceData": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Review\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T10:00:00\", \"--recurrenceData\", \"RRULE:FREQ=WEEKLY\"]\n"
+  },
+  "out": "added Review"
+ },
+ "life-life-add-zero-dur": {
+  "code": 2,
+  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --dur: must be above zero",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-approval-failure": {
+  "code": 1,
+  "err": "life: gwscli needs approval for list_calendars and stdin is closed; run `gwscli calendar list_calendars --pageSize 250` in a terminal to approve it, then retry",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-auth-failure": {
+  "code": 1,
+  "err": "life: gwscli needs auth; run `gwscli auth login --bundle=readonly` then `gwscli auth login calendar`",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-auth-failure-json": {
+  "code": 1,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": "{\"error\": \"gwscli needs auth; run `gwscli auth login --bundle=readonly` then `gwscli auth login calendar`\"}"
+ },
+ "life-life-bad-command": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: argument command: invalid choice: 'calendar' (choose from 'today', 'week', 'next', 'calendars', 'add', 'quick', 'search', 'delete', 'free', 'reschedule', 'tasks')",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-bad-frozen-clock": {
+  "code": 1,
+  "err": "life: bad LIFE_NOW 'not-a-time'",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-bad-timeout": {
+  "code": 1,
+  "err": "life: bad LIFE_TIMEOUT 'abc'",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-binary-without-exec-bit": {
+  "code": 1,
+  "err": "life: could not run gwscli: [Errno 13] Permission denied: '__TMP__/life/not-executable'",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-cal-without-value": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: argument --cal: expected one argument",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-calendars": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": "duskyelf@gmail.com  primary\nWork  work@group.calendar.google.com"
+ },
+ "life-life-calendars-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life calendars [-h] [--json]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output"
+ },
+ "life-life-calendars-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": "{\n \"calendars\": [\n  {\n   \"summary\": \"duskyelf@gmail.com\",\n   \"id\": \"primary\"\n  },\n  {\n   \"summary\": \"Work\",\n   \"id\": \"work@group.calendar.google.com\"\n  }\n ]\n}"
+ },
+ "life-life-calendars-with-cal": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --cal X",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-content-envelope": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-delete-empty-title": {
+  "code": 2,
+  "err": "life: delete needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life delete [-h] [--json] [--cal NAME] title\n\nDelete every event whose title contains TEXT, across the selected calendars\nwithin a year either side of today, without asking. The match is a case-\ninsensitive substring, so prefer a long exact title. Exits 1 when nothing\nmatches. gwscli can ask for approval on stdin for deletes; this tool keeps\nstdin closed, so an approval-gated delete fails with the command to run\ninstead.\n\npositional arguments:\n  title       substring of the event titles to delete\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-delete-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "{\"ok\": true, \"deleted\": 1, \"output\": \"deleted 1 event(s) matching stand\"}"
+ },
+ "life-life-delete-match": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "deleted 1 event(s) matching stand"
+ },
+ "life-life-delete-miss": {
+  "code": 1,
+  "err": "life: no events matching 'zzz'",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-double-dash-then-verb": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
+ },
+ "life-life-empty-cal": {
+  "code": 2,
+  "err": "life: --cal needs a name",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-empty-envelope": {
+  "code": 1,
+  "err": "life: gwscli failed",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-empty-list": {
+  "code": 2,
+  "err": "life: --list needs a name",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-empty-stderr": {
+  "code": 1,
+  "err": "life: gwscli failed",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-error-envelope": {
+  "code": 1,
+  "err": "life: gwscli blocked this by policy: 7 blocked by policy",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-error-object": {
+  "code": 1,
+  "err": "life: 500 boom",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-event-without-start": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "No start"
+ },
+ "life-life-event-without-summary": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10-2026-12-11"
+ },
+ "life-life-free": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 08:00-2026-12-10 10:00  free\n2026-12-10 10:30-2026-12-10 20:00  free"
+ },
+ "life-life-free-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life free [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-free-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": [\n  {\n   \"start\": \"2026-12-10 08:00\",\n   \"end\": \"2026-12-10 10:00\",\n   \"title\": \"free\",\n   \"calendar\": \"\",\n   \"id\": \"\",\n   \"repeats\": false,\n   \"series\": \"\"\n  },\n  {\n   \"start\": \"2026-12-10 10:30\",\n   \"end\": \"2026-12-10 20:00\",\n   \"title\": \"free\",\n   \"calendar\": \"\",\n   \"id\": \"\",\n   \"repeats\": false,\n   \"series\": \"\"\n  }\n ]\n}"
+ },
+ "life-life-free-nothing": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "no free slots today"
+ },
+ "life-life-free-overlap": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T08:00:00\", \"--endTime\", \"2026-12-10T20:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 08:00-2026-12-10 09:00  free\n2026-12-10 13:00-2026-12-10 20:00  free"
+ },
+ "life-life-frozen-clock-with-offset": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
+ },
+ "life-life-h": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
+ },
+ "life-life-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
+ },
+ "life-life-help-before-a-stray-word": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life today [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-json-array-body": {
+  "code": 1,
+  "err": "life: gwscli returned malformed JSON: expected an object",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-long-error": {
+  "code": 1,
+  "err": "life: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-malformed-json": {
+  "code": 1,
+  "err": "life: gwscli returned malformed JSON: Expecting value: line 1 column 1 (char 0)",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-malformed-json-brace": {
+  "code": 1,
+  "err": "life: gwscli returned malformed JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-malformed-json-keeps-error": {
+  "code": 1,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": "{\"error\": \"gwscli returned malformed JSON: Expecting value: line 1 column 1 (char 0)\"}"
+ },
+ "life-life-missing-binary": {
+  "code": 1,
+  "err": "life: could not run gwscli: [Errno 2] No such file or directory: '__TMP__/life/nowhere/gwscli'",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-missing-calendars-key": {
+  "code": 1,
+  "err": "life: gwscli returned no calendars: no calendars in the response",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-missing-events-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
+ },
+ "life-life-missing-taskLists-key": {
+  "code": 1,
+  "err": "life: gwscli returned no taskLists: no taskLists in the response",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-next": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 10:00  Standup  in 45m"
+ },
+ "life-life-next-all-day": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10  Holiday  now"
+ },
+ "life-life-next-empty": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "no upcoming events"
+ },
+ "life-life-next-empty-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": []\n}"
+ },
+ "life-life-next-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life next [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-next-in-days": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-12 18:00  Soon  in 2d8h"
+ },
+ "life-life-next-in-hours": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 11:30  Later  in 2h15m"
+ },
+ "life-life-next-zulu-time": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T09:15:00\", \"--endTime\", \"2026-12-17T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 09:30  Zulu  in 15m"
+ },
+ "life-life-no-GWSCLI": {
+  "code": 1,
+  "err": "life: gwscli is not installed; rebuild with `build`",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-no-GWSCLI-json": {
+  "code": 1,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "{\"error\": \"gwscli is not installed; rebuild with `build`\"}"
+ },
+ "life-life-no-command": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: the following arguments are required: command",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-paging": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\", \"--pageToken\", \"tok-1\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 10:00-2026-12-10 10:30  Standup\n2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-plain-stderr": {
+  "code": 1,
+  "err": "life: ValueError: boom",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-policy-block": {
+  "code": 1,
+  "err": "life: gwscli blocked this by policy: 403 ACTION_BLOCKED by DLP screening",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-quick-daily-writes-recurrenceData": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"yoga\", \"--startTime\", \"2026-12-10T18:00:00\", \"--endTime\", \"2026-12-10T18:30:00\", \"--recurrenceData\", \"RRULE:FREQ=DAILY\"]\n"
+  },
+  "out": "added yoga"
+ },
+ "life-life-quick-date": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Taxes\", \"--startTime\", \"2026-12-31T09:00:00\", \"--endTime\", \"2026-12-31T09:30:00\"]\n"
+  },
+  "out": "added Taxes"
+ },
+ "life-life-quick-date-and-time": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Lunch with Kim\", \"--startTime\", \"2026-12-11T12:00:00\", \"--endTime\", \"2026-12-11T12:30:00\"]\n"
+  },
+  "out": "added Lunch with Kim"
+ },
+ "life-life-quick-empty": {
+  "code": 2,
+  "err": "life: quick needs non-empty text",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-quick-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life quick [-h] [--json] [--cal NAME] text\n\nAdd an event from a guess. Reads a date, a time, today and tomorrow, plus\ndaily, weekdays, weekly, every day, every weekday and every week, which leave\nthe title; two kinds is a usage mistake.\n\npositional arguments:\n  text\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-quick-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"create_event\", \"--summary\", \"coffee\", \"--startTime\", \"2026-12-10T10:00:00\", \"--endTime\", \"2026-12-10T10:30:00\"]\n"
+  },
+  "out": "{\"ok\": true, \"id\": \"q3\", \"output\": \"added coffee\"}"
+ },
+ "life-life-quick-past-the-calendar": {
+  "code": 2,
+  "err": "life: quick cannot place 'buy milk 23:55' on the calendar",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-quick-two-repeats": {
+  "code": 2,
+  "err": "life: quick takes at most one repeat word",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-repeated-page-token": {
+  "code": 1,
+  "err": "life: gwscli repeated a page token; giving up",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\", \"--pageToken\", \"tok-1\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-all-day": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e2\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-20\", \"--endTime\", \"2026-12-21\", \"--allDay\"]\n"
+  },
+  "out": "moved Holiday to 2026-12-20"
+ },
+ "life-life-reschedule-all-day-past-the-calendar": {
+  "code": 2,
+  "err": "life: --when '9999-12-31' leaves no room for 'Holiday'",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-all-day-with-dur": {
+  "code": 2,
+  "err": "life: --dur does not apply to an all-day event",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-bad-when": {
+  "code": 2,
+  "err": "life: bad --when 'soon'; want \"YYYY-MM-DD[ HH:MM]\" or \"HH:MM\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-reschedule-bare-time": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:30:00\"]\n"
+  },
+  "out": "moved Standup to 2026-12-11 09:00"
+ },
+ "life-life-reschedule-day-keeps-clock": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T10:00:00\", \"--endTime\", \"2026-12-11T10:30:00\"]\n"
+  },
+  "out": "moved Standup to 2026-12-11 10:00"
+ },
+ "life-life-reschedule-dur": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T10:30:00\"]\n"
+  },
+  "out": "moved Standup to 2026-12-11 09:00"
+ },
+ "life-life-reschedule-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life reschedule [-h] --when WHEN [--dur DUR] [--series] [--json]\n                       [--cal NAME]\n                       title\n\nMove one event. TEXT is a case-insensitive substring; the earliest match from\ntoday on moves. One occurrence moves; --series patches the master so the\nseries re-times with its rule untouched. A timed event keeps its length unless\n--dur says otherwise, and keeps its time of day when --when names only a day.\nAn all-day event moves whole days, keeping how many. Exits 1 when nothing\nmatches.\n\npositional arguments:\n  title        substring of the event title to move\n\noptions:\n  -h, --help   show this help message and exit\n  --when WHEN  \"YYYY-MM-DD[ HH:MM]\", or \"HH:MM\" for today, tomorrow past it\n  --dur DUR    minutes\n  --series     move the whole series, not one occurrence\n  --json       print machine-readable output\n  --cal NAME   only this calendar; repeat for several"
+ },
+ "life-life-reschedule-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:30:00\"]\n"
+  },
+  "out": "{\"ok\": true, \"id\": \"e1\", \"output\": \"moved Standup to 2026-12-11 09:00\"}"
+ },
+ "life-life-reschedule-miss": {
+  "code": 1,
+  "err": "life: no events matching 'zzz' in the next year",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-missing-when": {
+  "code": 2,
+  "err": "usage: life reschedule [-h] --when WHEN [--dur DUR] [--series] [--json]\n                       [--cal NAME]\n                       title\nlife reschedule: error: the following arguments are required: --when",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-reschedule-series": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"series-1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T07:00:00\", \"--endTime\", \"2026-12-11T08:00:00\"]\n"
+  },
+  "out": "moved Gym to 2026-12-11 07:00"
+ },
+ "life-life-reschedule-series-on-one-event": {
+  "code": 2,
+  "err": "life: Standup does not repeat; move it without --series",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-timed": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"update_event\", \"--eventId\", \"e1\", \"--calendarId\", \"primary\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:30:00\"]\n"
+  },
+  "out": "moved Standup to 2026-12-11 09:00"
+ },
+ "life-life-reschedule-timed-past-the-calendar": {
+  "code": 2,
+  "err": "life: --when '9999-12-31 23:00' with --dur 120 runs past the calendar",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-reschedule-unreadable-start": {
+  "code": 1,
+  "err": "life: could not read the start of 'Broken'",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-search-empty-query": {
+  "code": 2,
+  "err": "life: search needs a non-empty query",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-search-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life search [-h] [--json] [--cal NAME] query\n\nSearch events. Without --cal this is the semantic primary-calendar search;\nwith --cal it matches the title substring across the chosen calendars.\n\npositional arguments:\n  query\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-search-miss": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"zzz\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-search-semantic": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"stand\"]\n"
+  },
+  "out": "2026-12-10 10:00-2026-12-10 10:30  Standup"
+ },
+ "life-life-search-semantic-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"stand\"]\n"
+  },
+  "out": "{\n \"events\": [\n  {\n   \"start\": \"2026-12-10 10:00\",\n   \"end\": \"2026-12-10 10:30\",\n   \"title\": \"Standup\",\n   \"calendar\": \"\",\n   \"id\": \"e1\",\n   \"repeats\": false,\n   \"series\": \"e1\"\n  }\n ]\n}"
+ },
+ "life-life-search-with-cal": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 10:00-2026-12-10 10:30  Standup"
+ },
+ "life-life-stray-word": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: extra",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-add-bad-due": {
+  "code": 2,
+  "err": "life: bad --due '31-12-2026'; want \"YYYY-MM-DD\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-add-bad-for": {
+  "code": 2,
+  "err": "life: bad --for 'soon'; want \"YYYY-MM-DD[ HH:MM]\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-add-bare": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"create_task\", \"--title\", \"Think\"]\n"
+  },
+  "out": "added Think"
+ },
+ "life-life-tasks-add-day-only": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"create_task\", \"--title\", \"Call bank\", \"--scheduledDate\", \"2026-12-12\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "added Call bank"
+ },
+ "life-life-tasks-add-due-only": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"create_task\", \"--title\", \"Taxes\", \"--taskListId\", \"list-1\", \"--deadlineDate\", \"2026-12-31\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "added Taxes"
+ },
+ "life-life-tasks-add-empty-title": {
+  "code": 2,
+  "err": "life: tasks add needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-add-for-and-due": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"create_task\", \"--title\", \"Renew passport\", \"--scheduledDate\", \"2026-12-12\", \"--scheduledTime\", \"10:00:00\", \"--deadlineDate\", \"2026-12-20\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "added Renew passport"
+ },
+ "life-life-tasks-add-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks add [-h] [--for WHEN] [--due DATE] [--list NAME] [--json]\n                      title\n\nAdd a to-do. --for names the day it is for, with an optional time that also\nreminds at that time; --due names the day it is due by. Both is fine: work on\nit Friday, done by Sunday.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --for WHEN   \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\"\n  --due DATE   YYYY-MM-DD\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
+ },
+ "life-life-tasks-add-missing-title": {
+  "code": 2,
+  "err": "usage: life tasks add [-h] [--for WHEN] [--due DATE] [--list NAME] [--json]\n                      title\nlife tasks add: error: the following arguments are required: title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-bad-job": {
+  "code": 2,
+  "err": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\nlife tasks: error: argument todo: invalid choice: 'frobnicate' (choose from 'list', 'add', 'complete', 'delete', 'reschedule')",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-complete": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"complete_task\", \"--taskId\", \"t2\"]\n"
+  },
+  "out": "completed 1 task(s) matching milk"
+ },
+ "life-life-tasks-complete-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks complete [-h] [--list NAME] [--json] title\n\nMark every open to-do whose title contains TEXT, case-insensitively, as done.\nExits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
+ },
+ "life-life-tasks-complete-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"complete_task\", \"--taskId\", \"t2\"]\n"
+  },
+  "out": "{\"ok\": true, \"completed\": 1, \"output\": \"completed 1 task(s) matching milk\"}"
+ },
+ "life-life-tasks-complete-miss": {
+  "code": 1,
+  "err": "life: no tasks matching 'zzz'",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-tasks-delete-done-repeating": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n[\"tasks\", \"delete_task\", \"--taskId\", \"t6\"]\n"
+  },
+  "out": "deleted 1 task(s) matching repeating"
+ },
+ "life-life-tasks-delete-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks delete [-h] [--list NAME] [--json] title\n\nDelete every to-do whose title contains TEXT, finished ones included. A\nrepeating to-do ends its series: the recurrence gets an end date, then this\noccurrence is deleted, because gwscli blocks whole-series deletes. A finished\noccurrence is deleted alone and its series keeps going, because the backend\ncannot end a series from a completed task. Exits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
+ },
+ "life-life-tasks-delete-miss": {
+  "code": 1,
+  "err": "life: no tasks matching 'zzz'",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-tasks-delete-plain": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n[\"tasks\", \"delete_task\", \"--taskId\", \"t2\"]\n"
+  },
+  "out": "deleted 1 task(s) matching milk"
+ },
+ "life-life-tasks-delete-repeating": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t6\", \"--updateSeries\", \"--recurrenceRule\", \"{\\\"endDate\\\": \\\"2026-12-10\\\"}\"]\n[\"tasks\", \"delete_task\", \"--taskId\", \"t6b\"]\n"
+  },
+  "out": "deleted 1 task(s) matching repeating and ended 1 repeating series"
+ },
+ "life-life-tasks-delete-series-writes-recurrenceRule": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t6\", \"--updateSeries\", \"--recurrenceRule\", \"{\\\"endDate\\\": \\\"2026-12-10\\\"}\"]\n[\"tasks\", \"delete_task\", \"--taskId\", \"t6b\"]\n"
+  },
+  "out": "deleted 1 task(s) matching repeating and ended 1 repeating series"
+ },
+ "life-life-tasks-h": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\n\npositional arguments:\n  {list,add,complete,delete,reschedule}\n    list                list open to-dos\n    add                 add a to-do\n    complete            mark to-dos done whose title contains the text\n    delete              delete to-dos whose title contains the text\n    reschedule          move the first to-do whose title contains the text\n\noptions:\n  -h, --help            show this help message and exit"
+ },
+ "life-life-tasks-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\n\npositional arguments:\n  {list,add,complete,delete,reschedule}\n    list                list open to-dos\n    add                 add a to-do\n    complete            mark to-dos done whose title contains the text\n    delete              delete to-dos whose title contains the text\n    reschedule          move the first to-do whose title contains the text\n\noptions:\n  -h, --help            show this help message and exit"
+ },
+ "life-life-tasks-list": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "2026-12-10  Repeating  [repeats]\n2026-12-11 09:00  Pay rent\ndue 2026-12-12  Buy milk\n-  Someday\n-  Sub thing"
+ },
+ "life-life-tasks-list-all": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n"
+  },
+  "out": "2026-12-10  Repeating  [repeats]\n2026-12-11 09:00  Pay rent\ndue 2026-12-12  Buy milk\n-  Someday\n-  Sub thing\n[x] -  done thing"
+ },
+ "life-life-tasks-list-empty": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "no tasks"
+ },
+ "life-life-tasks-list-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks list [-h] [--all] [--list NAME] [--json]\n\nList to-dos from every task list, or from one. Open to-dos come first in date\norder, then to-dos with only a deadline, then the rest, with sub-tasks after\nthe top-level ones and siblings in the app's order; finished ones come last\nwith --all.\n\noptions:\n  -h, --help   show this help message and exit\n  --all        include finished to-dos\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
+ },
+ "life-life-tasks-list-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "{\n \"tasks\": [\n  {\n   \"title\": \"Repeating\",\n   \"when\": \"2026-12-10\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t6\",\n   \"done\": false,\n   \"repeats\": true,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Pay rent\",\n   \"when\": \"2026-12-11 09:00\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t1\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Buy milk\",\n   \"when\": \"\",\n   \"due\": \"2026-12-12\",\n   \"list\": \"Default\",\n   \"id\": \"t2\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Someday\",\n   \"when\": \"\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t3\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Sub thing\",\n   \"when\": \"\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t4\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"t3\"\n  }\n ]\n}"
+ },
+ "life-life-tasks-list-one-list": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"taskListId\\\": \\\"list-2\\\"}\"]\n"
+  },
+  "out": "-  Eggs"
+ },
+ "life-life-tasks-list-with-cal": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --cal X",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-no-job": {
+  "code": 2,
+  "err": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\nlife tasks: error: the following arguments are required: todo",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-reschedule-bad-when": {
+  "code": 2,
+  "err": "life: bad --when 'soon'; want \"YYYY-MM-DD[ HH:MM]\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-reschedule-both": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t7\", \"--scheduledDate\", \"2026-12-15\", \"--deadlineDate\", \"2026-12-15\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "moved Both to 2026-12-15 and its deadline"
+ },
+ "life-life-tasks-reschedule-deadline": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t2\", \"--scheduledDate\", \"2026-12-15\", \"--scheduledTime\", \"08:00:00\", \"--deadlineDate\", \"2026-12-15\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "moved Buy milk's deadline to 2026-12-15, reminder at 08:00"
+ },
+ "life-life-tasks-reschedule-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life tasks reschedule [-h] --when WHEN [--list NAME] [--json] title\n\nMove one open to-do to a new day. A time keeps its clock time when --when\nnames only a day. A repeating to-do moves this occurrence, not the series.\nExits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --when WHEN  \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\"\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
+ },
+ "life-life-tasks-reschedule-miss": {
+  "code": 1,
+  "err": "life: no tasks matching 'zzz'",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-tasks-reschedule-missing-when": {
+  "code": 2,
+  "err": "usage: life tasks reschedule [-h] --when WHEN [--list NAME] [--json] title\nlife tasks reschedule: error: the following arguments are required: --when",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-tasks-reschedule-none": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t3\", \"--scheduledDate\", \"2026-12-15\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "{\"ok\": true, \"id\": \"t3\", \"output\": \"moved Someday to 2026-12-15\"}"
+ },
+ "life-life-tasks-reschedule-scheduled": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t1\", \"--scheduledDate\", \"2026-12-15\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "moved Pay rent to 2026-12-15"
+ },
+ "life-life-tasks-unknown-flag": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --bogus",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-today": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10-2026-12-11  Holiday\n2026-12-10 10:00-2026-12-10 10:30  Standup\n2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-today-empty": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
+ },
+ "life-life-today-empty-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": []\n}"
+ },
+ "life-life-today-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life today [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-today-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": [\n  {\n   \"start\": \"2026-12-10 10:00\",\n   \"end\": \"2026-12-10 10:30\",\n   \"title\": \"Standup\",\n   \"calendar\": \"duskyelf@gmail.com\",\n   \"id\": \"e1\",\n   \"repeats\": false,\n   \"series\": \"e1\"\n  },\n  {\n   \"start\": \"2026-12-10 18:00\",\n   \"end\": \"2026-12-10 19:00\",\n   \"title\": \"Gym\",\n   \"calendar\": \"duskyelf@gmail.com\",\n   \"id\": \"e3\",\n   \"repeats\": true,\n   \"series\": \"series-1\"\n  }\n ]\n}"
+ },
+ "life-life-two-titles-one-start": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 10:00-2026-12-10 11:00  Alpha\n2026-12-10 10:00-2026-12-10 11:00  Beta"
+ },
+ "life-life-unicode-title": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "{\n \"events\": [\n  {\n   \"start\": \"2026-12-10\",\n   \"end\": \"2026-12-11\",\n   \"title\": \"Caf\\u00e9 \\u2615 \\u2014 teammate\",\n   \"calendar\": \"duskyelf@gmail.com\",\n   \"id\": \"u1\",\n   \"repeats\": false,\n   \"series\": \"u1\"\n  }\n ]\n}"
+ },
+ "life-life-unknown-flag": {
+  "code": 2,
+  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --bogus",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-usage-mistake-with-json": {
+  "code": 2,
+  "err": "life: bad --when 'soon'; want \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\" or \"18:00\"",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-verb-cal-without-value": {
+  "code": 2,
+  "err": "usage: life today [-h] [--json] [--cal NAME]\nlife today: error: argument --cal: expected one argument",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-week": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10-2026-12-11  Holiday\n2026-12-10 10:00-2026-12-10 10:30  Standup\n2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-week-cal-by-id": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-week-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life week [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-week-one-cal": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10 10:00-2026-12-10 10:30  Standup"
+ },
+ "life-life-week-unknown-cal": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"Nope\"]\n"
+  },
+  "out": "2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-zero-timeout": {
+  "code": 1,
+  "err": "life: bad LIFE_TIMEOUT '0'",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-zone-from-localtime": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"create_task\", \"--title\", \"x\", \"--scheduledDate\", \"2026-12-12\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "added x"
+ },
+ "life-life-zone-with-colon": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"create_task\", \"--title\", \"x\", \"--scheduledDate\", \"2026-12-12\", \"--timeZone\", \"Asia/Kolkata\"]\n"
+  },
+  "out": "added x"
+ }
+}

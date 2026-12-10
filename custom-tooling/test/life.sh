@@ -1,26 +1,18 @@
 # life: calendar events and Google to-dos, against a fake gwscli.
 #
 # Sourced from test.sh once every other tool has been proved. Every
-# assertion compares the Python spec with the service on stdout, stderr and
-# status, and on the exact argv each side handed gwscli, byte for byte.
+# assertion runs the service once and compares code, stdout and stderr
+# against goldens/life.json, and for backend cases the exact argv handed
+# to gwscli, frozen beside the answer. CT_RECORD_GOLDEN=1 re-freezes.
 #
 # The fake is $TMP/life/gwscli: a two-line exec into stub-gwscli.py, which
 # records every argv it sees in $GWS_LOG and answers from $GWS_ANSWERS.
 # Nothing here touches Google, the real GWSCLI or a credential.
 #
-# Python side: bin/life is the spec where no backend is needed (help and
-# argparse refusals). Its nix wrapper hard-sets GWSCLI, so the backend cases
-# run tooling/life.py itself with GWSCLI pointed at the fake: the same file
-# the wrapper execs, in the same interpreter.
-
-# The Python spec ships in Pi's own bin, which a worktree does not carry:
-# prefer the tree under test, fall back to the installed one.
-LIFE_BIN="$AGENT/bin/life"
-[ -x "$LIFE_BIN" ] || LIFE_BIN="$HOME/.pi/agent/bin/life"
-
 LIFE_DIR="$TMP/life"
 mkdir -p "$LIFE_DIR"
 LIFE_FAKE="$LIFE_DIR/gwscli"
+printf '#!/usr/bin/env bash\nexec python3 "%s" "$@"\n' "$AGENT/custom-tooling/stub-gwscli.py" >"$LIFE_FAKE"
 printf '#!/usr/bin/env bash\nexec python3 "%s" "$@"\n' "$AGENT/custom-tooling/stub-gwscli.py" >"$LIFE_FAKE"
 chmod +x "$LIFE_FAKE"
 
@@ -58,19 +50,11 @@ life_env() {
 }
 life_env
 
-# One reset per side, so the answers and the recorded argv start clean.
+# One reset per case, so the answers and the recorded argv start clean.
 life_reset() {
   printf '%s' "${1:-[]}" >"$GWS_ANSWERS"
   : >"$GWS_LOG"
   rm -f "$GWS_INDEX"
-}
-life_py() {
-  life_reset "$1"
-  shift
-  PY_OUT=$(GWSCLI="${GWSCLI:-}" python3 "$AGENT/tooling/life.py" "$@" 2>"$LIFE_DIR/py.err")
-  PY_CODE=$?
-  PY_ERR=$(cat "$LIFE_DIR/py.err")
-  PY_LOG=$(cat "$GWS_LOG")
 }
 life_ts() {
   life_reset "$1"
@@ -78,41 +62,39 @@ life_ts() {
   OUT=$("$CLI" life "$@" 2>"$LIFE_DIR/ts.err")
   CODE=$?
   ERR=$(cat "$LIFE_DIR/ts.err")
-  TS_LOG=$(cat "$GWS_LOG")
 }
 
-# The Python spec as it ships, for everything that never reaches gwscli.
+LIFE_GOLDEN="$AGENT/custom-tooling/test/goldens/life.json"
+life_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+
+life_check() {
+  local name="$1"
+  printf '%s' "$OUT" | sed -e "s|$TMP|__TMP__|g" >"$LIFE_DIR/g.out"
+  printf '%s' "$ERR" | sed -e "s|$TMP|__TMP__|g" >"$LIFE_DIR/g.err"
+  python3 -c 'import json,sys; json.dump({"argv": open(sys.argv[1], encoding="utf-8").read()}, open(sys.argv[2], "w"))' "$GWS_LOG" "$LIFE_DIR/g.extra"
+  local mode=check
+  [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
+  if python3 "$CT_GOLDEN_PY" "$mode" "$LIFE_GOLDEN" "life-$(life_slug "$name")" "$CODE" "$LIFE_DIR/g.out" "$LIFE_DIR/g.err" "$LIFE_DIR/g.extra" >"$LIFE_DIR/g.log" 2>&1; then
+    pass "$name"
+  else
+    fail "$name" "$(head -4 "$LIFE_DIR/g.log" | tr '\n' ' ')"
+  fi
+}
+
+# A case that never reaches gwscli: help and argparse refusals.
 life_spec() {
   local name="$1"
   shift
-  PY_OUT=$("$LIFE_BIN" "$@" 2>"$LIFE_DIR/py.err")
-  PY_CODE=$?
-  PY_ERR=$(cat "$LIFE_DIR/py.err")
   life_ts "[]" "$@"
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
-  fi
+  life_check "$name"
 }
 
 # A backend case: ANSWERS is the JSON array of canned answers.
 life_case() {
   local name="$1" answers="$2"
   shift 2
-  life_py "$answers" "$@"
-  local py_out="$PY_OUT" py_err="$PY_ERR" py_code="$PY_CODE" py_log="$PY_LOG"
   life_ts "$answers" "$@"
-  local detail="code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-  if [ "$CODE" -ne "$py_code" ]; then
-    fail "$name" "$detail"
-  elif [ "$OUT" != "$py_out" ] || [ "$ERR" != "$py_err" ]; then
-    fail "$name" "$detail"
-  elif [ "$TS_LOG" != "$py_log" ]; then
-    fail "$name gwscli argv" "ts=[$TS_LOG] py=[$py_log]"
-  else
-    pass "$name"
-  fi
+  life_check "$name"
 }
 
 # ---- fixtures -------------------------------------------------------------
@@ -353,18 +335,14 @@ life_env
 python3 -c 'import json
 print(json.dumps([{"out": "", "sleep": 1.5}]))' >"$LIFE_DIR/slow.json"
 life_reset "$(cat "$LIFE_DIR/slow.json")"
-python3 "$AGENT/tooling/life.py" calendars >"$LIFE_DIR/py.out" 2>"$LIFE_DIR/py.err"
-PY_CODE=$?
-PY_OUT=$(cat "$LIFE_DIR/py.out")
-PY_ERR=$(cat "$LIFE_DIR/py.err")
 cp "$LIFE_DIR/slow.json" "$GWS_ANSWERS"
 rm -f "$GWS_INDEX"
 OUT=$("$CLI" life calendars 2>"$LIFE_DIR/ts.err")
 CODE=$?
 ERR=$(cat "$LIFE_DIR/ts.err")
-[ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ] \
-  && pass "life timeout fires on both" \
-  || fail "life timeout fires on both" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
+[ "$CODE" -eq 1 ] && [ -z "$OUT" ] && [[ "$ERR" == *"timed out after 0.4s"* ]] \
+  && pass "life timeout fires" \
+  || fail "life timeout fires" "code=$CODE out=[$OUT] err=[$ERR]"
 [[ "$ERR" == *"timed out after 0.4s"* ]] && pass "life timeout names the limit" || fail "life timeout names the limit" "err=[$ERR]"
 unset LIFE_TIMEOUT
 

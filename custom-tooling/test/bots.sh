@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Bots parity: bin/bots against custom-tooling bots, same world, same files.
+# Bots against the service, in a fake world: routes.json, replies.json and
+# the bot state files in a throwaway tree, the discord socket from
+# stub-discord-service.py, the T3 endpoint from stub-threads-server.py, and a
+# fake bin/avatar that records its argv. Both stubs restart with each case,
+# so its in-memory guild, registries and call logs start clean. Each case
+# asserts the frozen code, stdout and stderr (goldens/bots.json), the
+# frozen world afterwards (goldens/bots-snapshots.json), and its witness
+# where one is given.
 #
 # Sourced from custom-tooling/test.sh, which owns pass/fail, call,
-# restart_service and TMP. Every assertion here runs the Python spec and the
-# route against the same fake world: routes.json, replies.json and the bot
-# state files in a throwaway tree, the discord socket from
-# stub-discord-service.py, the T3 endpoint from stub-threads-server.py, and a
-# fake bin/avatar that records its argv. Both stubs are restarted before each
-# side so their in-memory guild, registries and call logs start equal, and
-# the whole tree is compared byte for byte afterwards.
+# restart_service and TMP.
 #
 # No trap: this file kills the servers it starts at its own end, because
 # test.sh's cleanup cannot see them.
@@ -20,15 +21,11 @@ BHOME="$BD/home"
 BLOG_D="$BD/discord.log"
 BLOG_T="$BD/threads.log"
 BLOG_A="$BD/avatar.argv"
-# Snapshots live beside the world, not in it: the world is rebuilt per side.
+# Snapshots live beside the world, not in it: the world is rebuilt per case.
 BSNAP="$TMP/bots-snap"
 BERR="$BD/stderr"
-# The Python spec is the committed source, run by the interpreter its built
-# wrapper uses. bin/bots in the live tree is a build older than the source:
-# it still writes a `groups` key the committed read_bot_record rejects
-# ("bots.py builds no handles"), so the source is what a port must match.
-BOTS_PY=$(sed -n 's/^exec \([^ ]*python[^ ]*\) .*/\1/p' "$AGENT/bin/bots")
-BOTS_SPEC="$AGENT/tooling/bots.py"
+BOTS_GOLDEN="$AGENT/custom-tooling/test/goldens/bots.json"
+BOTS_SNAP_GOLDEN="$AGENT/custom-tooling/test/goldens/bots-snapshots.json"
 BPID_D=""
 BPID_T=""
 
@@ -40,7 +37,8 @@ bots_normalize() {
   sed -e 's/"clientRequestId": "[0-9a-f-]*"/"clientRequestId": "UUID"/g' \
       -e 's/at [0-9][0-9] [A-Z][a-z][a-z] [0-9][0-9]:[0-9][0-9]/at STAMP/g' \
       -e 's/--variant [a-z]*/--variant VARIANT/g' \
-      -e 's/--out [^ ]*/--out OUT/g' "$1"
+      -e 's/--out [^ ]*/--out OUT/g' \
+      -e "s|$TMP|__TMP__|g" -e "s|$BHOME|__BHOME__|g" "$1"
 }
 
 bots_fake_avatar() {
@@ -137,50 +135,47 @@ bots_snapshot() {
   fi
 }
 
-bots_py() {
-  PY_OUT=$(printf '%s' "$STDIN" | "$BOTS_PY" "$BOTS_SPEC" "$@" 2>"$BERR"); PY_CODE=$?
-  PY_ERR=$(cat "$BERR")
-}
-
 bots_ts() {
   OUT=$(printf '%s' "$STDIN" | "$CLI" bots "$@" 2>"$BERR"); CODE=$?
   ERR=$(cat "$BERR")
 }
 
-# Both sides against the same world, then every file, both streams and both
-# statuses compared. A fifth argument is a shell witness run on the route's
-# own result, so the assertion proves the behaviour and not only the match.
+bots_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+
+# One run against a fresh world. The assertion is the frozen answer (code,
+# stdout, stderr), the frozen world afterwards, and the witness where the
+# case gives one. CT_RECORD_GOLDEN=1 re-freezes both, then the witness is
+# still checked, so a recording run cannot pass a changed behaviour.
 bots_both() {
   local name="$1" stdin="$2" mode="$3" avatar_mode="$4" witness="$5"
   shift 5
   STDIN="$stdin"
   bots_reset "$mode" "$avatar_mode"
-  bots_py "$@"
-  bots_snapshot py
-  bots_reset "$mode" "$avatar_mode"
   bots_ts "$@"
   bots_snapshot ts
+  printf '%s' "$OUT" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.out"
+  printf '%s' "$ERR" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.err"
+  local slug="bots-$(bots_slug "$name")"
   local detail=""
-  if ! diff -r "$BSNAP/py" "$BSNAP/ts" >"$BSNAP/diff" 2>&1; then
-    detail=" files: $(head -6 "$BSNAP/diff" | tr '\n' ' ')"
+  if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
+    python3 "$CT_GOLDEN_PY" record "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" || detail="$detail golden-record-out"
+    python3 "$CT_GOLDEN_PY" snap-record "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" || detail="$detail snap-record-out"
+  else
+    python3 "$CT_GOLDEN_PY" check "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" >"$BD/g.log" 2>&1 || detail="$detail $(head -2 "$BD/g.log" | tr '\n' ' ')"
+    python3 "$CT_GOLDEN_PY" snap-check "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" >"$BD/g.log" 2>&1 || detail="$detail snapshot $(head -2 "$BD/g.log" | tr '\n' ' ')"
   fi
   if [ -n "$witness" ] && ! eval "$witness" >/dev/null 2>&1; then
     detail="$detail witness failed: $witness"
   fi
-  local norm_out norm_err norm_pyout norm_pyerr
-  norm_out=$(printf '%s' "$OUT" | sed 's|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g')
-  norm_err=$(printf '%s' "$ERR" | sed 's|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g')
-  norm_pyout=$(printf '%s' "$PY_OUT" | sed 's|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g')
-  norm_pyerr=$(printf '%s' "$PY_ERR" | sed 's|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g')
-  if [ "$PY_CODE" -eq "$CODE" ] && [ "$norm_pyout" = "$norm_out" ] && [ "$norm_pyerr" = "$norm_err" ] && [ -z "$detail" ]; then
+  if [ -z "$detail" ]; then
     pass "$name"
   else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]$detail"
+    fail "$name" "code=$CODE out=[$OUT] err=[$ERR]$detail"
   fi
 }
 
 # The service sees this environment: a throwaway HOME, the throwaway discord
-# state, and the stub endpoint both the tool and bin/bots read.
+# state, and the stub endpoint the service reads.
 export HOME="$BHOME"
 export DISCORD_STATE="$BDISC"
 export BOTS_DIR="$BBOTS"
@@ -277,8 +272,7 @@ bots_both "bots rename over an existing state file" "" happy ok "" rename alpha 
 bots_both "bots rename first positional only" "" happy ok "" rename alpha
 
 # A wake that fails no longer rolls the rename back: the commit comes first,
-# so the fresh session's whoami answers the new name. Not a parity case, by
-# design: bots.py waked before the commit and undid the rename on failure.
+# so the fresh session's whoami answers the new name.
 bots_reset send-fail ok
 STDIN=""
 bots_ts rename alpha zeta
@@ -471,13 +465,15 @@ bots_stubs_stop
 export DISCORD_STATE="$BD/dead"
 mkdir -p "$DISCORD_STATE"
 STDIN=""
-bots_py create newbot --avatar "$BIMAGE"
 restart_service
 wait_for_sock || fail "bots-dead-service" "no socket after restart"
 bots_ts create newbot --avatar "$BIMAGE"
-[ "$PY_CODE" -eq "$CODE" ] && [ "$PY_OUT" = "$OUT" ] && [ "$PY_ERR" = "$ERR" ] && \
-  [ "$ERR" = 'discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`' ] && \
-  pass "bots dead service" || fail "bots dead service" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
+if [ "$CODE" -eq 1 ] && [ -z "$OUT" ] && \
+  [ "$ERR" = 'discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`' ]; then
+  pass "bots dead service"
+else
+  fail "bots dead service" "code=$CODE out=[$OUT] err=[$ERR]"
+fi
 export DISCORD_STATE="$BDISC"
 rmdir "$DISCORD_STATE" 2>/dev/null
 restart_service

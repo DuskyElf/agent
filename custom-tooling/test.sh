@@ -10,23 +10,13 @@ SVC="$AGENT/custom-tooling/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
 
-# bin/ is installed, not checked in, so a checkout has none of it and every
-# parity assertion would fail on a missing oracle. The suites reach these nine
-# in $AGENT/bin, so name the ones that are missing instead of failing once per
-# case on them. fetch stays off the list because the fetch suite resolves its
-# own wrapper, falling back to the main worktree's bin/. t3mcp is on the list
-# because it is the last wrapper that names the Python interpreter, and the
-# notify and discord suites read that line to run their Python oracles.
-BIN_ORACLES="bot-cli bots discord life search threads threads-notify-service t3mcp zk"
-_MISSING=""
-for _oracle in $BIN_ORACLES; do
-  _entry="$AGENT/bin/$_oracle"
-  if [ ! -x "$_entry" ] || [ -d "$_entry" ]; then _MISSING="$_MISSING $_oracle"; fi
-done
-if [ -n "$_MISSING" ]; then
-  printf 'custom-tooling: %s/bin is missing%s; link the installed bin/ into the checkout, or set CUSTOM_TOOLING_REPO to one that has it\n' "$AGENT" "$_MISSING" >&2
-  exit 2
-fi
+# The suites measure the service through its client CLI. Nothing here
+# compares against a second implementation: a case asserts the code,
+# stdout and stderr frozen in test/goldens/main.json, re-frozen with
+# CT_RECORD_GOLDEN=1. bin/ is installed, not checked in, and no suite
+# needs it, so a checkout runs as it stands.
+CT_GOLDEN="$AGENT/custom-tooling/test/goldens/main.json"
+CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.py"
 
 PASS=0
 FAIL=0
@@ -112,19 +102,36 @@ call zk list -n 5
 call zk --help
 [ $CODE -eq 0 ] && [[ "$OUT" == *"--match"* ]] && pass "zk --help" || fail "zk --help" "code=$CODE out=$OUT"
 
-# A command's stdout, stderr and status match the Python tool exactly.
-parity() {
-  local name="$1" tool="$2"
-  shift 2
-  local py_out py_err py_code
-  py_out=$("$AGENT/bin/$tool" "$@" 2>"$TMP/py-err"); py_code=$?
-  py_err=$(cat "$TMP/py-err")
-  call "$tool" "$@"
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
+# Run the service once and assert the frozen answer: the code, stdout and
+# stderr in goldens/main.json under the case name. ct_normalize blanks the
+# run's own tmp dir, repo path and stub port, which differ per run.
+ct_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+ct_normalize() {
+  local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g')
+  [ -n "${TPORT:-}" ] && exprs+=(-e "s|$TPORT|__TPORT__|g")
+  [ -n "${PORT:-}" ] && exprs+=(-e "s|$PORT|__PORT__|g")
+  sed "${exprs[@]}"
+}
+ct_golden() {
+  local slug="$1" name="$2" code="$3" out="$4" err="$5"
+  printf '%s' "$out" | ct_normalize >"$TMP/g.out"
+  printf '%s' "$err" | ct_normalize >"$TMP/g.err"
+  if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
+    python3 "$CT_GOLDEN_PY" record "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" || fail "$name" "golden record failed"
+    pass "$name"
+    return
+  fi
+  if python3 "$CT_GOLDEN_PY" check "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
     pass "$name"
   else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
+    fail "$name" "$(head -4 "$TMP/g.log" | tr '\n' ' ')"
   fi
+}
+ct_expect() {
+  local name="$1"
+  shift
+  call "$@"
+  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
 # The body is everything the main checkout's own routes are checked on, and it
@@ -136,7 +143,7 @@ run_body() {
 # zk refusal: a flag zk does not know, with zk's own status and stderr.
 call zk list --bogus-flag-xyz
 [ $CODE -ne 0 ] && [[ -n "$ERR" ]] && pass "zk refusal" || fail "zk refusal" "code=$CODE out=$OUT err=$ERR"
-parity "zk refusal matches python" zk list --bogus-flag-xyz
+ct_expect "zk refusal" zk list --bogus-flag-xyz
 
 # search happy path against the stub, pinned to tavily.
 call search --provider tavily "stub probe words" --limit 1
@@ -154,30 +161,26 @@ export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:$PORT/tavily-ok"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
-# search --help matches the Python tool exactly.
-PYTHON_HELP=$("$AGENT/bin/search" --help 2>&1)
-call search --help
-[ $CODE -eq 0 ] && [ "$OUT" = "$PYTHON_HELP" ] && pass "search --help matches python" || fail "search --help" "code=$CODE diff-out=$OUT"
+ct_expect "search --help" search --help
 
 # argparse answers -h anywhere, on stdout, with status 0.
-parity "search -h after a query" search "stub probe words" -h
+ct_expect "search -h after a query" search "stub probe words" -h
 
-# Usage refusals: same words, same stream, same status 2.
-parity "search bad limit parity" search "stub probe words" --limit 999
-parity "search missing limit value parity" search --limit
-parity "search unknown flag parity" search "stub probe words" --bogus
-parity "search bad freshness parity" search --freshness bogus "stub probe words"
-parity "search bad provider parity" search --provider nope "stub probe words"
+# Usage refusals: status 2, frozen words and stream.
+ct_expect "search bad limit" search "stub probe words" --limit 999
+ct_expect "search missing limit value" search --limit
+ct_expect "search unknown flag" search "stub probe words" --bogus
+ct_expect "search bad freshness" search --freshness bogus "stub probe words"
+ct_expect "search bad provider" search --provider nope "stub probe words"
 
-# search refusal: no keys file. The JSON error goes where Python puts it:
-# stdout, status 1. The service reads SEARCH_KEYS from its own environment,
+# search refusal: no keys file. The JSON error is on stdout, status 1. The service reads SEARCH_KEYS from its own environment,
 # so restart it bare.
 export SEARCH_KEYS="$TMP/keys-missing.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 call search "stub probe words"
 [ $CODE -ne 0 ] && [[ "$OUT$ERR" == *"no keys file at"* ]] && pass "search refusal" || fail "search refusal" "code=$CODE out=$OUT err=$ERR"
-parity "search refusal matches python" search "stub probe words"
+ct_expect "search refusal" search "stub probe words"
 export SEARCH_KEYS="$TMP/keys.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
@@ -202,7 +205,7 @@ call frobnicate
 call zk list -n 1
 [ $CODE -eq 0 ] && [[ "$OUT" == *"hello test note"* ]] && pass "daemon still answers" || fail "daemon survival" "code=$CODE out=$OUT err=$ERR"
 
-# bot-cli parity against bin/bot-cli through a stub discord service socket.
+# bot-cli through a stub discord service socket.
 # No network, no real tokens: the stub answers routes.channels, send, read
 # and reply.context, and send ids hash the text to prove verbatim arrival.
 DSTUB="$AGENT/custom-tooling/stub-discord-service.py"
@@ -222,67 +225,60 @@ send_id() {
   h=$(printf '%s' "$text" | sha1sum | cut -c1-8)
   printf 'm-%s-%s-%d' "$channel" "$h" "${#text}"
 }
-parity_stdin() {
+ct_expect_stdin() {
   local name="$1" words="$2"
   shift 2
-  local py_out py_code py_err
-  py_out=$(printf '%s' "$words" | "$AGENT/bin/bot-cli" "$@" 2>"$TMP/py-err"); py_code=$?
-  py_err=$(cat "$TMP/py-err")
   OUT=$(printf '%s' "$words" | "$CLI" bot-cli "$@" 2>"$TMP/stderr"); CODE=$?
   ERR=$(cat "$TMP/stderr")
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-  fi
+  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
 # list-channels: the bot's own channel first, then its groups by name.
 call bot-cli bots list-channels
 want_list=$(printf '%s\n' "#bot-manager bot bots" "#nick bot bots" "#dup group bots,aa" "#dup group bots,bb" "#ops group bots" "#taskie-bots group taskie,bots" "#zz group bots")
 [ $CODE -eq 0 ] && [ "$OUT" = "$want_list" ] && [ -z "$ERR" ] && pass "bot-cli list order" || fail "bot-cli list order" "code=$CODE out=[$OUT] err=[$ERR]"
-parity "bot-cli list parity" bot-cli bots list-channels
-parity "bot-cli list narrows to the actor" bot-cli taskie list-channels
-parity "bot-cli list unknown bot" bot-cli nope list-channels
+ct_expect "bot-cli list" bot-cli bots list-channels
+ct_expect "bot-cli list narrows to the actor" bot-cli taskie list-channels
+ct_expect "bot-cli list unknown bot" bot-cli nope list-channels
 
 # send happy path; the id hashes the text, so equality proves verbatim arrival.
-parity "bot-cli send happy" bot-cli bots bot-manager send hello
+ct_expect "bot-cli send happy" bot-cli bots bot-manager send hello
 call bot-cli bots bot-manager send hello
 [ "$OUT" = "$(send_id 100 hello)" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli send id" || fail "bot-cli send id" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # send with --reply-to: webhooks cannot reply, so both fall back to a quote plus link.
-parity "bot-cli send reply fallback" bot-cli bots bot-manager send hello --reply-to 999
+ct_expect "bot-cli send reply fallback" bot-cli bots bot-manager send hello --reply-to 999
 want_quote=$(printf '> source for 999\n^ %s\n\nhello' "$JUMP")
 call bot-cli bots bot-manager send hello --reply-to 999
 [ "$OUT" = "$(send_id 100 "$want_quote")" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli reply fallback shape" || fail "bot-cli reply fallback shape" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # Unreadable reply target: the link alone. Empty context: the reply unchanged.
-parity "bot-cli unreadable reply target" bot-cli bots bot-manager send hello --reply-to 111
+ct_expect "bot-cli unreadable reply target" bot-cli bots bot-manager send hello --reply-to 111
 want_unread=$(printf '^ %s\n\nhello' "$JUMP")
 call bot-cli bots bot-manager send hello --reply-to 111
 [ "$OUT" = "$(send_id 100 "$want_unread")" ] && [ $CODE -eq 0 ] && pass "bot-cli unreadable shape" || fail "bot-cli unreadable shape" "code=$CODE out=[$OUT]"
-parity "bot-cli empty reply context" bot-cli bots bot-manager send hello --reply-to 222
+ct_expect "bot-cli empty reply context" bot-cli bots bot-manager send hello --reply-to 222
 call bot-cli bots bot-manager send hello --reply-to 222
 [ "$OUT" = "$(send_id 100 hello)" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli empty context shape" || fail "bot-cli empty context shape" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # send with one --file.
 printf 'file body\n' >"$TMP/attach.txt"
-parity "bot-cli send one file" bot-cli bots bot-manager send --file "$TMP/attach.txt" "with file"
+ct_expect "bot-cli send one file" bot-cli bots bot-manager send --file "$TMP/attach.txt" "with file"
 
 # A message holding a backtick, a $ and a lone quote passes through as one argument.
 SPECIAL='the value is `abc` and $HOME stays plus lone '\'' quote'
-parity "bot-cli special chars" bot-cli bots bot-manager send "$SPECIAL"
+ct_expect "bot-cli special chars" bot-cli bots bot-manager send "$SPECIAL"
 call bot-cli bots bot-manager send "$SPECIAL"
 [ "$OUT" = "$(send_id 100 "$SPECIAL")" ] && pass "bot-cli special chars verbatim" || fail "bot-cli special chars verbatim" "out=[$OUT]"
 
 # send - reads stdin on both, minus one trailing newline.
-parity_stdin "bot-cli stdin" 'hello via stdin
+ct_expect_stdin "bot-cli stdin" 'hello via stdin
 ' bots bot-manager send -
-parity_stdin "bot-cli stdin keeps backticks and dollars" 'the value is `x` and $HOME is literal
+ct_expect_stdin "bot-cli stdin keeps backticks and dollars" 'the value is `x` and $HOME is literal
 ' bots bot-manager send -
-parity_stdin "bot-cli stdin multiline" 'first line\n\nthird line\n' bots bot-manager send -
-parity_stdin "bot-cli empty stdin refused" '' bots bot-manager send -
-parity_stdin "bot-cli empty stdin with file" '' bots bot-manager send - --file "$TMP/attach.txt"
+ct_expect_stdin "bot-cli stdin multiline" 'first line\n\nthird line\n' bots bot-manager send -
+ct_expect_stdin "bot-cli empty stdin refused" '' bots bot-manager send -
+ct_expect_stdin "bot-cli empty stdin with file" '' bots bot-manager send - --file "$TMP/attach.txt"
 STDIN_MSG=$(printf 'stdin keeps `ticks` and $dollars')
 OUT=$(printf '%s\n' "$STDIN_MSG" | "$CLI" bot-cli bots bot-manager send - 2>"$TMP/stderr"); CODE=$?
 [ "$OUT" = "$(send_id 100 "$STDIN_MSG")" ] && [ $CODE -eq 0 ] && pass "bot-cli stdin verbatim" || fail "bot-cli stdin verbatim" "code=$CODE out=[$OUT]"
@@ -293,54 +289,54 @@ OUT=$(printf '%s\n' "$STDIN_MSG" | "$CLI" bot-cli bots bot-manager send - 2>"$TM
 raw '{"command": "custom-tooling bot-cli bots bot-manager send -"}'
 [[ "$OUT" == *'"ok":false'* && "$OUT" == *'"exitCode":1'* && "$OUT" == *'bot-cli: - reads stdin, but the tool call carries none; pass the message as an argument'* ]] && pass "bot-cli dash without stdin refused" || fail "bot-cli dash without stdin refused" "out=[$OUT]"
 
-# The human CLI with an empty stdin and no --file refuses like the Python CLI.
+# The human CLI with an empty stdin and no --file refuses with the one line.
 OUT=$(printf '%s' '' | "$CLI" bot-cli bots bot-manager send - 2>"$TMP/stderr"); CODE=$?
 ERR=$(cat "$TMP/stderr")
 [ $CODE -eq 1 ] && [ "$OUT" = "" ] && [ "$ERR" = "discord: send needs a message or a file" ] && pass "bot-cli empty human stdin refused" || fail "bot-cli empty human stdin refused" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # read with defaults and with --limit/--before.
-parity "bot-cli read defaults" bot-cli bots bot-manager read
+ct_expect "bot-cli read defaults" bot-cli bots bot-manager read
 call bot-cli bots bot-manager read
 [ "$OUT" = "limit=10 before=" ] && [ "$ERR" = "discord: stub warning" ] && [ $CODE -eq 0 ] && pass "bot-cli read shape" || fail "bot-cli read shape" "code=$CODE out=[$OUT] err=[$ERR]"
-parity "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
+ct_expect "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
 call bot-cli bots bot-manager read --limit 5 --before 77
 [ "$OUT" = "limit=5 before=77" ] && pass "bot-cli read args reach the service" || fail "bot-cli read args" "out=[$OUT]"
 
 # Refusals: unknown bot, unknown channel, ambiguous name, over-long message.
-parity "bot-cli unknown bot" bot-cli nope bot-manager send hi
+ct_expect "bot-cli unknown bot" bot-cli nope bot-manager send hi
 call bot-cli nope bot-manager send hi
 [ $CODE -eq 1 ] && [ "$ERR" = "bot-cli: 'nope' is not in 'bot-manager'" ] && pass "bot-cli unknown bot shape" || fail "bot-cli unknown bot shape" "code=$CODE err=[$ERR]"
-parity "bot-cli unknown channel" bot-cli bots nowhere send hi
-parity "bot-cli unknown channel read" bot-cli bots nowhere read
-parity "bot-cli ambiguous name" bot-cli bots dup send hi
+ct_expect "bot-cli unknown channel" bot-cli bots nowhere send hi
+ct_expect "bot-cli unknown channel read" bot-cli bots nowhere read
+ct_expect "bot-cli ambiguous name" bot-cli bots dup send hi
 call bot-cli bots dup send hi
 [ "$OUT" = "$(send_id 200 hi)" ] && pass "bot-cli older channel wins" || fail "bot-cli older channel wins" "out=[$OUT]"
-parity "bot-cli stored name beats derived" bot-cli bots nick send hi
+ct_expect "bot-cli stored name beats derived" bot-cli bots nick send hi
 call bot-cli bots nick send hi
 [ "$OUT" = "$(send_id 300 hi)" ] && pass "bot-cli stored name wins" || fail "bot-cli stored name wins" "out=[$OUT]"
 LONGMSG=$(python3 -c 'print("x" * 2001)')
-parity "bot-cli over-long message" bot-cli bots bot-manager send "$LONGMSG"
+ct_expect "bot-cli over-long message" bot-cli bots bot-manager send "$LONGMSG"
 call bot-cli bots bot-manager send "$LONGMSG"
 [ $CODE -eq 1 ] && [ "$ERR" = "discord: message is 2001 characters, Discord takes 2000" ] && pass "bot-cli over-long shape" || fail "bot-cli over-long shape" "code=$CODE err=[$ERR]"
 
 # Usage mistakes: the same words, stream and status 2. Help on a verb works.
-parity "bot-cli no args" bot-cli
-parity "bot-cli one arg" bot-cli bots
-parity "bot-cli two args" bot-cli bots nowhere
-parity "bot-cli bad verb" bot-cli bots nowhere frobnicate
-parity "bot-cli --help alone" bot-cli --help
-parity "bot-cli send --help" bot-cli bots bot-manager send --help
-parity "bot-cli read --help" bot-cli bots bot-manager read --help
-parity "bot-cli send bad flag" bot-cli bots bot-manager send --bogus
-parity "bot-cli send stray limit" bot-cli bots bot-manager send - --limit 5
-parity "bot-cli read bad limit" bot-cli bots bot-manager read --limit 0
-parity "bot-cli read word limit" bot-cli bots bot-manager read --limit soon
-parity "bot-cli read missing limit" bot-cli bots bot-manager read --limit
-parity "bot-cli read extra positional" bot-cli bots bot-manager read --limit 5 extra
-parity "bot-cli read missing before" bot-cli bots bot-manager read --before
-parity "bot-cli send missing reply-to" bot-cli bots bot-manager send hi --reply-to
-parity "bot-cli send missing file" bot-cli bots bot-manager send hi --file
-parity "bot-cli send bad reply id" bot-cli bots bot-manager send hi --reply-to soon
+ct_expect "bot-cli no args" bot-cli
+ct_expect "bot-cli one arg" bot-cli bots
+ct_expect "bot-cli two args" bot-cli bots nowhere
+ct_expect "bot-cli bad verb" bot-cli bots nowhere frobnicate
+ct_expect "bot-cli --help alone" bot-cli --help
+ct_expect "bot-cli send --help" bot-cli bots bot-manager send --help
+ct_expect "bot-cli read --help" bot-cli bots bot-manager read --help
+ct_expect "bot-cli send bad flag" bot-cli bots bot-manager send --bogus
+ct_expect "bot-cli send stray limit" bot-cli bots bot-manager send - --limit 5
+ct_expect "bot-cli read bad limit" bot-cli bots bot-manager read --limit 0
+ct_expect "bot-cli read word limit" bot-cli bots bot-manager read --limit soon
+ct_expect "bot-cli read missing limit" bot-cli bots bot-manager read --limit
+ct_expect "bot-cli read extra positional" bot-cli bots bot-manager read --limit 5 extra
+ct_expect "bot-cli read missing before" bot-cli bots bot-manager read --before
+ct_expect "bot-cli send missing reply-to" bot-cli bots bot-manager send hi --reply-to
+ct_expect "bot-cli send missing file" bot-cli bots bot-manager send hi --file
+ct_expect "bot-cli send bad reply id" bot-cli bots bot-manager send hi --reply-to soon
 call bot-cli bots bot-manager send hi --reply-to soon
 [ $CODE -eq 1 ] && [ "$ERR" = "discord: reply_to must be a message id" ] && pass "bot-cli bad reply id shape" || fail "bot-cli bad reply id shape" "code=$CODE err=[$ERR]"
 
@@ -349,21 +345,18 @@ export DISCORD_STATE="$TMP/dead-discord"
 mkdir -p "$DISCORD_STATE"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-parity "bot-cli dead service" bot-cli bots bot-manager send hi
+ct_expect "bot-cli dead service" bot-cli bots bot-manager send hi
 call bot-cli bots bot-manager send hi
 [ $CODE -eq 1 ] && [ "$ERR" = 'discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`' ] && pass "bot-cli dead service shape" || fail "bot-cli dead service shape" "code=$CODE err=[$ERR]"
-parity "bot-cli dead service list" bot-cli bots list-channels
+ct_expect "bot-cli dead service list" bot-cli bots list-channels
 export DISCORD_STATE="$DISTATE"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 call bot-cli bots list-channels
 [ $CODE -eq 0 ] && [[ "$OUT" == *"#bot-manager bot bots"* ]] && pass "bot-cli service recovered" || fail "bot-cli service recovered" "code=$CODE out=$OUT"
 
-# atproto parity against a stub appview. atproto has no bin/ entry by
-# decision, so the Python side runs as `python3 tooling/atproto.py`; the
-# refresh itself runs through a driver that points the same module at the
-# stub and at a temp index, the same two redirections the service honors.
-# Nothing here touches the real index or the real keys.
+# atproto against a stub appview, at a temp index. Nothing here touches
+# the real index or the real keys.
 REAL_INDEX="$AGENT/notes/state/atproto-index.md"
 REAL_SUM=""
 [ -f "$REAL_INDEX" ] && REAL_SUM=$(sha1sum "$REAL_INDEX" | cut -d' ' -f1)
@@ -381,97 +374,52 @@ export ATPROTO_KEYS="$TMP/atproto.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
-# The Python refresh, pointed at the same stub and the same temp index.
-atproto_py() {
-  PY_OUT=$(ATPROTO_STUB_URL="http://127.0.0.1:$APORT/xrpc" ATPROTO_INDEX="$TMP/atproto-index.md" ATPROTO_KEYS_FILE="$TMP/atproto.env" AGENT="$AGENT" python3 - 2>"$TMP/py-err" <<'PYEOF'
-import os, sys
-sys.path.insert(0, os.path.join(os.environ["AGENT"], "tooling"))
-sys.dont_write_bytecode = True
-import atproto
-atproto.BASE_URL = os.environ["ATPROTO_STUB_URL"]
-atproto.INDEX_PATH = os.environ["ATPROTO_INDEX"]
-os.environ["ATPROTO_KEYS"] = os.environ["ATPROTO_KEYS_FILE"]
-sys.exit(atproto.main(["refresh"]))
-PYEOF
-); PY_CODE=$?
-  PY_ERR=$(cat "$TMP/py-err")
-}
-
-# The index the refresh rewrites matches apart from its moving stamp:
-# line 1 is the stamp, line 3 is the generated time, the rest is exact.
-atproto_files_match() {
-  local first="$1" second="$2" name="$3"
-  local stamp='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]05:30 [|] public reads: .* [|] not read: .*likes, colibri$'
-  head -n 1 "$first" | grep -Eq "$stamp" || { fail "$name" "first stamp off: $(head -n 1 "$first")"; return; }
-  head -n 1 "$second" | grep -Eq "$stamp" || { fail "$name" "second stamp off: $(head -n 1 "$second")"; return; }
-  if cmp -s <(tail -n +4 "$first") <(tail -n +4 "$second"); then
-    pass "$name"
-  else
-    fail "$name" "body differs past the stamp"
-  fi
-}
-
-atproto_parity() {
+# One refresh against the stub, asserted against the frozen answer. On
+# success the rewritten index is checked too: line 1 carries the stamp
+# (matched by pattern) and the body past line 3 is frozen exactly.
+atproto_refresh_check() {
   local name="$1" want_mode="$2"
   printf '%s\n' "$want_mode" >"$AMODE"
   rm -f "$TMP/atproto-index.md"
-  atproto_py
-  local py_code="$PY_CODE" py_out="$PY_OUT" py_err="$PY_ERR"
-  [ -f "$TMP/atproto-index.md" ] && cp "$TMP/atproto-index.md" "$TMP/atproto-py.md" || rm -f "$TMP/atproto-py.md"
-  rm -f "$TMP/atproto-index.md"
   call atproto refresh
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-    return
-  fi
-  if [ "$py_code" -eq 0 ]; then
-    [ -f "$TMP/atproto-index.md" ] && cp "$TMP/atproto-index.md" "$TMP/atproto-ts.md" || rm -f "$TMP/atproto-ts.md"
-    if [ -f "$TMP/atproto-py.md" ] && [ -f "$TMP/atproto-ts.md" ]; then
-      atproto_files_match "$TMP/atproto-py.md" "$TMP/atproto-ts.md" "$name file"
+  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
+  if [ "$CODE" -eq 0 ]; then
+    local stamp='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]05:30 [|] public reads: .* [|] not read: .*likes, colibri$'
+    tail -n +4 "$TMP/atproto-index.md" >"$TMP/g.out"
+    : >"$TMP/g.err"
+    if head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp" &&
+      python3 "$CT_GOLDEN_PY" check "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
+      pass "$name file"
+    elif [ -n "${CT_RECORD_GOLDEN:-}" ] && head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp"; then
+      python3 "$CT_GOLDEN_PY" record "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err"
+      pass "$name file"
     else
-      fail "$name file" "missing index copy"
+      fail "$name file" "stamp or body past line 3 differs, or index missing"
     fi
   else
     [ ! -f "$TMP/atproto-index.md" ] && pass "$name keeps the old file" || fail "$name keeps the old file" "index was written on failure"
   fi
 }
 
-# Python CLI parity without the network: --help and usage refusals.
-atproto_cli_parity() {
-  local name="$1"
-  shift
-  local py_out py_err py_code
-  py_out=$(python3 "$AGENT/tooling/atproto.py" "$@" 2>"$TMP/py-err"); py_code=$?
-  py_err=$(cat "$TMP/py-err")
-  call atproto "$@"
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-  fi
-}
+# CLI surface without the network: --help and usage refusals, frozen.
+ct_expect "atproto --help" atproto --help
+ct_expect "atproto refresh --help" atproto refresh --help
+ct_expect "atproto no args" atproto
+ct_expect "atproto bad verb" atproto likes
+ct_expect "atproto refresh extra arg" atproto refresh extra
+atproto_refresh_check "atproto refresh happy" happy
+atproto_refresh_check "atproto one feed error" feed-error
+atproto_refresh_check "atproto own feed error" own-fail
+atproto_refresh_check "atproto profile unread" profile-fail
+atproto_refresh_check "atproto follows refuse" follows-fail
 
-atproto_cli_parity "atproto --help" --help
-atproto_cli_parity "atproto refresh --help" refresh --help
-atproto_cli_parity "atproto no args"
-atproto_cli_parity "atproto bad verb" likes
-atproto_cli_parity "atproto refresh extra arg" refresh extra
-atproto_parity "atproto refresh happy" happy
-atproto_parity "atproto one feed error" feed-error
-atproto_parity "atproto own feed error" own-fail
-atproto_parity "atproto profile unread" profile-fail
-atproto_parity "atproto follows refuse" follows-fail
-
-# The handle comes from the keys file on both, and the secret never leaks
-# into stdout, stderr or the index.
+# The handle comes from the keys file, and the secret never leaks into
+# stdout, stderr or the index.
 printf 'BSKY_HANDLE=other.test\nBSKY_APP_PASSWORD=supersecret-value-xyz\n' >"$TMP/atproto.env"
 printf 'happy\n' >"$AMODE"
 rm -f "$TMP/atproto-index.md"
-atproto_py
 call atproto refresh
-[ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ] && pass "atproto handle parity" || fail "atproto handle parity" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT]"
+ct_golden "main-atproto-handle" "atproto handle" "$CODE" "$OUT" "$ERR"
 if [[ "$OUT$ERR" == *"supersecret"* ]] || { [ -f "$TMP/atproto-index.md" ] && grep -q "supersecret" "$TMP/atproto-index.md"; }; then
   fail "atproto secret stays out" "secret leaked"
 else
@@ -479,14 +427,13 @@ else
 fi
 [[ "$OUT" == *"wrote"* ]] && pass "atproto other handle runs" || fail "atproto other handle runs" "out=[$OUT]"
 
-# An unreadable keys file warns and the pass still runs, on both.
+# An unreadable keys file warns and the pass still runs.
 rm -f "$TMP/atproto.env"
 mkdir -p "$TMP/atproto.env"
 printf 'happy\n' >"$AMODE"
 rm -f "$TMP/atproto-index.md"
-atproto_py
 call atproto refresh
-[ "$CODE" -eq 0 ] && [ "$PY_CODE" -eq 0 ] && [[ "$ERR" == *"atproto"*"cannot read"* ]] && [[ "$PY_ERR" == *"atproto"*"cannot read"* ]] && pass "atproto unreadable keys warns" || fail "atproto unreadable keys warns" "code=$CODE/$PY_CODE err=[$ERR] pyerr=[$PY_ERR]"
+[ "$CODE" -eq 0 ] && [[ "$ERR" == *"atproto"*"cannot read"* ]] && pass "atproto unreadable keys warns" || fail "atproto unreadable keys warns" "code=$CODE err=[$ERR]"
 rm -rf "$TMP/atproto.env"
 printf 'BSKY_HANDLE=duskyelf.com\n' >"$TMP/atproto.env"
 
@@ -497,12 +444,10 @@ else
   [ ! -f "$REAL_INDEX" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index appeared"
 fi
 
-# threads parity against a stub MCP endpoint. bin/threads and the route run
-# the same commands against the same stub URL: the tool reads a throwaway
-# config file under a throwaway HOME, while the service prefers the
-# thread's own T3_MCP_URL and T3_MCP_BEARER_TOKEN from its environment.
-# Both carry a fake bearer the test makes up; no assertion echoes it, and
-# neither touches the real token or the real index.
+# threads ps and read against a stub MCP endpoint. The service reads a
+# throwaway config file under a throwaway HOME and prefers its own
+# T3_MCP_URL and T3_MCP_BEARER_TOKEN from its environment. The bearer is
+# fake and no assertion echoes it; nothing touches the real token or index.
 TSTUB="$AGENT/custom-tooling/stub-threads-server.py"
 TPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 TMODE="$TMP/threads-mode"
@@ -520,105 +465,91 @@ export HOME="$THREADS_HOME"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
-threads_parity() {
+ct_threads() {
   local name="$1"
   shift
-  local py_out py_code py_err
-  py_out=$("$AGENT/bin/threads" "$@" 2>"$TMP/py-err"); py_code=$?
-  py_err=$(cat "$TMP/py-err")
   call threads "$@"
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-  fi
+  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
-threads_parity_stdin() {
+ct_threads_stdin() {
   local name="$1" words="$2"
   shift 2
-  local py_out py_code py_err
-  py_out=$(printf '%s' "$words" | "$AGENT/bin/threads" "$@" 2>"$TMP/py-err"); py_code=$?
-  py_err=$(cat "$TMP/py-err")
   OUT=$(printf '%s' "$words" | "$CLI" threads "$@" 2>"$TMP/stderr"); CODE=$?
   ERR=$(cat "$TMP/stderr")
-  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
-  fi
+  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
-# Usage and help: same words, same stream, same status.
-threads_parity "threads --help" --help
-threads_parity "threads ps --help" ps --help
-threads_parity "threads read --help" read --help
-threads_parity "threads bare" 
-threads_parity "threads bad verb" frobnicate
-threads_parity "threads ps --bogus" ps --bogus
-threads_parity "threads ps extra" ps extra
-threads_parity "threads ps bad limit" ps --limit 0
-threads_parity "threads ps word limit" ps --limit soon
-threads_parity "threads ps missing limit" ps --limit
-threads_parity "threads read no id" read
-threads_parity "threads read empty id" read ""
-threads_parity "threads read bad limit" read AAA11111 --limit 0
-threads_parity "threads read past page" read AAA11111 --limit 101
-threads_parity "threads read word limit" read AAA11111 --limit soon
-threads_parity "threads read bad full" read AAA11111 --full 0
-threads_parity "threads read past cap" read AAA11111 --full 20001
-threads_parity "threads read word full" read AAA11111 --full soon
+# Usage and help: frozen words, stream and status.
+ct_threads "threads --help" --help
+ct_threads "threads ps --help" ps --help
+ct_threads "threads read --help" read --help
+ct_threads "threads bare" 
+ct_threads "threads bad verb" frobnicate
+ct_threads "threads ps --bogus" ps --bogus
+ct_threads "threads ps extra" ps extra
+ct_threads "threads ps bad limit" ps --limit 0
+ct_threads "threads ps word limit" ps --limit soon
+ct_threads "threads ps missing limit" ps --limit
+ct_threads "threads read no id" read
+ct_threads "threads read empty id" read ""
+ct_threads "threads read bad limit" read AAA11111 --limit 0
+ct_threads "threads read past page" read AAA11111 --limit 101
+ct_threads "threads read word limit" read AAA11111 --limit soon
+ct_threads "threads read bad full" read AAA11111 --full 0
+ct_threads "threads read past cap" read AAA11111 --full 20001
+ct_threads "threads read word full" read AAA11111 --full soon
 
 # ps happy paths: rows, widths, schedule cells and the settled switch.
-threads_parity "threads ps" ps
-threads_parity "threads ps --search" ps --search Unsettled
-threads_parity "threads ps search miss" ps --search zzz-no-match
-threads_parity "threads ps --include-settled" ps --include-settled
-threads_parity "threads ps --limit" ps --limit 2
-threads_parity "threads ps --json" ps --json
-threads_parity "threads ps abbrev flag" ps --proj Test
-threads_parity "threads ps negative limit" ps --limit -5
+ct_threads "threads ps" ps
+ct_threads "threads ps --search" ps --search Unsettled
+ct_threads "threads ps search miss" ps --search zzz-no-match
+ct_threads "threads ps --include-settled" ps --include-settled
+ct_threads "threads ps --limit" ps --limit 2
+ct_threads "threads ps --json" ps --json
+ct_threads "threads ps abbrev flag" ps --proj Test
+ct_threads "threads ps negative limit" ps --limit -5
 
 # ps project paths: one machine answers, neither does, and empty is usage.
-threads_parity "threads ps one project" ps --project "Test Project"
-threads_parity "threads ps bad project" ps --project Nope
-threads_parity "threads ps bad project json" ps --project Nope --json
-threads_parity "threads ps empty project" ps --project ""
+ct_threads "threads ps one project" ps --project "Test Project"
+ct_threads "threads ps bad project" ps --project Nope
+ct_threads "threads ps bad project json" ps --project Nope --json
+ct_threads "threads ps empty project" ps --project ""
 
 # read paths: defaults, limits, tool-call filtering and the char cap.
-threads_parity "threads read" read AAA11111
-threads_parity "threads read --limit" read AAA11111 --limit 3
-threads_parity "threads read --no-toolcalls" read AAA11111 --no-toolcalls
-threads_parity "threads read filtered --limit" read AAA11111 --no-toolcalls --limit 3
-threads_parity "threads read --full" read AAA11111 --full
-threads_parity "threads read --full=C" read AAA11111 --full=100
-threads_parity "threads read --json" read AAA11111 --json
-threads_parity "threads read filtered --json" read AAA11111 --no-toolcalls --json
-threads_parity "threads read machine prefix" read homelab/AAA11111
-threads_parity "threads read other machine" read asus/ASUS1111
-threads_parity "threads read bad machine" read foo/bar
-threads_parity "threads read ambiguous" read DEADBEEF
-threads_parity "threads read missing" read zzz999
-threads_parity_stdin "threads read stdin" 'AAA11111' read -
+ct_threads "threads read" read AAA11111
+ct_threads "threads read --limit" read AAA11111 --limit 3
+ct_threads "threads read --no-toolcalls" read AAA11111 --no-toolcalls
+ct_threads "threads read filtered --limit" read AAA11111 --no-toolcalls --limit 3
+ct_threads "threads read --full" read AAA11111 --full
+ct_threads "threads read --full=C" read AAA11111 --full=100
+ct_threads "threads read --json" read AAA11111 --json
+ct_threads "threads read filtered --json" read AAA11111 --no-toolcalls --json
+ct_threads "threads read machine prefix" read homelab/AAA11111
+ct_threads "threads read other machine" read asus/ASUS1111
+ct_threads "threads read bad machine" read foo/bar
+ct_threads "threads read ambiguous" read DEADBEEF
+ct_threads "threads read missing" read zzz999
+ct_threads_stdin "threads read stdin" 'AAA11111' read -
 
-# A linked machine that does not answer: the same stderr line on both, and
-# the other machine's rows still print. The stub reports the failure as a
+# A linked machine that does not answer: one stderr line, and the other
+# machine's rows still print. The stub reports the failure as a
 # tool error, the way homelab reports an unreachable peer.
 printf 'asus-down\n' >"$TMODE"
-threads_parity "threads ps asus down" ps
-threads_parity "threads ps asus down json" ps --json
-threads_parity "threads read home when asus down" read AAA11111
-threads_parity "threads read asus down" read asus/ASUS1111
+ct_threads "threads ps asus down" ps
+ct_threads "threads ps asus down json" ps --json
+ct_threads "threads read home when asus down" read AAA11111
+ct_threads "threads read asus down" read asus/ASUS1111
 
 # No link at all: the not-linked row and stderr line, answered by homelab.
 printf 'unlinked\n' >"$TMODE"
-threads_parity "threads ps unlinked" ps
-threads_parity "threads read unlinked" read asus/ASUS1111
+ct_threads "threads ps unlinked" ps
+ct_threads "threads read unlinked" read asus/ASUS1111
 
-# Nothing answers: exit 1 on both, with both error lines.
+# Nothing answers: exit 1, with both error lines.
 printf 'all-down\n' >"$TMODE"
-threads_parity "threads ps all down" ps
-threads_parity "threads ps all down json" ps --json
+ct_threads "threads ps all down" ps
+ct_threads "threads ps all down json" ps --json
 printf 'happy\n' >"$TMODE"
 
 }

@@ -1,0 +1,252 @@
+{
+ "fetch-fetch-403-names-the-browser": {
+  "code": 1,
+  "err": "fetch: HTTP 403 Forbidden; retry with --crawl4ai for a rendered page\n",
+  "out": ""
+ },
+ "fetch-fetch-404-stays-quiet-about-the-browser": {
+  "code": 1,
+  "err": "fetch: HTTP 404 Not Found\n",
+  "out": ""
+ },
+ "fetch-fetch-browser-error-is-one-line": {
+  "code": 1,
+  "err": "fetch: RuntimeError: ConnectionError: refused\n",
+  "out": ""
+ },
+ "fetch-fetch-browser-read": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"# Rendered\\n\\nBody from the browser.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"crawl4ai\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-browser-redirect-to-private": {
+  "code": 1,
+  "err": "fetch: redirect to a non-public address: __FLOCAL__/private\n",
+  "out": ""
+ },
+ "fetch-fetch-empty-page-names-the-browser": {
+  "code": 1,
+  "err": "fetch: no text at http://[__FGLOBAL__]:__FPORT__/empty; retry with --crawl4ai for a rendered page\n",
+  "out": ""
+ },
+ "fetch-fetch-end-of-options": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be an absolute http or https URL\n",
+  "out": ""
+ },
+ "fetch-fetch-follows-a-redirect": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/hop\",\n \"status\": 200,\n \"text\": \"# Kernel notes\\n\\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\n## Build\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\\n\\n- alpha\\n- beta\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-guard-calls": {
+  "code": 0,
+  "err": "",
+  "out": "{\"call\": \"BrowserConfig\", \"kwargs\": {\"extra_args\": \"list\", \"headless\": true, \"ignore_https_errors\": false, \"verbose\": false}}\n{\"call\": \"CrawlerRunConfig\", \"kwargs\": {\"cache_mode\": \"bypass\", \"page_timeout\": 60000, \"screenshot\": false, \"screenshot_wait_for\": null, \"verbose\": false, \"wait_for_images\": false, \"wait_until\": \"networkidle\"}}\n{\"call\": \"Strategy\", \"kwargs\": {\"browser_config\": \"BrowserConfig\"}}\n{\"call\": \"add_init_script\", \"script\": \"if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new Error('service workers are disabled')); }\"}\n{\"calls\": [{\"fetch\": null, \"headers\": null}, {\"fulfill\": true, \"response\": true, \"status\": null}], \"route\": \"http://[__FGLOBAL__]:__FPORT__/article\"}\n"
+ },
+ "fetch-fetch-h": {
+  "code": 0,
+  "err": "",
+  "out": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\n\nRead one page and print its text.\n\npositional arguments:\n  url\n\noptions:\n  -h, --help     show this help message and exit\n  --json         print the fetch object\n  --crawl4ai     render the page in Chromium instead of reading the HTML\n  --images       save a screenshot and images\n  --query QUERY  keep only the part that answers this\n  --out OUT      write artifacts here instead of a run directory, reused as-is\n"
+ },
+ "fetch-fetch-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\n\nRead one page and print its text.\n\npositional arguments:\n  url\n\noptions:\n  -h, --help     show this help message and exit\n  --json         print the fetch object\n  --crawl4ai     render the page in Chromium instead of reading the HTML\n  --images       save a screenshot and images\n  --query QUERY  keep only the part that answers this\n  --out OUT      write artifacts here instead of a run directory, reused as-is\n"
+ },
+ "fetch-fetch-images": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"# Rendered\\n\\nText.\",\n \"text_file\": \"__FTMP__/out-images/text.md\",\n \"images\": [\n  \"__FTMP__/out-images/image-01.png\",\n  \"__FTMP__/out-images/image-02.png\"\n ],\n \"screenshot\": \"__FTMP__/out-images/screenshot.png\",\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"crawl4ai\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-images-without-crawl4ai": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: --images needs --crawl4ai, because only the browser takes a screenshot\n",
+  "out": ""
+ },
+ "fetch-fetch-javascript-shell-note": {
+  "code": 0,
+  "err": "fetch: trafilatura read 73 characters from 158 bytes; retry with --crawl4ai for a rendered page if the page builds its text with JavaScript\n",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/jsshell\",\n \"status\": 200,\n \"text\": \"For full functionality of this site it is necessary to enable JavaScript.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": \"trafilatura read 73 characters from 158 bytes; retry with --crawl4ai for a rendered page if the page builds its text with JavaScript\"\n}\n"
+ },
+ "fetch-fetch-json-body-as-it-is": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/json\",\n \"status\": 200,\n \"text\": \"{\\\"answer\\\": 42}\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"raw\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-json-with-a-value": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: argument --json: ignored explicit argument '1'\n",
+  "out": ""
+ },
+ "fetch-fetch-long-reason-is-one-line": {
+  "code": 1,
+  "err": "fetch: HTTP 400 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n",
+  "out": ""
+ },
+ "fetch-fetch-loopback-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be a public http or https address (it did not resolve, or resolved to a private one)\n",
+  "out": ""
+ },
+ "fetch-fetch-model-request": {
+  "code": 0,
+  "err": "",
+  "out": "{\"path\": \"/llm/chat/completions\", \"auth\": \"Bearer stub-key\", \"session\": \"UUID\", \"user_agent\": \"fetch/1 (+pi agent)\", \"body\": {\"model\": \"fake-free\", \"messages\": [{\"role\": \"system\", \"content\": \"You extract the parts of a web page that answer the user's question. Return only the extracted page content as markdown, with no commentary. If nothing answers the question, return an empty string.\"}, {\"role\": \"user\", \"content\": \"Question: Building\\n\\nPage (http://[__FGLOBAL__]:__FPORT__/article):\\n\\n# Kernel notes\\n\\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\n## Build\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\\n\\n- alpha\\n- beta\"}], \"temperature\": 0}}\n"
+ },
+ "fetch-fetch-negative-number-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be an absolute http or https URL\n",
+  "out": ""
+ },
+ "fetch-fetch-no-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: the following arguments are required: url\n",
+  "out": ""
+ },
+ "fetch-fetch-non-http-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be an absolute http or https URL\n",
+  "out": ""
+ },
+ "fetch-fetch-out-dir": {
+  "code": 0,
+  "err": "",
+  "out": "# Kernel notes\n\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\n\n## Build\n\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\n\n- alpha\n- beta\n"
+ },
+ "fetch-fetch-pdf-refused": {
+  "code": 1,
+  "err": "fetch: the response is application/pdf, not text\n",
+  "out": ""
+ },
+ "fetch-fetch-percent-encodes-a-non-ASCII-path": {
+  "code": 0,
+  "err": "",
+  "out": "# Kernel notes\n\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\n\n## Build\n\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\n\n- alpha\n- beta\n"
+ },
+ "fetch-fetch-percent-encodes-a-space": {
+  "code": 0,
+  "err": "",
+  "out": "# Kernel notes\n\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\n\n## Build\n\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\n\n- alpha\n- beta\n"
+ },
+ "fetch-fetch-plain-read": {
+  "code": 0,
+  "err": "",
+  "out": "# Kernel notes\n\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\n\n## Build\n\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\n\n- alpha\n- beta\n"
+ },
+ "fetch-fetch-plain-read-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"# Kernel notes\\n\\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\n## Build\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\\n\\n- alpha\\n- beta\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-private-socket-and-private-request": {
+  "code": 0,
+  "err": "",
+  "out": "# Rendered\n\nText.\n"
+ },
+ "fetch-fetch-private-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be a public http or https address (it did not resolve, or resolved to a private one)\n",
+  "out": ""
+ },
+ "fetch-fetch-query-answers-from-the-model": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"stub answer\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"llm\",\n \"llm\": \"opencode-go/fake-free\",\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-empty": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"# Kernel notes\\n\\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\n## Build\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\\n\\n- alpha\\n- beta\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-empty-answer": {
+  "code": 0,
+  "err": "fetch: opencode-go/fake-free: empty answer\n",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"Building the image takes one pass over the configuration and does not touch the network when every source is already in the store.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"keyword\",\n \"llm\": null,\n \"llm_error\": \"opencode-go/fake-free: empty answer\",\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-keyword-fallback": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"The kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"keyword\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-keyword-miss": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"# Kernel notes\\n\\nThe kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\\n\\n## Build\\n\\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\\n\\n- alpha\\n- beta\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-no-models": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"Building the image takes one pass over the configuration and does not touch the network when every source is already in the store.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"keyword\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-refused-key": {
+  "code": 0,
+  "err": "fetch: opencode-go/fake-free: HTTP 401 {\"error\":\"refused\"}\n",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"Building the image takes one pass over the configuration and does not touch the network when every source is already in the store.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"keyword\",\n \"llm\": null,\n \"llm_error\": \"opencode-go/fake-free: HTTP 401 {\\\"error\\\":\\\"refused\\\"}\",\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-query-without-a-value": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: argument --query: expected one argument\n",
+  "out": ""
+ },
+ "fetch-fetch-redirect-loop": {
+  "code": 1,
+  "err": "fetch: HTTP 302 The HTTP server returned a redirect error that would lead to an infinite loop. The last 30x error message was: Found\n",
+  "out": ""
+ },
+ "fetch-fetch-redirect-to-private": {
+  "code": 1,
+  "err": "fetch: the page redirected to a non-public address: __FLOCAL__/private\n",
+  "out": ""
+ },
+ "fetch-fetch-redirect-to-private-json": {
+  "code": 1,
+  "err": "fetch: the page redirected to a non-public address: __FLOCAL__/private\n",
+  "out": "{\"error\": \"the page redirected to a non-public address: __FLOCAL__/private\"}\n"
+ },
+ "fetch-fetch-shell-note-in-the-object": {
+  "code": 0,
+  "err": "fetch: trafilatura read 8 characters from 6032 bytes; retry with --crawl4ai for a rendered page if the page builds its text with JavaScript\n",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/shell\",\n \"status\": 200,\n \"text\": \"Loading.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": \"trafilatura read 8 characters from 6032 bytes; retry with --crawl4ai for a rendered page if the page builds its text with JavaScript\"\n}\n"
+ },
+ "fetch-fetch-shell-note-on-stderr": {
+  "code": 0,
+  "err": "fetch: trafilatura read 8 characters from 6032 bytes; retry with --crawl4ai for a rendered page if the page builds its text with JavaScript\n",
+  "out": "Loading.\n"
+ },
+ "fetch-fetch-short-page": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/short\",\n \"status\": 200,\n \"text\": \"Hi there.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-socket-refusals": {
+  "code": 0,
+  "err": "",
+  "out": "{\"call\": \"BrowserConfig\", \"kwargs\": {\"extra_args\": \"list\", \"headless\": true, \"ignore_https_errors\": false, \"verbose\": false}}\n{\"call\": \"CrawlerRunConfig\", \"kwargs\": {\"cache_mode\": \"bypass\", \"page_timeout\": 60000, \"screenshot\": false, \"screenshot_wait_for\": null, \"verbose\": false, \"wait_for_images\": false, \"wait_until\": \"networkidle\"}}\n{\"call\": \"Strategy\", \"kwargs\": {\"browser_config\": \"BrowserConfig\"}}\n{\"call\": \"add_init_script\", \"script\": \"if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new Error('service workers are disabled')); }\"}\n{\"calls\": [{\"close\": {\"code\": 1008, \"reason\": \"non-public address\"}}], \"ws\": \"ws://127.0.0.1:3773/\"}\n{\"calls\": [\"connect\"], \"ws\": \"wss://1.1.1.1/socket\"}\n{\"calls\": [{\"fetch\": null, \"headers\": null}, {\"fulfill\": true, \"response\": true, \"status\": null}], \"route\": \"http://[__FGLOBAL__]:__FPORT__/article\"}\n{\"calls\": [\"abort\"], \"route\": \"http://127.0.0.1:3773/x.png\"}\n"
+ },
+ "fetch-fetch-stdout-is-the-text-only": {
+  "code": 0,
+  "err": "",
+  "out": "The kernel keeps its configuration in a file that the build reads once, and a change to that file rebuilds the whole image from the same sources.\n\nBuilding the image takes one pass over the configuration and does not touch the network when every source is already in the store.\n"
+ },
+ "fetch-fetch-text-body-as-it-is": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/text\",\n \"status\": 200,\n \"text\": \"plain text page\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"raw\",\n \"note\": null\n}\n"
+ },
+ "fetch-fetch-unknown-flag": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: the following arguments are required: url\n",
+  "out": ""
+ },
+ "fetch-fetch-unknown-flag-with-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: unrecognized arguments: --bogus\n",
+  "out": ""
+ },
+ "fetch-fetch-unresolvable-url": {
+  "code": 2,
+  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: url must be a public http or https address (it did not resolve, or resolved to a private one)\n",
+  "out": ""
+ }
+}

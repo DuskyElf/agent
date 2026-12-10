@@ -1,12 +1,11 @@
-# fetch parity: local stub pages, a fake trafilatura and a fake crawl4ai.
+# Fetch against local stub pages, a fake trafilatura and a fake crawl4ai.
 #
 # The public-address rule refuses loopback, so the reads go to the host's own
 # globally-scoped address. That address is a public literal the rule allows, so
-# both tools fetch the stub through the real check; Python's own unit tests
-# instead stub is_public in-process, which a subprocess comparison cannot do.
-# Every assertion compares bin/fetch against the service, byte for byte, on
-# stdout, stderr and status; the two run stamps in the fetch object are the only
-# thing normalised, because two runs cannot share them.
+# the service fetches the stub through the real check.
+# Every assertion runs the service once and compares stdout, stderr and
+# status against goldens/fetch.json; the run stamps in the fetch object are
+# normalised, because two runs cannot share them.
 #
 # Started here and killed at the end: the stub web server and this suite's own
 # service instance, on its own state directory. The environment this suite
@@ -36,13 +35,25 @@ fcleanup() {
   unset FAKE_EXTRACT_LOG FAKE_CRAWL_LOG FAKE_CRAWL_SCRIPT
 }
 
-# The Python spec is the wrapper the build generated into the main worktree's
-# bin/, which the repository ignores: a checkout has no copy of it. The main
-# worktree is where this one's git directory points.
-FSPEC="$AGENT/bin"
-if [ ! -x "$FSPEC/fetch" ]; then
-  FSPEC="$(dirname "$(git -C "$AGENT" rev-parse --path-format=absolute --git-common-dir)")/bin"
-fi
+FETCH_GOLDEN="$AGENT/custom-tooling/test/goldens/fetch.json"
+fetch_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
+# Blank this run's tmp dir, stub addresses and port, which differ per run.
+fetch_normalize() {
+  sed -e "s|$FTMP|__FTMP__|g" -e "s|$FBASE|__FBASE__|g" -e "s|$FLOCAL|__FLOCAL__|g" \
+      -e "s|$FPORT|__FPORT__|g" -e "s|$FGLOBAL|__FGLOBAL__|g" "$1"
+}
+fetch_golden() {
+  local name="$1" code="$2" out_file="$3" err_file="$4"
+  fetch_normalize "$out_file" >"$FTMP/g.out"
+  fetch_normalize "$err_file" >"$FTMP/g.err"
+  local mode=check
+  [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
+  if python3 "$CT_GOLDEN_PY" "$mode" "$FETCH_GOLDEN" "fetch-$(fetch_slug "$name")" "$code" "$FTMP/g.out" "$FTMP/g.err" >"$FTMP/g.log" 2>&1; then
+    pass "$name"
+  else
+    fail "$name" "$(head -4 "$FTMP/g.log" | tr '\n' ' ')"
+  fi
+}
 
 FSTUB="$AGENT/custom-tooling/stub-fetch-server.py"
 printf '200:stub answer\n' >"$FTMP/llm.out"
@@ -117,67 +128,52 @@ if [ ! -S "$FSOCK" ]; then
   return 0
 fi
 
-# Byte-for-byte parity of stdout, stderr and status.
-fparity() {
+# One run against the frozen answer.
+fcheck() {
   local _name="$1"
   shift
-  local _pycode _tscode
-  "$FSPEC/fetch" "$@" >"$FTMP/py.out" 2>"$FTMP/py.err"
-  _pycode=$?
+  local _code
   "$CLI" fetch "$@" >"$FTMP/ts.out" 2>"$FTMP/ts.err"
-  _tscode=$?
-  if [ "$_pycode" = "$_tscode" ] && cmp -s "$FTMP/py.out" "$FTMP/ts.out" &&
-    cmp -s "$FTMP/py.err" "$FTMP/ts.err"; then
-    pass "$_name"
-  else
-    fail "$_name" "code=$_tscode/$_pycode out=[$(diff "$FTMP/py.out" "$FTMP/ts.out")] err=[$(diff "$FTMP/py.err" "$FTMP/ts.err")]"
-  fi
+  _code=$?
+  fetch_golden "$_name" "$_code" "$FTMP/ts.out" "$FTMP/ts.err"
 }
 
-# The same, with the one field two runs cannot share blanked on both sides.
+# The same, with the one field two runs cannot share blanked first.
 fstamp() {
   sed -E 's/^ "fetched_at": .*/ "fetched_at": "STAMP"/' "$1"
 }
-# A shared --out keeps text_file identical; without one, the run directory name
-# is random by design, so there would be nothing to compare.
-fparity_json() {
+# A shared --out keeps text_file identical and under this run's tmp dir,
+# which fetch_normalize blanks.
+fcheck_json() {
   local _name="$1"
   shift
-  local _pycode _tscode
+  local _code
   case " $* " in
   *" --out "*) ;;
   *) set -- "$@" --out "$FTMP/jout" ;;
   esac
   rm -rf "$FTMP/jout"
-  "$FSPEC/fetch" "$@" >"$FTMP/py.out" 2>"$FTMP/py.err"
-  _pycode=$?
   "$CLI" fetch "$@" >"$FTMP/ts.out" 2>"$FTMP/ts.err"
-  _tscode=$?
-  fstamp "$FTMP/py.out" >"$FTMP/py.norm"
+  _code=$?
   fstamp "$FTMP/ts.out" >"$FTMP/ts.norm"
-  if [ "$_pycode" = "$_tscode" ] && cmp -s "$FTMP/py.norm" "$FTMP/ts.norm" &&
-    cmp -s "$FTMP/py.err" "$FTMP/ts.err"; then
-    pass "$_name"
-  else
-    fail "$_name" "code=$_tscode/$_pycode out=[$(diff "$FTMP/py.norm" "$FTMP/ts.norm")] err=[$(diff "$FTMP/py.err" "$FTMP/ts.err")]"
-  fi
+  fetch_golden "$_name" "$_code" "$FTMP/ts.norm" "$FTMP/ts.err"
 }
 
 # The command line surface, independent of the network.
-fparity "fetch --help" --help
-fparity "fetch -h" -h
-fparity "fetch no url" 
-fparity "fetch unknown flag" --bogus
-fparity "fetch unknown flag with url" "$FLOCAL/article" --bogus
-fparity "fetch --images without --crawl4ai" "$FLOCAL/article" --images
-fparity "fetch non-http url" "ftp://example.com/x"
-fparity "fetch loopback url" "$FLOCAL/article"
-fparity "fetch private url" "http://10.1.2.3/"
-fparity "fetch unresolvable url" "https://nothing.invalid/"
-fparity "fetch --query without a value" "$FLOCAL/article" --query
-fparity "fetch --json with a value" "$FLOCAL/article" --json=1
-fparity "fetch negative-number url" -5
-fparity "fetch end of options" -- --json
+fcheck "fetch --help" --help
+fcheck "fetch -h" -h
+fcheck "fetch no url" 
+fcheck "fetch unknown flag" --bogus
+fcheck "fetch unknown flag with url" "$FLOCAL/article" --bogus
+fcheck "fetch --images without --crawl4ai" "$FLOCAL/article" --images
+fcheck "fetch non-http url" "ftp://example.com/x"
+fcheck "fetch loopback url" "$FLOCAL/article"
+fcheck "fetch private url" "http://10.1.2.3/"
+fcheck "fetch unresolvable url" "https://nothing.invalid/"
+fcheck "fetch --query without a value" "$FLOCAL/article" --query
+fcheck "fetch --json with a value" "$FLOCAL/article" --json=1
+fcheck "fetch negative-number url" -5
+fcheck "fetch end of options" -- --json
 
 if [ -z "$FBASE" ]; then
   # A green skip would hide a read that never happened, so this is loud: the
@@ -188,91 +184,85 @@ if [ -z "$FBASE" ]; then
 fi
 
 # The plain path: the article, its chrome dropped, the same bytes twice.
-fparity "fetch plain read" "$FBASE/article"
-fparity_json "fetch plain read --json" "$FBASE/article" --json
-fparity "fetch stdout is the text only" "$FBASE/article" --query "Building the image"
-fparity "fetch percent-encodes a non-ASCII path" "$FBASE/köln"
-fparity "fetch percent-encodes a space" "$FBASE/a b"
-fparity_json "fetch follows a redirect" "$FBASE/hop" --json
-fparity_json "fetch json body as it is" "$FBASE/json" --json
-fparity_json "fetch text body as it is" "$FBASE/text" --json
-fparity_json "fetch short page" "$FBASE/short" --json
+fcheck "fetch plain read" "$FBASE/article"
+fcheck_json "fetch plain read --json" "$FBASE/article" --json
+fcheck "fetch stdout is the text only" "$FBASE/article" --query "Building the image"
+fcheck "fetch percent-encodes a non-ASCII path" "$FBASE/köln"
+fcheck "fetch percent-encodes a space" "$FBASE/a b"
+fcheck_json "fetch follows a redirect" "$FBASE/hop" --json
+fcheck_json "fetch json body as it is" "$FBASE/json" --json
+fcheck_json "fetch text body as it is" "$FBASE/text" --json
+fcheck_json "fetch short page" "$FBASE/short" --json
 
 # A redirect chain that ends private, on both paths.
-fparity "fetch redirect to private" "$FBASE/bounce"
-fparity_json "fetch redirect to private --json" "$FBASE/bounce" --json
-fparity "fetch redirect loop" "$FBASE/loop"
+fcheck "fetch redirect to private" "$FBASE/bounce"
+fcheck_json "fetch redirect to private --json" "$FBASE/bounce" --json
+fcheck "fetch redirect loop" "$FBASE/loop"
 
 # A page that looks like a shell: the note on stderr and in the object.
-fparity "fetch shell note on stderr" "$FBASE/shell"
-fparity_json "fetch shell note in the object" "$FBASE/shell" --json
-fparity_json "fetch javascript shell note" "$FBASE/jsshell" --json
+fcheck "fetch shell note on stderr" "$FBASE/shell"
+fcheck_json "fetch shell note in the object" "$FBASE/shell" --json
+fcheck_json "fetch javascript shell note" "$FBASE/jsshell" --json
 
 # Refusals that come from the page.
-fparity "fetch pdf refused" "$FBASE/pdf"
-fparity "fetch empty page names the browser" "$FBASE/empty"
-fparity "fetch 403 names the browser" "$FBASE/blocked"
-fparity "fetch 404 stays quiet about the browser" "$FBASE/missing"
-fparity "fetch long reason is one line" "$FBASE/noisy"
-fparity "fetch same --out dir for both" "$FBASE/article" --out "$FTMP/out"
+fcheck "fetch pdf refused" "$FBASE/pdf"
+fcheck "fetch empty page names the browser" "$FBASE/empty"
+fcheck "fetch 403 names the browser" "$FBASE/blocked"
+fcheck "fetch 404 stays quiet about the browser" "$FBASE/missing"
+fcheck "fetch long reason is one line" "$FBASE/noisy"
+fcheck "fetch --out dir" "$FBASE/article" --out "$FTMP/out"
 [ -f "$FTMP/out/text.md" ] && pass "fetch wrote text.md" || fail "fetch text.md" "no file"
 
 # --query: keyword fallback with no key, then the model, then a refused key.
 export FETCH_KEYS="$FTMP/keys-none.env"
-fparity_json "fetch query keyword fallback" "$FBASE/article" --query "Building the image" --json
-fparity_json "fetch query keyword miss" "$FBASE/article" --query "zzzz" --json
-fparity_json "fetch query empty" "$FBASE/article" --query "   " --json
+fcheck_json "fetch query keyword fallback" "$FBASE/article" --query "Building the image" --json
+fcheck_json "fetch query keyword miss" "$FBASE/article" --query "zzzz" --json
+fcheck_json "fetch query empty" "$FBASE/article" --query "   " --json
 export FETCH_KEYS="$FTMP/keys.env"
 
 printf 'opencode-go/fake-free\n' >"$FETCH_MODELS"
-fparity_json "fetch query answers from the model" "$FBASE/article" --query "Building" --json
+fcheck_json "fetch query answers from the model" "$FBASE/article" --query "Building" --json
 # The request body, headers and path, with the one thing two runs cannot share
 # (the per-run session id) blanked on both sides.
 fnoise() { sed -E 's/"session": "[0-9a-f-]+"/"session": "UUID"/' "$1"; }
 : >"$FTMP/llm.log"
-"$FSPEC/fetch" "$FBASE/article" --query "Building" --json >/dev/null 2>&1
-fnoise "$FTMP/llm.log" >"$FTMP/llm-py.log"
-: >"$FTMP/llm.log"
 "$CLI" fetch "$FBASE/article" --query "Building" --json >/dev/null 2>&1
 fnoise "$FTMP/llm.log" >"$FTMP/llm-ts.log"
-cmp -s "$FTMP/llm-py.log" "$FTMP/llm-ts.log" && pass "fetch model request matches" ||
-  fail "fetch model request" "$(diff "$FTMP/llm-py.log" "$FTMP/llm-ts.log")"
+fetch_golden "fetch model request" 0 "$FTMP/llm-ts.log" "/dev/null"
 
 printf '401:' >"$FTMP/llm.out"
-fparity_json "fetch query refused key" "$FBASE/article" --query "Building" --json
+fcheck_json "fetch query refused key" "$FBASE/article" --query "Building" --json
 printf '200:' >"$FTMP/llm.out"
-fparity_json "fetch query empty answer" "$FBASE/article" --query "Building" --json
+fcheck_json "fetch query empty answer" "$FBASE/article" --query "Building" --json
 printf '200:stub answer\n' >"$FTMP/llm.out"
 mv "$FETCH_MODELS" "$FTMP/models.gone"
-fparity_json "fetch query no models" "$FBASE/article" --query "Building" --json
+fcheck_json "fetch query no models" "$FBASE/article" --query "Building" --json
 mv "$FTMP/models.gone" "$FETCH_MODELS"
 
 # The browser path, through the fake crawl4ai: a plain render, a redirect chain
 # that ends private, a private WebSocket beside a public one, an error line,
-# and the images. The guard's calls are compared between the two tools.
+# and the images. The guard's calls are frozen beside the answers.
 cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
              "responses": [{"status": 200, "headers": {"content-length": "319"}}]}],
  "result": {"success": true, "markdown": "# Rendered\n\nBody from the browser.", "status_code": 200}}
 FSCRIPT
-fparity_json "fetch browser read" "$FBASE/article" --crawl4ai --json
+fcheck_json "fetch browser read" "$FBASE/article" --crawl4ai --json
 fguard() {
-  : >"$FAKE_CRAWL_LOG"
-  "$FSPEC/fetch" "$@" >/dev/null 2>&1
-  mv "$FAKE_CRAWL_LOG" "$FTMP/crawl-py.log"
+  local _name="$1"
+  shift
   : >"$FAKE_CRAWL_LOG"
   "$CLI" fetch "$@" >/dev/null 2>&1
-  cmp -s "$FTMP/crawl-py.log" "$FAKE_CRAWL_LOG"
+  fetch_golden "$_name" 0 "$FAKE_CRAWL_LOG" "/dev/null"
 }
-fguard "$FBASE/article" --crawl4ai && pass "fetch guard calls match" ||
-  fail "fetch guard calls" "$(diff "$FTMP/crawl-py.log" "$FAKE_CRAWL_LOG")"
+fguard "fetch guard calls" "$FBASE/article" --crawl4ai
 
 cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/start", "resource_type": "document"},
              "responses": [{"status": 302, "headers": {"location": "$FLOCAL/private"}}]}],
  "result": {"success": false, "markdown": "", "error_message": ""}}
 FSCRIPT
-fparity "fetch browser redirect to private" "$FBASE/start" --crawl4ai
+fcheck "fetch browser redirect to private" "$FBASE/start" --crawl4ai
 
 cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
 {"events": [{"ws": "ws://127.0.0.1:3773/"}, {"ws": "wss://1.1.1.1/socket"},
@@ -282,9 +272,8 @@ cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
              "responses": []}],
  "result": {"success": true, "markdown": "# Rendered\n\nText.", "status_code": 200}}
 FSCRIPT
-fparity "fetch private socket and private request" "$FBASE/article" --crawl4ai
-fguard "$FBASE/article" --crawl4ai && pass "fetch socket refusals match" ||
-  fail "fetch socket refusals" "$(diff "$FTMP/crawl-py.log" "$FAKE_CRAWL_LOG")"
+fcheck "fetch private socket and private request" "$FBASE/article" --crawl4ai
+fguard "fetch socket refusals" "$FBASE/article" --crawl4ai
 
 cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
@@ -292,7 +281,7 @@ cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
  "result": {"success": false, "markdown": "",
             "error_message": "Page.goto: net::ERR_CONNECTION_REFUSED at $FBASE/article\nCall log:\n  - navigating"}}
 FSCRIPT
-fparity "fetch browser error is one line" "$FBASE/article" --crawl4ai
+fcheck "fetch browser error is one line" "$FBASE/article" --crawl4ai
 
 PNG_B64=$(printf '\211PNG\r\n\032\nstub-image-body' | base64 -w0)
 cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
@@ -304,9 +293,9 @@ cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
             "screenshot": "$PNG_B64"}}
 FSCRIPT
 rm -rf "$FTMP/out-images"
-fparity_json "fetch images" "$FBASE/article" --crawl4ai --images --json --out "$FTMP/out-images"
-# The second image is behind a redirect, so the port's hop check is exercised
-# on an image too, and the third is an SVG, which neither tool keeps.
+fcheck_json "fetch images" "$FBASE/article" --crawl4ai --images --json --out "$FTMP/out-images"
+# The second image is behind a redirect, so the hop check is exercised
+# on an image too, and the third is an SVG, which fetch does not keep.
 [ -f "$FTMP/out-images/image-01.png" ] && [ -f "$FTMP/out-images/image-02.png" ] &&
   [ -f "$FTMP/out-images/screenshot.png" ] && [ ! -f "$FTMP/out-images/image-03.svg" ] &&
   pass "fetch wrote the images and the screenshot" ||

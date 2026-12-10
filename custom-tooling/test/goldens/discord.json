@@ -1,0 +1,365 @@
+{
+ "fanoutLog": [
+  "discord: service: message channel=100 msg=30 ran=channel:100 skipped=unknown mentions 1",
+  "discord: service: message channel=100 msg=31 ran=mention:taskie skipped=channel command (bot post)",
+  "discord: service: message channel=102 msg=32 ran=none",
+  "discord: service: message channel=100 msg=33 ran=none skipped=channel command (bot post); self mention bots; unknown mentions 1",
+  "discord: service: message channel=102 msg=35 ran=none",
+  "discord: service: message channel=102 msg=36 ran=none"
+ ],
+ "fanoutRuns": [
+  [
+   "100",
+   "30",
+   "duskyelf",
+   "none",
+   "",
+   "",
+   "hello @helper there"
+  ],
+  [
+   "100",
+   "31",
+   "bots",
+   "none",
+   "taskie",
+   "",
+   "zzbodyzz @taskie go"
+  ]
+ ],
+ "opsAnswers": [
+  {
+   "id": "31",
+   "ok": true
+  },
+  {
+   "id": "300",
+   "ok": true
+  },
+  {
+   "id": "400",
+   "ok": true
+  },
+  {
+   "id": "401",
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "avatar_b64": null,
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "avatar_b64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true,
+   "old_name": "live-check"
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "channels": {
+    "100": {
+     "bots": [
+      "bots"
+     ],
+     "kind": "bot",
+     "name": "bot-manager"
+    },
+    "102": {
+     "bots": [
+      "bots",
+      "taskie"
+     ],
+     "kind": "group",
+     "name": "taskie-bots"
+    },
+    "55": {
+     "bots": [
+      "helper"
+     ],
+     "kind": "bot",
+     "name": "helper"
+    }
+   },
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "channels": {
+    "100": "echo chan"
+   },
+   "mentions": {
+    "bots": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
+    "helper": "echo mention",
+    "taskie": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
+   },
+   "ok": true
+  },
+  {
+   "id": "800",
+   "ok": true
+  },
+  {
+   "id": "801",
+   "ok": true
+  },
+  {
+   "id": "802",
+   "ok": true
+  },
+  {
+   "lines": [
+    "[5] duskyelf 2026-12-07T00:00:00+00:00 (reply to none): hello there",
+    "[6] bots 2026-12-07T00:01:00+00:00 (reply to 5): second line wrapped",
+    "  image: __DS__/state/attachments/6-0-pic.png",
+    "[1579808191552950314] duskyelf 2026-12-07T00:03:00+00:00 (reply to none): snowflake target",
+    "[1579808191552950315] duskyelf 2026-12-07T00:04:00+00:00 (reply to 1579808191552950314): one past it",
+    "[1579808191552950316] duskyelf 2026-12-07T00:05:00+00:00 (reply to 1579808191552950314): attached only"
+   ],
+   "ok": true,
+   "warnings": []
+  },
+  {
+   "lines": [
+    "[5] duskyelf 2026-12-07T00:00:00+00:00 (reply to none): hello there"
+   ],
+   "ok": true,
+   "warnings": []
+  },
+  {
+   "ok": true,
+   "text": "hello there",
+   "url": "https://discord.com/channels/9/100/5"
+  },
+  {
+   "ok": true,
+   "text": "",
+   "url": "https://discord.com/channels/9/100/9"
+  },
+  {
+   "ok": true,
+   "text": "snowflake target",
+   "url": "https://discord.com/channels/9/100/1579808191552950314"
+  },
+  {
+   "lines": [
+    "[6] bots 2026-12-07T00:01:00+00:00 (reply to 5): second line wrapped",
+    "  image: __DS__/state/attachments/6-0-pic.png",
+    "[1579808191552950314] duskyelf 2026-12-07T00:03:00+00:00 (reply to none): snowflake target",
+    "[1579808191552950315] duskyelf 2026-12-07T00:04:00+00:00 (reply to 1579808191552950314): one past it",
+    "[1579808191552950316] duskyelf 2026-12-07T00:05:00+00:00 (reply to 1579808191552950314): attached only"
+   ],
+   "ok": true,
+   "warnings": []
+  },
+  {
+   "error": "discord: send needs a message or a file",
+   "ok": false
+  },
+  {
+   "error": "discord: message is 2001 characters, Discord takes 2000",
+   "ok": false
+  },
+  {
+   "code": "reply_unsupported",
+   "error": "discord: reply_to is not supported on bot channels",
+   "ok": false
+  },
+  {
+   "error": "discord: channel 999 not configured",
+   "ok": false
+  },
+  {
+   "error": "discord: channel 100 not configured",
+   "ok": false
+  },
+  {
+   "error": "discord: channel must be a channel id",
+   "ok": false
+  },
+  {
+   "error": "discord: the send request was malformed",
+   "ok": false
+  },
+  {
+   "error": "discord: limit must be a whole number",
+   "ok": false
+  },
+  {
+   "error": "discord: limit must be 1 or more",
+   "ok": false
+  },
+  {
+   "error": "discord: channel must be a channel id",
+   "ok": false
+  },
+  {
+   "error": "discord: channel needs an id",
+   "ok": false
+  },
+  {
+   "error": "discord: reply_to must be a message id",
+   "ok": false
+  },
+  {
+   "error": "discord: name must be a single word",
+   "ok": false
+  },
+  {
+   "error": "discord: name needs a name",
+   "ok": false
+  },
+  {
+   "error": "discord: channel must be a channel id",
+   "ok": false
+  },
+  {
+   "error": "discord: command needs a command",
+   "ok": false
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "ok": true
+  },
+  {
+   "error": "discord: avatar is not a decodable PNG",
+   "ok": false
+  },
+  {
+   "error": "discord: avatar is not a decodable PNG",
+   "ok": false
+  },
+  {
+   "error": "discord: webhook old name needs a name",
+   "ok": false
+  },
+  {
+   "error": "discord: channel name is empty",
+   "ok": false
+  },
+  {
+   "error": "discord: kind must be bot or group",
+   "ok": false
+  },
+  {
+   "error": "discord: channel needs an id",
+   "ok": false
+  },
+  {
+   "error": "discord: category needs a name",
+   "ok": false
+  },
+  {
+   "error": "discord: unknown op 'watch'",
+   "ok": false
+  },
+  {
+   "error": "discord: the request was not an object",
+   "ok": false
+  }
+ ],
+ "opsFiles": {
+  "commands.json": {
+   "channels": {
+    "100": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
+   },
+   "mentions": {
+    "bots": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
+    "helper": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
+    "taskie": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
+   }
+  },
+  "replies.json": {
+   "bots": 1796917233.4594595,
+   "taskie": 1796917233.460572
+  },
+  "routes.json": {
+   "bots": {
+    "bots": {
+     "display_name": "bots",
+     "idle_seconds": 600,
+     "project": "proj",
+     "title": "desk"
+    },
+    "helper": {
+     "display_name": "Helper",
+     "idle_seconds": 600,
+     "project": "proj",
+     "title": "helper"
+    },
+    "taskie": {
+     "display_name": "taskie",
+     "idle_seconds": 600,
+     "project": "proj",
+     "title": "taskie"
+    }
+   },
+   "channels": {
+    "100": {
+     "bots": [
+      "bots"
+     ],
+     "kind": "bot",
+     "name": "bot-manager"
+    },
+    "102": {
+     "bots": [
+      "bots",
+      "taskie"
+     ],
+     "kind": "group",
+     "name": "taskie-bots"
+    },
+    "55": {
+     "bots": [
+      "helper"
+     ],
+     "kind": "bot"
+    }
+   }
+  },
+  "webhooks.json": {
+   "channels": {
+    "100": {
+     "bots": "https://discord.com/api/webhooks/71/tok-71"
+    },
+    "102": {
+     "bots": "https://discord.com/api/webhooks/73/tok-73",
+     "taskie": "https://discord.com/api/webhooks/72/tok-72"
+    }
+   },
+   "names": {}
+  }
+ }
+}

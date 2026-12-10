@@ -1,0 +1,1209 @@
+{
+ "tw-args-threads-projects-add-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "title": "Local One",
+    "workspaceRoot": "__TW_TMP__/proj-one"
+   },
+   "machine": "homelab"
+  },
+  "out": "added homelab project Local One  __TW_TMP__/proj-one"
+ },
+ "tw-args-threads-projects-remove-arguments": {
+  "code": 1,
+  "err": "threads: t3_project_delete: project_has_threads: project still has threads; pass force",
+  "extra": {
+   "arguments": {
+    "projectId": "proj-home"
+   },
+   "machine": "homelab"
+  },
+  "out": ""
+ },
+ "tw-args-threads-schedule-direct-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "bindToCurrentThread": true,
+    "enabled": true,
+    "freshSession": true,
+    "projectId": "proj-home",
+    "prompt": "Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, run `~/.pi/agent/bin/threads snooze thread:home:AAA11111` unless you need the user; if you do, run `~/.pi/agent/bin/threads inbox thread:home:AAA11111`.",
+    "schedule": {
+     "timeOfDay": "09:00",
+     "type": "fixed_time"
+    },
+    "scheduledTaskId": "scheduled-task:dddd4444",
+    "title": "brief"
+   },
+   "machine": "homelab"
+  },
+  "out": "scheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-schedule-direct-word-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "bindToCurrentThread": true,
+    "enabled": true,
+    "freshSession": true,
+    "projectId": "proj-home",
+    "prompt": "brief",
+    "schedule": {
+     "timeOfDay": "09:00",
+     "type": "fixed_time"
+    },
+    "scheduledTaskId": "scheduled-task:dddd4444",
+    "title": "brief"
+   },
+   "machine": "homelab"
+  },
+  "out": "scheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-schedule-disable-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "enabled": false,
+    "prompt": "run the morning check",
+    "schedule": {
+     "timeOfDay": "09:00",
+     "type": "fixed_time"
+    },
+    "scheduledTaskId": "scheduled-task:aaaa1111",
+    "title": "morning"
+   },
+   "machine": "homelab"
+  },
+  "out": "paused scheduled-task:aaaa1111  morning"
+ },
+ "tw-args-threads-schedule-sends-the-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, run `~/.pi/agent/bin/threads snooze thread:home:AAA11111` unless you need the user; if you do, run `~/.pi/agent/bin/threads inbox thread:home:AAA11111`.\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "mode": "auto",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-schedule-word-re-times-the-one-task": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"18:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "mode": "auto",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-schedule-word-sends-the-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "mode": "auto",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-schedule-word-trailing-dot-stem": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief.md\", \"prompt\": \"brief.md\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true}",
+    "mode": "auto",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-args-threads-send-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "message": "hello",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-args-threads-send-fresh-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "freshContext": true,
+    "message": "hello",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-args-threads-settle-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "action": "settle",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "settled homelab/AAA11111"
+ },
+ "tw-args-threads-snooze-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "action": "snooze",
+    "snoozedUntil": "9999-12-31T23:59:59.000Z",
+    "threadId": "mcp:thread:home:DEADBEEF0B"
+   },
+   "machine": "homelab"
+  },
+  "out": "snoozed homelab/DEADBEEF"
+ },
+ "tw-args-threads-start-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "test-light",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-args-threads-start-asus": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "environmentId": "env-asus-test",
+    "modelSelection": {
+     "model": "asus-light",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "asus"
+  },
+  "out": "started asus/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-args-threads-stop-arguments": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "stop": true,
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "stopped homelab/AAA11111"
+ },
+ "tw-threads-activity": {
+  "code": 0,
+  "err": "",
+  "out": "5d homelab/AAA11111 2026-12-05T12:00:00.000Z"
+ },
+ "tw-threads-activity-bad-minutes": {
+  "code": 2,
+  "err": "usage: threads activity [-h] [--json] [--minutes N]\nthreads activity: error: argument --minutes: invalid positive value: 'soon'",
+  "out": ""
+ },
+ "tw-threads-activity-fresh": {
+  "code": 0,
+  "err": "",
+  "out": "stale homelab/AAA11111 2026-12-05T12:00:00.000Z"
+ },
+ "tw-threads-activity-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads activity [-h] [--json] [--minutes N]\n\nPrint the newest user-authored item across homelab and asus as its age,\nmachine and short thread id, and time. A machine that fails is named on stderr\nand the other still answers; with no user item the line is unknown. --minutes\nN prints fresh or stale for that many minutes in place of the age.\n\noptions:\n  -h, --help   show this help message and exit\n  --json       print the tool payloads\n  --minutes N  print fresh or stale instead of the age"
+ },
+ "tw-threads-activity-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"homelab\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"itemId\": null,\n    \"at\": \"2026-12-05T12:00:00.000Z\",\n    \"ageSeconds\": N\n  },\n  \"asus\": {\n    \"threadId\": \"mcp:thread:asus:ASUS1111\",\n    \"itemId\": null,\n    \"at\": \"2026-12-04T00:00:00.000Z\",\n    \"ageSeconds\": N\n  }\n}"
+ },
+ "tw-threads-activity-missing-minutes": {
+  "code": 2,
+  "err": "usage: threads activity [-h] [--json] [--minutes N]\nthreads activity: error: argument --minutes: expected one argument",
+  "out": ""
+ },
+ "tw-threads-activity-stale": {
+  "code": 0,
+  "err": "",
+  "out": "stale homelab/AAA11111 2026-12-05T12:00:00.000Z"
+ },
+ "tw-threads-activity-zero-minutes": {
+  "code": 2,
+  "err": "usage: threads activity [-h] [--json] [--minutes N]\nthreads activity: error: argument --minutes: must be 1 or more",
+  "out": ""
+ },
+ "tw-threads-bad-verb": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: argument command: invalid choice: 'frobnicate' (choose from 'ps', 'activity', 'projects', 'start', 'schedule', 'wait', 'read', 'send', 'notify-me', 'stop', 'settle', 'snooze', 'inbox')",
+  "out": ""
+ },
+ "tw-threads-bad-verb-with-a-flag": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: argument command: invalid choice: 'frobnicate' (choose from 'ps', 'activity', 'projects', 'start', 'schedule', 'wait', 'read', 'send', 'notify-me', 'stop', 'settle', 'snooze', 'inbox')",
+  "out": ""
+ },
+ "tw-threads-h": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\n\nOrchestrate T3 Code threads through homelab's one MCP session, which reaches\nasus through its link.\n\npositional arguments:\n  {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox}\n    ps                  unsettled threads on both machines, newest update\n                        first\n    activity            the newest user message on either machine\n    projects            list, add, or remove projects\n    start               start a thread that asks to be snoozed and print its\n                        id\n    schedule            bind a thread to a prompt file on a schedule\n    wait                wait for a thread and print its answer\n    read                print a thread's activity, oldest first\n    send                give a thread more work\n    notify-me           run a command when a thread finishes, without waiting\n                        here\n    stop                stop a thread's running turn\n    settle              take a finished thread off the list\n    snooze              hide a thread from the inbox until `threads inbox`\n                        wakes it\n    inbox               wake a thread into the user's inbox\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n\nExit status is 0 when the work finished, 1 when the command failed or a waited\nrun did not finish, 2 for a usage mistake, and 3 when a waited thread is still\nrunning. A snooze warning after a delivered start or send does not change that\nstatus."
+ },
+ "tw-threads-h-before-the-verb": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\n\nOrchestrate T3 Code threads through homelab's one MCP session, which reaches\nasus through its link.\n\npositional arguments:\n  {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox}\n    ps                  unsettled threads on both machines, newest update\n                        first\n    activity            the newest user message on either machine\n    projects            list, add, or remove projects\n    start               start a thread that asks to be snoozed and print its\n                        id\n    schedule            bind a thread to a prompt file on a schedule\n    wait                wait for a thread and print its answer\n    read                print a thread's activity, oldest first\n    send                give a thread more work\n    notify-me           run a command when a thread finishes, without waiting\n                        here\n    stop                stop a thread's running turn\n    settle              take a finished thread off the list\n    snooze              hide a thread from the inbox until `threads inbox`\n                        wakes it\n    inbox               wake a thread into the user's inbox\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n\nExit status is 0 when the work finished, 1 when the command failed or a waited\nrun did not finish, 2 for a usage mistake, and 3 when a waited thread is still\nrunning. A snooze warning after a delivered start or send does not change that\nstatus."
+ },
+ "tw-threads-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\n\nOrchestrate T3 Code threads through homelab's one MCP session, which reaches\nasus through its link.\n\npositional arguments:\n  {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox}\n    ps                  unsettled threads on both machines, newest update\n                        first\n    activity            the newest user message on either machine\n    projects            list, add, or remove projects\n    start               start a thread that asks to be snoozed and print its\n                        id\n    schedule            bind a thread to a prompt file on a schedule\n    wait                wait for a thread and print its answer\n    read                print a thread's activity, oldest first\n    send                give a thread more work\n    notify-me           run a command when a thread finishes, without waiting\n                        here\n    stop                stop a thread's running turn\n    settle              take a finished thread off the list\n    snooze              hide a thread from the inbox until `threads inbox`\n                        wakes it\n    inbox               wake a thread into the user's inbox\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n\nExit status is 0 when the work finished, 1 when the command failed or a waited\nrun did not finish, 2 for a usage mistake, and 3 when a waited thread is still\nrunning. A snooze warning after a delivered start or send does not change that\nstatus."
+ },
+ "tw-threads-inbox-a-settled-thread-reopens-first": {
+  "code": 0,
+  "err": "",
+  "out": "in the inbox homelab/SET00001"
+ },
+ "tw-threads-inbox-a-snoozed-thread": {
+  "code": 0,
+  "err": "",
+  "out": "in the inbox homelab/AAA11111"
+ },
+ "tw-threads-inbox-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-inbox-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads inbox [-h] [--json] id\n\nUnsnooze a thread, reopening it if settled, so it shows in the user's inbox.\nLaunches start snoozed; this is how a thread asks for the user's attention.\n\npositional arguments:\n  id\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print the tool payloads"
+ },
+ "tw-threads-inbox-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"action\": \"unsnooze\",\n  \"settled\": false,\n  \"snoozed\": false\n}"
+ },
+ "tw-threads-inbox-no-id": {
+  "code": 2,
+  "err": "usage: threads inbox [-h] [--json] id\nthreads inbox: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-leading-unknown-flag": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: --bogus",
+  "out": ""
+ },
+ "tw-threads-no-verb": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: the following arguments are required: command",
+  "out": ""
+ },
+ "tw-threads-notify-me-bare": {
+  "code": 2,
+  "err": "threads: notify-me needs ID -- CMD, --list, or --cancel ID",
+  "out": ""
+ },
+ "tw-threads-notify-me-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-notify-me-cancel": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled completion notification abcd1234"
+ },
+ "tw-threads-notify-me-cancel-and-id": {
+  "code": 2,
+  "err": "threads: notify-me --cancel ID takes no command",
+  "out": ""
+ },
+ "tw-threads-notify-me-cancel-echoes-the-id": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled completion notification zzzz"
+ },
+ "tw-threads-notify-me-cancel-missing-value": {
+  "code": 2,
+  "err": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\nthreads notify-me: error: argument --cancel: expected one argument",
+  "out": ""
+ },
+ "tw-threads-notify-me-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\n\nRegister CMD to run once when ID's current run finishes. CMD is everything\nafter `--`, stored as one shell command string; quote shell syntax as one\nargument. The local watcher writes a 0600 registry under\n~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message on\nstdin and THREAD_* variables in the environment. A thread already done fires\nonce on the next tick. --list shows registrations without their commands, and\n--cancel ID removes one.\n\npositional arguments:\n  id           thread id prefix, with an optional machine\n  command      -- followed by the shell command to run once\n\noptions:\n  -h, --help   show this help message and exit\n  --json       print the tool payloads\n  --list       list registrations\n  --cancel ID  cancel a registration by id prefix"
+ },
+ "tw-threads-notify-me-id-without-command": {
+  "code": 2,
+  "err": "threads: notify-me needs -- followed by a command",
+  "out": ""
+ },
+ "tw-threads-notify-me-list": {
+  "code": 0,
+  "err": "",
+  "out": "abcd1234  homelab/mcp:thread:home:AAA11111  armed   2026-12-10T00:00:00Z\nffff9999  homelab/mcp:thread:home:SET00001  firing  2026-12-09T22:00:00Z"
+ },
+ "tw-threads-notify-me-list-json": {
+  "code": 0,
+  "err": "",
+  "out": "abcd1234  homelab/mcp:thread:home:AAA11111  armed   2026-12-10T00:00:00Z\nffff9999  homelab/mcp:thread:home:SET00001  firing  2026-12-09T22:00:00Z"
+ },
+ "tw-threads-notify-me-list-with-id": {
+  "code": 2,
+  "err": "threads: notify-me --list takes no id, command, or --cancel",
+  "out": ""
+ },
+ "tw-threads-notify-me-list-without-a-watcher": {
+  "code": 1,
+  "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
+  "out": ""
+ },
+ "tw-threads-notify-me-register": {
+  "code": 0,
+  "err": "",
+  "out": "registered completion notification abcd1234 for homelab/AAA11111"
+ },
+ "tw-threads-notify-me-reserved-option-after-id": {
+  "code": 2,
+  "err": "threads: notify-me options go before ID; --list and --cancel are reserved",
+  "out": ""
+ },
+ "tw-threads-notify-me-without-a-watcher": {
+  "code": 1,
+  "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
+  "out": ""
+ },
+ "tw-threads-projects": {
+  "code": 0,
+  "err": "",
+  "out": "homelab  Test Project   /tmp/threads-test\nhomelab  homelab agent  /tmp/threads-bots\nasus     Asus Project   /tmp/threads-asus"
+ },
+ "tw-threads-projects-abbreviated-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"homelab\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-home\",\n        \"title\": \"Test Project\",\n        \"workspaceRoot\": \"/tmp/threads-test\"\n      },\n      {\n        \"id\": \"proj-bots\",\n        \"title\": \"homelab agent\",\n        \"workspaceRoot\": \"/tmp/threads-bots\"\n      }\n    ]\n  },\n  \"asus\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-asus\",\n        \"title\": \"Asus Project\",\n        \"workspaceRoot\": \"/tmp/threads-asus\"\n      }\n    ]\n  }\n}"
+ },
+ "tw-threads-projects-add-absolute-path": {
+  "code": 0,
+  "err": "",
+  "out": "added homelab project proj-keep  __TW_TMP__/proj-keep"
+ },
+ "tw-threads-projects-add-bad-server": {
+  "code": 2,
+  "err": "usage: threads projects add [-h] [--json] [--title TITLE] [--create]\n                            [--server {homelab,asus}]\n                            path\nthreads projects add: error: argument --server: invalid choice: 'nope' (choose from 'homelab', 'asus')",
+  "out": ""
+ },
+ "tw-threads-projects-add-create": {
+  "code": 0,
+  "err": "",
+  "out": "added homelab project proj-two  __TW_TMP__/proj-two"
+ },
+ "tw-threads-projects-add-empty-title": {
+  "code": 2,
+  "err": "threads: --title is empty",
+  "out": ""
+ },
+ "tw-threads-projects-add-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads projects add [-h] [--json] [--title TITLE] [--create]\n                            [--server {homelab,asus}]\n                            path\n\nRegister a directory on one machine, titled by its name unless --title is\ngiven. PATH must exist on the target machine unless --create makes it, and\nmust be absolute for another machine.\n\npositional arguments:\n  path\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n  --title TITLE         project title; the folder name by default\n  --create              make PATH when it is missing\n  --server {homelab,asus}\n                        machine to register it on; homelab is the default"
+ },
+ "tw-threads-projects-add-missing-path": {
+  "code": 2,
+  "err": "threads: no directory at __TW_TMP__/nowhere-here; pass --create to make it",
+  "out": ""
+ },
+ "tw-threads-projects-add-no-path": {
+  "code": 2,
+  "err": "usage: threads projects add [-h] [--json] [--title TITLE] [--create]\n                            [--server {homelab,asus}]\n                            path\nthreads projects add: error: the following arguments are required: path",
+  "out": ""
+ },
+ "tw-threads-projects-add-other-machine-absolute": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"id\": \"proj-new-2\",\n  \"title\": \"asus-proj\",\n  \"workspaceRoot\": \"/srv/asus-proj\"\n}"
+ },
+ "tw-threads-projects-add-other-machine-relative": {
+  "code": 2,
+  "err": "threads: PATH must be absolute for asus",
+  "out": ""
+ },
+ "tw-threads-projects-add-relative-path": {
+  "code": 0,
+  "err": "",
+  "out": "added homelab project Local One  __TW_TMP__/proj-one"
+ },
+ "tw-threads-projects-bad-sub-verb": {
+  "code": 2,
+  "err": "usage: threads projects [-h] [--json] {list,add,remove} ...\nthreads projects: error: argument project_command: invalid choice: 'frobnicate' (choose from 'list', 'add', 'remove')",
+  "out": ""
+ },
+ "tw-threads-projects-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads projects [-h] [--json] {list,add,remove} ...\n\nList every project on both machines, or register a directory as a project with\n`projects add PATH`. `projects remove PROJECT` deletes the registration and\nleaves the folder on disk.\n\npositional arguments:\n  {list,add,remove}\n    list             every project on both machines\n    add              register a directory as a project\n    remove           delete a project registration; the folder stays\n\noptions:\n  -h, --help         show this help message and exit\n  --json             print the tool payloads"
+ },
+ "tw-threads-projects-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"homelab\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-home\",\n        \"title\": \"Test Project\",\n        \"workspaceRoot\": \"/tmp/threads-test\"\n      },\n      {\n        \"id\": \"proj-bots\",\n        \"title\": \"homelab agent\",\n        \"workspaceRoot\": \"/tmp/threads-bots\"\n      }\n    ]\n  },\n  \"asus\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-asus\",\n        \"title\": \"Asus Project\",\n        \"workspaceRoot\": \"/tmp/threads-asus\"\n      }\n    ]\n  }\n}"
+ },
+ "tw-threads-projects-json-before-the-verb": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"homelab\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-home\",\n        \"title\": \"Test Project\",\n        \"workspaceRoot\": \"/tmp/threads-test\"\n      },\n      {\n        \"id\": \"proj-bots\",\n        \"title\": \"homelab agent\",\n        \"workspaceRoot\": \"/tmp/threads-bots\"\n      }\n    ]\n  },\n  \"asus\": {\n    \"projects\": [\n      {\n        \"id\": \"proj-asus\",\n        \"title\": \"Asus Project\",\n        \"workspaceRoot\": \"/tmp/threads-asus\"\n      }\n    ]\n  }\n}"
+ },
+ "tw-threads-projects-json-with-a-value": {
+  "code": 2,
+  "err": "usage: threads projects [-h] [--json] {list,add,remove} ...\nthreads projects: error: argument --json: ignored explicit argument '1'",
+  "out": ""
+ },
+ "tw-threads-projects-list": {
+  "code": 0,
+  "err": "",
+  "out": "homelab  Test Project   /tmp/threads-test\nhomelab  homelab agent  /tmp/threads-bots\nasus     Asus Project   /tmp/threads-asus"
+ },
+ "tw-threads-projects-list-extra": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: extra",
+  "out": ""
+ },
+ "tw-threads-projects-list-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads projects list [-h] [--json]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print the tool payloads"
+ },
+ "tw-threads-projects-remove-by-title": {
+  "code": 1,
+  "err": "threads: t3_project_delete: project_has_threads: project still has threads; pass force",
+  "out": ""
+ },
+ "tw-threads-projects-remove-force": {
+  "code": 0,
+  "err": "",
+  "out": "removed homelab project Test Project  /tmp/threads-test"
+ },
+ "tw-threads-projects-remove-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads projects remove [-h] [--json] [--force]\n                               [--server {homelab,asus}]\n                               project\n\nDelete a project registration on one machine. The folder on disk stays. A\nproject that still has threads needs --force to delete it.\n\npositional arguments:\n  project               project to remove, by name or path\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n  --force               remove even when the project has threads\n  --server {homelab,asus}\n                        machine to remove it from; homelab is the default"
+ },
+ "tw-threads-projects-remove-json": {
+  "code": 2,
+  "err": "threads: no project on homelab matches 'Asus Project'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-projects-remove-missing": {
+  "code": 2,
+  "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-projects-remove-no-path": {
+  "code": 2,
+  "err": "usage: threads projects remove [-h] [--json] [--force]\n                               [--server {homelab,asus}]\n                               project\nthreads projects remove: error: the following arguments are required: project",
+  "out": ""
+ },
+ "tw-threads-ps-after-the-write-verbs": {
+  "code": 0,
+  "err": "",
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                                Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                                homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed  -                                Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)                Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                                -              -                          No project task"
+ },
+ "tw-threads-ps-h-after-the-verb": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads ps [-h] [--json] [--project PROJECT] [--limit LIMIT]\n                  [--search SEARCH] [--include-settled]\n\nUnsettled top-level threads on homelab and asus, newest update first, with the\nproject each one is in. A row reads working while its run is live, snoozed\nwhen the thread is snoozed, and inbox otherwise. A schedule column shows a\nbound task's cadence and next run. --include-settled also shows settled.\n\noptions:\n  -h, --help         show this help message and exit\n  --json             print the tool payloads\n  --project PROJECT  only this project, by name or path\n  --limit LIMIT      show only this many threads; all by default\n  --search SEARCH    only titles containing this text\n  --include-settled  include settled threads"
+ },
+ "tw-threads-schedule-absolute-prompt": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-ambiguous-thread": {
+  "code": 2,
+  "err": "threads: 2 threads on homelab match DEADBEEF:\n  homelab/DEADBEEF0A  Alpha task\n  homelab/DEADBEEF0B  Beta task\nrerun as: ~/.pi/agent/bin/threads schedule homelab/DEADBEEF0A",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-clock": {
+  "code": 2,
+  "err": "threads: '25:99' is not a schedule; SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for weekdays, or 2026-12-01T09:00:00+05:30 for one run",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-machine": {
+  "code": 2,
+  "err": "threads: no thread on homelab matches foo/AAA11111",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-once": {
+  "code": 2,
+  "err": "threads: 'soon' is not an ISO time with an offset; SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for weekdays, or 2026-12-01T09:00:00+05:30 for one run",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-project": {
+  "code": 2,
+  "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-token": {
+  "code": 2,
+  "err": "threads: 'nope' is not a schedule; SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for weekdays, or 2026-12-01T09:00:00+05:30 for one run",
+  "out": ""
+ },
+ "tw-threads-schedule-bad-weekdays": {
+  "code": 2,
+  "err": "threads: 'fnd' is not a weekday; use mon, tue, and the rest",
+  "out": ""
+ },
+ "tw-threads-schedule-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-schedule-cancel-by-full-id": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled scheduled-task:aaaa1111  morning"
+ },
+ "tw-threads-schedule-cancel-by-short-id": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled scheduled-task:dddd4444  brief"
+ },
+ "tw-threads-schedule-cancel-by-title": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled scheduled-task:aaaa1111  morning"
+ },
+ "tw-threads-schedule-cancel-missing": {
+  "code": 2,
+  "err": "threads: no scheduled task matches 'nope'",
+  "out": ""
+ },
+ "tw-threads-schedule-cancel-missing-value": {
+  "code": 2,
+  "err": "usage: threads schedule [-h] [--json] [--project PROJECT]\n                        [--server {homelab,asus}] [--wait] [--list]\n                        [--cancel ID] [--disable ID] [--enable ID] [--word]\n                        [id] [prompt] [schedule]\nthreads schedule: error: argument --cancel: expected one argument",
+  "out": ""
+ },
+ "tw-threads-schedule-cancel-with-positional": {
+  "code": 2,
+  "err": "threads: --cancel takes a task title or id, not ID PROMPT or SCHEDULE",
+  "out": ""
+ },
+ "tw-threads-schedule-cancel-with-project": {
+  "code": 2,
+  "err": "threads: --cancel looks a task up by title or id; leave --project out",
+  "out": ""
+ },
+ "tw-threads-schedule-direct": {
+  "code": 0,
+  "err": "",
+  "out": "scheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-direct-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, run `~/.pi/agent/bin/threads snooze thread:home:AAA11111` unless you need the user; if you do, run `~/.pi/agent/bin/threads inbox thread:home:AAA11111`.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+ },
+ "tw-threads-schedule-direct-wait": {
+  "code": 0,
+  "err": "",
+  "out": "scheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-direct-word": {
+  "code": 0,
+  "err": "",
+  "out": "scheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-disable": {
+  "code": 0,
+  "err": "",
+  "out": "paused scheduled-task:aaaa1111  morning"
+ },
+ "tw-threads-schedule-disable-missing": {
+  "code": 2,
+  "err": "threads: no scheduled task matches 'nope'",
+  "out": ""
+ },
+ "tw-threads-schedule-enable": {
+  "code": 0,
+  "err": "",
+  "out": "resumed scheduled-task:bbbb2222  evening"
+ },
+ "tw-threads-schedule-enable-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"updated\": {\n    \"scheduledTaskId\": \"scheduled-task:bbbb2222\",\n    \"title\": \"evening\",\n    \"prompt\": \"run the evening check\",\n    \"schedule\": {\n      \"type\": \"interval\",\n      \"everyMs\": 3600000\n    },\n    \"boundThreadId\": \"thread:home:SET00001\",\n    \"enabled\": true,\n    \"projectId\": \"proj-home\",\n    \"lastRunStatus\": \"succeeded\"\n  },\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:bbbb2222\",\n    \"title\": \"evening\",\n    \"prompt\": \"run the evening check\",\n    \"schedule\": {\n      \"type\": \"interval\",\n      \"everyMs\": 3600000\n    },\n    \"boundThreadId\": \"thread:home:SET00001\",\n    \"enabled\": false,\n    \"projectId\": \"proj-home\",\n    \"lastRunStatus\": \"succeeded\"\n  }\n}"
+ },
+ "tw-threads-schedule-foreign-binding": {
+  "code": 2,
+  "err": "threads: task 'other' is already bound to homelab/DEADBEEF; cancel it first",
+  "out": ""
+ },
+ "tw-threads-schedule-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads schedule [-h] [--json] [--project PROJECT]\n                        [--server {homelab,asus}] [--wait] [--list]\n                        [--cancel ID] [--disable ID] [--enable ID] [--word]\n                        [id] [prompt] [schedule]\n\nBind the thread at ID to the file at PROMPT as a T3 scheduled task, titled by\nthe file stem. The prompt path resolves against the thread's own project\nworkspaceRoot, and an absolute path passes through. The thread binds itself\nwith bindToCurrentThread, so the command sends it the exact schedule_task\narguments; when ID is the thread the command runs in, it calls schedule_task\nthere directly instead. --wait polls the task list instead of waiting on the\nthread's own run, and returns at once on the direct path. Re-running the same\ntitle in the same project updates the task. --list shows tasks with their\nshort ids, and --cancel deletes one by title or id. --disable pauses one by\ntitle or id and --enable resumes it; both keep its prompt, schedule, title and\nthread binding and flip enabled only. --word makes the task prompt the file\nstem alone, the wake word a bot's own schedule uses, instead of the pointer\ntext.\n\npositional arguments:\n  id                    thread to bind, by id prefix with optional machine\n  prompt                prompt file, relative to the thread project root\n  schedule              30m, 1h30m, 09:00, mon-fri@09:00, or\n                        2026-12-01T09:00:00+05:30\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n  --project PROJECT     project for the prompt file and task; the thread\n                        project by default\n  --server {homelab,asus}\n                        machine holding the thread; homelab is the default\n  --wait                poll for the task, then report; returns at once on the\n                        direct path\n  --list                list scheduled tasks\n  --cancel ID           delete a task by title, short id, or full id\n  --disable ID          pause a task by title, short id, or full id; keeps its\n                        prompt, schedule, title and thread\n  --enable ID           resume a task by title, short id, or full id; keeps\n                        its prompt, schedule, title and thread\n  --word                wake a bot with the word alone: the task prompt is the\n                        file stem\n\nSCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at homelab's\nlocal time, mon-fri@09:00 or mon,wed,fri@18:00 for weekdays, or\n2026-12-01T09:00:00+05:30 for one run. Ex: threads schedule abc12345\nnotes/schedules/morning-brief.md 09:00."
+ },
+ "tw-threads-schedule-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, run `~/.pi/agent/bin/threads snooze thread:home:AAA11111` unless you need the user; if you do, run `~/.pi/agent/bin/threads inbox thread:home:AAA11111`.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+ },
+ "tw-threads-schedule-json-wait": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, run `~/.pi/agent/bin/threads snooze thread:home:AAA11111` unless you need the user; if you do, run `~/.pi/agent/bin/threads inbox thread:home:AAA11111`.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}\n{\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"title\": \"brief\",\n    \"prompt\": \"run the brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\",\n      \"weekdays\": [\n        1,\n        2,\n        3,\n        4,\n        5\n      ]\n    },\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"enabled\": true,\n    \"projectId\": \"proj-home\",\n    \"lastRunStatus\": \"failed\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\"\n  }\n}"
+ },
+ "tw-threads-schedule-list": {
+  "code": 0,
+  "err": "",
+  "out": "task      title        schedule                        next               state         thread    project\neeee5555  other        daily 18:00                     2026-12-10 12:30Z  ready         DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 03:30Z  failed        AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 03:30Z  ready         AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                  blocked       -         Test Project\nbbbb2222  evening      every 1h                        -                  paused        SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                  setup failed  DEADBEEF  Test Project"
+ },
+ "tw-threads-schedule-list-bad-project": {
+  "code": 2,
+  "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-schedule-list-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"tasks\": [\n    {\n      \"scheduledTaskId\": \"scheduled-task:aaaa1111\",\n      \"title\": \"morning\",\n      \"prompt\": \"run the morning check\",\n      \"schedule\": {\n        \"type\": \"fixed_time\",\n        \"timeOfDay\": \"09:00\"\n      },\n      \"boundThreadId\": \"thread:home:AAA11111\",\n      \"enabled\": true,\n      \"projectId\": \"proj-home\",\n      \"lastRunStatus\": \"succeeded\",\n      \"nextRunAt\": \"2026-12-11T03:30:00.000Z\"\n    },\n    {\n      \"scheduledTaskId\": \"scheduled-task:bbbb2222\",\n      \"title\": \"evening\",\n      \"prompt\": \"run the evening check\",\n      \"schedule\": {\n        \"type\": \"interval\",\n        \"everyMs\": 3600000\n      },\n      \"boundThreadId\": \"thread:home:SET00001\",\n      \"enabled\": false,\n      \"projectId\": \"proj-home\",\n      \"lastRunStatus\": \"succeeded\"\n    },\n    {\n      \"scheduledTaskId\": \"scheduled-task:cccc3333\",\n      \"title\": \"stuck\",\n      \"prompt\": \"run the stuck check. threads schedule is still setting up this task\",\n      \"schedule\": {\n        \"type\": \"fixed_time\",\n        \"timeOfDay\": \"07:15\",\n        \"weekdays\": [\n          1,\n          2,\n          3,\n          4,\n          5\n        ]\n      },\n      \"boundThreadId\": \"thread:home:DEADBEEF0B\",\n      \"enabled\": true,\n      \"projectId\": \"proj-home\",\n      \"lastRunStatus\": \"failed\"\n    },\n    {\n      \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n      \"title\": \"brief\",\n      \"prompt\": \"run the brief\",\n      \"schedule\": {\n        \"type\": \"fixed_time\",\n        \"timeOfDay\": \"09:00\",\n        \"weekdays\": [\n          1,\n          2,\n          3,\n          4,\n          5\n        ]\n      },\n      \"boundThreadId\": \"thread:home:AAA11111\",\n      \"enabled\": true,\n      \"projectId\": \"proj-home\",\n      \"lastRunStatus\": \"failed\",\n      \"nextRunAt\": \"2026-12-11T03:30:00.000Z\"\n    },\n    {\n      \"scheduledTaskId\": \"scheduled-task:eeee5555\",\n      \"title\": \"other\",\n      \"prompt\": \"run the other check\",\n      \"schedule\": {\n        \"type\": \"fixed_time\",\n        \"timeOfDay\": \"18:00\"\n      },\n      \"boundThreadId\": \"thread:home:DEADBEEF0B\",\n      \"enabled\": true,\n      \"projectId\": \"proj-home\",\n      \"lastRunStatus\": \"succeeded\",\n      \"nextRunAt\": \"2026-12-10T12:30:00.000Z\"\n    },\n    {\n      \"scheduledTaskId\": \"scheduled-task:ffff6666\",\n      \"title\": \"blocked one\",\n      \"prompt\": \"run the blocked check\",\n      \"schedule\": {\n        \"type\": \"once\",\n        \"runAt\": \"2026-12-31T03:30:00+00:00\"\n      },\n      \"enabled\": true,\n      \"blockedByPolicy\": true,\n      \"projectId\": \"proj-home\"\n    }\n  ]\n}"
+ },
+ "tw-threads-schedule-list-project": {
+  "code": 0,
+  "err": "",
+  "out": "task      title        schedule                        next               state         thread    project\neeee5555  other        daily 18:00                     2026-12-10 12:30Z  ready         DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 03:30Z  failed        AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 03:30Z  ready         AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                  blocked       -         Test Project\nbbbb2222  evening      every 1h                        -                  paused        SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                  setup failed  DEADBEEF  Test Project"
+ },
+ "tw-threads-schedule-no-arguments": {
+  "code": 2,
+  "err": "threads: schedule needs ID PROMPT and SCHEDULE, or --list / --cancel ID",
+  "out": ""
+ },
+ "tw-threads-schedule-once-in-the-future": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-only-id": {
+  "code": 2,
+  "err": "threads: schedule needs ID PROMPT and SCHEDULE, or --list / --cancel ID",
+  "out": ""
+ },
+ "tw-threads-schedule-past-once": {
+  "code": 2,
+  "err": "threads: 2020-01-01T00:00:00+00:00 is not in the future",
+  "out": ""
+ },
+ "tw-threads-schedule-prints-the-send": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-project": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-settled-thread": {
+  "code": 2,
+  "err": "threads: thread homelab/SET00001 is settled; start a fresh thread first",
+  "out": ""
+ },
+ "tw-threads-schedule-thread-without-a-project": {
+  "code": 2,
+  "err": "threads: no project on homelab holds thread homelab/NOPROJ01; pass --project",
+  "out": ""
+ },
+ "tw-threads-schedule-two-verbs": {
+  "code": 2,
+  "err": "threads: --list and --cancel are separate; pick one",
+  "out": ""
+ },
+ "tw-threads-schedule-wait": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111\nscheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-weekdays": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-word": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-word-absolute-prompt": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-word-explicit-value-refused": {
+  "code": 2,
+  "err": "usage: threads schedule [-h] [--json] [--project PROJECT]\n                        [--server {homelab,asus}] [--wait] [--list]\n                        [--cancel ID] [--disable ID] [--enable ID] [--word]\n                        [id] [prompt] [schedule]\nthreads schedule: error: argument --word: ignored explicit argument '1'",
+  "out": ""
+ },
+ "tw-threads-schedule-word-from-another-thread-refused": {
+  "code": 2,
+  "err": "threads: task 'brief' is already bound to homelab/AAA11111; cancel it first",
+  "out": ""
+ },
+ "tw-threads-schedule-word-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+ },
+ "tw-threads-schedule-word-wait": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111\nscheduled homelab/AAA11111  brief\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-word-with-cancel-refused": {
+  "code": 2,
+  "err": "threads: --cancel takes no --word",
+  "out": ""
+ },
+ "tw-threads-schedule-word-with-list-refused": {
+  "code": 2,
+  "err": "threads: --list takes no --word",
+  "out": ""
+ },
+ "tw-threads-send": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-a-real-wake-time-is-left-alone": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/DEADBEEF"
+ },
+ "tw-threads-send-ambiguous": {
+  "code": 2,
+  "err": "threads: 2 threads on homelab match DEADBEEF:\n  homelab/DEADBEEF0A  Alpha task\n  homelab/DEADBEEF0B  Beta task\nrerun as: ~/.pi/agent/bin/threads send homelab/DEADBEEF0A -",
+  "out": ""
+ },
+ "tw-threads-send-bad-machine": {
+  "code": 2,
+  "err": "threads: foo is not a machine threads drives; use homelab or asus",
+  "out": ""
+ },
+ "tw-threads-send-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-send-empty-stdin": {
+  "code": 2,
+  "err": "usage: threads send [-h] [--json] [--fresh] [--wait] [--notify-me CMD]\n                    id [message]\nthreads send: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-send-fresh": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads send [-h] [--json] [--fresh] [--wait] [--notify-me CMD]\n                    id [message]\n\nSend a message and print the thread id. --notify-me CMD registers a one-shot\ncompletion command and does not wait for the run.\n\npositional arguments:\n  id\n  message          text, or - for stdin\n\noptions:\n  -h, --help       show this help message and exit\n  --json           print the tool payloads\n  --fresh          drop the earlier context\n  --wait           wait for the run\n  --notify-me CMD  run CMD once when the thread finishes, without waiting here"
+ },
+ "tw-threads-send-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+ },
+ "tw-threads-send-machine-prefix": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-missing": {
+  "code": 2,
+  "err": "threads: no thread on homelab matches zzz999\nno thread on asus matches zzz999",
+  "out": ""
+ },
+ "tw-threads-send-no-id": {
+  "code": 2,
+  "err": "usage: threads send [-h] [--json] [--fresh] [--wait] [--notify-me CMD]\n                    id [message]\nthreads send: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-send-notify-me": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-notify-me-without-a-watcher": {
+  "code": 1,
+  "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-other-machine": {
+  "code": 0,
+  "err": "",
+  "out": "sent asus/ASUS1111"
+ },
+ "tw-threads-send-stdin": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-stdin-keeps-quotes": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-send-wait": {
+  "code": 0,
+  "err": "",
+  "out": "sent homelab/AAA11111\nhomelab/AAA11111  completed\nassistant: second answer"
+ },
+ "tw-threads-send-warns-when-the-snooze-fails": {
+  "code": 0,
+  "err": "threads: sent homelab/AAA11111 but could not snooze it: t3_thread_organize: cannot_snooze: snooze is off for the test",
+  "out": "sent homelab/AAA11111"
+ },
+ "tw-threads-settle": {
+  "code": 0,
+  "err": "",
+  "out": "settled homelab/AAA11111"
+ },
+ "tw-threads-settle-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-settle-extra": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: extra",
+  "out": ""
+ },
+ "tw-threads-settle-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads settle [-h] [--json] [--reopen] id\n\npositional arguments:\n  id\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print the tool payloads\n  --reopen    put it back"
+ },
+ "tw-threads-settle-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"action\": \"settle\",\n  \"settled\": true,\n  \"snoozed\": true\n}"
+ },
+ "tw-threads-settle-reopen": {
+  "code": 0,
+  "err": "",
+  "out": "reopened homelab/SET00001"
+ },
+ "tw-threads-snooze": {
+  "code": 0,
+  "err": "",
+  "out": "snoozed homelab/DEADBEEF"
+ },
+ "tw-threads-snooze-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-snooze-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads snooze [-h] [--json] id\n\nSnooze a thread with the far-future wake time a launch uses. A scheduled run's\npointer asks it to run this at the end, because T3 wakes a thread on each\nscheduled message.\n\npositional arguments:\n  id\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print the tool payloads"
+ },
+ "tw-threads-snooze-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:DEADBEEF0B\",\n  \"action\": \"snooze\",\n  \"settled\": false,\n  \"snoozed\": true\n}"
+ },
+ "tw-threads-snooze-no-id": {
+  "code": 2,
+  "err": "usage: threads snooze [-h] [--json] id\nthreads snooze: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-start": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-asus": {
+  "code": 0,
+  "err": "",
+  "out": "started asus/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-bad-mode": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --mode: invalid choice: 'nope' (choose from 'read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access')",
+  "out": ""
+ },
+ "tw-threads-start-bad-project": {
+  "code": 2,
+  "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-start-bad-server": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --server: invalid choice: 'nope' (choose from 'homelab', 'asus')",
+  "out": ""
+ },
+ "tw-threads-start-both-project-and-scratch": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --scratch: not allowed with argument --project",
+  "out": ""
+ },
+ "tw-threads-start-empty-project": {
+  "code": 2,
+  "err": "threads: --project needs a name or path",
+  "out": ""
+ },
+ "tw-threads-start-empty-task": {
+  "code": 2,
+  "err": "threads: --task read nothing; leave it out to start an idle thread",
+  "out": ""
+ },
+ "tw-threads-start-extra-positional": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: extra",
+  "out": ""
+ },
+ "tw-threads-start-h-with-a-title": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\n\nStart a thread and print its id. It asks T3 to snooze it, out of the user's\ninbox, until `threads inbox` wakes it. T3 still surfaces a pending approval.\nIt uses the light model unless --heavy. --notify-me registers a command for\nthe thread's completion and does not wait for the run.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n  --task TASK           first prompt, or - for stdin\n  --project PROJECT     project to work in, by name or path\n  --scratch             no project; the default\n  --server {homelab,asus}\n                        machine to start it on; homelab is the default\n  --heavy               use this machine's heavy model\n  --mode {read-only,approval-required,auto-accept-edits,auto,full-access}\n                        runtime mode; full access is the default, and\n                        approval-required is the lowest because T3 has no\n                        read-only launch\n  --wait                wait for the first run\n  --notify-me CMD       run CMD once when the thread finishes, without waiting\n                        here"
+ },
+ "tw-threads-start-heavy": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-heavy-without-the-key": {
+  "code": 1,
+  "err": "threads: no models file at __TW_TMP__/no-models.env; copy ~/.pi/agent/tooling/examples/models.example to __TW_TMP__/no-models.env",
+  "out": ""
+ },
+ "tw-threads-start-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\n\nStart a thread and print its id. It asks T3 to snooze it, out of the user's\ninbox, until `threads inbox` wakes it. T3 still surfaces a pending approval.\nIt uses the light model unless --heavy. --notify-me registers a command for\nthe thread's completion and does not wait for the run.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print the tool payloads\n  --task TASK           first prompt, or - for stdin\n  --project PROJECT     project to work in, by name or path\n  --scratch             no project; the default\n  --server {homelab,asus}\n                        machine to start it on; homelab is the default\n  --heavy               use this machine's heavy model\n  --mode {read-only,approval-required,auto-accept-edits,auto,full-access}\n                        runtime mode; full access is the default, and\n                        approval-required is the lowest because T3 has no\n                        read-only launch\n  --wait                wait for the first run\n  --notify-me CMD       run CMD once when the thread finishes, without waiting\n                        here"
+ },
+ "tw-threads-start-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"launch\": {\n    \"threadId\": \"mcp:thread:home:NEW00001\",\n    \"link\": \"t3-thread://homelab/thread:home:NEW00001\",\n    \"status\": \"starting\"\n  }\n}"
+ },
+ "tw-threads-start-missing-notify-value": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --notify-me: expected one argument",
+  "out": ""
+ },
+ "tw-threads-start-mode-auto": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-notify-me": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-notify-me-registers": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-notify-me-without-a-watcher": {
+  "code": 1,
+  "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-project": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-read-only-refused": {
+  "code": 2,
+  "err": "threads: T3 has no read-only launch mode; the lowest is approval-required",
+  "out": ""
+ },
+ "tw-threads-start-scratch": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"launch\": {\n    \"threadId\": \"mcp:thread:home:NEW00001\",\n    \"link\": \"t3-thread://homelab/thread:home:NEW00001\",\n    \"status\": \"starting\"\n  }\n}"
+ },
+ "tw-threads-start-scratch-then-project": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --project: not allowed with argument --scratch",
+  "out": ""
+ },
+ "tw-threads-start-task-empty-stdin-refused": {
+  "code": 2,
+  "err": "threads: --task read nothing; leave it out to start an idle thread",
+  "out": ""
+ },
+ "tw-threads-start-task-stdin": {
+  "code": 2,
+  "err": "threads: --task read nothing; leave it out to start an idle thread",
+  "out": ""
+ },
+ "tw-threads-start-wait": {
+  "code": 0,
+  "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001\nhomelab/NEW00001  completed"
+ },
+ "tw-threads-start-wait-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"launch\": {\n    \"threadId\": \"mcp:thread:home:NEW00001\",\n    \"link\": \"t3-thread://homelab/thread:home:NEW00001\",\n    \"status\": \"starting\"\n  },\n  \"wait\": {\n    \"threadId\": \"mcp:thread:home:NEW00001\",\n    \"status\": \"completed\",\n    \"runId\": \"run-1\",\n    \"timedOut\": false\n  },\n  \"items\": []\n}"
+ },
+ "tw-threads-start-warns-when-the-snooze-fails": {
+  "code": 0,
+  "err": "threads: could not snooze homelab/NEW00001: t3_thread_organize: cannot_snooze: snooze is off for the test",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-without-a-models-file": {
+  "code": 1,
+  "err": "threads: no models file at __TW_TMP__/no-models.env; copy ~/.pi/agent/tooling/examples/models.example to __TW_TMP__/no-models.env",
+  "out": ""
+ },
+ "tw-threads-stop-a-running-thread": {
+  "code": 0,
+  "err": "",
+  "out": "stopped homelab/AAA11111"
+ },
+ "tw-threads-stop-an-idle-thread": {
+  "code": 0,
+  "err": "",
+  "out": "nothing was running on homelab/DEADBEEF"
+ },
+ "tw-threads-stop-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-stop-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads stop [-h] [--json] [--reason REASON] id\n\npositional arguments:\n  id\n\noptions:\n  -h, --help       show this help message and exit\n  --json           print the tool payloads\n  --reason REASON  why it stopped"
+ },
+ "tw-threads-stop-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"status\": \"stopped\"\n}"
+ },
+ "tw-threads-stop-no-id": {
+  "code": 2,
+  "err": "usage: threads stop [-h] [--json] [--reason REASON] id\nthreads stop: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-stop-with-a-reason": {
+  "code": 0,
+  "err": "",
+  "out": "stopped homelab/AAA11111"
+ },
+ "tw-threads-wait-bad-machine": {
+  "code": 1,
+  "err": "threads: foo is not a machine threads drives; use homelab or asus",
+  "out": ""
+ },
+ "tw-threads-wait-bad-timeout": {
+  "code": 2,
+  "err": "usage: threads wait [-h] [--json] [--timeout TIMEOUT] id\nthreads wait: error: argument --timeout: invalid seconds value: 'soon'",
+  "out": ""
+ },
+ "tw-threads-wait-blank-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -",
+  "out": ""
+ },
+ "tw-threads-wait-finished": {
+  "code": 0,
+  "err": "",
+  "out": "homelab/AAA11111  completed\nassistant: second answer"
+ },
+ "tw-threads-wait-finished-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"wait\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"status\": \"completed\",\n    \"runId\": \"run-1\",\n    \"timedOut\": false\n  },\n  \"items\": [\n    {\n      \"type\": \"assistant_message\",\n      \"text\": \"second answer\",\n      \"runId\": \"run-1\"\n    }\n  ]\n}"
+ },
+ "tw-threads-wait-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads wait [-h] [--json] [--timeout TIMEOUT] id\n\nWait for a thread's run to finish, then print its last answer. A timeout\nprints the last activity item instead and exits 3.\n\npositional arguments:\n  id\n\noptions:\n  -h, --help         show this help message and exit\n  --json             print the tool payloads\n  --timeout TIMEOUT  seconds to wait (default 120)"
+ },
+ "tw-threads-wait-missing": {
+  "code": 1,
+  "err": "threads: no thread on homelab matches zzz999\nno thread on asus matches zzz999",
+  "out": ""
+ },
+ "tw-threads-wait-missing-timeout": {
+  "code": 2,
+  "err": "usage: threads wait [-h] [--json] [--timeout TIMEOUT] id\nthreads wait: error: argument --timeout: expected one argument",
+  "out": ""
+ },
+ "tw-threads-wait-no-id": {
+  "code": 2,
+  "err": "usage: threads wait [-h] [--json] [--timeout TIMEOUT] id\nthreads wait: error: the following arguments are required: id",
+  "out": ""
+ },
+ "tw-threads-wait-other-machine": {
+  "code": 0,
+  "err": "",
+  "out": "asus/ASUS1111  completed\nuser: asus says hi"
+ },
+ "tw-threads-wait-still-running": {
+  "code": 3,
+  "err": "",
+  "out": "homelab/AAA11111  still running\nreasoning: thinking it over"
+ },
+ "tw-threads-wait-still-running-json": {
+  "code": 3,
+  "err": "",
+  "out": "{\n  \"wait\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"status\": \"running\",\n    \"timedOut\": true\n  },\n  \"items\": [\n    {\n      \"type\": \"reasoning\",\n      \"text\": \"thinking it over\"\n    }\n  ]\n}"
+ },
+ "tw-threads-wait-timeout": {
+  "code": 0,
+  "err": "",
+  "out": "homelab/AAA11111  completed\nassistant: second answer"
+ },
+ "tw-threads-wait-zero-timeout": {
+  "code": 2,
+  "err": "usage: threads wait [-h] [--json] [--timeout TIMEOUT] id\nthreads wait: error: argument --timeout: must be more than 0",
+  "out": ""
+ }
+}

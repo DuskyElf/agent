@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# The `threads` write verbs. Every verb runs twice against one stub MCP
-# endpoint: once through bin/threads (the Python spec) and once through
-# custom-tooling, and the two must agree on stdout, stderr and status. The
-# stub's world is reset between the two runs, so a verb that changes threads,
-# projects or scheduled tasks starts both runs from the same state.
+# The `threads` write verbs. Each verb runs once against one stub MCP
+# endpoint through the service, and the code, stdout and stderr must match
+# the frozen answer in goldens/threads-write.json. The stub's world is
+# reset before every run, so a verb that changes threads, projects or
+# scheduled tasks starts from the same state each time.
 #
 # The suite owns everything it starts: its own stub endpoint, its own stub
 # watcher socket and its own service on its own state dir. Nothing here uses a
@@ -21,14 +21,7 @@ TW_MODELS="$TW_TMP/models.env"
 TW_STUB=""
 TW_SRV=""
 TW_CWD="$PWD"
-TW_SPEC="$AGENT"
-[ -x "$TW_SPEC/bin/threads" ] || TW_SPEC="$HOME/.pi/agent"
-# The schedule surface grows a flag in this branch, so its spec is the
-# branch's own tooling/threads.py, run by the same interpreter bin/threads
-# uses. Every other verb still compares against bin/threads.
-TW_PYTHON=$(awk '/^exec /{print $2; exit}' "$TW_SPEC/bin/threads" 2>/dev/null)
-[ -n "${TW_PYTHON:-}" ] || TW_PYTHON=$(command -v python3)
-TW_SRC="$AGENT/tooling/threads.py"
+
 
 tw_stop() {
   for _pid in "$TW_STUB" "$TW_SRV"; do
@@ -189,117 +182,58 @@ tw_call() {
   ERR=$(cat "$TW_TMP/stderr")
 }
 
-tw_py() {
-  PY_OUT=$(cd "$TW_CWD" && "${TW_ENV[@]}" "$TW_SPEC/bin/threads" "$@" 2>"$TW_TMP/py-err")
-  PY_CODE=$?
-  PY_ERR=$(cat "$TW_TMP/py-err")
-}
+TW_GOLDEN="$AGENT/custom-tooling/test/goldens/threads-write.json"
 
-tw_py_src() {
-  PY_OUT=$(cd "$TW_CWD" && "${TW_ENV[@]}" "$TW_PYTHON" "$TW_SRC" "$@" 2>"$TW_TMP/py-err")
-  PY_CODE=$?
-  PY_ERR=$(cat "$TW_TMP/py-err")
-}
+tw_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 
-tw_call_stdin() {
-  local words="$1"
-  shift
-  OUT=$(printf '%s' "$words" | (cd "$TW_CWD" && "${TW_ENV[@]}" "$CLI" threads "$@" 2>"$TW_TMP/stderr"))
-  CODE=$?
-  ERR=$(cat "$TW_TMP/stderr")
-}
-
-tw_py_stdin() {
-  local words="$1"
-  shift
-  PY_OUT=$(printf '%s' "$words" | (cd "$TW_CWD" && "${TW_ENV[@]}" "$TW_SPEC/bin/threads" "$@" 2>"$TW_TMP/py-err"))
-  PY_CODE=$?
-  PY_ERR=$(cat "$TW_TMP/py-err")
-}
-
-tw_parity() {
-  local name="$1"
-  shift
-  tw_reset
-  tw_py "$@"
-  tw_reset
-  tw_call "$@"
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ]; then
+# Blank this run's tmp dir, port and token, and the moving ages, then assert
+# the frozen code, stdout and stderr. EXTRA_FILE, when given, is a JSON file
+# whose parsed value must also match the frozen entry's.
+tw_golden() {
+  local slug="$1" name="$2" code="$3" err="$4" extra="${5:-}"
+  local vary=(-e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" -e "s|$TW_TOKEN|__TW_TOKEN__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g')
+  sed "${vary[@]}" "$TW_TMP/g.out.raw" >"$TW_TMP/g.out"
+  sed "${vary[@]}" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
+  local mode=check
+  [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
+  if python3 "$CT_GOLDEN_PY" "$mode" "$TW_GOLDEN" "$slug" "$code" "$TW_TMP/g.out" "$TW_TMP/g.err" ${extra:+"$extra"} >"$TW_TMP/g.log" 2>&1; then
     pass "$name"
   else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
+    fail "$name" "$(head -4 "$TW_TMP/g.log" | tr '\n' ' ')"
   fi
 }
 
-tw_parity_stdin() {
+tw_check() {
+  local name="$1"
+  shift
+  tw_reset
+  tw_call "$@"
+  printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
+  printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
+  tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR"
+}
+
+tw_check_stdin() {
   local name="$1" words="$2"
   shift 2
   tw_reset
-  tw_py_stdin "$words" "$@"
-  tw_reset
   tw_call_stdin "$words" "$@"
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
-  fi
+  printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
+  printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
+  tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR"
 }
 
-# The tool arguments a verb sent, compared between the two runs.
-tw_args_parity() {
+# The tool arguments a verb sent, frozen beside the CLI answer. clientRequestId
+# is masked by tw_last_calls, so the arguments compare exactly.
+tw_check_args() {
   local name="$1" tool="$2"
   shift 2
   tw_reset
-  tw_py "$@"
-  local py_calls
-  py_calls=$(tw_last_calls)
-  tw_reset
   tw_call "$@"
-  local ts_calls
-  ts_calls=$(tw_last_calls)
-  local py_args ts_args
-  py_args=$(printf '%s' "$py_calls" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool")
-  ts_args=$(printf '%s' "$ts_calls" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool")
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ] && [ "$py_args" = "$ts_args" ] && [ "$py_args" != "null" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR] args=[$ts_args] pyargs=[$py_args]"
-  fi
-}
-
-tw_parity_src() {
-  local name="$1"
-  shift
-  tw_reset
-  tw_py_src "$@"
-  tw_reset
-  tw_call "$@"
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR]"
-  fi
-}
-
-tw_args_parity_src() {
-  local name="$1" tool="$2"
-  shift 2
-  tw_reset
-  tw_py_src "$@"
-  local py_calls
-  py_calls=$(tw_last_calls)
-  tw_reset
-  tw_call "$@"
-  local ts_calls
-  ts_calls=$(tw_last_calls)
-  local py_args ts_args
-  py_args=$(printf '%s' "$py_calls" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool")
-  ts_args=$(printf '%s' "$ts_calls" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool")
-  if [ "$CODE" -eq "$PY_CODE" ] && [ "$OUT" = "$PY_OUT" ] && [ "$ERR" = "$PY_ERR" ] && [ "$py_args" = "$ts_args" ] && [ "$py_args" != "null" ]; then
-    pass "$name"
-  else
-    fail "$name" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR] pyerr=[$PY_ERR] args=[$ts_args] pyargs=[$py_args]"
-  fi
+  printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
+  printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
+  tw_last_calls | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool" | sed -e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" >"$TW_TMP/g.extra"
+  tw_golden "tw-args-$(tw_slug "$name")" "$name" "$CODE" "$ERR" "$TW_TMP/g.extra"
 }
 
 tw_watcher_last() {
@@ -307,176 +241,170 @@ tw_watcher_last() {
 }
 
 # Help and usage: same words, same stream, same status.
-tw_parity "threads --help" --help
-tw_parity "threads -h" -h
-tw_parity "threads activity --help" activity --help
-tw_parity "threads projects --help" projects --help
-tw_parity "threads projects list --help" projects list --help
-tw_parity "threads projects add --help" projects add --help
-tw_parity "threads projects remove --help" projects remove --help
-tw_parity "threads start --help" start --help
-tw_parity_src "threads schedule --help" schedule --help
-tw_parity "threads wait --help" wait --help
-tw_parity "threads send --help" send --help
-tw_parity "threads notify-me --help" notify-me --help
-tw_parity "threads stop --help" stop --help
-tw_parity "threads settle --help" settle --help
-tw_parity "threads snooze --help" snooze --help
-tw_parity "threads inbox --help" inbox --help
-tw_parity "threads -h before the verb" -h ps
-tw_parity "threads ps -h after the verb" ps -h
-tw_parity "threads start -h with a title" start Title -h
+tw_check "threads --help" --help
+tw_check "threads -h" -h
+tw_check "threads activity --help" activity --help
+tw_check "threads projects --help" projects --help
+tw_check "threads projects list --help" projects list --help
+tw_check "threads projects add --help" projects add --help
+tw_check "threads projects remove --help" projects remove --help
+tw_check "threads start --help" start --help
+tw_check "threads schedule --help" schedule --help
+tw_check "threads wait --help" wait --help
+tw_check "threads send --help" send --help
+tw_check "threads notify-me --help" notify-me --help
+tw_check "threads stop --help" stop --help
+tw_check "threads settle --help" settle --help
+tw_check "threads snooze --help" snooze --help
+tw_check "threads inbox --help" inbox --help
+tw_check "threads -h before the verb" -h ps
+tw_check "threads ps -h after the verb" ps -h
+tw_check "threads start -h with a title" start Title -h
 
-tw_parity "threads no verb" 
-tw_parity "threads bad verb" frobnicate
-tw_parity "threads bad verb with a flag" --json frobnicate
-tw_parity "threads leading unknown flag" --bogus ps
-tw_parity "threads start bad mode" start T --mode nope
-tw_parity "threads start read-only refused" start T --mode read-only
-tw_parity "threads start bad server" start T --server nope
-tw_parity "threads start both project and scratch" start T --project P --scratch
-tw_parity "threads start scratch then project" start T --scratch --project P
-tw_parity "threads start missing notify value" start T --notify-me
-tw_parity "threads start extra positional" start T extra
-tw_parity "threads activity bad minutes" activity --minutes soon
-tw_parity "threads activity zero minutes" activity --minutes 0
-tw_parity "threads activity missing minutes" activity --minutes
-tw_parity "threads projects bad sub verb" projects frobnicate
-tw_parity "threads projects add no path" projects add
-tw_parity "threads projects add bad server" projects add /tmp/x --server nope
-tw_parity "threads projects remove no path" projects remove
-tw_parity "threads projects list extra" projects list extra
-tw_parity_src "threads schedule no arguments" schedule
-tw_parity_src "threads schedule only id" schedule AAA11111
-tw_parity_src "threads schedule bad token" schedule AAA11111 brief.md nope
-tw_parity_src "threads schedule bad clock" schedule AAA11111 brief.md 25:99
-tw_parity_src "threads schedule bad weekdays" schedule AAA11111 brief.md fnd@09:00
-tw_parity_src "threads schedule bad once" schedule AAA11111 brief.md once@soon
-tw_parity_src "threads schedule past once" schedule AAA11111 brief.md once@2020-01-01T00:00:00Z
-tw_parity_src "threads schedule two verbs" schedule --list --cancel x
-tw_parity_src "threads schedule cancel missing value" schedule --cancel
-tw_parity_src "threads schedule cancel with positional" schedule --cancel x AAA11111
-tw_parity "threads wait no id" wait
-tw_parity "threads wait bad timeout" wait AAA11111 --timeout soon
-tw_parity "threads wait zero timeout" wait AAA11111 --timeout 0
-tw_parity "threads wait missing timeout" wait AAA11111 --timeout
-tw_parity "threads send no id" send
-tw_parity_stdin "threads send empty stdin" '' send AAA11111 -
-tw_parity "threads send blank id" send "" hello
-tw_parity "threads wait blank id" wait ""
-tw_parity "threads stop blank id" stop ""
-tw_parity "threads settle blank id" settle ""
-tw_parity "threads snooze blank id" snooze ""
-tw_parity "threads inbox blank id" inbox ""
-tw_parity "threads notify-me blank id" notify-me "" -- echo done
-tw_parity_src "threads schedule blank id" schedule "" brief.md 09:00
-tw_parity "threads notify-me bare" notify-me
-tw_parity "threads notify-me list with id" notify-me --list AAA11111
-tw_parity "threads notify-me reserved option after id" notify-me AAA11111 --list
-tw_parity "threads notify-me cancel missing value" notify-me --cancel
-tw_parity "threads notify-me cancel and id" notify-me --cancel abcd1234 AAA11111
-tw_parity "threads notify-me id without command" notify-me AAA11111
-tw_parity "threads stop no id" stop
-tw_parity "threads settle extra" settle AAA11111 extra
-tw_parity "threads snooze no id" snooze
-tw_parity "threads inbox no id" inbox
+tw_check "threads no verb" 
+tw_check "threads bad verb" frobnicate
+tw_check "threads bad verb with a flag" --json frobnicate
+tw_check "threads leading unknown flag" --bogus ps
+tw_check "threads start bad mode" start T --mode nope
+tw_check "threads start read-only refused" start T --mode read-only
+tw_check "threads start bad server" start T --server nope
+tw_check "threads start both project and scratch" start T --project P --scratch
+tw_check "threads start scratch then project" start T --scratch --project P
+tw_check "threads start missing notify value" start T --notify-me
+tw_check "threads start extra positional" start T extra
+tw_check "threads activity bad minutes" activity --minutes soon
+tw_check "threads activity zero minutes" activity --minutes 0
+tw_check "threads activity missing minutes" activity --minutes
+tw_check "threads projects bad sub verb" projects frobnicate
+tw_check "threads projects add no path" projects add
+tw_check "threads projects add bad server" projects add /tmp/x --server nope
+tw_check "threads projects remove no path" projects remove
+tw_check "threads projects list extra" projects list extra
+tw_check "threads schedule no arguments" schedule
+tw_check "threads schedule only id" schedule AAA11111
+tw_check "threads schedule bad token" schedule AAA11111 brief.md nope
+tw_check "threads schedule bad clock" schedule AAA11111 brief.md 25:99
+tw_check "threads schedule bad weekdays" schedule AAA11111 brief.md fnd@09:00
+tw_check "threads schedule bad once" schedule AAA11111 brief.md once@soon
+tw_check "threads schedule past once" schedule AAA11111 brief.md once@2020-01-01T00:00:00Z
+tw_check "threads schedule two verbs" schedule --list --cancel x
+tw_check "threads schedule cancel missing value" schedule --cancel
+tw_check "threads schedule cancel with positional" schedule --cancel x AAA11111
+tw_check "threads wait no id" wait
+tw_check "threads wait bad timeout" wait AAA11111 --timeout soon
+tw_check "threads wait zero timeout" wait AAA11111 --timeout 0
+tw_check "threads wait missing timeout" wait AAA11111 --timeout
+tw_check "threads send no id" send
+tw_check_stdin "threads send empty stdin" '' send AAA11111 -
+tw_check "threads send blank id" send "" hello
+tw_check "threads wait blank id" wait ""
+tw_check "threads stop blank id" stop ""
+tw_check "threads settle blank id" settle ""
+tw_check "threads snooze blank id" snooze ""
+tw_check "threads inbox blank id" inbox ""
+tw_check "threads notify-me blank id" notify-me "" -- echo done
+tw_check "threads schedule blank id" schedule "" brief.md 09:00
+tw_check "threads notify-me bare" notify-me
+tw_check "threads notify-me list with id" notify-me --list AAA11111
+tw_check "threads notify-me reserved option after id" notify-me AAA11111 --list
+tw_check "threads notify-me cancel missing value" notify-me --cancel
+tw_check "threads notify-me cancel and id" notify-me --cancel abcd1234 AAA11111
+tw_check "threads notify-me id without command" notify-me AAA11111
+tw_check "threads stop no id" stop
+tw_check "threads settle extra" settle AAA11111 extra
+tw_check "threads snooze no id" snooze
+tw_check "threads inbox no id" inbox
 
 # Read verbs over the same stub: activity and the project list.
-tw_parity "threads activity" activity
-# The age is measured at run time, so the two runs can land a second apart;
-# everything else in the payload is compared exactly.
-tw_reset
-tw_py activity --json
+tw_check "threads activity" activity
+# The age is measured at run time, so ageSeconds is normalised in tw_golden;
+# everything else in the payload is frozen exactly.
 tw_reset
 tw_call activity --json
-PY_JSON=$(printf '%s' "$PY_OUT" | sed 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/')
-TS_JSON=$(printf '%s' "$OUT" | sed 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/')
-if [ "$CODE" -eq "$PY_CODE" ] && [ "$TS_JSON" = "$PY_JSON" ] && [ -n "$OUT" ] && [[ "$OUT" == *'"itemId": null'* ]]; then
-  pass "threads activity --json"
-else
-  fail "threads activity --json" "code=$CODE/$PY_CODE out=[$OUT] pyout=[$PY_OUT] err=[$ERR]"
-fi
-tw_parity "threads activity fresh" activity --minutes 7000
-tw_parity "threads activity stale" activity --minutes 10
-tw_parity "threads projects" projects
-tw_parity "threads projects list" projects list
-tw_parity "threads projects --json" projects --json
-tw_parity "threads projects json before the verb" --json projects
-tw_parity "threads projects abbreviated json" projects --js list
-tw_parity "threads projects json with a value" projects --json=1 list
+printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
+printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
+tw_golden "tw-threads-activity-json" "threads activity --json" "$CODE" "$ERR"
+tw_check "threads activity fresh" activity --minutes 7000
+tw_check "threads activity stale" activity --minutes 10
+tw_check "threads projects" projects
+tw_check "threads projects list" projects list
+tw_check "threads projects --json" projects --json
+tw_check "threads projects json before the verb" --json projects
+tw_check "threads projects abbreviated json" projects --js list
+tw_check "threads projects json with a value" projects --json=1 list
 
 # Projects: add checks the path on this machine, remove deletes the
 # registration and leaves the folder, and another machine needs absolute.
 TW_CWD="$TW_TMP"
-tw_parity "threads projects add relative path" projects add proj-one --title "Local One"
-tw_args_parity "threads projects add arguments" t3_project_create projects add proj-one --title "Local One"
-tw_parity "threads projects add absolute path" projects add "$TW_TMP/proj-keep"
-tw_parity "threads projects add missing path" projects add nowhere-here
-tw_parity "threads projects add create" projects add proj-two --create
-tw_parity "threads projects add empty title" projects add proj-one --title "  "
-tw_parity "threads projects add other machine relative" projects add proj-one --server asus
-tw_parity "threads projects add other machine absolute" projects add /srv/asus-proj --server asus --json
+tw_check "threads projects add relative path" projects add proj-one --title "Local One"
+tw_check_args "threads projects add arguments" t3_project_create projects add proj-one --title "Local One"
+tw_check "threads projects add absolute path" projects add "$TW_TMP/proj-keep"
+tw_check "threads projects add missing path" projects add nowhere-here
+tw_check "threads projects add create" projects add proj-two --create
+tw_check "threads projects add empty title" projects add proj-one --title "  "
+tw_check "threads projects add other machine relative" projects add proj-one --server asus
+tw_check "threads projects add other machine absolute" projects add /srv/asus-proj --server asus --json
 TW_CWD="$PWD"
-tw_parity "threads projects remove by title" projects remove "Test Project"
-tw_args_parity "threads projects remove arguments" t3_project_delete projects remove "Test Project"
-tw_parity "threads projects remove missing" projects remove Nope
-tw_parity "threads projects remove force" projects remove "Test Project" --force
-tw_parity "threads projects remove json" projects remove "Asus Project" --force --json
+tw_check "threads projects remove by title" projects remove "Test Project"
+tw_check_args "threads projects remove arguments" t3_project_delete projects remove "Test Project"
+tw_check "threads projects remove missing" projects remove Nope
+tw_check "threads projects remove force" projects remove "Test Project" --force
+tw_check "threads projects remove json" projects remove "Asus Project" --force --json
 
 # Start: the light model by default, the heavy one with --heavy, scratch
 # unless a project is named, and the id printed before anything that can hang.
-tw_args_parity "threads start arguments" t3_thread_launch start "New thread"
-tw_parity "threads start" start "New thread"
-tw_parity "threads start --project" start "New thread" --project "Test Project"
-tw_parity "threads start bad project" start "New thread" --project Nope
-tw_parity "threads start empty project" start "New thread" --project "  "
-tw_parity "threads start --scratch" start "New thread" --scratch --json
-tw_parity "threads start --heavy" start "New thread" --heavy
-tw_parity "threads start --mode auto" start "New thread" --mode auto
-tw_parity "threads start empty task" start "New thread" --task ""
-tw_parity_stdin "threads start --task stdin" 'a first message
+tw_check_args "threads start arguments" t3_thread_launch start "New thread"
+tw_check "threads start" start "New thread"
+tw_check "threads start --project" start "New thread" --project "Test Project"
+tw_check "threads start bad project" start "New thread" --project Nope
+tw_check "threads start empty project" start "New thread" --project "  "
+tw_check "threads start --scratch" start "New thread" --scratch --json
+tw_check "threads start --heavy" start "New thread" --heavy
+tw_check "threads start --mode auto" start "New thread" --mode auto
+tw_check "threads start empty task" start "New thread" --task ""
+tw_check_stdin "threads start --task stdin" 'a first message
 ' start "New thread" --task -
-tw_parity_stdin "threads start --task empty stdin refused" '' start "New thread" --task -
-tw_parity "threads start --json" start "New thread" --json
-tw_parity "threads start --wait" start "New thread" --wait
-tw_parity "threads start --wait --json" start "New thread" --wait --json
-tw_parity "threads start --notify-me" start "New thread" --notify-me 'bot-cli superbot superbot send "done"'
-tw_args_parity "threads start asus" t3_thread_launch start "New thread" --server asus
-tw_parity "threads start asus" start "New thread" --server asus
+tw_check_stdin "threads start --task empty stdin refused" '' start "New thread" --task -
+tw_check "threads start --json" start "New thread" --json
+tw_check "threads start --wait" start "New thread" --wait
+tw_check "threads start --wait --json" start "New thread" --wait --json
+tw_check "threads start --notify-me" start "New thread" --notify-me 'bot-cli superbot superbot send "done"'
+tw_check_args "threads start asus" t3_thread_launch start "New thread" --server asus
+tw_check "threads start asus" start "New thread" --server asus
 
 # The models file a launch reads: missing, and missing the key it asks for.
 TW_ENV=("${TW_ENV[@]}" "THREADS_MODELS=$TW_TMP/no-models.env")
 tw_service_restart
-tw_parity "threads start without a models file" start "New thread"
-tw_parity "threads start --heavy without the key" start "New thread" --heavy
+tw_check "threads start without a models file" start "New thread"
+tw_check "threads start --heavy without the key" start "New thread" --heavy
 TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
 tw_service_restart
 
 # A snooze that T3 refuses is a warning, not a failure, after the work landed.
 printf 'happy snooze-fails\n' >"$TW_MODE"
-tw_parity "threads start warns when the snooze fails" start "New thread"
-tw_parity "threads send warns when the snooze fails" send AAA11111 hello
+tw_check "threads start warns when the snooze fails" start "New thread"
+tw_check "threads send warns when the snooze fails" send AAA11111 hello
 printf 'happy\n' >"$TW_MODE"
 
 # Send: a launch's own far-future snooze comes back after dispatch; a real
 # wake time is left alone; stdin and --fresh reach the server.
-tw_parity "threads send" send AAA11111 hello
-tw_parity "threads send json" send AAA11111 hello --json
-tw_args_parity "threads send arguments" t3_thread_send send AAA11111 hello
-tw_args_parity "threads send fresh arguments" t3_thread_send send AAA11111 hello --fresh
-tw_parity "threads send --fresh" send AAA11111 hello --fresh
-tw_parity_stdin "threads send stdin" 'hello from stdin
+tw_check "threads send" send AAA11111 hello
+tw_check "threads send json" send AAA11111 hello --json
+tw_check_args "threads send arguments" t3_thread_send send AAA11111 hello
+tw_check_args "threads send fresh arguments" t3_thread_send send AAA11111 hello --fresh
+tw_check "threads send --fresh" send AAA11111 hello --fresh
+tw_check_stdin "threads send stdin" 'hello from stdin
 ' send AAA11111 -
-tw_parity_stdin "threads send stdin keeps quotes" 'the value is `x` and $HOME stays
+tw_check_stdin "threads send stdin keeps quotes" 'the value is `x` and $HOME stays
 ' send AAA11111 -
-tw_parity "threads send a real wake time is left alone" send DEADBEEF0A hello
-tw_parity "threads send machine prefix" send homelab/AAA11111 hello
-tw_parity "threads send other machine" send asus/ASUS1111 hello
-tw_parity "threads send bad machine" send foo/bar hello
-tw_parity "threads send ambiguous" send DEADBEEF hello
-tw_parity "threads send missing" send zzz999 hello
-tw_parity "threads send --wait" send AAA11111 hello --wait
-tw_parity "threads send --notify-me" send AAA11111 hello --notify-me 'echo done'
+tw_check "threads send a real wake time is left alone" send DEADBEEF0A hello
+tw_check "threads send machine prefix" send homelab/AAA11111 hello
+tw_check "threads send other machine" send asus/ASUS1111 hello
+tw_check "threads send bad machine" send foo/bar hello
+tw_check "threads send ambiguous" send DEADBEEF hello
+tw_check "threads send missing" send zzz999 hello
+tw_check "threads send --wait" send AAA11111 hello --wait
+tw_check "threads send --notify-me" send AAA11111 hello --notify-me 'echo done'
 
 # A watcher that is not there names the socket and stops at status 1. The
 # service hosts the watcher itself now, so the way to have none is a service
@@ -490,24 +418,28 @@ for _word in "${TW_ENV[@]}"; do
 done
 TW_ENV=("${TW_ENV_NO_WATCHER[@]}")
 tw_service_restart
-tw_parity "threads notify-me without a watcher" notify-me AAA11111 -- echo done
-tw_parity "threads notify-me list without a watcher" notify-me --list
-tw_parity "threads start --notify-me without a watcher" start "New thread" --notify-me 'echo done'
-tw_parity "threads send --notify-me without a watcher" send AAA11111 hello --notify-me 'echo done'
+tw_check "threads notify-me without a watcher" notify-me AAA11111 -- echo done
+tw_check "threads notify-me list without a watcher" notify-me --list
+tw_check "threads start --notify-me without a watcher" start "New thread" --notify-me 'echo done'
+tw_check "threads send --notify-me without a watcher" send AAA11111 hello --notify-me 'echo done'
 TW_ENV=("${TW_ENV_WITH_WATCHER[@]}")
 tw_service_restart
 
 # The watcher sees exactly the registration the spec promises: one command
 # string, the machine-qualified target, and waitForWorking on start and send.
 tw_reset
-tw_py start "Notify thread" --notify-me 'echo "hi there"'
-tw_reset
 tw_call start "Notify thread" --notify-me 'echo "hi there"'
+printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
+printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
 WANT_REGISTER='{"op": "register", "target": "homelab/mcp:thread:home:NEW00001", "command": "echo \"hi there\"", "waitForWorking": true}'
-if [ "$(tw_watcher_last)" = "$WANT_REGISTER" ] && [ "$OUT" = "$PY_OUT" ]; then
+sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.out.raw" >"$TW_TMP/g.out"
+sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
+_gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
+if [ "$(tw_watcher_last)" = "$WANT_REGISTER" ] &&
+  python3 "$CT_GOLDEN_PY" "$_gmode" "$TW_GOLDEN" "tw-threads-start-notify-me-registers" "$CODE" "$TW_TMP/g.out" "$TW_TMP/g.err" >"$TW_TMP/g.log" 2>&1; then
   pass "threads start --notify-me registers one command string"
 else
-  fail "threads start --notify-me registers one command string" "got [$(tw_watcher_last)] want [$WANT_REGISTER] out=[$OUT] pyout=[$PY_OUT]"
+  fail "threads start --notify-me registers one command string" "got [$(tw_watcher_last)] want [$WANT_REGISTER] out=[$OUT] $(head -2 "$TW_TMP/g.log" | tr '\n' ' ')"
 fi
 tw_reset
 tw_call notify-me homelab/AAA11111 -- echo "hello world"
@@ -517,90 +449,90 @@ if [ "$(tw_watcher_last)" = "$WANT_NOTIFY" ]; then
 else
   fail "threads notify-me joins its words into one shell command" "got [$(tw_watcher_last)] want [$WANT_NOTIFY]"
 fi
-tw_parity "threads notify-me register" notify-me homelab/AAA11111 -- echo done
-tw_parity "threads notify-me --list" notify-me --list
-tw_parity "threads notify-me --list --json" notify-me --list --json
-tw_parity "threads notify-me --cancel" notify-me --cancel abcd1234
-tw_parity "threads notify-me --cancel echoes the id" notify-me --cancel zzzz
+tw_check "threads notify-me register" notify-me homelab/AAA11111 -- echo done
+tw_check "threads notify-me --list" notify-me --list
+tw_check "threads notify-me --list --json" notify-me --list --json
+tw_check "threads notify-me --cancel" notify-me --cancel abcd1234
+tw_check "threads notify-me --cancel echoes the id" notify-me --cancel zzzz
 
 # Stop, settle, snooze and inbox: the organize actions and their words.
-tw_parity "threads stop a running thread" stop AAA11111
-tw_args_parity "threads stop arguments" t3_thread_interrupt stop AAA11111
-tw_parity "threads stop an idle thread" stop DEADBEEF0A
-tw_parity "threads stop with a reason" stop AAA11111 --reason "asked to"
-tw_parity "threads stop --json" stop AAA11111 --json
-tw_parity "threads settle" settle AAA11111
-tw_args_parity "threads settle arguments" t3_thread_organize settle AAA11111
-tw_parity "threads settle --reopen" settle SET00001 --reopen
-tw_parity "threads settle --json" settle AAA11111 --json
-tw_parity "threads snooze" snooze DEADBEEF0B
-tw_args_parity "threads snooze arguments" t3_thread_organize snooze DEADBEEF0B
-tw_parity "threads snooze --json" snooze DEADBEEF0B --json
-tw_parity "threads inbox a snoozed thread" inbox AAA11111
-tw_parity "threads inbox a settled thread reopens first" inbox SET00001
-tw_parity "threads inbox --json" inbox AAA11111 --json
+tw_check "threads stop a running thread" stop AAA11111
+tw_check_args "threads stop arguments" t3_thread_interrupt stop AAA11111
+tw_check "threads stop an idle thread" stop DEADBEEF0A
+tw_check "threads stop with a reason" stop AAA11111 --reason "asked to"
+tw_check "threads stop --json" stop AAA11111 --json
+tw_check "threads settle" settle AAA11111
+tw_check_args "threads settle arguments" t3_thread_organize settle AAA11111
+tw_check "threads settle --reopen" settle SET00001 --reopen
+tw_check "threads settle --json" settle AAA11111 --json
+tw_check "threads snooze" snooze DEADBEEF0B
+tw_check_args "threads snooze arguments" t3_thread_organize snooze DEADBEEF0B
+tw_check "threads snooze --json" snooze DEADBEEF0B --json
+tw_check "threads inbox a snoozed thread" inbox AAA11111
+tw_check "threads inbox a settled thread reopens first" inbox SET00001
+tw_check "threads inbox --json" inbox AAA11111 --json
 
 # Wait: a finished run prints its answer, a timeout prints the last item and
 # exits 3, and an id that is not there fails at status 1.
-tw_parity "threads wait finished" wait AAA11111
-tw_parity "threads wait finished --json" wait AAA11111 --json
-tw_parity "threads wait timeout" wait AAA11111 --timeout 5
-tw_parity "threads wait missing" wait zzz999
-tw_parity "threads wait bad machine" wait foo/bar
-tw_parity "threads wait other machine" wait asus/ASUS1111
+tw_check "threads wait finished" wait AAA11111
+tw_check "threads wait finished --json" wait AAA11111 --json
+tw_check "threads wait timeout" wait AAA11111 --timeout 5
+tw_check "threads wait missing" wait zzz999
+tw_check "threads wait bad machine" wait foo/bar
+tw_check "threads wait other machine" wait asus/ASUS1111
 printf 'happy wait-timeout\n' >"$TW_MODE"
-tw_parity "threads wait still running" wait AAA11111 --timeout 1
-tw_parity "threads wait still running --json" wait AAA11111 --timeout 1 --json
+tw_check "threads wait still running" wait AAA11111 --timeout 1
+tw_check "threads wait still running --json" wait AAA11111 --timeout 1 --json
 printf 'happy\n' >"$TW_MODE"
 
 # Schedule: the message path, the direct path in the thread's own session,
 # the update of a same-title task, the waiting poll and the refusals.
-tw_parity_src "threads schedule prints the send" schedule AAA11111 brief.md 09:00
-tw_args_parity_src "threads schedule sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00
-tw_parity_src "threads schedule --wait" schedule AAA11111 brief.md 09:00 --wait
-tw_parity_src "threads schedule --json" schedule AAA11111 brief.md 09:00 --json
-tw_parity_src "threads schedule --json --wait" schedule AAA11111 brief.md 09:00 --json --wait
-tw_parity_src "threads schedule absolute prompt" schedule AAA11111 "$TW_TMP/brief.md" 30m
-tw_parity_src "threads schedule weekdays" schedule AAA11111 brief.md mon-fri@09:00
-tw_parity_src "threads schedule once in the future" schedule AAA11111 brief.md 2027-01-01T09:00:00Z
-tw_parity_src "threads schedule settled thread" schedule SET00001 brief.md 09:00
-tw_parity_src "threads schedule --project" schedule AAA11111 brief.md 09:00 --project "Test Project"
-tw_parity_src "threads schedule bad project" schedule AAA11111 brief.md 09:00 --project Nope
-tw_parity_src "threads schedule thread without a project" schedule NOPROJ01 brief.md 09:00
-tw_parity_src "threads schedule ambiguous thread" schedule DEADBEEF brief.md 09:00
-tw_parity_src "threads schedule foreign binding" schedule AAA11111 other.md 09:00
-tw_parity_src "threads schedule bad machine" schedule foo/AAA11111 brief.md 09:00
-tw_parity_src "threads schedule --list" schedule --list
-tw_parity_src "threads schedule --list --json" schedule --list --json
-tw_parity_src "threads schedule --list --project" schedule --list --project "Test Project"
-tw_parity_src "threads schedule --list bad project" schedule --list --project Nope
-tw_parity_src "threads schedule --cancel by title" schedule --cancel morning
-tw_parity_src "threads schedule --cancel by short id" schedule --cancel dddd4444
-tw_parity_src "threads schedule --cancel by full id" schedule --cancel scheduled-task:aaaa1111
-tw_parity_src "threads schedule --cancel missing" schedule --cancel nope
-tw_parity_src "threads schedule --cancel with project" schedule --cancel morning --project "Test Project"
-tw_parity_src "threads schedule --disable" schedule --disable morning
-tw_parity_src "threads schedule --enable" schedule --enable evening
-tw_args_parity_src "threads schedule --disable arguments" schedule_task schedule --disable morning
-tw_parity_src "threads schedule --enable --json" schedule --enable evening --json
-tw_parity_src "threads schedule --disable missing" schedule --disable nope
+tw_check "threads schedule prints the send" schedule AAA11111 brief.md 09:00
+tw_check_args "threads schedule sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00
+tw_check "threads schedule --wait" schedule AAA11111 brief.md 09:00 --wait
+tw_check "threads schedule --json" schedule AAA11111 brief.md 09:00 --json
+tw_check "threads schedule --json --wait" schedule AAA11111 brief.md 09:00 --json --wait
+tw_check "threads schedule absolute prompt" schedule AAA11111 "$TW_TMP/brief.md" 30m
+tw_check "threads schedule weekdays" schedule AAA11111 brief.md mon-fri@09:00
+tw_check "threads schedule once in the future" schedule AAA11111 brief.md 2027-01-01T09:00:00Z
+tw_check "threads schedule settled thread" schedule SET00001 brief.md 09:00
+tw_check "threads schedule --project" schedule AAA11111 brief.md 09:00 --project "Test Project"
+tw_check "threads schedule bad project" schedule AAA11111 brief.md 09:00 --project Nope
+tw_check "threads schedule thread without a project" schedule NOPROJ01 brief.md 09:00
+tw_check "threads schedule ambiguous thread" schedule DEADBEEF brief.md 09:00
+tw_check "threads schedule foreign binding" schedule AAA11111 other.md 09:00
+tw_check "threads schedule bad machine" schedule foo/AAA11111 brief.md 09:00
+tw_check "threads schedule --list" schedule --list
+tw_check "threads schedule --list --json" schedule --list --json
+tw_check "threads schedule --list --project" schedule --list --project "Test Project"
+tw_check "threads schedule --list bad project" schedule --list --project Nope
+tw_check "threads schedule --cancel by title" schedule --cancel morning
+tw_check "threads schedule --cancel by short id" schedule --cancel dddd4444
+tw_check "threads schedule --cancel by full id" schedule --cancel scheduled-task:aaaa1111
+tw_check "threads schedule --cancel missing" schedule --cancel nope
+tw_check "threads schedule --cancel with project" schedule --cancel morning --project "Test Project"
+tw_check "threads schedule --disable" schedule --disable morning
+tw_check "threads schedule --enable" schedule --enable evening
+tw_check_args "threads schedule --disable arguments" schedule_task schedule --disable morning
+tw_check "threads schedule --enable --json" schedule --enable evening --json
+tw_check "threads schedule --disable missing" schedule --disable nope
 
 # A bot's own schedule wakes it with one word: the task prompt is the file
 # stem alone, the title is the stem, and freshSession stays true so every wake
 # re-injects notes/bots.md. A word is one task per project: binding the same
 # word from the same thread re-times that task, and from another thread in the
 # same project it is refused, because the title is how a task is found.
-tw_args_parity_src "threads schedule --word sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00 --word
-tw_parity_src "threads schedule --word" schedule AAA11111 brief.md 09:00 --word
-tw_parity_src "threads schedule --word --json" schedule AAA11111 brief.md 09:00 --word --json
-tw_parity_src "threads schedule --word --wait" schedule AAA11111 brief.md 09:00 --word --wait
-tw_parity_src "threads schedule --word absolute prompt" schedule AAA11111 "$TW_TMP/word.md" 30m --word
-tw_parity_src "threads schedule --word with --list refused" schedule --list --word
-tw_parity_src "threads schedule --word with --cancel refused" schedule --cancel morning --word
-tw_parity_src "threads schedule --word explicit value refused" schedule AAA11111 brief.md 09:00 --word=1
-tw_parity_src "threads schedule --word from another thread refused" schedule DEADBEEF0A brief.md 09:00 --word
-tw_args_parity_src "threads schedule --word trailing dot stem" t3_thread_send schedule AAA11111 "brief.md." 09:00 --word
-tw_args_parity_src "threads schedule --word re-times the one task" t3_thread_send schedule AAA11111 brief.md 18:00 --word
+tw_check_args "threads schedule --word sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00 --word
+tw_check "threads schedule --word" schedule AAA11111 brief.md 09:00 --word
+tw_check "threads schedule --word --json" schedule AAA11111 brief.md 09:00 --word --json
+tw_check "threads schedule --word --wait" schedule AAA11111 brief.md 09:00 --word --wait
+tw_check "threads schedule --word absolute prompt" schedule AAA11111 "$TW_TMP/word.md" 30m --word
+tw_check "threads schedule --word with --list refused" schedule --list --word
+tw_check "threads schedule --word with --cancel refused" schedule --cancel morning --word
+tw_check "threads schedule --word explicit value refused" schedule AAA11111 brief.md 09:00 --word=1
+tw_check "threads schedule --word from another thread refused" schedule DEADBEEF0A brief.md 09:00 --word
+tw_check_args "threads schedule --word trailing dot stem" t3_thread_send schedule AAA11111 "brief.md." 09:00 --word
+tw_check_args "threads schedule --word re-times the one task" t3_thread_send schedule AAA11111 brief.md 18:00 --word
 
 # The word is the whole prompt: no pointer text, the stem as the title, and a
 # fresh session on every wake.
@@ -618,12 +550,12 @@ fi
 # in its own session and prints the bound task at once, even with --wait.
 TW_ENV=("${TW_ENV[@]}" "T3CODE_THREAD_ID=thread:home:AAA11111")
 tw_service_restart
-tw_parity_src "threads schedule direct" schedule AAA11111 brief.md 09:00
-tw_args_parity_src "threads schedule direct arguments" schedule_task schedule AAA11111 brief.md 09:00
-tw_parity_src "threads schedule direct --json" schedule AAA11111 brief.md 09:00 --json
-tw_parity_src "threads schedule direct --wait" schedule AAA11111 brief.md 09:00 --wait
-tw_parity_src "threads schedule direct --word" schedule AAA11111 brief.md 09:00 --word
-tw_args_parity_src "threads schedule direct --word arguments" schedule_task schedule AAA11111 brief.md 09:00 --word
+tw_check "threads schedule direct" schedule AAA11111 brief.md 09:00
+tw_check_args "threads schedule direct arguments" schedule_task schedule AAA11111 brief.md 09:00
+tw_check "threads schedule direct --json" schedule AAA11111 brief.md 09:00 --json
+tw_check "threads schedule direct --wait" schedule AAA11111 brief.md 09:00 --wait
+tw_check "threads schedule direct --word" schedule AAA11111 brief.md 09:00 --word
+tw_check_args "threads schedule direct --word arguments" schedule_task schedule AAA11111 brief.md 09:00 --word
 
 # Rebinding to a new word: the title is always the file stem, and a task is
 # found by its title, so a new word is a new task. The old task keeps the old
@@ -655,7 +587,7 @@ tw_service_restart
 
 # The read verbs still answer after all of that, and a bad request cannot
 # kill the service that answered them.
-tw_parity "threads ps after the write verbs" ps
+tw_check "threads ps after the write verbs" ps
 tw_call ps
 [ $CODE -eq 0 ] && [[ "$OUT" == *"homelab/"* ]] && pass "threads service recovered" || fail "threads service recovered" "code=$CODE out=$OUT err=$ERR"
 

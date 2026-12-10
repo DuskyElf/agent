@@ -1,0 +1,127 @@
+{
+ "notify-daemon-down": {
+  "code": 1,
+  "err": "",
+  "out": "threads: threads-notify-service is not answering at __NT__/down-home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory"
+ },
+ "notify-notify-me-bad-flag": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: --bogus\n",
+  "out": "\n"
+ },
+ "notify-notify-me-cancel": {
+  "code": 0,
+  "err": "",
+  "out": "cancelled completion notification ID\n"
+ },
+ "notify-notify-me-cancel-ambiguous": {
+  "code": 1,
+  "err": "threads: aaa matches 2 notifications\n",
+  "out": "\n"
+ },
+ "notify-notify-me-cancel-needs-value": {
+  "code": 2,
+  "err": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\nthreads notify-me: error: argument --cancel: expected one argument\n",
+  "out": "\n"
+ },
+ "notify-notify-me-cancel-reserved-with-separator": {
+  "code": 0,
+  "err": "\n",
+  "out": "registered completion notification ID for AAA11111\n"
+ },
+ "notify-notify-me-cancel-with-command": {
+  "code": 2,
+  "err": "threads: notify-me --cancel ID takes no command\n",
+  "out": "\n"
+ },
+ "notify-notify-me-empty-id": {
+  "code": 2,
+  "err": "threads: the id read nothing; pass one, or pipe it to -\n",
+  "out": "\n"
+ },
+ "notify-notify-me-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\n\nRegister CMD to run once when ID's current run finishes. CMD is everything\nafter `--`, stored as one shell command string; quote shell syntax as one\nargument. The local watcher writes a 0600 registry under\n~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message on\nstdin and THREAD_* variables in the environment. A thread already done fires\nonce on the next tick. --list shows registrations without their commands, and\n--cancel ID removes one.\n\npositional arguments:\n  id           thread id prefix, with an optional machine\n  command      -- followed by the shell command to run once\n\noptions:\n  -h, --help   show this help message and exit\n  --json       print the tool payloads\n  --list       list registrations\n  --cancel ID  cancel a registration by id prefix"
+ },
+ "notify-notify-me-id-from-stdin": {
+  "code": 0,
+  "err": "",
+  "out": "registered completion notification ID for AAA11111\n"
+ },
+ "notify-notify-me-list-empty": {
+  "code": 0,
+  "err": "\n",
+  "out": "no completion notifications\n"
+ },
+ "notify-notify-me-list-with-cancel": {
+  "code": 2,
+  "err": "threads: notify-me --list takes no id, command, or --cancel\n",
+  "out": "\n"
+ },
+ "notify-notify-me-list-with-id": {
+  "code": 2,
+  "err": "threads: notify-me --list takes no id, command, or --cancel\n",
+  "out": "\n"
+ },
+ "notify-notify-me-needs-a-command": {
+  "code": 2,
+  "err": "threads: notify-me needs -- followed by a command\n",
+  "out": "\n"
+ },
+ "notify-notify-me-needs-id": {
+  "code": 2,
+  "err": "threads: notify-me needs ID -- CMD, --list, or --cancel ID\n",
+  "out": "\n"
+ },
+ "notify-notify-me-register": {
+  "code": 0,
+  "err": "",
+  "out": "registered completion notification ID for AAA11111\n"
+ },
+ "notify-notify-me-reserved-option-after-id": {
+  "code": 2,
+  "err": "threads: notify-me options go before ID; --list and --cancel are reserved\n",
+  "out": "\n"
+ },
+ "notify-notify-me-reserved-option-with-separator": {
+  "code": 0,
+  "err": "\n",
+  "out": "registered completion notification ID for AAA11111\n"
+ },
+ "notify-notify-me-separator-before-id": {
+  "code": 0,
+  "err": "\n",
+  "out": "registered completion notification ID for AAA11111\n"
+ },
+ "notify-notify-me-separator-with-no-command": {
+  "code": 2,
+  "err": "threads: notify-me needs -- followed by a command\n",
+  "out": "\n"
+ },
+ "notify-notify-me-unknown-cancel": {
+  "code": 1,
+  "err": "threads: no completion notification matches zzz\n",
+  "out": "\n"
+ },
+ "notify-socket-op-cancel-id": {
+  "code": 0,
+  "err": "",
+  "out": "{\"ok\": false, \"error\": \"cancel needs an id\"}"
+ },
+ "notify-socket-op-frobnicate": {
+  "code": 0,
+  "err": "",
+  "out": "{\"ok\": false, \"error\": \"unknown op 'frobnicate'\"}"
+ },
+ "notify-socket-op-register-target-AAA-command": {
+  "code": 0,
+  "err": "",
+  "out": "{\"ok\": false, \"error\": \"register needs a target and a command\"}"
+ },
+ "notify-socket-op-register-target-command-x": {
+  "code": 0,
+  "err": "",
+  "out": "{\"ok\": false, \"error\": \"register needs a target and a command\"}"
+ }
+}
