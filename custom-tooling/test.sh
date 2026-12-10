@@ -8,7 +8,7 @@ set -u
 AGENT="${CUSTOM_TOOLING_REPO:-$HOME/.pi/agent}"
 SVC="$AGENT/custom-tooling/src/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
-STUB="$AGENT/custom-tooling/stub-search-server.py"
+STUB="$AGENT/custom-tooling/test/stubs/search-server.ts"
 
 # The suites measure the service through its client CLI. Nothing here
 # compares against a second implementation: a case asserts the code,
@@ -49,7 +49,7 @@ SOCK="$TMP/state/custom-tooling.sock"
 PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:$PORT/tavily-ok"
 export CUSTOM_TOOLING_EXA_URL="http://127.0.0.1:$PORT/exa-ok"
-python3 "$STUB" "$PORT" >"$TMP/stub-port" 2>"$TMP/stub.log" &
+node "$STUB" "$PORT" >"$TMP/stub-port" 2>"$TMP/stub.log" &
 STUB_PID=$!
 sleep 0.5
 if ! kill -0 "$STUB_PID" 2>/dev/null; then fail "stub-start" "stub died: $(cat "$TMP/stub.log")"; exit 1; fi
@@ -206,11 +206,11 @@ call zk list -n 1
 # bot-cli through a stub discord service socket.
 # No network, no real tokens: the stub answers routes.channels, send, read
 # and reply.context, and send ids hash the text to prove verbatim arrival.
-DSTUB="$AGENT/custom-tooling/stub-discord-service.py"
+DSTUB="$AGENT/custom-tooling/test/stubs/discord-service.ts"
 DISTATE="$TMP/discord"
 export DISCORD_STATE="$DISTATE"
 mkdir -p "$DISTATE"
-python3 "$DSTUB" >"$TMP/discord-stub.log" 2>&1 &
+node "$DSTUB" >"$TMP/discord-stub.log" 2>&1 &
 DISCORD_PID=$!
 for _ in $(seq 1 50); do [ -S "$DISTATE/ipc.sock" ] && break; sleep 0.1; done
 [ -S "$DISTATE/ipc.sock" ] || { fail "discord-stub-start" "no socket: $(cat "$TMP/discord-stub.log")"; exit 1; }
@@ -306,7 +306,7 @@ REAL_SUM=""
 APORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 AMODE="$TMP/atproto-mode"
 printf 'happy\n' >"$AMODE"
-python3 "$AGENT/custom-tooling/stub-atproto-server.py" "$APORT" "$AMODE" >"$TMP/atproto-stub.log" 2>&1 &
+node "$AGENT/custom-tooling/test/stubs/atproto-server.ts" "$APORT" "$AMODE" >"$TMP/atproto-stub.log" 2>&1 &
 ATPROTO_PID=$!
 sleep 0.5
 if ! kill -0 "$ATPROTO_PID" 2>/dev/null; then fail "atproto-stub-start" "stub died: $(cat "$TMP/atproto-stub.log")"; exit 1; fi

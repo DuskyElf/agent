@@ -7,6 +7,9 @@ import tseslint from "typescript-eslint";
 // debug statements, and similar.
 export default tseslint.config(
   {
+    // test/** holds golden.ts and the stubs in test/stubs/: node runs them
+    // directly with type stripping, like the service, so tsc outside this
+    // project is their type gate, not lint.
     ignores: ["node_modules/**", "test/**"],
   },
   ...tseslint.configs.recommended,

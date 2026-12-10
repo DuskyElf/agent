@@ -55,11 +55,11 @@ fetch_golden() {
   fi
 }
 
-FSTUB="$AGENT/custom-tooling/stub-fetch-server.py"
+FSTUB="$AGENT/custom-tooling/test/stubs/fetch-server.ts"
 printf '200:stub answer\n' >"$FTMP/llm.out"
 : >"$FTMP/llm.log"
 FETCH_STUB_LLM="$FTMP/llm.out" FETCH_STUB_LLM_LOG="$FTMP/llm.log" \
-  python3 "$FSTUB" 0 >"$FTMP/port" 2>"$FTMP/stub.log" &
+  node "$FSTUB" 0 >"$FTMP/port" 2>"$FTMP/stub.log" &
 FPIDS=$!
 for _ in $(seq 1 50); do
   [ -s "$FTMP/port" ] && break

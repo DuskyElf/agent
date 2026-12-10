@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bots against the service, in a fake world: routes.json, replies.json and
 # the bot state files in a throwaway tree, the discord socket from
-# stub-discord-service.py, the T3 endpoint from stub-threads-server.py, and a
+# test/stubs/discord-service.ts, the T3 endpoint from stub-threads-server.py, and a
 # fake bin/avatar that records its argv. Both stubs restart with each case,
 # so its in-memory guild, registries and call logs start clean. Each case
 # asserts the frozen code, stdout and stderr (goldens/bots.json) and its
@@ -89,7 +89,7 @@ ROUTES
 }
 
 bots_stubs_start() {
-  DISCORD_STATE="$BDISC" DISCORD_STUB_FAIL="${BD_FAIL_OP:-}" python3 "$AGENT/custom-tooling/stub-discord-service.py" "$BLOG_D" >"$BD/dstub.log" 2>&1 &
+  DISCORD_STATE="$BDISC" DISCORD_STUB_FAIL="${BD_FAIL_OP:-}" node "$AGENT/custom-tooling/test/stubs/discord-service.ts" "$BLOG_D" >"$BD/dstub.log" 2>&1 &
   BPID_D=$!
   python3 "$AGENT/custom-tooling/stub-threads-server.py" "$BPORT" "$BD/tmode" "$BLOG_T" >"$BD/tstub.log" 2>&1 &
   BPID_T=$!
