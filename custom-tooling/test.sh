@@ -603,8 +603,3 @@ for _suite in "$AGENT"/custom-tooling/test/*.sh; do
   [ -f "$_suite" ] || continue
   . "$_suite"
 done
-
-for _suite in "$AGENT"/custom-tooling/test/*.sh; do
-  [ -f "$_suite" ] || continue
-  . "$_suite"
-done
