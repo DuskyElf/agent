@@ -495,7 +495,15 @@ function mentionCommand(
 let gateway: Gateway | null = null;
 
 function readyGateway(): Gateway {
-  if (gateway === null || !gateway.isEstablished) {
+  if (gateway === null) {
+    throw new DiscordFailed("discord: the gateway is not connected");
+  }
+  const state = gateway.state;
+  const established =
+    state.kind === "ready" ||
+    state.kind === "resuming" ||
+    (state.kind === "connecting" && state.session !== null);
+  if (!established) {
     throw new DiscordFailed("discord: the gateway is not connected");
   }
   return gateway;

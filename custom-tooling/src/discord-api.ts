@@ -18,6 +18,21 @@ import zlib from "node:zlib";
  * printed, never logged. CUSTOM_TOOLING_DISCORD_API points the endpoint at a
  * stub for the self-test; DISCORD_GUILD_ID names the guild, as the unit's
  * drop-in does.
+ *
+ * Gateway connection state is one discriminated union, `GatewayState`, held
+ * in a single field. `idle` is before any connect and holds nothing.
+ * `connecting` holds the socket, the sequence number, the heartbeat and its
+ * ack flag, and the session being resumed or null on a first connect.
+ * `ready` adds a session that always stands. `resuming` holds that session,
+ * the sequence number and the own user id, and no socket. `stopped` is
+ * terminal and holds nothing. The legal transitions are idle to connecting
+ * and resuming to connecting when a socket dials, connecting to ready on
+ * READY or RESUMED, connecting or ready to resuming when a socket settles
+ * with a session held, connecting to idle when a socket settles with none,
+ * and any kind to stopped through close(). Transitions run through named
+ * methods that narrow on the current kind. Events that arrive out of state
+ * keep the tolerance the wire has always had, and each case is named where
+ * it is handled in the class.
  */
 
 export class DiscordFailed extends Error {}
@@ -517,6 +532,52 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
   };
 }
 
+export interface GatewaySession {
+  readonly sessionId: string;
+  readonly resumeUrl: string | null;
+}
+
+type HeartbeatHandle = ReturnType<typeof setInterval>;
+
+/**
+ * Connection state, one kind at a time.
+ *
+ * `connecting` carries the socket and, on a resume attempt, the session it
+ * is resuming. `ready` always carries a session. `resuming` carries a
+ * session and no socket. `idle` and `stopped` carry nothing. Heartbeat
+ * acknowledgement lives in `connecting` and `ready`, the kinds with a
+ * socket a heartbeat can beat on.
+ */
+export type GatewayState =
+  | { readonly kind: "idle" }
+  | {
+      readonly kind: "connecting";
+      readonly socket: WebSocket;
+      readonly session: GatewaySession | null;
+      readonly seq: number | null;
+      readonly ownUserId: string;
+      readonly heartbeat: HeartbeatHandle | null;
+      readonly acked: boolean;
+    }
+  | {
+      readonly kind: "ready";
+      readonly socket: WebSocket;
+      readonly session: GatewaySession;
+      readonly seq: number | null;
+      readonly ownUserId: string;
+      readonly heartbeat: HeartbeatHandle | null;
+      readonly acked: boolean;
+    }
+  | {
+      readonly kind: "resuming";
+      readonly session: GatewaySession;
+      readonly seq: number | null;
+      readonly ownUserId: string;
+    }
+  | { readonly kind: "stopped" };
+
+type SocketState = Extract<GatewayState, { readonly socket: WebSocket }>;
+
 /**
  * One gateway connection, kept: identify, heartbeat, resume.
  *
@@ -526,59 +587,58 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
  * is not replayed twice.
  */
 export class Gateway {
-  connected = false;
-  /** The bot's own user id, from READY: its own posts never fan out. */
-  ownUserId = "";
-  private socket: WebSocket | null = null;
-  private seq: number | null = null;
-  private sessionId: string | null = null;
-  private resumeUrl: string | null = null;
-  private heartbeat: ReturnType<typeof setInterval> | null = null;
-  private acked = true;
-  private established = false;
-  private stopped = false;
-
-  get isEstablished(): boolean {
-    return this.established;
-  }
-
+  private current: GatewayState = { kind: "idle" };
   private hooks: GatewayHooks;
 
   constructor(hooks: GatewayHooks) {
     this.hooks = hooks;
   }
 
+  /** The current state, read by the service to tell an established session. */
+  get state(): GatewayState {
+    return this.current;
+  }
+
+  private isStopped(): boolean {
+    return this.current.kind === "stopped";
+  }
+
   close(): void {
-    this.stopped = true;
-    this.stopHeartbeat();
-    try {
-      this.socket?.close();
-    } catch {
-      // Already closed.
+    const state = this.current;
+    if (state.kind === "connecting" || state.kind === "ready") {
+      this.clearHeartbeat(state);
+      this.current = { kind: "stopped" };
+      try {
+        state.socket.close();
+      } catch {
+        // Already closed.
+      }
+      return;
     }
+    this.current = { kind: "stopped" };
   }
 
   /** Run until the token is refused or close() lands. Throws LoginFailure. */
   async run(token: string): Promise<void> {
-    while (!this.stopped) {
-      const first = !this.established;
+    while (!this.isStopped()) {
+      const first = this.current.kind === "idle";
       try {
         await this.connection(token);
       } catch (error) {
-        if (this.stopped) return;
+        if (this.isStopped()) return;
         if (error instanceof LoginFailure) throw error;
         // A connection that never came up is the caller's to retry on its
         // slow clock; a dropped one is resumed here.
         if (first) throw error;
         this.hooks.log(`discord: service: ${oneLine(detailOf(error))}`.slice(0, 200));
       }
-      if (this.stopped) return;
+      if (this.isStopped()) return;
       await sleep(1000);
     }
   }
 
   private async connection(token: string): Promise<void> {
-    if (!this.established) await this.login(token);
+    if (this.current.kind === "idle") await this.login(token);
     const url = await this.gatewayUrl();
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -589,19 +649,13 @@ export class Gateway {
         reject(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-      this.socket = ws;
       const settle = (error?: Error) => {
         if (settled) return;
         settled = true;
-        this.stopHeartbeat();
-        this.connected = false;
-        this.socket = null;
+        this.dropSocket();
         if (error) reject(error);
         else resolve();
       };
-      ws.addEventListener("open", () => {
-        this.connected = true;
-      });
       ws.addEventListener("message", (event: MessageEvent) => {
         try {
           this.dispatch(token, ws, String((event as MessageEvent).data), (error) => settle(error));
@@ -618,13 +672,73 @@ export class Gateway {
           settle(new LoginFailure(`discord: the gateway closed with ${code}`));
           return;
         }
-        if (!this.established && RESUMABLE(code)) {
+        const state = this.current;
+        if (state.kind === "connecting" && state.session === null && RESUMABLE(code)) {
           settle(new DiscordFailed(`discord: the gateway closed with ${code}`));
           return;
         }
         settle();
       });
+      this.dial(ws);
+      if (this.current.kind === "stopped") {
+        // close() landed while login or the url fetch was in flight, before
+        // dial() could take the new socket. Closing it here lets the close
+        // listener above settle this promise, and run() then sees stopped.
+        try {
+          ws.close();
+        } catch {
+          // The close listener settles it.
+        }
+      }
     });
+  }
+
+  /** idle or resuming to connecting, on the fresh socket. */
+  private dial(ws: WebSocket): void {
+    const state = this.current;
+    if (state.kind === "idle") {
+      this.current = {
+        kind: "connecting",
+        socket: ws,
+        session: null,
+        seq: null,
+        ownUserId: "",
+        heartbeat: null,
+        acked: true,
+      };
+    } else if (state.kind === "resuming") {
+      this.current = {
+        kind: "connecting",
+        socket: ws,
+        session: state.session,
+        seq: state.seq,
+        ownUserId: state.ownUserId,
+        heartbeat: null,
+        acked: true,
+      };
+    }
+    // stopped: close() landed first. connection() closes the fresh socket.
+  }
+
+  /** connecting or ready to resuming (a session stands) or idle (none does). */
+  private dropSocket(): void {
+    const state = this.current;
+    if (state.kind === "ready") {
+      this.clearHeartbeat(state);
+      this.current = {
+        kind: "resuming",
+        session: state.session,
+        seq: state.seq,
+        ownUserId: state.ownUserId,
+      };
+    } else if (state.kind === "connecting") {
+      this.clearHeartbeat(state);
+      this.current =
+        state.session !== null
+          ? { kind: "resuming", session: state.session, seq: state.seq, ownUserId: state.ownUserId }
+          : { kind: "idle" };
+    }
+    // idle and stopped carry no socket to drop.
   }
 
   private async login(token: string): Promise<void> {
@@ -646,9 +760,11 @@ export class Gateway {
     const answer = (await rest("GET", "/gateway/bot")) as Record<string, unknown> | null;
     const base = answer && typeof answer.url === "string" ? answer.url.trim() : "";
     if (!base) throw new DiscordFailed("discord: the gateway url was missing");
-    const dial = this.sessionId !== null && this.resumeUrl !== null ? this.resumeUrl : base;
-    const sep = dial.includes("?") ? "&" : "?";
-    return `${dial}${sep}v=10&encoding=json`;
+    const state = this.current;
+    const target =
+      state.kind === "resuming" && state.session.resumeUrl !== null ? state.session.resumeUrl : base;
+    const sep = target.includes("?") ? "&" : "?";
+    return `${target}${sep}v=10&encoding=json`;
   }
 
   private dispatch(
@@ -665,12 +781,23 @@ export class Gateway {
     }
     const op = Number(frame.op);
     const data = (frame.d ?? null) as Record<string, unknown> | null;
-    if (typeof frame.s === "number") this.seq = frame.s;
+    if (typeof frame.s === "number") this.noteSeq(frame.s);
     if (op === 10) {
       const interval = Number(data && data.heartbeat_interval);
-      this.startHeartbeat(ws, Number.isFinite(interval) && interval > 0 ? interval : 41_250);
-      if (this.sessionId !== null) {
-        ws.send(JSON.stringify({ op: 6, d: { token, session_id: this.sessionId, seq: this.seq } }));
+      this.startHeartbeat(Number.isFinite(interval) && interval > 0 ? interval : 41_250);
+      const state = this.current;
+      const session =
+        state.kind === "ready"
+          ? state.session
+          : state.kind === "connecting"
+            ? state.session
+            : null;
+      const seq =
+        state.kind === "connecting" || state.kind === "ready" ? state.seq : null;
+      if (session !== null) {
+        ws.send(
+          JSON.stringify({ op: 6, d: { token, session_id: session.sessionId, seq } }),
+        );
       } else {
         ws.send(
           JSON.stringify({
@@ -687,7 +814,7 @@ export class Gateway {
       return;
     }
     if (op === 11) {
-      this.acked = true;
+      this.noteAck();
       return;
     }
     if (op === 7) {
@@ -703,15 +830,16 @@ export class Gateway {
     const name = typeof frame.t === "string" ? frame.t : "";
     if (name === "READY" && data) {
       const user = (data.user ?? {}) as Record<string, unknown>;
-      this.ownUserId = user.id === undefined || user.id === null ? "" : String(user.id);
-      this.sessionId = typeof data.session_id === "string" ? data.session_id : null;
-      this.resumeUrl = typeof data.resume_gateway_url === "string" ? data.resume_gateway_url.trim() : null;
-      this.established = true;
-      this.hooks.onReady();
+      const ownUserId = user.id === undefined || user.id === null ? "" : String(user.id);
+      const sessionId = typeof data.session_id === "string" ? data.session_id : null;
+      const resumeUrl =
+        typeof data.resume_gateway_url === "string" ? data.resume_gateway_url.trim() : null;
+      const session = sessionId !== null ? { sessionId, resumeUrl } : null;
+      this.markReady(ownUserId, session);
       return;
     }
     if (name === "RESUMED") {
-      this.established = true;
+      this.markResumed();
       return;
     }
     if (name === "MESSAGE_CREATE" && data) {
@@ -727,39 +855,104 @@ export class Gateway {
       this.hooks.log(
         `discord: event msg=${message.id} author=${message.author.id} bot=${message.author.bot} chars=${message.content.length}`,
       );
+      // A message can land before READY, while connecting. Its own-post
+      // filter then reads the carried ownUserId, empty on a first connect,
+      // as it did under the old field.
+      const state = this.current;
+      const ownUserId =
+        state.kind === "connecting" || state.kind === "ready" ? state.ownUserId : "";
       // Drop our own posts before the watcher sees them.
-      if (this.ownUserId && message.author.id === this.ownUserId) return;
+      if (ownUserId && message.author.id === ownUserId) return;
       this.hooks.onMessage(message);
     }
   }
 
-  private startHeartbeat(ws: WebSocket, interval: number): void {
-    this.stopHeartbeat();
-    this.acked = true;
-    this.heartbeat = setInterval(() => {
-      if (this.stopped) return;
-      if (!this.acked) {
+  /** connecting or ready to ready, on READY. Fires onReady either way. */
+  private markReady(ownUserId: string, session: GatewaySession | null): void {
+    const state = this.current;
+    if (state.kind === "connecting" || state.kind === "ready") {
+      if (session !== null) {
+        this.enterReady(state, session, ownUserId);
+      } else if (ownUserId !== state.ownUserId) {
+        // Tolerated wire oddity, not a legal transition. A READY without a
+        // session_id string keeps the current kind and session and takes
+        // the user id. The old code also fired onReady and stood
+        // established with no session to resume from. Callers now stay
+        // unestablished until a well-formed READY lands.
+        this.current = { ...state, ownUserId };
+      }
+    }
+    this.hooks.onReady();
+  }
+
+  /** connecting to ready, on RESUMED. */
+  private markResumed(): void {
+    const state = this.current;
+    if (state.kind === "connecting" && state.session !== null) {
+      this.enterReady(state, state.session, state.ownUserId);
+    }
+    // Tolerated out of state. A RESUMED in ready changes nothing, and a
+    // RESUMED with no session to resume keeps connecting, since ready
+    // without a session is not a state. The old code set its established
+    // flag in both cases and changed nothing else.
+  }
+
+  /** A socket state to ready, carrying socket, seq, heartbeat and ack. */
+  private enterReady(state: SocketState, session: GatewaySession, ownUserId: string): void {
+    this.current = {
+      kind: "ready",
+      socket: state.socket,
+      session,
+      seq: state.seq,
+      ownUserId,
+      heartbeat: state.heartbeat,
+      acked: state.acked,
+    };
+  }
+
+  private noteSeq(seq: number): void {
+    const state = this.current;
+    if (state.kind === "connecting" || state.kind === "ready") {
+      this.current = { ...state, seq };
+    }
+  }
+
+  private noteAck(): void {
+    const state = this.current;
+    if (state.kind === "connecting" || state.kind === "ready") {
+      this.current = { ...state, acked: true };
+    }
+  }
+
+  private startHeartbeat(interval: number): void {
+    const state = this.current;
+    if (state.kind !== "connecting" && state.kind !== "ready") return;
+    this.clearHeartbeat(state);
+    const heartbeat = setInterval(() => {
+      const live = this.current;
+      if (live.kind !== "connecting" && live.kind !== "ready") return;
+      if (!live.acked) {
         // No acknowledgement: the connection is dead but not closed.
         try {
-          ws.close(4000);
+          live.socket.close(4000);
         } catch {
           // The close listener settles it.
         }
         return;
       }
-      this.acked = false;
+      this.current = { ...live, acked: false };
       try {
-        ws.send(JSON.stringify({ op: 1, d: this.seq }));
+        live.socket.send(JSON.stringify({ op: 1, d: live.seq }));
       } catch {
         // The close listener settles it.
       }
     }, interval);
+    this.current = { ...state, heartbeat, acked: true };
   }
 
-  private stopHeartbeat(): void {
-    if (this.heartbeat !== null) {
-      clearInterval(this.heartbeat);
-      this.heartbeat = null;
+  private clearHeartbeat(state: SocketState): void {
+    if (state.heartbeat !== null) {
+      clearInterval(state.heartbeat);
     }
   }
 }
