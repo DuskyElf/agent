@@ -6,12 +6,11 @@ Wants=network-online.target
 [Service]
 Type=simple
 # The wrapper tooling/build/default.nix generates: node, the tree's sources,
-# and the PATH the old Python wrappers used to export (gwscli, zk, rsvg and the
-# interpreter with Crawl4AI on it). No store path here, so a rebuild moves the
-# service with it.
+# the Playwright driver for the fetch browser path, and the PATH (gwscli, zk,
+# rsvg). No store path here, so a rebuild moves the service with it.
 ExecStart=/home/duskyelf/.pi/agent/bin/custom-tooling-service
 # flock, sh and the rest of the system's own commands still come from here;
-# the wrapper puts gwscli, zk and the interpreter with Crawl4AI in front.
+# the wrapper puts gwscli, zk and rsvg-convert in front.
 Environment=PATH=/home/duskyelf/.pi/agent/bin:/home/duskyelf/.nix-profile/bin:/run/current-system/sw/bin
 # The gateway refuses without the guild id, and the bridge's drop-in was the
 # only place it lived. It is a snowflake, not a secret, and it is the same one

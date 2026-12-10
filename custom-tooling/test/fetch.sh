@@ -1,4 +1,7 @@
-# Fetch against local stub pages, a fake trafilatura and a fake crawl4ai.
+# Fetch against local stub pages and a fake playwright-core module. The
+# plain path runs the real article extractor, and the browser path runs the
+# real request guard against the fake's scripted requests, so neither side
+# keeps a test copy of production logic.
 #
 # The public-address rule refuses loopback, so the reads go to the host's own
 # globally-scoped address. That address is a public literal the rule allows, so
@@ -30,9 +33,9 @@ fcleanup() {
   else
     export CUSTOM_TOOLING_STATE_DIR="$FSAVED_STATE_DIR"
   fi
-  unset PYTHONPATH CUSTOM_TOOLING_FETCH_PYTHON CUSTOM_TOOLING_FETCH_BROWSER_PYTHON
+  unset CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE
   unset FETCH_RUNS FETCH_KEYS FETCH_MODELS FETCH_LLM_BASE_URL
-  unset FAKE_EXTRACT_LOG FAKE_CRAWL_LOG FAKE_CRAWL_SCRIPT
+  unset FAKE_PLAYWRIGHT_LOG FAKE_PLAYWRIGHT_SCRIPT
 }
 
 FETCH_GOLDEN="$AGENT/custom-tooling/test/goldens/fetch.json"
@@ -82,32 +85,18 @@ else
   FBASE=""
 fi
 
-# The fakes: one trafilatura stub and one crawl4ai stub, both run by node
-# directly, so the text and the guard calls on both sides come from the one
-# fixture. The service spawns the extractor as a Python program and the
-# browser driver by path; the wrappers below take the same argv those
-# spawns send and hand it to the node stubs.
-mkdir -p "$FTMP/bin"
-cat >"$FTMP/bin/extract-python" <<FEXTRACT
-#!/bin/sh
-exec node "$AGENT/custom-tooling/test/stubs/fetch-trafilatura.ts" "\$@"
-FEXTRACT
-cat >"$FTMP/bin/browser-python" <<FBROWSER
-#!/bin/sh
-exec node "$AGENT/custom-tooling/test/stubs/fetch-crawl4ai.ts" "\$@"
-FBROWSER
-chmod +x "$FTMP/bin/extract-python" "$FTMP/bin/browser-python"
+# The browser double: one fake playwright-core module the service loads in
+# place of the real package. It replays the scripted requests through the
+# routes the real guard registered and logs the guard's calls at close.
+export CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE="$AGENT/custom-tooling/test/stubs/fetch-playwright.ts"
 
 export CUSTOM_TOOLING_STATE_DIR="$FTMP/state"
-export CUSTOM_TOOLING_FETCH_PYTHON="$FTMP/bin/extract-python"
-export CUSTOM_TOOLING_FETCH_BROWSER_PYTHON="$FTMP/bin/browser-python"
 export FETCH_RUNS="$FTMP/runs"
 export FETCH_KEYS="$FTMP/keys.env"
 export FETCH_MODELS="$FTMP/models"
 export FETCH_LLM_BASE_URL="http://127.0.0.1:$FPORT/llm"
-export FAKE_EXTRACT_LOG="$FTMP/extract.log"
-export FAKE_CRAWL_LOG="$FTMP/crawl.log"
-export FAKE_CRAWL_SCRIPT="$FTMP/crawl.json"
+export FAKE_PLAYWRIGHT_LOG="$FTMP/crawl.log"
+export FAKE_PLAYWRIGHT_SCRIPT="$FTMP/crawl.json"
 printf 'OPENAI_API_KEY=stub-key\n' >"$FETCH_KEYS"
 chmod 600 "$FETCH_KEYS"
 
@@ -236,13 +225,13 @@ mv "$FETCH_MODELS" "$FTMP/models.gone"
 fcheck_json "fetch query no models" "$FBASE/article" --query "Building" --json
 mv "$FTMP/models.gone" "$FETCH_MODELS"
 
-# The browser path, through the fake crawl4ai: a plain render, a redirect chain
-# that ends private, a private WebSocket beside a public one, an error line,
-# and the images. The guard's calls are frozen beside the answers.
-cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
+# The browser path, through the fake playwright: a plain render, a redirect
+# chain that ends private, a private WebSocket beside a public one, an error
+# line, and the images. The guard's calls are frozen beside the answers.
+cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
              "responses": [{"status": 200, "headers": {"content-length": "319"}}]}],
- "result": {"success": true, "markdown": "# Rendered\n\nBody from the browser.", "status_code": 200}}
+ "result": {"html": "<article><h1>Rendered</h1><p>Body from the browser.</p></article>", "status_code": 200}}
 FSCRIPT
 fcheck_json "fetch browser read" "$FBASE/article" --crawl4ai --json
 fguard() {
@@ -250,43 +239,42 @@ fguard() {
   if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$_name" ]; then return 0; fi
 
   shift
-  : >"$FAKE_CRAWL_LOG"
+  : >"$FAKE_PLAYWRIGHT_LOG"
   "$CLI" fetch "$@" >/dev/null 2>&1
-  fetch_golden "$_name" 0 "$FAKE_CRAWL_LOG" "/dev/null"
+  fetch_golden "$_name" 0 "$FAKE_PLAYWRIGHT_LOG" "/dev/null"
 }
 fguard "fetch guard calls" "$FBASE/article" --crawl4ai
 
-cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
+cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/start", "resource_type": "document"},
              "responses": [{"status": 302, "headers": {"location": "$FLOCAL/private"}}]}],
- "result": {"success": false, "markdown": "", "error_message": ""}}
+ "result": {"error_message": ""}}
 FSCRIPT
 fcheck "fetch browser redirect to private" "$FBASE/start" --crawl4ai
 
-cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
+cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
 {"events": [{"ws": "ws://127.0.0.1:3773/"}, {"ws": "wss://1.1.1.1/socket"},
             {"route": {"url": "$FBASE/article", "resource_type": "document"},
              "responses": [{"status": 200, "headers": {}}]},
             {"route": {"url": "http://127.0.0.1:3773/x.png", "resource_type": "image"},
              "responses": []}],
- "result": {"success": true, "markdown": "# Rendered\n\nText.", "status_code": 200}}
+ "result": {"html": "<article><h1>Rendered</h1><p>Text.</p></article>", "status_code": 200}}
 FSCRIPT
 fcheck "fetch private socket and private request" "$FBASE/article" --crawl4ai
 fguard "fetch socket refusals" "$FBASE/article" --crawl4ai
 
-cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
+cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
              "responses": ["ConnectionError: refused"]}],
- "result": {"success": false, "markdown": "",
-            "error_message": "Page.goto: net::ERR_CONNECTION_REFUSED at $FBASE/article\nCall log:\n  - navigating"}}
+ "result": {"error_message": "Page.goto: net::ERR_CONNECTION_REFUSED at $FBASE/article\nCall log:\n  - navigating"}}
 FSCRIPT
 fcheck "fetch browser error is one line" "$FBASE/article" --crawl4ai
 
 PNG_B64=$(printf '\211PNG\r\n\032\nstub-image-body' | base64 -w0)
-cat >"$FAKE_CRAWL_SCRIPT" <<FSCRIPT
+cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
 {"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
              "responses": [{"status": 200, "headers": {}}]}],
- "result": {"success": true, "markdown": "# Rendered\n\nText.", "status_code": 200,
+ "result": {"html": "<article><h1>Rendered</h1><p>Text.</p></article>", "status_code": 200,
             "media": {"images": [{"src": "$FBASE/image.png"}, {"src": "$FBASE/img-hop"},
                                  {"src": "data:image/svg+xml;base64,PHN2Zy8+"}]},
             "screenshot": "$PNG_B64"}}
