@@ -8,15 +8,17 @@ I wanted to share some of my preferences here such that we can be more aligned a
 * Never read secret files directly, including ~/.pi/user/*, ssh keys, and credential files; use scripts to validate them or use in tools, never print them.
 * Always cleanup your artifacts and temporary files after doing your work
 
-Tools: read, write, edit, bash (pi defaults), + subagents (all threads must tell their subagents that they are subagents to protect against subagent explosion)
-We also have extra tools for you that's available in PATH via the bash tool:
-$ search QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-$ fetch URL [--images # for screenshot and page images] [--query Q # natural langauge] [--crawl4ai # for JS rendering] # page as markdown
-$ zk list [PATH...] [-m QUERY] [-M fts|exact|re] [-t TAG] [-x PATH] [-n COUNT] [-i] [-s created|modified|path|title|random|word-count[+|-]] # find notes: repeatable -m ANDs (fts: term OR/|, "phrase", NOT/-term, title:/body:, edi*, ^prefix); PATH is a prefix match, so a note id works
-$ zk list [--link-to PATH] [--linked-by PATH] [-r # recursive link] [--max-distance N] [--mention PATH] [--mentioned-by PATH] [--orphan] [--missing-backlink] [--broken-links] [--created|--modified|--created-before/after|--modified-before/after DATE] # every <path> option takes a list, so chain queries: --exclude "$(zk list -qf '{{path}}' --delimiter , --orphan)"
-^ zk is for zettelkasten
-^ # ZK_NOTEBOOK_DIR is already set to $HOME/.pi/agent/notes
-^ `zk list` in itself would give you map of all available wisdom
+Tools: read, write, edit, bash (pi defaults), + subagents (all threads must tell their subagents that they are subagents to protect against subagent explosion).
+The homelab tools are one tool call, `custom-tooling`, and its parameter is `args`, a list: the tool name first, then its flags and values, one word per element.
+
+    args: []                       # every tool name
+    args: ["zk", "--help"]          # one tool's flags, and its argument shapes
+    args: ["search", "pi harness", "--limit", "5"]
+
+- `search` and `fetch` reach the web, `fetch` reads a page as markdown.
+- `zk` is the zettelkasten, `$HOME/.pi/agent/notes` is already its notebook: `args: ["zk", "list"]` alone is the map of what wisdom is there.
+
+Every other tool belongs to the prompt that owns it: `notes/bots.md` for a bot's, `notes/threads.md` for a worker's, and a bot's own state file for what only it does (`life` is taskie's, `atproto` is atproto's). `--help` on a tool carries its flags, so ask it instead of guessing. `bin/` is the fallback, and you reach for one only when the tool refuses a route it used to have.
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.

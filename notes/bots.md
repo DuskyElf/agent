@@ -59,18 +59,13 @@ A rant is not a task. Restate it in your own words and discuss until you share o
 
 ## Tools
 
-Every tool is one tool call, `custom-tooling`, and its parameter is the arguments as a list: the tool name first, then its flags and values, one word per element.
+The shape is in `SYSTEM.md`: `args`, the tool name first, one word per element. A bot's own tools are the ones this file and its state file name, and `--help` on any of them lists its flags.
 
-    args: []                              # the tool index
-    args: ["zk", "--help"]                # one tool's flags
-    args: ["zk", "list", "-n", "5"]       # run it
     args: ["bot-cli", "superbot", "superbot", "send", "text as written"]
 
-No parser stands between the words and the tool, so a backtick, a `$`, a newline or an unbalanced quote arrives exactly as written and needs no escaping. `zk`, `search`, `fetch`, `life`, `threads`, `bots`, `discord`, `bot-cli` and `atproto` are routes of that tool. The `bin/` commands still exist as the fallback, and reach for one only when the tool refuses a route it used to have.
+Every line below is a tool argument list: `threads ps` is `args: ["threads", "ps"]`.
 
 ## Threads
-
-Every line below is a tool argument list: `threads ps` is `args: ["threads", "ps"]`.
 
 $ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD]
 $ threads send ID [MSG|-] [--notify-me CMD] # on your own thread use bots refresh
@@ -91,7 +86,7 @@ A merge is its own thread and runs on the heavy model (`--heavy`).
 $ threads notify-me ID -- CMD # run CMD once when ID finishes, returns at once
 $ threads notify-me --list | --cancel ID
 
-CMD runs through `sh -c` with the final message on stdin and THREAD_* in the environment, and it fires once. A registration costs a thread list per tick while armed, so cancel the ones you no longer need. `notes/completion-notifications.md` has the rest.
+CMD runs through `sh -c` with the final message on stdin and THREAD_* in the environment, and it fires once.
 
 ## bot-cli
 
@@ -99,9 +94,7 @@ CMD runs through `sh -c` with the final message on stdin and THREAD_* in the env
     args: ["bot-cli", "BOT", "CHANNEL", "send", "MSG", "--reply-to", "ID"]
     args: ["bot-cli", "BOT", "CHANNEL", "read", "--limit", "N", "--before", "ID"]
 
-Through the tool the message is one element and needs no quoting at all. Only the `bin/bot-cli` fallback through bash eats a backtick, a `$` or a lone quote inside double quotes, and then the fix is `send -` from a heredoc.
-
-A message from Discord arrives as `<from:discord> #channel@duskyelf at 09 Dec 11:40 (reply to "..."): text`. The time is the only clock in a run, and there are no message ids, so read the channel when you need one.
+The time on that line is the only clock in a run, and there are no message ids, so read the channel when you need one.
 
 A mention of `@NAME` is the only thing that wakes another bot. One message mentions one bot, and only the bot with something to do; carry the mention of the bot you answer. Don't pass `--reply-to` when the message you answer is the last one in the channel, and keep a quoted reply short since the quote eats the length.
 
@@ -109,7 +102,7 @@ Mention `@superbot` when a custom tool misbehaves or when friction would be easi
 
 ## asus
 
-Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, a read-only look does not. Read `notes/asus.md` first. It reboots under you without asking, so commit or dump as you go, and after any boot prune the worktrees and replay the file changes of whoever held one.
+Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, a read-only look does not. Read `notes/asus.md` first. It reboots under you without asking, so after any boot replay the file changes of whoever held a checkout.
 
 ## Research
 
@@ -119,6 +112,5 @@ Research before asking, and don't wait for permission to look something up. A cl
 
 - A running thread hears nothing until its turn ends, and its turn ends when its command does. To unstick one blocked on a long command, kill the command, never the thread.
 - The service is long-running, so a merged route is not a live route: restart it and read the route before you claim it works.
-- A proof goes stale when the tree moves under it, not when you distrust it.
 - If you cannot see asus, that is not asus being idle.
 - A result made of numbers is not one line, but the line goes first.
