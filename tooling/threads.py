@@ -12,7 +12,7 @@ work there.
     threads start TITLE [--task T|-] [--project P|--scratch*] [--server homelab*|asus]
                           [--heavy] [--mode LEVEL] [--wait] [--notify-me CMD]
     threads schedule ID PROMPT SCHEDULE [--project P] [--server homelab*|asus]
-                          [--wait]
+                          [--wait] [--word]
     threads schedule --list [--project P]
     threads schedule --cancel ID
     threads schedule --disable ID
@@ -2254,6 +2254,8 @@ def command_schedule(args) -> int:
     chosen = [name for name, on in modes if on]
     if len(chosen) > 1:
         raise Usage(f"{' and '.join(chosen)} are separate; pick one")
+    if args.word and chosen:
+        raise Usage(f"{chosen[0]} takes no --word")
     if args.list:
         return command_schedule_list(args)
     if args.cancel is not None:
@@ -2328,7 +2330,7 @@ def command_schedule(args) -> int:
         if not title:
             return Problem("PROMPT needs a file name; it has no stem")
         thread_id = bare(thread["threadId"])
-        prompt = pointer_prompt(path, root, thread_id)
+        prompt = title if args.word else pointer_prompt(path, root, thread_id)
         arguments = {
             "projectId": project["id"],
             "title": title,
@@ -2894,7 +2896,9 @@ def build_parser() -> argparse.ArgumentParser:
         "the same project updates the task. --list shows tasks with their "
         "short ids, and --cancel deletes one by title or id. --disable pauses "
         "one by title or id and --enable resumes it; both keep its prompt, "
-        "schedule, title and thread binding and flip enabled only.",
+        "schedule, title and thread binding and flip enabled only. --word "
+        "makes the task prompt the file stem alone, the wake word a bot's own "
+        "schedule uses, instead of the pointer text.",
         epilog=f"{SCHEDULE_HELP}. Ex: threads schedule abc12345 "
         "notes/schedules/morning-brief.md 09:00.",
     )
@@ -2947,6 +2951,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="ID",
         help="resume a task by title, short id, or full id; "
         "keeps its prompt, schedule, title and thread",
+    )
+    schedule_parser.add_argument(
+        "--word",
+        action="store_true",
+        help="wake a bot with the word alone: the task prompt is the file stem",
     )
     schedule_parser.set_defaults(handler=command_schedule)
 

@@ -32,6 +32,8 @@ export interface ToolContext {
   stdin?: string;
   /** Terminal columns the human CLI sees; absent means the 80-column default. */
   width?: number;
+  /** The caller's working directory, for verbs that resolve a relative path. */
+  cwd?: string;
 }
 
 export interface ToolDef {
@@ -175,7 +177,12 @@ function isHelpFlag(args: string[]): boolean {
 /** Run one command line already split into words. The Pi tool and the socket
  * take this shape, so no quoting rule stands between a caller and the tool.
  */
-export async function dispatchArgv(argv: string[], stdin?: string, width?: number): Promise<ToolReply> {
+export async function dispatchArgv(
+  argv: string[],
+  stdin?: string,
+  width?: number,
+  cwd?: string,
+): Promise<ToolReply> {
   if (argv.length === 0 || argv[0] !== "custom-tooling") {
     return { ok: false, error: "start the command with custom-tooling" };
   }
@@ -197,7 +204,7 @@ export async function dispatchArgv(argv: string[], stdin?: string, width?: numbe
     }
   }
   try {
-    const reply = await tool.run(toolArgs, { stdin, width });
+    const reply = await tool.run(toolArgs, { stdin, width, cwd });
     if (reply.ok) {
       return {
         ok: true,
@@ -214,14 +221,19 @@ export async function dispatchArgv(argv: string[], stdin?: string, width?: numbe
 }
 
 /** The command line as one string, for the CLI on the path: split it here. */
-export async function dispatch(command: string, stdin?: string, width?: number): Promise<ToolReply> {
+export async function dispatch(
+  command: string,
+  stdin?: string,
+  width?: number,
+  cwd?: string,
+): Promise<ToolReply> {
   let argv: string[];
   try {
     argv = splitCommand(command);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
-  return dispatchArgv(argv, stdin, width);
+  return dispatchArgv(argv, stdin, width, cwd);
 }
 
 /** Send one command to a running service and read its one-line reply. */
@@ -291,6 +303,7 @@ async function handleLine(line: string): Promise<ToolReply> {
   const sized = {
     stdin: typeof stdin === "string" ? stdin : undefined,
     width: typeof width === "number" ? width : undefined,
+    cwd: typeof (request as Record<string, unknown>).cwd === "string" ? ((request as Record<string, unknown>).cwd as string) : undefined,
   };
 
   /* The array comes first: a caller that hands over its arguments needs no
@@ -302,7 +315,7 @@ async function handleLine(line: string): Promise<ToolReply> {
       return { ok: false, error: "request args must all be strings" };
     }
     const argv = ["custom-tooling", ...(args as string[])];
-    const reply = await dispatchArgv(argv, sized.stdin, sized.width);
+    const reply = await dispatchArgv(argv, sized.stdin, sized.width, sized.cwd);
     log(`${argv.slice(1, 3).join(" ") || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
     return reply;
   }
@@ -311,7 +324,7 @@ async function handleLine(line: string): Promise<ToolReply> {
   if (typeof command !== "string") {
     return { ok: false, error: "request needs args, an array of words, or a command string" };
   }
-  const reply = await dispatch(command, sized.stdin, sized.width);
+  const reply = await dispatch(command, sized.stdin, sized.width, sized.cwd);
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
   return reply;
