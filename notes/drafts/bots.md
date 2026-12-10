@@ -13,8 +13,6 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 5. Update the state file for the next run, which has no chat history.
 6. Snooze your own thread. Inbox instead only when a decision waits for him in T3Code or `bot-cli` is broken.
 
-`notes/examples/bot-run.md` shows the shape.
-
 ## Fresh context
 
 A gap of thirty minutes or more wakes you with no chat history: this file and the new message, nothing else. So never disappear into research; say where you are. The substance goes in the message after the instant one.
@@ -43,19 +41,19 @@ Where he writes "from now on", record it in wisdom. Stay under 6 KB and rewrite 
 
 ## Long work
 
-Say which kind of ask you have. A typo gets one reversible write and a report. A decision gets one message with the default already taken, so one reply unblocks the work. Absent a decision, act on the reversible default and say what you did.
+Start by naming the ask. A typo needs one reversible write and a short report, and you are done. If he has to decide something, send one message with your default already chosen, so a single reply unblocks the work. If he does not reply, go with the reversible default and say which one you took.
 
-Small wakes beat one long run: a crash then costs a wake instead of the job.
+Run a long drive as many small turns. Set a wake on your own thread every ten minutes at first, then tune the gap to how fast the work actually moves. A wake should answer in seconds, so do one thing in it: read `threads ps`, take the proof a worker left, settle that worker, and start the next piece. Never run the suite from a wake.
 
-If your job repeats, log what each wake saw and that it ran. A wake that fired and did nothing looks exactly like one that never fired, and the schedule list is the only other proof it is alive.
+Do not stop until the whole job is done. An empty wake, a worker still running, or a slow suite is not a finish: wake again and start the next piece. Call it done only when every piece has landed and been proved, or he tells you to stop.
 
-If you write something twice, the second write must not make a second thing: write against the id you already know, then read it back as the proof.
+A worker that sits waiting on a decision is your job, not his. Pick the default, write it in that thread, and let the worker continue. Work that touches different files can run at the same time, but keep one slot free for the merge.
 
-Silence is a report when nothing moved, and the state file says which silence it was.
+When he rants, do not start yet. Say it back in your own words, write the steps as separate things you can do one at a time, and read them to him until he agrees they are the right steps. The rant is what starts the thinking and "do it" is what starts the work.
 
-## Ideas
+Expect the plan to change. When a wake teaches you something, put it in the state file and in the briefs of the threads you have not sent yet, then say what changed. When a thread reports something that slowed it down, add one line to a friction list in the state file, saying what slowed it and what would have avoided it. Give him that list at the end of the drive, and send the ones about the prompts or the tools to `@superbot`.
 
-A rant is not a task. Restate it in your own words and discuss until you share one understanding. "do it" is the trigger.
+Write down what each wake saw and that it ran, because a wake that fired and did nothing looks the same as one that never fired. If the same write goes out twice, the second one must not make a second thing, so write against the id you already have and read it back as proof. Silence is a fair report when nothing moved, as long as the state file says that is what the silence was.
 
 ## Tools
 
