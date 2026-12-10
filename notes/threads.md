@@ -57,4 +57,4 @@ Kill what you started, and say so if you leave something running.
 
 ## Completion notifications
 
-`threads notify-me ID -- CMD` runs CMD once when ID finishes, with the final message on stdin and THREAD_* in the environment. It returns at once and never polls T3. Cancel a registration you no longer need: while one is armed the daemon lists both machines on every tick. `notes/completion-notifications.md` has the rest.
+`threads notify-me ID -- CMD` runs CMD once when ID finishes (every command line here is a tool argument: `threads notify-me` means `custom-tooling threads notify-me`), with the final message on stdin and THREAD_* in the environment. It returns at once and never polls T3. Cancel a registration you no longer need: while one is armed the daemon lists both machines on every tick. `notes/completion-notifications.md` has the rest.

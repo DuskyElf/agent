@@ -59,9 +59,17 @@ A rant is not a task. Restate it in your own words and discuss until you share o
 
 ## Tools
 
-Everything named here and everything not named is a command in `~/.pi/agent/bin`, on the path. `ls bin/` lists them and `<tool> --help` says what each owns.
+Every tool is one tool call, `custom-tooling`, with the tool's own command line as its argument:
+
+    custom-tooling                      # the tool index
+    custom-tooling <tool> --help        # one tool's flags
+    custom-tooling <tool> <args...>     # run it
+
+There is no shell in the way, so a backtick, a `$` or a quote arrives as itself and text goes in as it is written. `zk`, `search`, `fetch`, `life`, `threads`, `bots`, `discord`, `bot-cli` and `atproto` are routes of that tool. The `bin/` commands still exist and are the fallback; a bot calls the tool, and reaches for `bin/` only when the tool refuses a route it used to have.
 
 ## Threads
+
+Every line below is a tool argument: `threads ps` means `custom-tooling threads ps`.
 
 $ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD]
 $ threads send ID [MSG|-] [--notify-me CMD] # on your own thread use bots refresh
@@ -86,11 +94,11 @@ CMD runs through `sh -c` with the final message on stdin and THREAD_* in the env
 
 ## bot-cli
 
-$ bot-cli BOT list-channels
-$ bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
-$ bot-cli BOT CHANNEL read [--limit N] [--before ID]
+    custom-tooling bot-cli BOT list-channels
+    custom-tooling bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
+    custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID]
 
-A message that holds a backtick, a `$` or a lone quote goes in through stdin (`send - <<'MSG'`), never a double-quoted argument, or the value is lost with nothing marking the hole.
+Through the tool the text needs no quoting at all. Only if you fall back to `bin/bot-cli` in bash does a backtick, a `$` or a lone quote in double quotes get eaten, and then the fix is `send -` from a heredoc.
 
 A message from Discord arrives as `<from:discord> #channel@duskyelf at 09 Dec 11:40 (reply to "..."): text`. The time is the only clock in a run, and there are no message ids, so read the channel when you need one.
 
