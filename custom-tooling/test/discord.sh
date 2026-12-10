@@ -59,7 +59,7 @@ dcheck() {
   fi
 }
 
-DSTUB="$AGENT/custom-tooling/test/stub-discord-api.py"
+DSTUB="$AGENT/custom-tooling/test/stubs/discord-api.ts"
 IPCC="$AGENT/custom-tooling/test/stubs/discord-ipc.ts"
 export DISCORD_GOLDEN="$AGENT/custom-tooling/test/goldens/discord.json"
 DISCORD_CLI_GOLDEN="$AGENT/custom-tooling/test/goldens/discord-cli.json"
@@ -415,7 +415,7 @@ PYEOF
 
 dseed
 
-python3 "$DSTUB" "$DPORT" "$WORLD" "$STUBLOG" >"$DS/stub.out" 2>&1 &
+node "$DSTUB" "$DPORT" "$WORLD" "$STUBLOG" >"$DS/stub.out" 2>&1 &
 DPID=$!
 sleep 0.6
 if ! kill -0 "$DPID" 2>/dev/null; then

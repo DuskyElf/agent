@@ -46,7 +46,7 @@ printf 'HOMELAB_LIGHT=pi/test-light\nHOMELAB_HEAVY=pi/test-heavy\nASUS_LIGHT=pi/
 printf 'happy\n' >"$TW_MODE"
 mkdir -p "$TW_TMP/proj-one" "$TW_TMP/proj-keep"
 
-python3 "$AGENT/custom-tooling/stub-threads-server.py" "$TW_PORT" "$TW_MODE" \
+node "$AGENT/custom-tooling/test/stubs/threads-server.ts" "$TW_PORT" "$TW_MODE" \
   >"$TW_TMP/stub.log" 2>&1 &
 TW_STUB=$!
 sleep 0.5
