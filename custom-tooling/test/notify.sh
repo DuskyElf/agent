@@ -524,7 +524,11 @@ CUSTOM_TOOLING_STATE_DIR="$NT/second-state" THREADS_NOTIFY_STATE_DIR="$NTSDIR" C
   T3_MCP_URL="http://127.0.0.1:$NPORT" T3_MCP_BEARER_TOKEN="stub-fake-bearer-notify" \
   node "$AGENT/custom-tooling/service.ts" >"$NT/second.log" 2>&1 &
 NSECOND_PID=$!
-sleep 1
+# Its own tool socket binding comes right before the watcher's refusal in one
+# listen callback, so wait for both: a fixed second outlasts a cold start of
+# service.ts now that the Discord component loads with it.
+nwait_socket "$NT/second-state/custom-tooling.sock"
+nwait_until "grep -q 'already running at' '$NT/second.log'"
 if grep -q "threads-notify: already running at $NTSDIR/notify.sock" "$NT/second.log" &&
   [ "$(sha1sum "$NTSDIR/notify.json" | cut -d' ' -f1)" = "$NREG_SUM" ] &&
   [ -f "$NTSDIR/notify-beef0002beef0002beef0002beef0002.claim" ] &&
