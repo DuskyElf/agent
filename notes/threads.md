@@ -32,7 +32,7 @@ Write the gate report into the commit body. A channel scrolls and nobody is watc
 
 ## Review
 
-When the code is done, read `notes/code-review.md` and run DeeSeek v4.1 Flash review subagents. Fix what they find or explain the dismissal in the commit body. Every round after the first gets the previous round's findings so it does not re-check the same ground. The review stays inside the task; problems beyond it go in your report.
+When the code is done, read `notes/code-review.md` and run muse-ember-1.1-free review subagents. Fix what they find or explain the dismissal in the commit body. Every round after the first gets the previous round's findings so it does not re-check the same ground. The review stays inside the task; problems beyond it go in your report.
 
 ## Report
 
