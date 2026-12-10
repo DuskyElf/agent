@@ -86,12 +86,12 @@
  },
  "main-bot-cli-dead-service": {
   "code": 1,
-  "err": "discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`",
+  "err": "discord: service is down, start it with `systemctl --user start custom-tooling.service`",
   "out": ""
  },
  "main-bot-cli-dead-service-list": {
   "code": 1,
-  "err": "discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`",
+  "err": "discord: service is down, start it with `systemctl --user start custom-tooling.service`",
   "out": ""
  },
  "main-bot-cli-empty-reply-context": {

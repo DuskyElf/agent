@@ -4,7 +4,7 @@
     python3 discord-ipc.py SOCKET REQUESTS.json
 
 REQUESTS.json is a list of request objects. The answers print as one JSON array,
-in order, so a parity check can compare them with the python oracle's answers.
+in order.
 A request that is a string instead of an object is written raw, which is how the
 suite proves a bad line cannot kill the service.
 """

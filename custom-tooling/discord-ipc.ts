@@ -14,7 +14,7 @@ import path from "node:path";
 import { oneLine } from "./py-text.ts";
 
 const SERVICE_DOWN =
-  "discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`";
+  "discord: service is down, start it with `systemctl --user start custom-tooling.service`";
 const CONNECT_TIMEOUT_MS = 2000;
 const REPLY_TIMEOUT_MS = 120000;
 

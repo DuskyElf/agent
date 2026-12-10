@@ -469,7 +469,7 @@ restart_service
 wait_for_sock || fail "bots-dead-service" "no socket after restart"
 bots_ts create newbot --avatar "$BIMAGE"
 if [ "$CODE" -eq 1 ] && [ -z "$OUT" ] && \
-  [ "$ERR" = 'discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`' ]; then
+  [ "$ERR" = 'discord: service is down, start it with `systemctl --user start custom-tooling.service`' ]; then
   pass "bots dead service"
 else
   fail "bots dead service" "code=$CODE out=[$OUT] err=[$ERR]"

@@ -347,7 +347,7 @@ restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 ct_expect "bot-cli dead service" bot-cli bots bot-manager send hi
 call bot-cli bots bot-manager send hi
-[ $CODE -eq 1 ] && [ "$ERR" = 'discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`' ] && pass "bot-cli dead service shape" || fail "bot-cli dead service shape" "code=$CODE err=[$ERR]"
+[ $CODE -eq 1 ] && [ "$ERR" = 'discord: service is down, start it with `systemctl --user start custom-tooling.service`' ] && pass "bot-cli dead service shape" || fail "bot-cli dead service shape" "code=$CODE err=[$ERR]"
 ct_expect "bot-cli dead service list" bot-cli bots list-channels
 export DISCORD_STATE="$DISTATE"
 restart_service

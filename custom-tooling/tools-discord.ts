@@ -22,7 +22,7 @@ const MAX_SEND_FILES = 10;
 const CONNECT_TIMEOUT_MS = 2000;
 const REPLY_TIMEOUT_MS = 120000;
 const SERVICE_DOWN =
-  "discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`";
+  "discord: service is down, start it with `systemctl --user start custom-tooling.service`";
 
 class ServiceDown extends Error {}
 
