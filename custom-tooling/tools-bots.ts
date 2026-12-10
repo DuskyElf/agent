@@ -28,6 +28,7 @@ import { exchange, expandUser, routesPath, ServiceDown, stateDir } from "./disco
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
 import { configureModel, retitleThread, sendText, startThread } from "./tools-threads.ts";
+import type { RoutesCache } from "./tools-threads.ts";
 
 const IDLE_DEFAULT_SECONDS = 600;
 const AVATAR_VARIANTS = ["beam", "bauhaus", "ring"];
@@ -888,9 +889,9 @@ async function commandRetire(args: Args): Promise<Answer> {
   return ok();
 }
 
-async function retitleBotThread(threadId: string, title: string): Promise<void> {
+async function retitleBotThread(threadId: string, title: string, cache: RoutesCache): Promise<void> {
   try {
-    await retitleThread(threadId, title);
+    await retitleThread(threadId, title, cache);
   } catch (error) {
     throw new BotsFailed(
       `bots: cannot retitle thread: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
@@ -914,12 +915,13 @@ async function rollbackRename(
   old: string,
   oldTitle: string,
   threadId: string,
+  cache: RoutesCache,
 ): Promise<void> {
   for (const step of [...finished].reverse()) {
     try {
       if (step[0] === "thread") {
-        await retitleBotThread(threadId, oldTitle);
-        await sendText(threadId, `Rename to \`${next}\` failed.`, true);
+        await retitleBotThread(threadId, oldTitle, cache);
+        await sendText(threadId, `Rename to \`${next}\` failed.`, true, cache);
       } else if (step[0] === "mention") {
         try {
           await backend.unregisterMention(next);
@@ -971,6 +973,10 @@ async function commandRename(args: Args): Promise<Answer> {
   const newMentionCommand = notifyMentionCommand(next);
   const finished: RenameStep[] = [];
   const oldNames = new Map<string, string>();
+  // One link-ids lookup per command, the way threads.links() caches it per
+  // process: the retitle and the wake below share this, and so does a
+  // rollback, instead of each asking T3 for the link list again.
+  const threadCache: RoutesCache = {};
   let step = "rename the channel";
   try {
     for (const cid of owned) {
@@ -992,10 +998,10 @@ async function commandRename(args: Args): Promise<Answer> {
     finished.push(["mention"]);
     await backend.unregisterMention(old);
     step = "retitle the thread";
-    await retitleBotThread(threadId, next);
+    await retitleBotThread(threadId, next, threadCache);
     finished.push(["thread"]);
   } catch (error) {
-    await rollbackRename(finished, oldNames, oldCommands, oldMentionCommand, next, old, oldTitle, threadId);
+    await rollbackRename(finished, oldNames, oldCommands, oldMentionCommand, next, old, oldTitle, threadId, threadCache);
     return fail(
       `bots: cannot rename ${pyRepr(old)}: ${step}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
     );
@@ -1019,7 +1025,7 @@ async function commandRename(args: Args): Promise<Answer> {
     moveBotFile(old, next);
     writeBotRecord(next, newLabel, threadId);
   } catch (error) {
-    await rollbackRename(finished, oldNames, oldCommands, oldMentionCommand, next, old, oldTitle, threadId);
+    await rollbackRename(finished, oldNames, oldCommands, oldMentionCommand, next, old, oldTitle, threadId, threadCache);
     try {
       if (fs.existsSync(botPath(next)) && !fs.existsSync(botPath(old))) {
         fs.renameSync(botPath(next), botPath(old));
@@ -1042,7 +1048,7 @@ async function commandRename(args: Args): Promise<Answer> {
   // move would take it away again. A wake that fails here keeps the rename,
   // which is already the user's answer, and says so in one line.
   try {
-    await sendText(threadId, `Renamed from \`${old}\` to \`${next}\`.`, true);
+    await sendText(threadId, `Renamed from \`${old}\` to \`${next}\`.`, true, threadCache);
   } catch (error) {
     return fail(
       `bots: cannot rename ${pyRepr(old)}: wake the thread: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
@@ -1051,8 +1057,8 @@ async function commandRename(args: Args): Promise<Answer> {
   return ok([newLabel]);
 }
 
-async function reloadModel(threadId: string): Promise<unknown> {
-  return configureModel(threadId);
+async function reloadModel(threadId: string, cache: RoutesCache): Promise<unknown> {
+  return configureModel(threadId, cache);
 }
 
 async function commandRefresh(args: Args): Promise<Answer> {
@@ -1064,9 +1070,12 @@ async function commandRefresh(args: Args): Promise<Answer> {
   if (config === undefined) return fail(`bots: unknown bot ${pyRepr(name)}`);
   const threadId = config.thread_id;
   if (threadId === undefined) return fail(`bots: cannot refresh ${pyRepr(name)}: missing thread`);
+  // Same one-lookup-per-command sharing as a rename: the configure and the
+  // fresh send below ask the link list once between them.
+  const threadCache: RoutesCache = {};
   try {
-    await reloadModel(threadId);
-    await sendText(threadId, reason, true);
+    await reloadModel(threadId, threadCache);
+    await sendText(threadId, reason, true, threadCache);
   } catch (error) {
     return fail(
       `bots: cannot refresh ${pyRepr(name)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
@@ -1220,6 +1229,10 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const err: string[] = [];
   const now = Date.now() / 1000;
   const replies = loadReplies();
+  // One lookup for the whole fan-out, not one per member: the first send
+  // resolves the link list and the rest reuse it, as threads.links() does
+  // for one Python run.
+  const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);
     const threadId = config?.thread_id;
@@ -1229,7 +1242,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
     }
     const fresh = needsFreshContext(replies, member, now);
     try {
-      await sendText(threadId, line, fresh);
+      await sendText(threadId, line, fresh, threadCache);
     } catch (error) {
       err.push(
         `bots: cannot notify ${pyRepr(member)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),

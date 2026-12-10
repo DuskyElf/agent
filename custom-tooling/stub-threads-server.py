@@ -59,6 +59,7 @@ BOTS_PROJECT = {
 LAUNCH_THREAD = {
     "threadId": "mcp:thread:home:LAUNCH01",
     "title": "Launched bot",
+    "link": "t3-thread://homelab/thread:home:LAUNCH01",
     "updatedAt": "2026-12-09T08:00:00.000Z",
     "projectId": "proj-bots",
     "status": "idle",
@@ -310,7 +311,7 @@ def fresh_world():
             "asus": [dict(thread) for thread in ASUS_THREADS],
         },
         "projects": {
-            "homelab": [dict(HOME_PROJECT)],
+            "homelab": [dict(HOME_PROJECT), dict(BOTS_PROJECT)],
             "asus": [dict(ASUSB_PROJECT)],
         },
         "tasks": {"homelab": [dict(task) for task in HOME_TASKS], "asus": []},
