@@ -225,6 +225,20 @@ let
       '';
     };
 
+  # The service lives at the repo root, not under tooling/, so its sources are
+  # copied from there: src above is tooling/, which holds the .py files and no
+  # service. The test directory stays out, so editing a test does not move the
+  # wrapper and restart the live service.
+  serviceSrc = lib.cleanSourceWith {
+    src = ../../custom-tooling;
+    filter =
+      path: type:
+      !(
+        type == "directory"
+        && baseNameOf (toString path) == "test"
+      );
+  };
+
   # The service itself: node, the sources, and every dependency the old Python
   # wrappers used to export. `bin/zk` and `bin/life` were the only two that
   # needed a store path in their environment, and both live on PATH here, so a
@@ -250,7 +264,7 @@ let
     export CRAWL4AI_NO_CLOUD_NOTICE=1
     export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
     umask 077
-    exec node ${src}/custom-tooling/service.ts
+    exec node ${serviceSrc}/service.ts
   '';
 
   # avatar draws one 128px PNG per bot name from a small Go CLI over the
