@@ -23,6 +23,8 @@ export interface ToolContext {
   stdin?: string;
   /** Terminal columns the human CLI sees; absent means the 80-column default. */
   width?: number;
+  /** The caller's working directory, for verbs that resolve a relative path. */
+  cwd?: string;
 }
 
 export interface ToolDef {
@@ -169,7 +171,7 @@ function isHelpFlag(args: string[]): boolean {
   return args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 }
 
-export async function dispatch(command: string, stdin?: string, width?: number): Promise<ToolReply> {
+export async function dispatch(command: string, stdin?: string, width?: number, cwd?: string): Promise<ToolReply> {
   let argv: string[];
   try {
     argv = splitCommand(command);
@@ -197,7 +199,7 @@ export async function dispatch(command: string, stdin?: string, width?: number):
     }
   }
   try {
-    const reply = await tool.run(toolArgs, { stdin, width });
+    const reply = await tool.run(toolArgs, { stdin, width, cwd });
     if (reply.ok) {
       return {
         ok: true,
@@ -281,10 +283,12 @@ async function handleLine(line: string): Promise<ToolReply> {
   }
   const stdin = (request as Record<string, unknown>).stdin;
   const width = (request as Record<string, unknown>).width;
+  const cwd = (request as Record<string, unknown>).cwd;
   const reply = await dispatch(
     command,
     typeof stdin === "string" ? stdin : undefined,
     typeof width === "number" ? width : undefined,
+    typeof cwd === "string" ? cwd : undefined,
   );
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);

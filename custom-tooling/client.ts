@@ -22,6 +22,7 @@ export function sendCommand(
   stdin?: string,
   width?: number,
   timeoutMs = 45000,
+  cwd?: string,
 ): Promise<ToolReply> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath());
@@ -31,7 +32,7 @@ export function sendCommand(
     }, timeoutMs);
     let buffer = "";
     sock.on("connect", () => {
-      sock.write(JSON.stringify({ command, ...(stdin === undefined ? {} : { stdin }), ...(width === undefined ? {} : { width }) }) + "\n");
+      sock.write(JSON.stringify({ command, ...(stdin === undefined ? {} : { stdin }), ...(width === undefined ? {} : { width }), ...(cwd === undefined ? {} : { cwd }) }) + "\n");
     });
     sock.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf-8");

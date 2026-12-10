@@ -4,16 +4,26 @@ Speaks just enough of the MCP streamable-HTTP wire for the Python client in
 tooling/t3mcp.py: initialize, notifications/initialized, tools/call answered
 as plain JSON on POST /mcp. Serves a fixed world: two machines behind one
 linked environment id, a settled and an unsettled thread, a thread with
-tool-call items and a long item for the char cap, a scheduled task bound to
-a thread, one project per machine, and one bad project for the exit-2 path.
+tool-call items and a long item for the char cap, scheduled tasks bound to
+threads, one project per machine, and one bad project for the exit-2 path.
 
-The mode file (rewritten by test.sh before each phase) selects one failure:
+The read verbs only look; the write verbs change the world, so the world can
+be put back between a Python run and a TypeScript run:
 
-  happy      everything answers
-  asus-down  every call carrying the asus environment id fails as a tool
-             error, the way homelab reports a machine that does not answer
-  unlinked   the link list is empty, so asus has no route
-  all-down   every tool call fails, which is the exit-1 path
+  POST /reset  restore the world below and forget the recorded arguments
+  GET  /last   {"calls": {tool: arguments}} for the last call of each tool,
+               which proves the arguments a write verb sent, not just its
+               printed output
+
+The mode file (rewritten by the tests before each phase) holds tokens; the
+first one selects a failure and any other one switches a single answer:
+
+  happy        everything answers
+  asus-down    every call carrying the asus environment id fails as a tool
+               error, the way homelab reports a machine that does not answer
+  unlinked     the link list is empty, so asus has no route
+  all-down     every tool call fails, which is the exit-1 path
+  wait-timeout t3_thread_wait reports a run that is still going
 
 Usage: python3 stub-threads-server.py PORT MODE_FILE
 Prints the chosen port as its first line, then serves until killed.
@@ -40,18 +50,46 @@ ASUSB_PROJECT = {
 LONG_TEXT = "L" * 3000
 
 HOME_ITEMS = [
-    {"type": "user_message", "text": "first question"},
+    {
+        "type": "user_message",
+        "text": "first question",
+        "createdBy": "user",
+        "updatedAt": "2026-11-01T10:00:00.000Z",
+    },
     {"type": "assistant_message", "text": "first answer"},
     {"type": "command_execution", "text": "ran the tests"},
-    {"type": "user_message", "text": "second question"},
+    {
+        "type": "user_message",
+        "text": "second question",
+        "createdBy": "user",
+        "updatedAt": "2026-11-02T10:00:00.000Z",
+    },
     {"type": "reasoning", "text": "thinking it over"},
-    {"type": "assistant_message", "text": "second answer"},
+    {
+        "type": "assistant_message",
+        "text": "second answer",
+        "runId": "run-1",
+    },
     {"type": "file_change", "text": "touched a file"},
     {"type": "web_search", "text": "looked it up"},
-    {"type": "user_message", "text": LONG_TEXT},
+    {
+        "type": "user_message",
+        "text": LONG_TEXT,
+        "createdBy": "user",
+        "updatedAt": "2026-12-05T12:00:00.000Z",
+    },
     {"type": "dynamic_tool", "text": "dynamic call"},
-    {"type": "assistant_message", "text": "third answer"},
-    {"type": "user_message", "text": "last word"},
+    {
+        "type": "assistant_message",
+        "text": "third answer",
+        "runId": "run-1",
+    },
+    {
+        "type": "user_message",
+        "text": "last word",
+        "createdBy": "user",
+        "updatedAt": "2026-12-05T11:00:00.000Z",
+    },
 ]
 
 HOME_THREADS = [
@@ -62,7 +100,9 @@ HOME_THREADS = [
         "projectId": "proj-home",
         "status": "running",
         "settled": False,
-        "snoozed": False,
+        "snoozed": True,
+        "snoozedUntil": "9999-12-31T23:59:59.000Z",
+        "link": "t3-thread://homelab/thread:home:AAA11111",
         "providerInstanceId": "pi",
         "model": "opencode-go/test-model",
     },
@@ -97,6 +137,14 @@ HOME_THREADS = [
         "snoozed": False,
         "providerInstanceId": "pi",
     },
+    {
+        "threadId": "mcp:thread:home:NOPROJ01",
+        "title": "No project task",
+        "updatedAt": "2026-12-01T09:00:00.000Z",
+        "status": "idle",
+        "settled": False,
+        "snoozed": False,
+    },
 ]
 
 ASUS_THREADS = [
@@ -113,36 +161,124 @@ ASUS_THREADS = [
     }
 ]
 
+SETUP_MARKER = "threads schedule is still setting up this task"
+
 HOME_TASKS = [
     {
-        "scheduledTaskId": "task-1",
+        "scheduledTaskId": "scheduled-task:aaaa1111",
         "title": "morning",
         "prompt": "run the morning check",
         "schedule": {"type": "fixed_time", "timeOfDay": "09:00"},
         "boundThreadId": "thread:home:AAA11111",
         "enabled": True,
         "projectId": "proj-home",
+        "lastRunStatus": "succeeded",
+        "nextRunAt": "2026-12-11T03:30:00.000Z",
     },
     {
-        "scheduledTaskId": "task-2",
+        "scheduledTaskId": "scheduled-task:bbbb2222",
         "title": "evening",
         "prompt": "run the evening check",
         "schedule": {"type": "interval", "everyMs": 3600000},
         "boundThreadId": "thread:home:SET00001",
         "enabled": False,
         "projectId": "proj-home",
+        "lastRunStatus": "succeeded",
+    },
+    {
+        "scheduledTaskId": "scheduled-task:cccc3333",
+        "title": "stuck",
+        "prompt": f"run the stuck check. {SETUP_MARKER}",
+        "schedule": {"type": "fixed_time", "timeOfDay": "07:15", "weekdays": [1, 2, 3, 4, 5]},
+        "boundThreadId": "thread:home:DEADBEEF0B",
+        "enabled": True,
+        "projectId": "proj-home",
+        "lastRunStatus": "failed",
+    },
+    {
+        "scheduledTaskId": "scheduled-task:dddd4444",
+        "title": "brief",
+        "prompt": "run the brief",
+        "schedule": {"type": "fixed_time", "timeOfDay": "09:00", "weekdays": [1, 2, 3, 4, 5]},
+        "boundThreadId": "thread:home:AAA11111",
+        "enabled": True,
+        "projectId": "proj-home",
+        "lastRunStatus": "failed",
+        "nextRunAt": "2026-12-11T03:30:00.000Z",
+    },
+    {
+        "scheduledTaskId": "scheduled-task:eeee5555",
+        "title": "other",
+        "prompt": "run the other check",
+        "schedule": {"type": "fixed_time", "timeOfDay": "18:00"},
+        "boundThreadId": "thread:home:DEADBEEF0B",
+        "enabled": True,
+        "projectId": "proj-home",
+        "lastRunStatus": "succeeded",
+        "nextRunAt": "2026-12-10T12:30:00.000Z",
+    },
+    {
+        "scheduledTaskId": "scheduled-task:ffff6666",
+        "title": "blocked one",
+        "prompt": "run the blocked check",
+        "schedule": {"type": "once", "runAt": "2026-12-31T03:30:00+00:00"},
+        "enabled": True,
+        "blockedByPolicy": True,
+        "projectId": "proj-home",
     },
 ]
 
 READ_ITEMS = {
     "mcp:thread:home:AAA11111": HOME_ITEMS,
-    "mcp:thread:home:SET00001": [{"type": "user_message", "text": "done long ago"}],
+    "mcp:thread:home:SET00001": [
+        {
+            "type": "user_message",
+            "text": "done long ago",
+            "createdBy": "user",
+            "updatedAt": "2026-11-20T10:00:00.000Z",
+        }
+    ],
     "mcp:thread:home:DEADBEEF0A": [{"type": "user_message", "text": "alpha says hi"}],
     "mcp:thread:home:DEADBEEF0B": [{"type": "assistant_message", "text": "beta replies"}],
-    "mcp:thread:asus:ASUS1111": [{"type": "user_message", "text": "asus says hi"}],
+    "mcp:thread:asus:ASUS1111": [
+        {
+            "type": "user_message",
+            "text": "asus says hi",
+            "createdBy": "user",
+            "updatedAt": "2026-12-04T00:00:00.000Z",
+        }
+    ],
 }
 
+WORKING_STATUSES = {"preparing", "queued", "starting", "running", "waiting"}
+
 MODE_FILE = sys.argv[2] if len(sys.argv) > 2 else ""
+
+WORLD = None
+
+
+def fresh_world():
+    return {
+        "threads": {
+            "homelab": [dict(thread) for thread in HOME_THREADS],
+            "asus": [dict(thread) for thread in ASUS_THREADS],
+        },
+        "projects": {
+            "homelab": [dict(HOME_PROJECT)],
+            "asus": [dict(ASUSB_PROJECT)],
+        },
+        "tasks": {"homelab": [dict(task) for task in HOME_TASKS], "asus": []},
+        "read": {key: [dict(item) for item in items] for key, items in READ_ITEMS.items()},
+        "last": {},
+        "launched": 0,
+    }
+
+
+def world():
+    global WORLD
+    if WORLD is None:
+        WORLD = fresh_world()
+    return WORLD
 
 
 def mode():
@@ -151,6 +287,14 @@ def mode():
             return (handle.read().strip().split() or ["happy"])[0]
     except OSError:
         return "happy"
+
+
+def flags():
+    try:
+        with open(MODE_FILE, encoding="utf-8") as handle:
+            return set(handle.read().strip().split())
+    except OSError:
+        return {"happy"}
 
 
 def machine_of(arguments):
@@ -163,6 +307,22 @@ def down_for(arguments, current):
     if current == "all-down":
         return True
     return current == "asus-down" and (arguments or {}).get("environmentId") == ASUS_ENV
+
+
+def thread_by_id(machine, thread_id):
+    for thread in world()["threads"][machine]:
+        if thread["threadId"] == thread_id or thread["threadId"].removeprefix("mcp:") == str(
+            thread_id
+        ).removeprefix("mcp:"):
+            return thread
+    return None
+
+
+def task_by_id(machine, task_id):
+    for task in world()["tasks"][machine]:
+        if task.get("scheduledTaskId") == task_id:
+            return task
+    return None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -195,12 +355,20 @@ class Handler(BaseHTTPRequestHandler):
         self._tool(ident, {"code": code, "message": message}, is_error=True)
 
     def do_GET(self):
+        if self.path == "/last":
+            self._send(200, {"calls": world()["last"]})
+            return
         self._send(405, {"error": "method not allowed"})
 
     def do_DELETE(self):
         self._send(200, {})
 
     def do_POST(self):
+        if self.path == "/reset":
+            global WORLD
+            WORLD = fresh_world()
+            self._send(200, {"ok": True})
+            return
         if self.path != "/mcp":
             self._send(404, {"error": "no such stub route"})
             return
@@ -247,8 +415,18 @@ class Handler(BaseHTTPRequestHandler):
                             "t3_environment_links",
                             "t3_thread_list",
                             "t3_project_list",
-                            "list_scheduled_tasks",
+                            "t3_project_create",
+                            "t3_project_delete",
+                            "t3_thread_launch",
                             "t3_thread_read",
+                            "t3_thread_send",
+                            "t3_thread_wait",
+                            "t3_thread_organize",
+                            "t3_thread_interrupt",
+                            "t3_thread_update",
+                            "list_scheduled_tasks",
+                            "schedule_task",
+                            "delete_scheduled_task",
                         )
                     ]
                 },
@@ -271,7 +449,13 @@ class Handler(BaseHTTPRequestHandler):
         if down_for(arguments, current):
             self._tool_error(ident, "unreachable", "asus is down for the test")
             return
+        machine = machine_of(arguments)
+        world()["last"][name] = {"machine": machine, "arguments": arguments}
 
+        self._routed(ident, name, arguments, machine, current)
+
+    def _routed(self, ident, name, arguments, machine, current):
+        # The words the tool answers with, one branch per tool the CLI calls.
         if name == "t3_environment_links":
             links = []
             if current not in ("unlinked",):
@@ -287,16 +471,176 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if name == "t3_project_list":
-            projects = [HOME_PROJECT] if machine_of(arguments) == "homelab" else [ASUSB_PROJECT]
+            projects = world()["projects"][machine]
             self._tool(ident, {"projects": [dict(project) for project in projects]})
             return
 
+        if name == "t3_project_create":
+            root = arguments.get("workspaceRoot") or ""
+            project = {
+                "id": f"proj-new-{len(world()['projects'][machine]) + 1}",
+                "title": arguments.get("title") or "",
+                "workspaceRoot": root,
+            }
+            world()["projects"][machine].append(project)
+            self._tool(ident, dict(project))
+            return
+
+        if name == "t3_project_delete":
+            wanted = arguments.get("projectId")
+            project = next(
+                (
+                    item
+                    for item in world()["projects"][machine]
+                    if item.get("id") == wanted and not item.get("deletedAt")
+                ),
+                None,
+            )
+            if project is None:
+                self._tool_error(ident, "no_project", f"no project {wanted}")
+                return
+            held = [
+                thread
+                for thread in world()["threads"][machine]
+                if thread.get("projectId") == wanted
+            ]
+            if held and not arguments.get("force"):
+                self._tool_error(
+                    ident, "project_has_threads", "project still has threads; pass force"
+                )
+                return
+            project["deletedAt"] = "2026-12-10T00:00:00.000Z"
+            self._tool(
+                ident,
+                {"deleted": True, "projectId": wanted, "hadThreads": bool(held)},
+            )
+            return
+
+        if name == "t3_thread_launch":
+            world()["launched"] = world()["launched"] + 1
+            ordinal = world()["launched"]
+            thread_id = f"mcp:thread:home:NEW0000{ordinal}"
+            project_id = arguments.get("projectId") or None
+            if project_id and not any(
+                project.get("id") == project_id and not project.get("deletedAt")
+                for project in world()["projects"][machine]
+            ):
+                self._tool_error(ident, "no_project", f"no project {project_id}")
+                return
+            thread = {
+                "threadId": thread_id,
+                "title": arguments.get("title") or "",
+                "updatedAt": "2026-12-10T00:00:00.000Z",
+                "projectId": project_id,
+                "status": "starting",
+                "settled": False,
+                "snoozed": False,
+                "link": f"t3-thread://homelab/thread:home:NEW0000{ordinal}",
+                "providerInstanceId": (arguments.get("modelSelection") or {}).get("provider"),
+                "model": (arguments.get("modelSelection") or {}).get("model"),
+            }
+            world()["threads"][machine].append(thread)
+            self._tool(ident, {"threadId": thread_id, "link": thread["link"], "status": "starting"})
+            return
+
+        if name == "t3_thread_send":
+            thread = thread_by_id(machine, arguments.get("threadId"))
+            if thread is None:
+                self._tool_error(ident, "no_thread", f"no thread {arguments.get('threadId')}")
+                return
+            self._tool(
+                ident,
+                {
+                    "threadId": thread["threadId"],
+                    "runId": "run-2",
+                    "link": thread.get("link") or "",
+                },
+            )
+            return
+
+        if name == "t3_thread_wait":
+            if "wait-timeout" in flags():
+                self._tool(
+                    ident,
+                    {"threadId": arguments.get("threadId"), "status": "running", "timedOut": True},
+                )
+                return
+            self._tool(
+                ident,
+                {
+                    "threadId": arguments.get("threadId"),
+                    "status": "completed",
+                    "runId": "run-1",
+                    "timedOut": False,
+                },
+            )
+            return
+
+        if name == "t3_thread_organize":
+            thread = thread_by_id(machine, arguments.get("threadId"))
+            if thread is None:
+                self._tool_error(ident, "no_thread", f"no thread {arguments.get('threadId')}")
+                return
+            action = arguments.get("action")
+            if action == "snooze" and "snooze-fails" in flags():
+                self._tool_error(ident, "cannot_snooze", "snooze is off for the test")
+                return
+            if action == "snooze":
+                thread["snoozed"] = True
+                thread["snoozedUntil"] = arguments.get("snoozedUntil")
+            elif action == "unsnooze":
+                thread["snoozed"] = False
+                thread.pop("snoozedUntil", None)
+            elif action == "settle":
+                thread["settled"] = True
+            elif action == "unsettle":
+                thread["settled"] = False
+            else:
+                self._tool_error(ident, "bad_action", f"no organize action {action!r}")
+                return
+            self._tool(
+                ident,
+                {
+                    "threadId": thread["threadId"],
+                    "action": action,
+                    "settled": thread["settled"],
+                    "snoozed": thread["snoozed"],
+                },
+            )
+            return
+
+        if name == "t3_thread_interrupt":
+            thread = thread_by_id(machine, arguments.get("threadId"))
+            if thread is None:
+                self._tool_error(ident, "no_thread", f"no thread {arguments.get('threadId')}")
+                return
+            if thread.get("status") in WORKING_STATUSES:
+                thread["status"] = "idle"
+                self._tool(ident, {"threadId": thread["threadId"], "status": "stopped"})
+            else:
+                self._tool(ident, {"threadId": thread["threadId"], "status": "no_active_run"})
+            return
+
+        if name == "t3_thread_update":
+            thread = thread_by_id(machine, arguments.get("threadId"))
+            if thread is None:
+                self._tool_error(ident, "no_thread", f"no thread {arguments.get('threadId')}")
+                return
+            if arguments.get("action") == "rename":
+                thread["title"] = arguments.get("title") or thread["title"]
+            self._tool(ident, {"threadId": thread["threadId"], "title": thread["title"]})
+            return
+
         if name == "t3_thread_list":
-            threads = [dict(thread) for thread in (HOME_THREADS if machine_of(arguments) == "homelab" else ASUS_THREADS)]
+            threads = [dict(thread) for thread in world()["threads"][machine]]
             if arguments.get("settled") is False:
                 threads = [thread for thread in threads if not thread.get("settled")]
             if arguments.get("projectId"):
-                threads = [thread for thread in threads if thread.get("projectId") == arguments["projectId"]]
+                threads = [
+                    thread
+                    for thread in threads
+                    if thread.get("projectId") == arguments["projectId"]
+                ]
             if arguments.get("titleContains"):
                 threads = [
                     thread
@@ -312,21 +656,47 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if name == "list_scheduled_tasks":
-            tasks = [dict(task) for task in HOME_TASKS] if machine_of(arguments) == "homelab" else []
+            tasks = [dict(task) for task in world()["tasks"][machine]]
             if arguments.get("projectId"):
                 tasks = [task for task in tasks if task.get("projectId") == arguments["projectId"]]
             self._tool(ident, {"tasks": tasks})
             return
 
+        if name == "schedule_task":
+            tasks = world()["tasks"][machine]
+            wanted = arguments.get("scheduledTaskId")
+            existing = task_by_id(machine, wanted) if wanted else None
+            if existing is None:
+                wanted = f"scheduled-task:task-new-{len(tasks) + 1}"
+                existing = {"scheduledTaskId": wanted, "projectId": arguments.get("projectId")}
+                tasks.append(existing)
+            for key in ("title", "prompt", "enabled", "schedule", "boundThreadId"):
+                if key in arguments:
+                    existing[key] = arguments[key]
+            if arguments.get("bindToCurrentThread"):
+                existing["boundThreadId"] = "thread:home:AAA11111"
+            self._tool(ident, dict(existing))
+            return
+
+        if name == "delete_scheduled_task":
+            wanted = arguments.get("scheduledTaskId")
+            existing = task_by_id(machine, wanted)
+            if existing is None:
+                self._tool_error(ident, "no_task", f"no task {wanted}")
+                return
+            world()["tasks"][machine].remove(existing)
+            self._tool(ident, {"deleted": True, "scheduledTaskId": wanted})
+            return
+
         if name == "t3_thread_read":
-            wanted = (arguments or {}).get("threadId")
-            items = [dict(item) for item in READ_ITEMS.get(wanted, [])]
+            wanted = arguments.get("threadId")
+            items = [dict(item) for item in world()["read"].get(wanted, [])]
             try:
-                items = items[: int((arguments or {}).get("limit", len(items)))]
+                items = items[: int(arguments.get("limit", len(items)))]
             except (TypeError, ValueError):
                 pass
             try:
-                cap = int((arguments or {}).get("maxCharsPerItem", 20000))
+                cap = int(arguments.get("maxCharsPerItem", 20000))
             except (TypeError, ValueError):
                 cap = 20000
             cut = []
