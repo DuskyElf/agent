@@ -88,3 +88,20 @@ restart_service "$old_service" "$service_link" "$service_unit" \
   "$HOME/.pi/agent/.tmp/discord/ipc.sock" "bridge"
 restart_service "$old_notify" "$notify_link" "$notify_unit" "" \
   "thread notify service"
+
+# The custom-tooling service answers life's route itself, and it needs the
+# gwscli path that only the built life wrapper knows. Read it out of that
+# wrapper after every build rather than typing a store path anywhere: the
+# drop-in follows a rebuild, and a service that cannot find gwscli says so in
+# one line instead of failing per call.
+dropin="$HOME/.config/systemd/user/custom-tooling.service.d"
+gwscli=$(sed -n 's/^export GWSCLI=//p' "$bin/life" 2>/dev/null | tail -n 1 | tr -d "'")
+if [ -n "$gwscli" ] && [ -e "$gwscli" ]; then
+  mkdir -p "$dropin"
+  printf '[Service]\nEnvironment=GWSCLI=%s\n' "$gwscli" >"$dropin/10-gwscli.conf"
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active -q custom-tooling.service 2>/dev/null; then
+    systemctl --user daemon-reload
+    systemctl --user restart custom-tooling.service
+    echo "build: custom-tooling service knows gwscli again"
+  fi
+fi
