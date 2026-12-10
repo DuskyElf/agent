@@ -7,6 +7,8 @@ import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { atprotoTool } from "./tools-atproto.ts";
 import { threadsTool } from "./tools-threads.ts";
+import { botsTool } from "./tools-bots.ts";
+import { routesPath } from "./discord-ipc.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -19,7 +21,9 @@ export interface ToolReply {
 }
 
 export interface ToolContext {
-  /** Carried stdin for commands whose argv names `-`; absent on Pi tool calls. */
+  /** Carried stdin: a command whose argv names `-`, or `bots notify`, which
+   * reads its text from stdin the way its Python original does. Absent on Pi
+   * tool calls, which carry none. */
   stdin?: string;
   /** Terminal columns the human CLI sees; absent means the 80-column default. */
   width?: number;
@@ -38,21 +42,15 @@ export interface ToolDef {
 
 const MAX_LINE_BYTES = 256 * 1024;
 
-export function stateDir(): string {
+function stateDir(): string {
   return (
     process.env.CUSTOM_TOOLING_STATE_DIR ||
     path.join(os.homedir(), ".pi", "agent", ".tmp", "custom-tooling")
   );
 }
 
-export function socketPath(): string {
+function socketPath(): string {
   return path.join(stateDir(), "custom-tooling.sock");
-}
-
-export function routesPath(): string {
-  const override = process.env.DISCORD_STATE;
-  if (override && override.trim()) return path.join(override, "routes.json");
-  return path.join(os.homedir(), ".pi", "agent", ".tmp", "discord", "routes.json");
 }
 
 /** Split a command line the way a shell would, with no shell involved.
@@ -134,7 +132,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, botsTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);

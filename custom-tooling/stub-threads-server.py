@@ -5,17 +5,24 @@ tooling/t3mcp.py: initialize, notifications/initialized, tools/call answered
 as plain JSON on POST /mcp. Serves a fixed world: two machines behind one
 linked environment id, a settled and an unsettled thread, a thread with
 tool-call items and a long item for the char cap, a scheduled task bound to
-a thread, one project per machine, and one bad project for the exit-2 path.
+a thread, one project per machine, one project per bot run, and one bad
+project for the exit-2 path. Launch, send, snooze, rename and configure
+answer so `bots` can run its provisioning and wake paths here too.
 
 The mode file (rewritten by test.sh before each phase) selects one failure:
 
-  happy      everything answers
-  asus-down  every call carrying the asus environment id fails as a tool
-             error, the way homelab reports a machine that does not answer
-  unlinked   the link list is empty, so asus has no route
-  all-down   every tool call fails, which is the exit-1 path
+  happy        everything answers
+  asus-down    every call carrying the asus environment id fails as a tool
+               error, the way homelab reports a machine that does not answer
+  unlinked     the link list is empty, so asus has no route
+  all-down     every tool call fails, which is the exit-1 path
+  launch-fail  t3_thread_launch answers a tool error, the failed-create path
+  send-fail    t3_thread_send answers a tool error, the failed-wake path
 
-Usage: python3 stub-threads-server.py PORT MODE_FILE
+Every tools/call is appended to LOG_FILE, one JSON object per line, when a
+fourth argument names one; the bots checks diff two runs of that log.
+
+Usage: python3 stub-threads-server.py PORT MODE_FILE [LOG_FILE]
 Prints the chosen port as its first line, then serves until killed.
 """
 
@@ -31,6 +38,31 @@ HOME_PROJECT = {
     "title": "Test Project",
     "workspaceRoot": "/tmp/threads-test",
 }
+# The project `bots create` asks for by default, so a launch resolves it.
+BOTS_PROJECT = {
+    "id": "proj-bots",
+    "title": "homelab agent",
+    "workspaceRoot": "/tmp/threads-bots",
+}
+# The thread a launch answers with, already in the list so a later send
+# resolves it. One id for every launch keeps two runs comparable.
+LAUNCH_THREAD = {
+    "threadId": "mcp:thread:home:LAUNCH01",
+    "title": "Launched bot",
+    "updatedAt": "2026-12-09T08:00:00.000Z",
+    "projectId": "proj-bots",
+    "status": "idle",
+    "settled": False,
+    "snoozed": True,
+    "snoozedUntil": "9999-12-31T23:59:59.000Z",
+    "providerInstanceId": "pi",
+    "model": "opencode-go/test-model",
+}
+# Two bot threads the tests seed routes.json with, so refresh wakes them.
+BOT_THREADS = [
+    dict(LAUNCH_THREAD, threadId="mcp:thread:home:BOT00001", title="Bots alpha"),
+    dict(LAUNCH_THREAD, threadId="mcp:thread:home:BOT00002", title="Bots beta"),
+]
 ASUSB_PROJECT = {
     "id": "proj-asus",
     "title": "Asus Project",
@@ -97,6 +129,8 @@ HOME_THREADS = [
         "snoozed": False,
         "providerInstanceId": "pi",
     },
+    LAUNCH_THREAD,
+    *BOT_THREADS,
 ]
 
 ASUS_THREADS = [
@@ -143,6 +177,18 @@ READ_ITEMS = {
 }
 
 MODE_FILE = sys.argv[2] if len(sys.argv) > 2 else ""
+LOG_FILE = sys.argv[3] if len(sys.argv) > 3 else ""
+
+
+def record(name, arguments):
+    """Append one call to LOG_FILE, so a test can diff two runs."""
+    if not LOG_FILE:
+        return
+    try:
+        with open(LOG_FILE, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"tool": name, "arguments": arguments}) + "\n")
+    except OSError:
+        pass
 
 
 def mode():
@@ -249,6 +295,11 @@ class Handler(BaseHTTPRequestHandler):
                             "t3_project_list",
                             "list_scheduled_tasks",
                             "t3_thread_read",
+                            "t3_thread_launch",
+                            "t3_thread_send",
+                            "t3_thread_organize",
+                            "t3_thread_update",
+                            "t3_thread_configure",
                         )
                     ]
                 },
@@ -287,8 +338,28 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if name == "t3_project_list":
-            projects = [HOME_PROJECT] if machine_of(arguments) == "homelab" else [ASUSB_PROJECT]
+            projects = (
+                [HOME_PROJECT, BOTS_PROJECT]
+                if machine_of(arguments) == "homelab"
+                else [ASUSB_PROJECT]
+            )
             self._tool(ident, {"projects": [dict(project) for project in projects]})
+            return
+
+        if name == "t3_thread_launch":
+            if current == "launch-fail":
+                self._tool_error(ident, "launch_failed", "the stub refused the launch")
+                return
+            record(name, arguments)
+            self._tool(ident, {"threadId": LAUNCH_THREAD["threadId"], "link": "t3-thread://stub"})
+            return
+
+        if name in ("t3_thread_send", "t3_thread_organize", "t3_thread_update", "t3_thread_configure"):
+            if current == "send-fail" and name in ("t3_thread_send", "t3_thread_configure"):
+                self._tool_error(ident, "send_failed", "the stub refused the write")
+                return
+            record(name, arguments)
+            self._tool(ident, {"ok": True})
             return
 
         if name == "t3_thread_list":
