@@ -601,6 +601,19 @@ threads_parity "threads read ambiguous" read DEADBEEF
 threads_parity "threads read missing" read zzz999
 threads_parity_stdin "threads read stdin" 'AAA11111' read -
 
+# A running thread whose tail page comes back empty while the thread has
+# items (apalaka's own-thread report): plain read retries with a full page
+# and prints the last items, and a read that stays empty fails loud instead
+# of succeeding with no output. The Python oracle has no such path, so
+# these two checks call the wrapper only.
+printf 'happy read-empty\n' >"$TMODE"
+call threads read AAA11111 --limit 3
+[ $CODE -eq 0 ] && [[ "$OUT" == *"dynamic_tool: dynamic call"* && "$OUT" == *"assistant: third answer"* && "$OUT" == *"user: last word"* ]] && pass "threads read retries a full page when the tail page is empty" || fail "threads read empty tail page" "code=$CODE out=[$OUT] err=[$ERR]"
+printf 'happy read-empty-always\n' >"$TMODE"
+call threads read AAA11111 --limit 3
+[ $CODE -ne 0 ] && [[ "$ERR" == *"returned no items"* ]] && pass "threads read fails loud when a busy thread reads empty" || fail "threads read busy but empty" "code=$CODE out=[$OUT] err=[$ERR]"
+printf 'happy\n' >"$TMODE"
+
 # A linked machine that does not answer: the same stderr line on both, and
 # the other machine's rows still print. The stub reports the failure as a
 # tool error, the way homelab reports an unreachable peer.

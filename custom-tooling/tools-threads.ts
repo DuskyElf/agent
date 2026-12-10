@@ -1890,40 +1890,68 @@ async function commandRead(opts: ParsedRead, stdin: string | undefined, cache: R
   if (id === "-") id = (stdin ?? "").trim();
   if (!id.trim()) throw new Usage("the id read nothing; pass one, or pipe it to -");
   const cap = opts.full ?? TAIL_CHARS;
-  const fetch = opts.noToolcalls ? READ_ITEMS : opts.limit;
-  let payload: Record<string, unknown>;
-  try {
-    const settled = await onReadAgent(
-      id,
-      "read",
-      async (entry, env, _machine, thread) =>
-        (await callOn(
-          entry,
-          "t3_thread_read",
-          {
-            threadId: thread.threadId,
-            view: "activity",
-            limit: fetch,
-            maxCharsPerItem: cap,
-            beforePosition: END,
-          },
-          env,
-        )) as Record<string, unknown>,
-      cache,
+  const fetchPage = async (limit: number) => {
+    try {
+      return await onReadAgent(
+        id,
+        "read",
+        async (entry, env, _machine, thread) =>
+          (await callOn(
+            entry,
+            "t3_thread_read",
+            {
+              threadId: thread.threadId,
+              view: "activity",
+              limit,
+              maxCharsPerItem: cap,
+              beforePosition: END,
+            },
+            env,
+          )) as Record<string, unknown>,
+        cache,
+      );
+    } catch (error) {
+      if (error instanceof Usage) throw new Failure(error.message);
+      throw error;
+    }
+  };
+  const itemsOf = (value: Record<string, unknown>): Array<Record<string, unknown>> =>
+    Array.isArray(value?.items) ? (value.items as Array<Record<string, unknown>>) : [];
+  const hasActivity = (value: Record<string, unknown>): boolean => {
+    const thread = value?.thread as Record<string, unknown> | undefined;
+    const count = thread?.itemCount;
+    return (
+      (typeof count === "number" && count > 0) ||
+      value?.hasMore === true ||
+      value?.earlierPosition != null
     );
+  };
+  let settled = await fetchPage(opts.noToolcalls ? READ_ITEMS : opts.limit);
+  let payload = settled.value as Record<string, unknown>;
+  if (!opts.noToolcalls && itemsOf(payload).length === 0 && hasActivity(payload)) {
+    // A running thread can answer a tail page with no items even though
+    // the payload itself says the thread has activity (the own-thread
+    // report). One full-page retry, sliced back to the limit the caller
+    // asked for, beats printing nothing and calling it success. A retry
+    // that is still empty while the thread has activity fails loud.
+    settled = await fetchPage(READ_ITEMS);
     payload = settled.value as Record<string, unknown>;
-  } catch (error) {
-    if (error instanceof Usage) throw new Failure(error.message);
-    throw error;
+    const items = itemsOf(payload);
+    if (items.length === 0 && hasActivity(payload)) {
+      throw new Failure(
+        `read returned no items for ${label(settled.machine, String(settled.thread.threadId))} even though the thread has activity`,
+      );
+    }
+    payload = { ...payload, items: items.slice(-opts.limit) };
   }
   if (opts.noToolcalls) {
-    const kept = ((payload.items as Array<Record<string, unknown>>) || []).filter(
+    const kept = itemsOf(payload).filter(
       (item) => !TOOL_TYPES.has(String(item.type)),
     );
     payload = { ...payload, items: kept.slice(-opts.limit) };
   }
   if (opts.json) return { text: JSON.stringify(payload, null, 2), exitCode: 0 };
-  return { text: ((payload.items as Array<Record<string, unknown>>) || []).map(itemLine).join("\n"), exitCode: 0 };
+  return { text: itemsOf(payload).map(itemLine).join("\n"), exitCode: 0 };
 }
 
 /* The write verbs: activity, projects, start, wait, send, notify-me, stop,
