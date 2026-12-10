@@ -1,8 +1,10 @@
-import net from "node:net";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { ToolDef } from "./service.ts";
+import { channelEntry, channelName } from "./channels.ts";
+import { asRecord } from "./json-order.ts";
+import { exchange, ServiceDown } from "./discord-ipc.ts";
+import { oneLine, pyRepr } from "./py-text.ts";
 
 /**
  * bot-cli - one bot's Discord, addressed by readable channel names.
@@ -18,10 +20,6 @@ import type { ToolDef } from "./service.ts";
 const PROG = "bot-cli";
 const MAX_SEND_CHARS = 2000;
 const MAX_SEND_FILES = 10;
-const CONNECT_TIMEOUT_MS = 2000;
-const REPLY_TIMEOUT_MS = 120000;
-const SERVICE_DOWN =
-  "discord: service is down, start it with `systemctl --user start discord-heartbeat-bridge`";
 
 const USAGE_BLOCK = [
   "usage: bot-cli BOT list-channels",
@@ -29,29 +27,7 @@ const USAGE_BLOCK = [
   "       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
 ].join("\n");
 
-class ServiceDown extends Error {}
 class ReplyUnsupported extends Error {}
-
-function oneLine(text: unknown): string {
-  return String(text ?? "")
-    .split(/\s+/)
-    .filter((part) => part.length > 0)
-    .join(" ");
-}
-
-/** Python repr for a short string: single quotes, backslash escapes. */
-function pyRepr(text: string): string {
-  return (
-    "'" +
-    text
-      .replace(/\\/g, "\\\\")
-      .replace(/'/g, "\\'")
-      .replace(/\n/g, "\\n")
-      .replace(/\r/g, "\\r")
-      .replace(/\t/g, "\\t") +
-    "'"
-  );
-}
 
 function backendError(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error ?? "");
@@ -65,91 +41,7 @@ function refused(answer: Record<string, unknown>, what: string): string {
   return `discord: the service refused the ${what}`;
 }
 
-/* Readable channel names, the same rules as tooling/channels.py. */
-
-const CHANNEL_NAMES: Record<string, string> = { bots: "bot-manager" };
-
-function slugify(name: string): string {
-  return ((name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "-") || "").replace(
-    /^-+|-+$/g,
-    "",
-  );
-}
-
-function storedName(entry: unknown): string | null {
-  if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
-    const name = (entry as Record<string, unknown>).name;
-    if (typeof name === "string" && name.trim()) return name.trim();
-  }
-  return null;
-}
-
-function channelName(cid: string, entry: unknown): string {
-  const stored = storedName(entry);
-  if (stored) return stored;
-  let members: string[] = [];
-  if (Array.isArray(entry)) {
-    members = entry.filter((n): n is string => typeof n === "string" && !!n.trim()).map((n) => n.trim());
-  } else if (entry !== null && typeof entry === "object") {
-    const raw = (entry as Record<string, unknown>).bots;
-    if (Array.isArray(raw)) {
-      members = raw.filter((n): n is string => typeof n === "string" && !!n.trim()).map((n) => (n as string).trim());
-    }
-  }
-  let kind = "bot";
-  if (entry !== null && typeof entry === "object" && !Array.isArray(entry)) {
-    const raw = (entry as Record<string, unknown>).kind;
-    if (raw === "bot" || raw === "group") kind = raw;
-  }
-  if (kind === "bot" && members.length > 0) return CHANNEL_NAMES[members[0]!] || members[0]!;
-  if (kind === "group" && members.length > 0) return members.join("-");
-  return String(cid);
-}
-
-function orderKey(cid: string): [number, string] {
-  if (/^[0-9]+$/.test(cid)) {
-    const digits = cid.replace(/^0+/, "") || "0";
-    return [0, `00000000000000000000${digits.length}`.slice(-20) + digits];
-  }
-  return [1, cid];
-}
-
-function compareOrder(a: string, b: string): number {
-  const [ka, va] = orderKey(a);
-  const [kb, vb] = orderKey(b);
-  if (ka !== kb) return ka - kb;
-  if (va < vb) return -1;
-  if (va > vb) return 1;
-  return 0;
-}
-
 type Channels = Record<string, unknown>;
-
-function channelEntry(channels: unknown, text: unknown): [string, unknown] | null {
-  if (typeof text !== "string") return null;
-  const wanted = text.trim().replace(/^#+/, "").trim();
-  if (!wanted || /\s/.test(wanted)) return null;
-  if (channels === null || typeof channels !== "object" || Array.isArray(channels)) return null;
-  const map = channels as Channels;
-  if (/^[0-9]+$/.test(wanted)) {
-    const entry = map[wanted];
-    return entry === undefined ? null : [wanted, entry];
-  }
-  const folded = wanted.toLowerCase();
-  const recorded: Array<[string, unknown]> = [];
-  const derived: Array<[string, unknown]> = [];
-  for (const [cid, entry] of Object.entries(map)) {
-    if ((storedName(entry) || "").toLowerCase() === folded) recorded.push([cid, entry]);
-    else if (channelName(cid, entry).toLowerCase() === folded) derived.push([cid, entry]);
-  }
-  for (const group of [recorded, derived]) {
-    if (group.length > 0) {
-      group.sort((a, b) => compareOrder(a[0], b[0]));
-      return group[0]!;
-    }
-  }
-  return null;
-}
 
 /* Handles: base36 channel id, a dot, then the webhook name. */
 
@@ -224,98 +116,6 @@ function splitHandle(handle: unknown): [string, string | null] {
   }
   badHandle(handle);
   throw new Error("unreachable");
-}
-
-/* The discord service socket. */
-
-function ipcPath(): string {
-  const override = process.env.DISCORD_STATE || "";
-  if (override) return path.join(override, "ipc.sock");
-  return path.join(os.homedir(), ".pi", "agent", ".tmp", "discord", "ipc.sock");
-}
-
-function exchange(request: Record<string, unknown>): Promise<Record<string, unknown>> {
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let connected = false;
-    const fail = (error: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(connectTimer);
-      clearTimeout(replyTimer);
-      try {
-        sock.destroy();
-      } catch {
-        // Already gone.
-      }
-      reject(error);
-    };
-    const sock = net.createConnection(ipcPath());
-    const connectTimer = setTimeout(() => fail(new ServiceDown(SERVICE_DOWN)), CONNECT_TIMEOUT_MS);
-    const replyTimer = setTimeout(() => {}, 0);
-    clearTimeout(replyTimer);
-    let replyTimeout: ReturnType<typeof setTimeout> | null = null;
-    const armReply = () => {
-      if (replyTimeout) clearTimeout(replyTimeout);
-      replyTimeout = setTimeout(
-        () => fail(new ServiceDown("discord: the service stopped: timed out")),
-        REPLY_TIMEOUT_MS,
-      );
-    };
-    const disarm = () => {
-      clearTimeout(connectTimer);
-      if (replyTimeout) clearTimeout(replyTimeout);
-    };
-    let buffer = "";
-    sock.on("connect", () => {
-      connected = true;
-      clearTimeout(connectTimer);
-      armReply();
-      try {
-        sock.write(JSON.stringify(request) + "\n");
-      } catch (error) {
-        fail(
-          new ServiceDown(
-            `discord: the service stopped: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(
-              0,
-              300,
-            ),
-          ),
-        );
-      }
-    });
-    sock.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf-8");
-      const at = buffer.indexOf("\n");
-      if (at < 0) return;
-      const line = buffer.slice(0, at);
-      disarm();
-      if (settled) return;
-      settled = true;
-      sock.end();
-      let answer: unknown;
-      try {
-        answer = JSON.parse(line);
-      } catch {
-        reject(new ServiceDown("discord: the service answered with something that is not JSON"));
-        return;
-      }
-      if (typeof answer !== "object" || answer === null || Array.isArray(answer)) {
-        reject(new ServiceDown("discord: the service answered with something that is not JSON"));
-        return;
-      }
-      resolve(answer as Record<string, unknown>);
-    });
-    sock.on("error", (error: Error) => {
-      if (!connected) fail(new ServiceDown(SERVICE_DOWN));
-      else
-        fail(
-          new ServiceDown(
-            `discord: the service stopped: ${oneLine(error.message)}`.slice(0, 300),
-          ),
-        );
-    });
-  });
 }
 
 async function channelList(): Promise<Channels> {
@@ -1005,10 +805,7 @@ async function botCli(argv: string[], stdin: string | undefined, width: number |
     const found = channelEntry(channels, channel);
     if (!found) return refusal(`${PROG}: unknown channel ${pyRepr(channel)}`);
     const [cid, rawEntry] = found;
-    const entry =
-      rawEntry !== null && typeof rawEntry === "object" && !Array.isArray(rawEntry)
-        ? (rawEntry as Record<string, unknown>)
-        : {};
+    const entry = asRecord(rawEntry) ?? {};
     const members = Array.isArray(entry.bots) ? entry.bots : [];
     if (!members.includes(actor)) {
       return refusal(`${PROG}: ${pyRepr(actor)} is not in ${pyRepr(channelName(cid, rawEntry))}`);

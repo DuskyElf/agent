@@ -7,10 +7,14 @@ import { quoteArgument, sendCommand, socketPath } from "../client.ts";
 const words = process.argv.slice(2);
 const command = words.length > 0 ? `custom-tooling ${words.map(quoteArgument).join(" ")}` : "custom-tooling";
 
-// A lone `-` names stdin, the way the Python CLIs read it. Carry it in the
-// request; a Pi tool call has no stdin to carry, so the route refuses `-`.
+// A lone `-` names stdin, the way the Python CLIs read it. `bots notify` is
+// the one command that reads stdin without naming it, so a piped run carries
+// its text too; a terminal run leaves stdin alone rather than waiting for
+// EOF, and no other command reads a pipe that stays open. A Pi tool call has
+// no stdin to carry, so the route refuses `-`.
+const notifyReadsStdin = words[0] === "bots" && words[1] === "notify";
 let stdin = undefined;
-if (words.includes("-")) {
+if (words.includes("-") || (notifyReadsStdin && !process.stdin.isTTY)) {
   try {
     stdin = fs.readFileSync(0, "utf-8");
   } catch {

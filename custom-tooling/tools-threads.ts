@@ -3,7 +3,15 @@ import os from "node:os";
 import path from "node:path";
 import type { ToolDef } from "./service.ts";
 import { notifyRequest, NotifyFailure } from "./notify.ts";
-import { bare, oneLine, short, splitThreadRef, tail, THREAD_MACHINES } from "./thread-refs.ts";
+import { bare, short, splitThreadRef, tail, THREAD_MACHINES } from "./thread-refs.ts";
+import {
+  collapseWhitespace,
+  formatAction,
+  formatUsage,
+  formatWidth,
+  wrapGreedy,
+} from "./argparse.ts";
+import { oneLine, pyRepr } from "./py-text.ts";
 
 /**
  * threads - live thread lists and reads through homelab's one MCP session.
@@ -73,115 +81,9 @@ class Problem {
   }
 }
 
-/* Argparse in TypeScript: the same usage, help and error lines. Width
- * follows the terminal the human CLI sees, the way shutil does for the
- * Python CLIs; the service default of 80 matches a width-less Pi tool call. */
-
-function formatWidth(width: number | undefined): number {
-  if (typeof width === "number" && Number.isInteger(width) && width > 0) return width - 2;
-  return 78;
-}
-
-function wrapGreedy(text: string, width: number): string[] {
-  const words = text.split(/\s+/).filter((word) => word.length > 0);
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    if (line.length === 0) {
-      if (word.length <= width) line = word;
-      else {
-        for (let at = 0; at < word.length; at += width) lines.push(word.slice(at, at + width));
-        line = "";
-      }
-      continue;
-    }
-    if (line.length + 1 + word.length <= width) {
-      line += " " + word;
-      continue;
-    }
-    lines.push(line);
-    if (word.length <= width) line = word;
-    else {
-      for (let at = 0; at < word.length; at += width) lines.push(word.slice(at, at + width));
-      line = "";
-    }
-  }
-  if (line.length > 0) lines.push(line);
-  return lines.length > 0 ? lines : [""];
-}
-
-function collapseWhitespace(text: string): string {
-  return text.split(/\s+/).filter((part) => part.length > 0).join(" ");
-}
-
-function getUsageLines(
-  parts: string[],
-  indent: string,
-  prefix: string | null,
-  textWidth: number,
-): string[] {
-  const lines: string[] = [];
-  let line: string[] = [];
-  const indentLen = indent.length;
-  let lineLen = prefix !== null ? prefix.length - 1 : indentLen - 1;
-  for (const part of parts) {
-    if (lineLen + 1 + part.length > textWidth && line.length > 0) {
-      lines.push(indent + line.join(" "));
-      line = [];
-      lineLen = indentLen - 1;
-    }
-    line.push(part);
-    lineLen += part.length + 1;
-  }
-  if (line.length > 0) lines.push(indent + line.join(" "));
-  if (prefix !== null && lines.length > 0) lines[0] = lines[0]!.slice(indentLen);
-  return lines;
-}
-
-function formatUsage(prog: string, optParts: string[], posParts: string[], wide: number): string {
-  const prefix = "usage: ";
-  const full = [prog, ...optParts, ...posParts].join(" ");
-  if (prefix.length + full.length <= wide) return prefix + full;
-  let lines: string[];
-  if (prefix.length + prog.length <= 0.75 * wide) {
-    const indent = " ".repeat(prefix.length + prog.length + 1);
-    lines = getUsageLines([prog, ...optParts], indent, prefix, wide);
-    lines.push(...getUsageLines(posParts, indent, null, wide));
-  } else {
-    const indent = " ".repeat(prefix.length);
-    lines = getUsageLines([...optParts, ...posParts], indent, null, wide);
-    if (lines.length > 1) {
-      lines = [
-        ...getUsageLines(optParts, indent, null, wide),
-        ...getUsageLines(posParts, indent, null, wide),
-      ];
-    }
-    lines = [prog, ...lines];
-  }
-  return prefix + lines.join("\n");
-}
-
-function formatAction(
-  invocation: string,
-  help: string,
-  actionMaxLength: number,
-  wide: number,
-): string {
-  if (!help) return "  " + invocation + "\n";
-  const maxHelpPosition = Math.min(24, Math.max(wide - 20, 4));
-  const helpPosition = Math.min(actionMaxLength + 2, maxHelpPosition);
-  const helpWidth = Math.max(wide - helpPosition, 11);
-  const actionWidth = helpPosition - 2 - 2;
-  const wrapped = wrapGreedy(collapseWhitespace(help), helpWidth);
-  let out: string;
-  if (invocation.length <= actionWidth) {
-    out = "  " + invocation.padEnd(actionWidth) + "  " + wrapped[0]! + "\n";
-  } else {
-    out = "  " + invocation + "\n" + " ".repeat(helpPosition) + wrapped[0]! + "\n";
-  }
-  for (const line of wrapped.slice(1)) out += " ".repeat(helpPosition) + line + "\n";
-  return out;
-}
+/* The help screens. Width follows the terminal the human CLI sees, the way
+ * shutil does for the Python CLIs; the service default of 80 matches a
+ * width-less Pi tool call. The layout itself is argparse.ts. */
 
 const VERBS = [
   "ps",
@@ -975,12 +877,6 @@ function stateOf(thread: Record<string, unknown>): string {
   return "inbox";
 }
 
-function pyRepr(text: string): string {
-  if (!text.includes("'")) return `'${text}'`;
-  if (!text.includes('"')) return `"${text}"`;
-  return `'${text.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
-}
-
 function projectsOf(payload: Record<string, unknown>): Array<Record<string, unknown>> {
   const projects = Array.isArray(payload.projects) ? payload.projects : [];
   return projects.filter(
@@ -1604,6 +1500,188 @@ export async function machineFinalMessage(
   const chosen = pool.slice(-1);
   if (chosen.length === 0) return "";
   return String(chosen[0]!.text || chosen[0]!.title || "");
+}
+
+/* The library surface another tool calls, the same entry points
+ * tooling/threads.py gives bots.py: start_thread, send_text, retitle,
+ * model_for and the configure step a refresh runs first. */
+
+const SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+
+function modelsPath(): string {
+  const override = process.env.THREADS_MODELS || "";
+  const raw = override || path.join(os.homedir(), ".pi", "user", "threads", "models.env");
+  return raw.replace(/^~(?=$|\/)/, os.homedir());
+}
+
+const MODELS_EXAMPLE = "~/.pi/agent/tooling/examples/models.example";
+
+/** Every NAME=value in the models file, read at every launch. */
+function readModels(file: string): Map<string, string> {
+  const models = new Map<string, string>();
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf-8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      const create = fs.existsSync(path.dirname(file)) ? "" : `create ${path.dirname(file)} and `;
+      throw new Failure(`no models file at ${file}; ${create}copy ${MODELS_EXAMPLE} to ${file}`);
+    }
+    throw new Failure(`could not read ${file}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || !line.includes("=")) continue;
+    const at = line.indexOf("=");
+    const name = line.slice(0, at).trim().replace(/^export /, "");
+    models.set(name, line.slice(at + 1).trim().replace(/^['"]+|['"]+$/g, ""));
+  }
+  return models;
+}
+
+/** The provider and model a launch asks for on this machine. */
+function modelFor(machine: string, heavy: boolean): { provider: string; model: string } {
+  const file = modelsPath();
+  const key = `${machine.toUpperCase()}_${heavy ? "HEAVY" : "LIGHT"}`;
+  const value = readModels(file).get(key);
+  if (value === undefined) {
+    throw new Failure(`${file} has no ${key}; ${MODELS_EXAMPLE} lists the start keys`);
+  }
+  if (!value) throw new Failure(`${file}: ${key} is empty; ${MODELS_EXAMPLE} shows the shape`);
+  const at = value.indexOf("/");
+  const provider = at < 0 ? "" : value.slice(0, at);
+  const model = at < 0 ? "" : value.slice(at + 1);
+  if (at < 0 || !provider || !model) {
+    throw new Failure(`${file}: ${key}=${pyRepr(value)} is not provider/model; ${MODELS_EXAMPLE} shows the shape`);
+  }
+  return { provider, model };
+}
+
+/** t3_thread_launch arguments; throws Usage on a blank project or task. */
+function startArguments(
+  machine: string,
+  title: string,
+  task: string | null,
+  project: string | null,
+  heavy: boolean,
+): Record<string, unknown> {
+  const args: Record<string, unknown> = {
+    title,
+    modelSelection: modelFor(machine, heavy),
+    clientRequestId: crypto.randomUUID(),
+    runtimeMode: "full-access",
+  };
+  if (project !== null && !project.trim()) throw new Usage("--project needs a name or path");
+  if (task !== null) {
+    if (!task.trim()) throw new Usage("--task read nothing; leave it out to start an idle thread");
+    args.message = task;
+  }
+  return args;
+}
+
+/** Launch a snoozed thread and return its id, the Python start_thread. */
+export async function startThread(
+  project: string | null,
+  title: string,
+  task: string | null,
+  heavy: boolean,
+): Promise<string> {
+  const machine = HOME;
+  const entry = homeEntry();
+  const args = startArguments(machine, title, task, project, heavy);
+  // Everything below runs inside the session, so a mistake that is not a
+  // transport Failure leaves as run_mcp's one-line wrap, the way t3mcp does.
+  let started: Record<string, unknown>;
+  try {
+    if (project) {
+      const projects = projectsOf({ projects: await projectsOn(entry, null) });
+      const picked = pickProject(projects, project, machine);
+      if (picked.problem !== undefined) throw new Usage(picked.problem);
+      args.projectId = picked.project!.id;
+    } else {
+      args.scratch = true;
+    }
+    started = (await toolCall(entry, "t3_thread_launch", args)) as Record<string, unknown>;
+    try {
+      await toolCall(entry, "t3_thread_organize", {
+        threadId: started.threadId,
+        action: "snooze",
+        snoozedUntil: SNOOZE_UNTIL,
+      });
+    } catch (error) {
+      if (error instanceof Failure) {
+        throw new Failure(`could not snooze ${label(machine, String(started.threadId))}: ${error.message}`);
+      }
+      throw error;
+    }
+  } catch (error) {
+    if (error instanceof Failure) throw error;
+    const text = error instanceof Error ? error.message : String(error ?? "");
+    throw new Failure(`${HOME} MCP call failed: ${text}`);
+  }
+  return String(started.threadId);
+}
+
+/** Deliver one message through the same path as `threads send`. */
+export async function sendText(threadId: string, message: string, fresh: boolean): Promise<unknown> {
+  if (!threadId.trim()) throw new Usage("send_text needs a thread id");
+  if (!message.trim()) throw new Usage("send_text needs a message; it read nothing");
+  const cache: RoutesCache = {};
+  const settled = await onAgent(
+    threadId,
+    "send",
+    async (entry, env, _machine, thread) => {
+      const args: Record<string, unknown> = { threadId: thread.threadId, message };
+      if (fresh) args.freshContext = true;
+      const sent = await callOn(entry, "t3_thread_send", args, env);
+      if (thread.snoozedUntil === SNOOZE_UNTIL) {
+        try {
+          await callOn(entry, "t3_thread_organize", {
+            threadId: thread.threadId,
+            action: "snooze",
+            snoozedUntil: SNOOZE_UNTIL,
+          }, env);
+        } catch {
+          // The message is already delivered; a failed re-snooze stays silent.
+        }
+      }
+      return sent;
+    },
+    cache,
+  );
+  return settled.value;
+}
+
+/** Rename a thread's title; the update answer. */
+export async function retitleThread(threadId: string, title: string): Promise<unknown> {
+  const cache: RoutesCache = {};
+  const settled = await onAgent(
+    threadId,
+    "rename",
+    async (entry, env) =>
+      callOn(entry, "t3_thread_update", { threadId, action: "rename", title }, env),
+    cache,
+  );
+  return settled.value;
+}
+
+/** Point the thread at this machine's launch model before a fresh send. */
+export async function configureModel(threadId: string): Promise<unknown> {
+  const cache: RoutesCache = {};
+  const settled = await onAgent(
+    threadId,
+    "refresh",
+    async (entry, env, machine, thread) =>
+      callOn(
+        entry,
+        "t3_thread_configure",
+        { threadId: thread.threadId, modelSelection: modelFor(machine, true) },
+        env,
+      ),
+    cache,
+  );
+  return settled.value;
 }
 
 /* Tool surface. */
