@@ -478,7 +478,7 @@ function replyQuote(source: unknown, url: unknown, reply: string): [string, bool
  * follows the terminal the human CLI sees, the way shutil does for the
  * Python CLIs; the service default of 80 matches a width-less Pi tool call. */
 
-function formatWidth(width: number | undefined): number {
+export function formatWidth(width: number | undefined): number {
   if (typeof width === "number" && Number.isInteger(width) && width > 0) return width - 2;
   return 78;
 }
@@ -539,7 +539,7 @@ function getUsageLines(
   return lines;
 }
 
-function formatUsage(prog: string, optParts: string[], posParts: string[], wide: number): string {
+export function formatUsage(prog: string, optParts: string[], posParts: string[], wide: number): string {
   const prefix = "usage: ";
   const full = [prog, ...optParts, ...posParts].join(" ");
   if (prefix.length + full.length <= wide) return prefix + full;
@@ -588,7 +588,7 @@ const SEND_POS_PARTS = ["[msg]"];
 const READ_OPT_PARTS = ["[-h]", "[--limit LIMIT]", "[--before BEFORE]"];
 const READ_POS_PARTS: string[] = [];
 
-function helpScreen(
+export function helpScreen(
   prog: string,
   description: string,
   optParts: string[],
