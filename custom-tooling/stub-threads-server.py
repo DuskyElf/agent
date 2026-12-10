@@ -316,6 +316,7 @@ def fresh_world():
         },
         "tasks": {"homelab": [dict(task) for task in HOME_TASKS], "asus": []},
         "read": {key: [dict(item) for item in items] for key, items in READ_ITEMS.items()},
+        "readEmptySeen": False,
         "last": {},
         "launched": 0,
     }
@@ -765,6 +766,16 @@ class Handler(BaseHTTPRequestHandler):
         if name == "t3_thread_read":
             wanted = arguments.get("threadId")
             items = [dict(item) for item in world()["read"].get(wanted, [])]
+            # The read-empty flags stand in for a running thread whose tail
+            # page comes back with no items while the thread plainly has
+            # activity: read-empty does it once, read-empty-always every time.
+            if items and (
+                "read-empty-always" in flags()
+                or ("read-empty" in flags() and not world()["readEmptySeen"])
+            ):
+                world()["readEmptySeen"] = True
+                self._tool(ident, {"items": [], "thread": {"itemCount": len(items)}})
+                return
             try:
                 items = items[: int(arguments.get("limit", len(items)))]
             except (TypeError, ValueError):
