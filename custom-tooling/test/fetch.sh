@@ -82,29 +82,22 @@ else
   FBASE=""
 fi
 
-# The fakes: one trafilatura module and one crawl4ai package, shared by both
-# tools through PYTHONPATH, so the text on both sides comes from one fixture.
-mkdir -p "$FTMP/fake/crawl4ai" "$FTMP/bin"
-cp "$AGENT/custom-tooling/stub-fetch-trafilatura.py" "$FTMP/fake/trafilatura.py"
-cp "$AGENT/custom-tooling/stub-fetch-crawl4ai.py" "$FTMP/fake/crawl4ai/__init__.py"
-printf 'from crawl4ai import AsyncPlaywrightCrawlerStrategy\n' \
-  >"$FTMP/fake/crawl4ai/async_crawler_strategy.py"
-printf 'from crawl4ai import AsyncLogger\n' >"$FTMP/fake/crawl4ai/async_logger.py"
+# The fakes: one trafilatura stub and one crawl4ai stub, both run by node
+# directly, so the text and the guard calls on both sides come from the one
+# fixture. The service spawns the extractor as a Python program and the
+# browser driver by path; the wrappers below take the same argv those
+# spawns send and hand it to the node stubs.
+mkdir -p "$FTMP/bin"
 cat >"$FTMP/bin/extract-python" <<FEXTRACT
 #!/bin/sh
-PYTHONPATH="$FTMP/fake"
-export PYTHONPATH
-exec python3 "\$@"
+exec node "$AGENT/custom-tooling/test/stubs/fetch-trafilatura.ts" "\$@"
 FEXTRACT
 cat >"$FTMP/bin/browser-python" <<FBROWSER
 #!/bin/sh
-PYTHONPATH="$FTMP/fake"
-export PYTHONPATH
-exec python3 "$AGENT/custom-tooling/fetch-browser.py" "\$@"
+exec node "$AGENT/custom-tooling/test/stubs/fetch-crawl4ai.ts" "\$@"
 FBROWSER
 chmod +x "$FTMP/bin/extract-python" "$FTMP/bin/browser-python"
 
-export PYTHONPATH="$FTMP/fake"
 export CUSTOM_TOOLING_STATE_DIR="$FTMP/state"
 export CUSTOM_TOOLING_FETCH_PYTHON="$FTMP/bin/extract-python"
 export CUSTOM_TOOLING_FETCH_BROWSER_PYTHON="$FTMP/bin/browser-python"
