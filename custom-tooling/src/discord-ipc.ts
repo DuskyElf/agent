@@ -1,11 +1,10 @@
 /**
  * The discord service socket, one request and one answer per connection.
  *
- * A port of the transport in tooling/discord.py: the state dir is
- * $DISCORD_STATE, the socket is ipc.sock there, and a service that is not
- * listening fails in about two seconds naming the unit that starts it. The
- * strings are the Python module's, because bots quote a refusal back word
- * for word.
+ * The state dir is $DISCORD_STATE, the socket is ipc.sock there, and a
+ * service that is not listening fails in about two seconds naming the unit
+ * that starts it. Bots quote a refusal back word for word, so these
+ * strings stay fixed.
  */
 
 import net from "node:net";

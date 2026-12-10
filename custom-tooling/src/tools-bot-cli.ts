@@ -12,9 +12,8 @@ import { oneLine, pyRepr } from "./py-text.ts";
  * Reached as `custom-tooling bot-cli BOT list-channels`,
  * `custom-tooling bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]`,
  * `custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID]`.
- * Byte-for-byte parity with bin/bot-cli: same argv, same stdout, same
- * stderr, same status. Speaks the discord service socket directly over
- * $DISCORD_STATE/ipc.sock; no Python involved.
+ * Argv, stdout, stderr and status are fixed for callers. Speaks the
+ * discord service socket directly over $DISCORD_STATE/ipc.sock.
  */
 
 const PROG = "bot-cli";
@@ -277,8 +276,8 @@ function replyQuote(source: unknown, url: unknown, reply: string): [string, bool
 }
 
 /* Argparse in TypeScript: the same usage, help and error lines. Width
- * follows the terminal the human CLI sees, the way shutil does for the
- * Python CLIs; the service default of 80 matches a width-less Pi tool call. */
+ * follows the terminal the human CLI sees; the service default of 80
+ * matches a width-less Pi tool call. */
 
 export function formatWidth(width: number | undefined): number {
   if (typeof width === "number" && Number.isInteger(width) && width > 0) return width - 2;

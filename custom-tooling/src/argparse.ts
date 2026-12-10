@@ -1,11 +1,10 @@
 /**
- * argparse's help layout in TypeScript: the same usage, description and
- * option-column widths, so a ported tool prints the same `--help` as its
- * Python original. Extracted from tools-threads.ts when the second tool
- * needed it; both wrap text with the same greedy rule.
+ * argparse's help layout in TypeScript: usage, description and
+ * option-column widths, shared by every tool that prints `--help`.
+ * Both tools wrap text with the same greedy rule.
  *
- * Width follows the terminal the human CLI sees, the way shutil does for the
- * Python CLIs. The service default of 80 matches a width-less Pi tool call.
+ * Width follows the terminal the human CLI sees. The service default
+ * of 80 matches a width-less Pi tool call.
  */
 
 export function formatWidth(width: number | undefined): number {

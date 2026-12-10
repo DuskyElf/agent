@@ -6,19 +6,19 @@ import type { ToolContext, ToolDef, ToolReply } from "./service.ts";
 /**
  * life - the user's day: calendar events and Google to-dos.
  *
- * Reached as `custom-tooling life today ...`. Byte-for-byte parity with
- * bin/life: same argv, same stdout, same stderr, same status. The tool sits
- * on Google's own GWSCLI: `$GWSCLI` is the one binary, and every flag and
+ * Reached as `custom-tooling life today ...`. Argv, stdout, stderr and
+ * status are fixed for callers. The tool sits on Google's own GWSCLI:
+ * `$GWSCLI` is the one binary, and every flag and
  * JSON field this tool touches lives in GWS.
  *
- * Events and to-dos are two backends with two vocabularies and they stay
- * apart here the way they are in tooling/life.py: events read `recurrence`
+ * Events and to-dos are two backends with two vocabularies, kept apart
+ * here: events read `recurrence`
  * and `recurringEventId` and write `--recurrenceData` with an RRULE string;
  * to-dos end a series with `--recurrenceRule` carrying a JSON object and
  * `--updateSeries`, and have no repeat flag of their own.
  */
 
-// ---- python values: dates, JSON, repr -------------------------------------
+// ---- dates, JSON and quoted strings ------------------------------------
 
 const DAY_SECONDS = 86400;
 
@@ -38,10 +38,10 @@ interface Stamp {
   us: number;
 }
 
-/** Python's OverflowError/ValueError on date arithmetic; a usage mistake. */
+/** A date outside the supported year range, 1 to 9999; a usage mistake. */
 class PyArithmetic extends Error {}
 
-/** Python's ValueError on a parse that does not fit the format. */
+/** Text that does not parse in the given format. */
 class PyValue extends Error {}
 
 function isLeap(y: number): boolean {
@@ -126,7 +126,7 @@ function compareStamps(a: Stamp, b: Stamp): number {
   return 0;
 }
 
-/** Seconds from A to B, Python's (B - A).total_seconds(). */
+/** Seconds from A to B. */
 function secondsBetween(a: Stamp, b: Stamp): number {
   const days = daysFromCivil(b.y, b.m, b.d) - daysFromCivil(a.y, a.m, a.d);
   const clock = b.hh * 3600 + b.mm * 60 + b.ss - (a.hh * 3600 + a.mm * 60 + a.ss);
@@ -281,7 +281,7 @@ function localStamp(ms: number): Stamp {
   );
 }
 
-/** Python's float formatting for `%g`, the way the timeout line prints it. */
+/** Float formatting for `%g`, the way the timeout line prints it. */
 function pyG(value: number): string {
   if (!Number.isFinite(value)) return String(value);
   const text = value.toPrecision(6);
@@ -290,7 +290,7 @@ function pyG(value: number): string {
   return trimmed;
 }
 
-/** Python's repr() of a str: the quote, the escapes and the printable test. */
+/** Quoted form of a string: the quote, the escapes and the printable test. */
 function pyRepr(text: string): string {
   const quote = text.includes("'") && !text.includes('"') ? '"' : "'";
   let out = quote;
@@ -309,7 +309,7 @@ function pyRepr(text: string): string {
   return out + quote;
 }
 
-/** json.dumps with ensure_ascii and the separators Python picks. */
+/** JSON text with ASCII escaping and `", "` and `": "` separators. */
 function pyJson(value: unknown, indent: number | null): string {
   const write = (node: unknown, depth: number): string => {
     if (node === null || node === undefined) return "null";
@@ -339,7 +339,7 @@ function pyJson(value: unknown, indent: number | null): string {
   return write(value, 0);
 }
 
-/** Python's float repr, for the rare non-integer a JSON answer carries. */
+/** Float text for a JSON answer, with a decimal point on whole numbers. */
 function pyFloat(value: number): string {
   const text = String(value);
   if (!text.includes(".") && !text.includes("e") && !text.includes("E")) return `${text}.0`;
@@ -370,7 +370,7 @@ function jsonString(text: string): string {
   return out + '"';
 }
 
-/** json.loads with Python's own decode error sentences. */
+/** JSON decode failure. The message sentences are part of the refusal text. */
 class JsonDecodeError extends Error {}
 
 function pyJsonLoads(text: string): unknown {
@@ -670,9 +670,9 @@ function now(): Stamp {
 }
 
 /** The gwscli binary: `$GWSCLI` when a caller names one, otherwise the
- * `gwscli` the service wrapper puts on PATH. The variable stays the override
- * it was in the nix wrapper, so the parity harness can point both sides at a
- * fake and a rebuild can move the real binary without editing this file. */
+ * `gwscli` the service wrapper puts on PATH. The variable is the override
+ * a test or a rebuild uses to point this tool at a fake binary, or to move
+ * the real binary without editing this file. */
 function binary(): string {
   const named = process.env.GWSCLI;
   if (named) return named;
@@ -1315,7 +1315,7 @@ function events(startIso: string, endIso: string, cal: string[]): Trio[] {
   return unique;
 }
 
-/** Python compares str by code point; JS compares by UTF-16 unit. */
+/** Strings compare by code point here, not by UTF-16 unit. */
 function compareText(left: string, right: string): number {
   if (left === right) return 0;
   const a = Array.from(left);
@@ -2580,7 +2580,7 @@ function commandReschedule(values: Values, cal: string[]): void {
   report(Boolean(values.json), { ok: true, id: target, output }, output);
 }
 
-/** Python's datetime + timedelta(seconds=...), for an event's length. */
+/** A stamp moved by a number of seconds, for an event's length. */
 function addSeconds(s: Stamp, seconds: number): Stamp {
   const base =
     daysFromCivil(s.y, s.m, s.d) * DAY_SECONDS + s.hh * 3600 + s.mm * 60 + s.ss + Math.trunc(seconds);

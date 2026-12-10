@@ -10,10 +10,10 @@ import { clip, oneLine, osErrorText } from "./discord-api.ts";
  * discord - send to and read a channel by id, and manage the fan-out registry.
  *
  * Reached as `custom-tooling discord send ...`, `custom-tooling discord read
- * ...`, the four register/unregister verbs, and `registrations`. Byte-for-byte
- * parity with bin/discord: same argv, same help, same refusals, same streams,
- * same status. It is a thin client over the service's ipc.sock, exactly like
- * tooling/discord.py, so the local checks repeat that file's words.
+ * ...`, the four register/unregister verbs, and `registrations`. Argv,
+ * help, refusals, streams and status are fixed for callers. It is a thin
+ * client over the service's ipc.sock, so the local checks repeat the
+ * service's words.
  */
 
 const PROG = "discord";
@@ -26,7 +26,7 @@ const SERVICE_DOWN =
 
 class ServiceDown extends Error {}
 
-/** Python repr for a short string: single quotes, backslash escapes. */
+/** Quoted short string for a refusal line: single quotes, backslash escapes. */
 function pyRepr(text: string): string {
   return (
     "'" +
@@ -296,7 +296,8 @@ function sendProblem(text: string, paths: string[], channel?: string, bot?: stri
   }
   if (bot !== undefined && channel === undefined) return "discord: --as needs --channel";
   if (!text.trim() && paths.length === 0) return "discord: send needs a message or a file";
-  // Discord counts UTF-16 units; the refusal reports characters, as python did.
+  // Discord counts UTF-16 units; the refusal reports characters, so it
+  // counts code points, not text.length.
   if (text.length > MAX_SEND_CHARS) {
     return `discord: message is ${[...text].length} characters, Discord takes ${MAX_SEND_CHARS}`;
   }
@@ -307,7 +308,7 @@ function sendProblem(text: string, paths: string[], channel?: string, bot?: stri
 }
 
 function limitOf(value: string): string | null {
-  // Python's int() behind argparse's type check: sign, digits, underscores.
+  // Integer check behind argparse's type check: sign, digits, underscores.
   const text = value.trim().replace(/_/g, "");
   if (!/^[+-]?[0-9]+$/.test(text)) return "must be a whole number";
   if (Number.parseInt(text.replace(/^\+/, ""), 10) < 1) return "must be 1 or more";
@@ -460,12 +461,12 @@ async function commandSend(parsed: Parsed): Promise<string> {
   const problem = sendProblem(parsed.msg ?? "", parsed.files ?? [], channel, bot);
   if (problem) throw new Error(problem);
   for (const file of parsed.files ?? []) {
-    // Python opens and closes each --file here, which is what makes a
-    // directory or a missing path refuse before the service is asked.
+    // Open and close each --file here, so a directory or a missing path
+    // refuses before the service is asked.
     try {
       fs.closeSync(fs.openSync(file, "r"));
       if (fs.statSync(file).isDirectory()) {
-        // Python's open() refuses a directory; Node's open() does not.
+        // Opening a directory succeeds in Node, so refuse it here.
         throw Object.assign(new Error("EISDIR"), { code: "EISDIR", path: file });
       }
     } catch (error) {
@@ -502,7 +503,7 @@ async function commandRead(parsed: Parsed): Promise<{ lines: string[]; warnings:
   return { lines, warnings };
 }
 
-/** Python sorted a numeric channel id before a named one, numbers as numbers. */
+/** Sort key: a numeric channel id before a named one, numbers as numbers. */
 function channelKey(cid: string): [number, string, number] {
   if (/^[0-9]+$/.test(cid)) return [0, "", Number(cid)];
   return [1, cid, 0];

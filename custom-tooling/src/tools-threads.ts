@@ -17,10 +17,9 @@ import { oneLine, pyRepr } from "./py-text.ts";
 /**
  * threads - every `threads` verb, through homelab's one MCP session.
  *
- * Reached as `custom-tooling threads <verb> ...`. Byte-for-byte parity with
- * bin/threads: same argv, same stdout, same stderr, same status, for ps,
- * activity, projects, start, schedule, wait, read, send, notify-me, stop,
- * settle, snooze and inbox.
+ * Reached as `custom-tooling threads <verb> ...`. Argv, stdout, stderr
+ * and status are fixed for callers, for ps, activity, projects, start,
+ * schedule, wait, read, send, notify-me, stop, settle, snooze and inbox.
  *
  * The service reaches T3 over the MCP streamable-HTTP endpoint. The entry
  * is the thread's own T3_MCP_URL plus T3_MCP_BEARER_TOKEN when a run
@@ -67,7 +66,7 @@ const FULL_CHARS = 20000;
 const READ_ITEMS = 100;
 const LINK_HELP = "turn Linked environments on in T3 Settings, under Labs, then retry";
 const DEFAULT_URL = "http://localhost:3773";
-// homelab first, asus second, the order threads.py uses.
+// homelab first, asus second.
 const [HOME, PEER] = THREAD_MACHINES;
 
 const NO_ENV_TOOLS = new Set([
@@ -111,9 +110,9 @@ class Problem {
   }
 }
 
-/* The help screens. Width follows the terminal the human CLI sees, the way
- * shutil does for the Python CLIs; the service default of 80 matches a
- * width-less Pi tool call. The layout itself is argparse.ts. */
+/* The help screens. Width follows the terminal the human CLI sees; the
+ * service default of 80 matches a width-less Pi tool call. The layout
+ * itself is argparse.ts. */
 
 const VERBS = [
   "ps",
@@ -1416,7 +1415,7 @@ async function callOn(entry: McpEntry, tool: string, args: Record<string, unknow
   return toolCall(entry, tool, argsFor(env, tool, args));
 }
 
-/* The thread model, in the same words as tooling/threads.py. */
+/* The thread model. */
 
 function label(machine: string, threadId: string): string {
   return `${machine}/${short(threadId)}`;
@@ -1971,8 +1970,7 @@ async function commandRead(opts: ParsedRead, stdin: string | undefined, cache: R
 }
 
 /* The write verbs: activity, projects, start, wait, send, notify-me, stop,
- * settle, snooze, inbox and schedule, in the same words as
- * tooling/threads.py. Every line here has a Python line it answers to. */
+ * settle, snooze, inbox and schedule. */
 
 interface Sink {
   out: string[];
@@ -1984,9 +1982,8 @@ function emitJson(sink: Sink, payload: unknown): void {
 }
 
 
-/* json.dumps' own spacing, for a string that reaches a server verbatim: the
- * Python CLI writes schedule_task arguments this way, so the message carries
- * ", " and ": " rather than JSON.stringify's compact form. */
+/* JSON spacing for a string that reaches a server verbatim: ", " between
+ * items and ": " after keys, rather than JSON.stringify's compact form. */
 function pyJsonDumps(value: unknown): string {
   if (value === null || value === undefined) return "null";
   if (typeof value === "string") return JSON.stringify(value);
@@ -2159,8 +2156,7 @@ function notifyRequest(op: string, payload: Record<string, unknown> = {}): Promi
   // connect. Refuse here instead of falling back to the shared home
   // directory, where a live daemon would answer for a registry this
   // instance must not touch. The text names the missing socket the way a
-  // failed connect would, so the refusal matches the Python CLI byte for
-  // byte.
+  // failed connect would.
   if (process.env.CUSTOM_TOOLING_STATE_DIR && !process.env.THREADS_NOTIFY_STATE_DIR) {
     return Promise.reject(
       new Failure(`threads-notify-service is not answering at ${socketPath}: [Errno 2] No such file or directory`),
@@ -2209,8 +2205,7 @@ function notifyRequest(op: string, payload: Record<string, unknown> = {}): Promi
     });
     sock.on("error", (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
-      // Python prints errno text; keep the same words for the cases a
-      // missing daemon produces.
+      // Keep the errno words for the cases a missing daemon produces.
       if (error.code === "ENOENT") fail(`threads-notify-service is not answering at ${socketPath}: [Errno 2] No such file or directory`);
       else if (error.code === "ECONNREFUSED") fail(`threads-notify-service is not answering at ${socketPath}: [Errno 111] Connection refused`);
       else if (error.code === "ETIMEDOUT") fail(`threads-notify-service is not answering at ${socketPath}: timed out`);
@@ -3519,9 +3514,9 @@ function singleTask(matches: Array<Record<string, unknown>>, wanted: string): Re
   return matches[0]!;
 }
 
-/* Routing for the write verbs: homelab's config entry is the only session,
- * exactly as tooling/threads.py picks it. The thread's own token is not
- * consulted here; only `schedule` reads it, for its direct path. */
+/* Routing for the write verbs: homelab's config entry is the only session.
+ * The thread's own token is not consulted here; only `schedule` reads it,
+ * for its direct path. */
 
 function homeOf(cache: RoutesCache): McpEntry {
   if (cache.home === undefined) cache.home = homeEntry();
@@ -3717,12 +3712,12 @@ export async function machineFinalMessage(
   return String(chosen[0]!.text || chosen[0]!.title || "");
 }
 
-/* The library surface another tool calls, the same entry points
- * tooling/threads.py gives bots.py: start_thread, send_text, retitle,
- * model_for and the configure step a refresh runs first. Each one is the
- * verb's own path underneath, so a bot and a human cannot drift apart. */
+/* The library surface another tool calls: startThread, sendText,
+ * retitleThread, modelFor and configureModel, the configure step a refresh
+ * runs first. Each one is the verb's own path underneath, so a bot and a
+ * human cannot drift apart. */
 
-/** Launch a snoozed thread and return its id, the Python start_thread. */
+/** Launch a snoozed thread and return its id. */
 export async function startThread(
   project: string | null,
   title: string,
@@ -3870,8 +3865,7 @@ export const threadsTool: ToolDef = {
     }
     if ("help" in parsed) return { ok: true, text: helpFor(parsed.help, wide), exitCode: 0 };
     if (ID_VERBS.has(parsed.verb) && parsed.positionals.length > 0) {
-      // The Python CLI reads a lone - from stdin, then refuses an id that is
-      // blank either way.
+      // A lone `-` reads the id from stdin. An id blank either way refuses.
       if (parsed.positionals[0] === "-") {
         const id = (ctx?.stdin ?? "").trim();
         if (!id) return fail("threads: the id read nothing; pass one, or pipe it to -", EXIT_USAGE);

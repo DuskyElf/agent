@@ -9,10 +9,10 @@ import zlib from "node:zlib";
  *
  * Everything above this file (the service's ipc ops and the fan-out) talks in
  * channel ids, webhook names and messages; only this module knows headers,
- * URLs, close codes and the heartbeat. Ported from tooling/discord-bot-service.py,
- * which borrowed the same ground from the discord.py library: the refusals here
- * are the ones that file printed, `discord: HTTP 403 Missing Permissions` and
- * `discord: Discord timed out` included.
+ * URLs, close codes and the heartbeat. The refusals here are fixed
+ * strings, `discord: HTTP 403 Missing Permissions` and
+ * `discord: Discord timed out` included, because callers print them
+ * for the user as they stand.
  *
  * The token is read from DISCORD_KEYS on every request and never cached, never
  * printed, never logged. CUSTOM_TOOLING_DISCORD_API points the endpoint at a
@@ -120,8 +120,9 @@ export function apiBase(): string {
   return (process.env.CUSTOM_TOOLING_DISCORD_API || DEFAULT_API).replace(/\/+$/, "");
 }
 
-/** Python's OSError line for a failed file call: `[Errno 2] ...: '/path'`.
- * Node says ENOENT in one breath; the refusals bots quote are the python ones. */
+/** OSError line for a failed file call: `[Errno 2] ...: '/path'`.
+ * Node says ENOENT in one breath; a refusal carries the errno form, so
+ * spell the number and the message out here. */
 const OS_ERRORS: Record<string, [number, string]> = {
   EPERM: [1, "Operation not permitted"],
   ENOENT: [2, "No such file or directory"],
@@ -156,7 +157,7 @@ function cdnBase(): string {
   return url.origin;
 }
 
-/* Refusals, in the words the python service printed. */
+/* Refusal text, taken from the Discord error payload. */
 
 function nestedDetail(node: unknown): string {
   if (Array.isArray(node)) {
@@ -316,8 +317,8 @@ function webhookTarget(url: string): WebhookTarget | null {
 /**
  * Post one message through a webhook, returning its id. Never logs the URL.
  *
- * A channel that can take a typing indicator gets one while the post runs; a
- * channel that cannot still gets the post, exactly like the python version.
+ * A channel that can take a typing indicator gets one while the post runs.
+ * A channel that cannot still gets the post.
  */
 export async function postWebhook(post: WebhookPost): Promise<string> {
   const target = webhookTarget(post.url);
@@ -479,9 +480,8 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
     payload.channel_id === undefined || payload.channel_id === null ? "" : String(payload.channel_id);
   if (!id || !channelId) return null;
   const author = (payload.author ?? {}) as Record<string, unknown>;
-  // The wire name is message_reference. `reference` was the discord.py
-  // attribute name the test fixtures borrowed, so it stays as a fallback
-  // while they transition. referenced_message.id is the last resort, the
+  // The wire name is message_reference. `reference` stays as a fallback
+  // for the stub fixtures. referenced_message.id is the last resort, the
   // same fallback the REST reader applies.
   const reference = (payload.message_reference ?? payload.reference ?? null) as Record<string, unknown> | null;
   const referenced = (payload.referenced_message ?? null) as Record<string, unknown> | null;
@@ -628,8 +628,8 @@ export class Gateway {
   }
 
   private async login(token: string): Promise<void> {
-    // discord.py logs in with the token before it dials the gateway; a 401
-    // here is the token being rejected, not a network hiccup.
+    // Login comes first, with GET /users/@me, before the gateway dials.
+    // A 401 here is the token being rejected, not a network hiccup.
     const answer = await fetchDiscord(`${apiBase()}/users/@me`, {
       method: "GET",
       headers: { Authorization: `Bot ${token}`, "User-Agent": "DiscordBot (custom-tooling, 1.0)" },
@@ -727,7 +727,7 @@ export class Gateway {
       this.hooks.log(
         `discord: event msg=${message.id} author=${message.author.id} bot=${message.author.bot} chars=${message.content.length}`,
       );
-      // The python client dropped its own posts before the watcher saw them.
+      // Drop our own posts before the watcher sees them.
       if (this.ownUserId && message.author.id === this.ownUserId) return;
       this.hooks.onMessage(message);
     }

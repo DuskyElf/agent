@@ -1,6 +1,6 @@
 /** Read one page and print its text.
  *
- * A port of `tooling/fetch.py`. trafilatura and Crawl4AI are other people's
+ * Trafilatura and Crawl4AI are other people's
  * code, so they stay wrapped: this file spawns a Python child for each of the
  * two read paths, lazily, and owns everything a caller can see. The plain path
  * checks the page URL before the request, every redirect hop, and the peer of
@@ -54,7 +54,7 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/avif": ".avif",
 };
 
-// OpenCode Go wants a session id, and the Python tool keeps one per run.
+// OpenCode Go takes one session id in a header, kept for this process.
 const SESSION_ID = crypto.randomUUID();
 
 const USAGE = "fetch URL [--json] [--crawl4ai] [--images] [--query Q] [--out DIR]";
@@ -190,8 +190,8 @@ function newRun(destination: string | null): string {
 }
 
 // ---------------------------------------------------------------------------
-// Addresses and URLs, parsed the way Python's urllib parses them, so the rule
-// and the request target agree with the tool this replaces.
+// Addresses and URLs, split into scheme, netloc, path, query and fragment,
+// so the rule and the request target agree.
 
 interface SplitUrl {
   scheme: string;
@@ -201,7 +201,7 @@ interface SplitUrl {
   fragment: string;
 }
 
-/** urllib.parse.urlsplit, to the parts this tool looks at. */
+/** Split a URL into scheme, netloc, path, query and fragment. */
 function splitUrl(raw: string): SplitUrl {
   let url = String(raw).replace(/[\t\r\n]/g, "");
   url = url.replace(/^[\x00-\x20]+/, "").replace(/[\x00-\x20]+$/, "");
@@ -346,7 +346,7 @@ function inV6(address: number[], block: string, bits: number): boolean {
   return true;
 }
 
-// ipaddress's private networks and their exceptions, as of Python 3.14.
+// Private network ranges and their exceptions.
 const V4_PRIVATE: Array<[string, number]> = [
   ["0.0.0.0", 8],
   ["10.0.0.0", 8],
@@ -421,10 +421,9 @@ function isGlobal(address: string): boolean {
  * request. A name can still answer differently for Chromium than for this
  * check; that gap is named in fetch-browser.py.
  *
- * The Python cached the answer for the life of its process, which was one
- * call. This process answers many, so a cached verdict would outlive the DNS
- * answer it came from and a name that later pointed at loopback would stay
- * allowed; every check resolves again. */
+ * This process answers many calls, so a cached verdict would outlive the
+ * DNS answer it came from and a name that later pointed at loopback would
+ * stay allowed; every check resolves again. */
 async function isPublic(source: string): Promise<boolean> {
   let parts: SplitUrl;
   let host: string | null;
@@ -807,8 +806,8 @@ function browserPython(): string {
   return process.env.CUSTOM_TOOLING_FETCH_BROWSER_PYTHON || wrapperPython();
 }
 
-/** The variables bin/fetch exports before it runs the Python, without which
- * Chromium is not on the browser child's path. The service unit carries none
+/** The variables bin/fetch exports for its browser child, without which
+ * Chromium is not on that child's path. The service unit carries none
  * of them, so they are read from the wrapper the tool already depends on for
  * its interpreter, and anything already in the environment wins. */
 function browserEnv(): Record<string, string> {
@@ -919,7 +918,7 @@ async function bodyText(
 
 /** A note when the extracted text looks like a shell rather than a page. */
 function thinNote(text: string, body: Buffer): string | null {
-  // Python counts characters here, not bytes.
+  // Count characters here, not bytes.
   const characters = [...text].length;
   if (characters >= SHORT_TEXT_CHARS) return null;
   const lowered = text.toLowerCase();
@@ -1606,7 +1605,7 @@ function parseArgs(argv: string[], width: number): ParseResult {
 }
 
 // ---------------------------------------------------------------------------
-// json.dumps as Python writes it.
+// JSON text, with `", "` and `": "` separators and ASCII escaping.
 
 function pythonString(text: string): string {
   let out = '"';

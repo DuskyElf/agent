@@ -30,18 +30,15 @@ import {
  * group provisioning, the mention fan-out, and the ipc.sock the thin clients
  * talk to.
  *
- * Ported from tooling/discord-bot-service.py, byte for byte where a caller can
- * see it: the ops on ipc.sock, their refusals, the fan-out line, the state
- * files. `bin/bot-cli` and `bin/discord` keep working against this socket, so
- * the protocol is not ours to change in this step.
+ * `bin/bot-cli` and `bin/discord` are thin clients on this socket, so the
+ * ops on ipc.sock, their refusals, the fan-out line and the state files are
+ * the protocol. Their shape stays fixed for those callers.
  *
- * One forwarder per state dir holds watch.lock. The lock is the same POSIX
- * flock the python service takes, via flock(1), because two languages have one
- * lock file between them. A held lock is one line and no socket: the other
- * forwarder owns both.
+ * One forwarder per state dir holds watch.lock, taken with flock(1), so
+ * only one forwarder runs per state dir. A held lock is one line and no
+ * socket: the other forwarder owns both.
  *
- * CUSTOM_TOOLING_DISCORD=1 turns the component on. The cut-over flips it in the
- * unit; until then the python service runs and this one stays out of its way.
+ * CUSTOM_TOOLING_DISCORD=1 turns the component on.
  */
 
 const IDLE_DEFAULT_SECONDS = 600;
@@ -58,7 +55,7 @@ const ATTACHMENTS_MAX_BYTES = 100 * 1024 * 1024;
 const IMAGE_EXTS = [".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"];
 const LOG_PREFIX = "discord: service";
 
-/* Small helpers the python file had. */
+/* Small helpers: JSON spacing, integer parsing and quoted strings. */
 
 function pyJson(value: unknown): string {
   if (value === null) return "null";
@@ -70,7 +67,8 @@ function pyJson(value: unknown): string {
   return `{${entries.map(([key, item]) => `${JSON.stringify(key)}: ${pyJson(item)}`).join(", ")}}`;
 }
 
-/** Python int(), or null where Python raises. */
+/** Integer text as a number, or null when it does not parse. An optional
+ * sign is allowed and underscores are dropped. */
 function pyInt(value: unknown): number | null {
   if (typeof value === "boolean") return value ? 1 : 0;
   if (typeof value === "number") return Number.isFinite(value) ? Math.trunc(value) : null;
@@ -81,7 +79,7 @@ function pyInt(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
-/** Python repr for a short string: single quotes, backslash escapes. */
+/** Quoted short string for a refusal line: single quotes, backslash escapes. */
 function pyRepr(text: string): string {
   return (
     "'" +
@@ -288,8 +286,8 @@ function saveWebhooks(data: WebhookState, file = webhooksPath()): void {
   writeFileAtomic(file, pyJson(data), 0o600);
 }
 
-/** {bot name: epoch seconds of its last successful reply}. bots.py reads this
- * same file, so the shape stays a name to a plain epoch number. */
+/** {bot name: epoch seconds of its last successful reply}. tools-bots reads
+ * this same file, so the shape stays a name to a plain epoch number. */
 function loadReplies(file = repliesPath()): Record<string, number> {
   const raw = readJsonFile(file);
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
@@ -355,7 +353,7 @@ function saveRegistry(data: Registry, file = registryPath()): void {
   writeFileAtomic(file, pyJson(data));
 }
 
-/* Channel views, the rules tooling/channels.py holds. */
+/* Channel views: stored name first, then members, then id. */
 
 const CHANNEL_NAMES: Record<string, string> = { bots: "bot-manager" };
 
@@ -436,7 +434,8 @@ function sendProblem(text: string, paths: string[], channel?: unknown, bot?: unk
     return "discord: --as needs --channel";
   }
   if (!text.trim() && paths.length === 0) return "discord: send needs a message or a file";
-  // Discord counts UTF-16 units; the refusal reports characters, as python did.
+  // Discord counts UTF-16 units; the refusal reports characters, so it
+  // counts code points, not text.length.
   if (text.length > MAX_SEND_CHARS) {
     return `discord: message is ${[...text].length} characters, Discord takes ${MAX_SEND_CHARS}`;
   }
@@ -989,7 +988,8 @@ async function localImagePaths(
   return paths;
 }
 
-/** Python's str(int(id)): leading zeroes gone, the digits kept exactly. */
+/** A decimal id as a plain integer string: leading zeroes gone, digits
+ * kept exactly. */
 function normalizeId(text: string): string {
   const digits = text.replace(/^0+(?=[0-9])/, "");
   return /^[0-9]+$/.test(digits) ? digits : "0";
@@ -1019,7 +1019,7 @@ function formatMessage(message: DiscordMessage): string {
   return `[${message.id}] ${name} ${stamp} (reply to ${reply}): ${text}`;
 }
 
-/** Python's datetime.isoformat(): a trailing Z is +00:00, nothing else moves. */
+/** A timestamp for output: a trailing Z becomes +00:00, nothing else moves. */
 function isoStamp(timestamp: string): string {
   if (!timestamp) return "";
   return timestamp.replace(/Z$/, "+00:00");
@@ -1684,7 +1684,7 @@ async function answerLine(line: string): Promise<Answer> {
   return handleRequest(request);
 }
 
-/* The forwarder lock: the same POSIX lock the python service takes. */
+/* The forwarder lock, taken with flock(1). */
 
 interface ForwarderLock {
   release: () => void;

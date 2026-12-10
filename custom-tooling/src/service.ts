@@ -1,3 +1,9 @@
+/** The custom-tooling service: the tool registry, dispatch, and the socket
+ * serve() listens on. Exports ToolReply, ToolContext, ToolDef, splitCommand,
+ * dispatch, dispatchArgv, sendCommand, indexText and serve. ToolDef.run
+ * answers in a ToolReply (text, error, exitCode); serve also starts the
+ * discord and notify components.
+ */
 import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
@@ -18,17 +24,17 @@ import { fetchTool } from "./tools-fetch.ts";
 
 export interface ToolReply {
   ok: boolean;
-  /** What the Python tool would write to stdout. */
+  /** What the tool writes to stdout. */
   text?: string;
-  /** What the Python tool would write to stderr. */
+  /** What the tool writes to stderr. */
   error?: string;
-  /** What the Python tool would exit with. 0 when omitted and ok is true. */
+  /** What the tool exits with. 0 when omitted and ok is true. */
   exitCode?: number;
 }
 
 export interface ToolContext {
   /** Carried stdin: a command whose argv names `-`, or `bots notify`, which
-   * reads its text from stdin the way its Python original does. Absent on Pi
+   * reads its text from stdin. Absent on Pi
    * tool calls, which carry none. */
   stdin?: string;
   /** Terminal columns the human CLI sees; absent means the 80-column default. */
@@ -416,8 +422,8 @@ export function serve(): net.Server {
     );
     // The completion daemon is the second half of this service: one process
     // owns the tool socket and the watcher's socket, so a bot's tools and its
-    // pending notification share one lifetime. It declines to bind where the
-    // Python daemon still answers, and when this instance runs out of a
+    // pending notification share one lifetime. It declines to bind where
+    // another daemon answers, and when this instance runs out of a
     // scratch state dir without THREADS_NOTIFY_STATE_DIR.
     void startNotify({ snapshots: machineSnapshots, finalMessage: machineFinalMessage }).catch(
       (error: unknown) => log(`notify: ${error instanceof Error ? error.message : String(error)}`),

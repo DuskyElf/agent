@@ -1,3 +1,8 @@
+/** zk - list and search the notes notebook through the zk binary. Exports
+ * zkTool (ToolDef). The binary's stdout, stderr and status pass through
+ * untouched, with a 30 second timeout; help text comes from `zk list
+ * --help` when the binary answers, else a short built-in list.
+ */
 import { spawnSync } from "node:child_process";
 import type { ToolDef } from "./service.ts";
 

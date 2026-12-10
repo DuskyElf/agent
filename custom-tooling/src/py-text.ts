@@ -1,14 +1,13 @@
 /**
- * The strings a ported tool has to produce, spelled the way Python does.
+ * The exact strings refusal lines carry, spelled in one place.
  *
- * One home for the four shapes every port in this directory needs: one_line,
- * repr(), json.dumps() with its default separators and ASCII escaping, and
- * an OSError's one-line text. A refusal that bots quote back has to match
- * the original byte for byte, so these live in one place instead of being
- * copied per tool.
+ * One home for the four shapes every tool here needs: whitespace collapsed
+ * to one line, repr quoting, JSON with default separators and ASCII
+ * escaping, and an OSError's one-line text. Bots quote refusals back word
+ * for word, so these spellings live here instead of in a copy per tool.
  */
 
-/** Collapse every run of whitespace to one space, the Python one_line. */
+/** Collapse every run of whitespace to one space. */
 export function oneLine(text: unknown): string {
   return String(text ?? "")
     .split(/\s+/)
@@ -17,7 +16,7 @@ export function oneLine(text: unknown): string {
 }
 
 /**
- * Python repr: the quote style it would pick, and its escapes.
+ * Quoted form the way repr spells a string: quote style and escapes.
  *
  * A string holding a single quote and no double quote is written in double
  * quotes, which is what `{name!r}` in a refusal prints.
@@ -124,8 +123,8 @@ const ERRNO_MESSAGES: Record<string, [number, string]> = {
 /**
  * An OSError's text: `[Errno 2] No such file or directory: '/path'`.
  *
- * Python formats this itself, and a refusal carries it through, so the
- * errno and the message have to be spelled the same way here.
+ * A refusal carries this form through, so spell the errno number and the
+ * message the same way here.
  */
 export function osErrorText(error: NodeJS.ErrnoException, target: string): string {
   const known = ERRNO_MESSAGES[error.code || ""];
