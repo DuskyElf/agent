@@ -1,14 +1,14 @@
 # Every tool the pi agent runs, in one build.
 #
 #   ~/.pi/agent/tooling/build/build   rebuild all of them and relink ~/.pi/agent/bin/*
-#   nix-build . -A fetch --no-out-link builds one Python tool without touching links
+#   nix-build . -A fetch --no-out-link builds one service client without touching links
 #   nix-build . -A all --no-out-link   build everything, zk included
 #   python3 ../tests/test-avatar.py    the avatar CLI's PNG output, needs bin/avatar and rsvg-convert
 #
 # This directory holds `build` and `default.nix`. The service's routes are
 # clients onto custom-tooling/src/service.ts (mkServiceTool below); avatar is the
 # Go module in `../avatar`, zk is the nixpkgs binary, and the service wrapper
-# carries the one Python interpreter fetch's browser path still needs.
+# carries the Playwright driver its fetch browser path needs.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
 # directory and warns about anything in it but fd and rg. The built wrappers do
 # not live here either, build links them into `~/.pi/agent/bin`, which Pi adds
@@ -19,113 +19,13 @@
 # Built against `<nixpkgs>` from NIX_PATH, the channel this host already pins,
 # not a flake input, so the interpreter and the browser are the system's.
 #
-# One interpreter serves the service's fetch browser path.
-#
-# Crawl4AI is not packaged in nixpkgs and its PyPI metadata asks for three
-# things this box does not need: the unclecode fork of litellm, patchright and
-# playwright >= 1.64. None is required to render a page. The LLM hook is only
-# used when fetch.py has a query and a key, and fetch.py answers those over
-# OpenCode Go's HTTP API directly, so litellm is left out. patchright and
-# playwright-stealth are optional at import time (crawl4ai guards them), so a
-# plain Playwright from nixpkgs renders the page.
-#
-# The one version lie to know about: nixpkgs ships Playwright 1.59 and Crawl4AI
-# declares >= 1.64.1. Nothing enforces the metadata at run time, and the parts
-# fetch.py uses (launch, navigate, networkidle, screenshot, media, context
-# routes) are stable across that gap. The browser is the matching build from
-# playwright-driver, so the driver and Chromium are the pair nixpkgs tested,
-# not a runtime download.
+# The fetch browser path drives Chromium through Playwright. The wrapper
+# points the service at `playwright-driver`, the playwright-core package
+# nixpkgs ships, and at the matching browsers under PLAYWRIGHT_BROWSERS_PATH,
+# so driver and Chromium are the pair nixpkgs tested, not a runtime download.
 { pkgs ? import <nixpkgs> { } }:
 let
   inherit (pkgs) lib;
-  python = pkgs.python3;
-  ps = python.pkgs;
-
-  crawl4ai = ps.buildPythonPackage rec {
-    pname = "crawl4ai";
-    version = "0.9.6";
-    format = "wheel";
-
-    src = pkgs.fetchurl {
-      url = "https://files.pythonhosted.org/packages/a2/9f/86b352e11d898d9a2d0249c1ff4d3408aac0646a45a9a69115329891ba80/crawl4ai-${version}-py3-none-any.whl";
-      hash = "sha256-OEcaq9E367JuSHtPunTO53RgtSwa2buAu6hU/M7TOts=";
-    };
-
-    # The wheel's own list minus what is answered over HTTP or optional, plus
-    # the imports it forgot to declare (tiktoken, mmh3, bitarray, packaging).
-    dependencies = with ps; [
-      aiofiles
-      aiohttp
-      aiosqlite
-      anyio
-      beautifulsoup4
-      bitarray
-      brotli
-      chardet
-      click
-      cssselect
-      fake-useragent
-      httpx
-      humanize
-      lark
-      lxml
-      mmh3
-      nltk
-      numpy
-      packaging
-      pillow
-      playwright
-      psutil
-      pydantic
-      pyopenssl
-      python-dotenv
-      pyyaml
-      rank-bm25
-      requests
-      rich
-      shapely
-      snowballstemmer
-      tiktoken
-      xxhash
-    ];
-
-    # Drop the packages the wheel requires but this tool does not use, and
-    # relax the version pin nixpkgs trails, then let the runtime dependency
-    # check run: everything still listed must actually be installed.
-    #
-    # pythonRelaxDeps runs first and its `playwright` pattern also rewrites the
-    # playwright-stealth requirement, so that one is relaxed away rather than
-    # removed. alphashape is named by the wheel and imported nowhere in 0.9.6.
-    pythonRemoveDeps = [
-      "unclecode-litellm"
-      "patchright"
-      "alphashape"
-    ];
-    pythonRelaxDeps = [
-      "playwright"
-      "snowballstemmer"
-    ];
-
-    doCheck = false;
-    # Crawl4AI creates its cache directory while being imported, and still
-    # expands ~ there. The sandbox sets HOME to /homeless-shelter, which is
-    # unwritable, so the import check fails with PermissionError. Point HOME
-    # at a writable dir for every phase via the derivation attribute.
-    CRAWL4_AI_BASE_DIRECTORY = "/build/crawl4ai-home";
-    HOME = CRAWL4_AI_BASE_DIRECTORY;
-    preFixup = ''
-      mkdir -p $HOME
-    '';
-    pythonImportsCheck = [ "crawl4ai" ];
-  };
-
-  # The service's fetch browser path runs fetch-browser.py under this
-  # interpreter: Crawl4AI to render, trafilatura to extract.
-  pythonEnv = python.withPackages (_: [
-    crawl4ai
-    ps.trafilatura
-  ]);
-
   # gwscli is the official Google Workspace CLI. It is not in nixpkgs, so
   # the Linux x86_64 binary is pinned by hash from the guide's download
   # URL (aarch64 needs the linux_arm64 URL instead, with its own hash).
@@ -180,14 +80,12 @@ let
 
   # The service itself: node, the sources, and every dependency the routes
   # need. `zk` and `gwscli` live on PATH here, so a route that shells out to
-  # either finds it without the unit naming a store path. python3 is the same
-  # shared interpreter, because the browser path in tools-fetch.ts runs
-  # fetch-browser.py and needs Crawl4AI and Playwright from it.
+  # either finds it without the unit naming a store path. The fetch browser
+  # path loads playwright-core from the driver store path named below.
   custom-tooling-service = pkgs.writeShellScript "custom-tooling-service" ''
     export PATH=${
       lib.makeBinPath [
         pkgs.nodejs
-        pythonEnv
         gwscliBin
         pkgs.zk
         pkgs.librsvg
@@ -197,8 +95,7 @@ let
       ]
     }:$PATH
     export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
-    export CRAWL4AI_CHROMIUM_SANDBOX=true
-    export CRAWL4AI_NO_CLOUD_NOTICE=1
+    export CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE=${pkgs.playwright-driver}/index.mjs
     export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
     umask 077
     exec node ${serviceSrc}/src/service.ts

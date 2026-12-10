@@ -1,13 +1,15 @@
 /** Read one page and print its text.
  *
- * Trafilatura and Crawl4AI are other people's
- * code, so they stay wrapped: this file spawns a Python child for each of the
- * two read paths, lazily, and owns everything a caller can see. The plain path
- * checks the page URL before the request, every redirect hop, and the peer of
- * the response whose body it reads. The browser path is `fetch-browser.py`,
- * because Playwright's route hooks only exist in Python.
+ * Both read paths run in this process now. The plain path checks the page
+ * URL before the request, every redirect hop, and the peer of the response
+ * whose body it reads, then extracts the article with fetch-article.ts. The
+ * browser path renders the page in Chromium through fetch-browser.ts, whose
+ * request guard applies the same public-address rule inside the browser.
+ * The extractor names in the output, "trafilatura" for the plain path and
+ * "crawl4ai" for the browser path (the path the --crawl4ai flag selects),
+ * are contract labels from the Python implementation and stay unchanged so
+ * callers see the same answer shape.
  */
-import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import fs from "node:fs";
@@ -16,6 +18,14 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { domainToASCII } from "node:url";
+import { extractArticle } from "./fetch-article.ts";
+import {
+  GUARD_MAX_DOCUMENT_BYTES as MAX_DOCUMENT_BYTES,
+  GUARD_MAX_REDIRECTS as MAX_REDIRECTS,
+  GUARD_REDIRECT_STATUSES as REDIRECT_STATUSES,
+  renderBrowserPage,
+  type BrowserResult,
+} from "./fetch-browser.ts";
 import type { ToolContext, ToolDef, ToolReply } from "./service.ts";
 
 const MAX_IMAGES = 8;
@@ -27,10 +37,7 @@ const RUNS_MAX_BYTES = 256 * 1024 * 1024;
 const HTTP_TIMEOUT_SECONDS = 30;
 const IMAGE_TIMEOUT_SECONDS = 10;
 const LLM_BUDGET_SECONDS = 120;
-const MAX_REDIRECTS = 20;
 const MAX_REPEATS = 4;
-const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
-const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const SHORT_TEXT_CHARS = 200;
 const SHORT_BODY_BYTES = 4000;
 const JS_ONLY = [
@@ -419,7 +426,7 @@ function isGlobal(address: string): boolean {
  * global: a name that answers with both a CDN and 127.0.0.1 is a rebinding
  * trick. A name that does not resolve is refused here, not left to the
  * request. A name can still answer differently for Chromium than for this
- * check; that gap is named in fetch-browser.py.
+ * check; that gap is named in fetch-browser.ts.
  *
  * This process answers many calls, so a cached verdict would outlive the
  * DNS answer it came from and a name that later pointed at loopback would
@@ -753,84 +760,7 @@ async function download(url: string, timeoutSeconds = HTTP_TIMEOUT_SECONDS): Pro
   return { body: response.body, status: response.status, finalUrl: current, headers: response.headers };
 }
 
-interface Captured {
-  status: number;
-  stdout: Buffer;
-  stderr: Buffer;
-}
-
-function spawnCapture(
-  command: string,
-  args: string[],
-  input: Buffer | null,
-  extraEnv: Record<string, string> = {},
-): Promise<Captured> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...extraEnv },
-    });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    child.stdout.on("data", (chunk: Buffer) => out.push(chunk));
-    child.stderr.on("data", (chunk: Buffer) => err.push(chunk));
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ status: code ?? 1, stdout: Buffer.concat(out), stderr: Buffer.concat(err) });
-    });
-    if (input !== null) child.stdin.end(input);
-    else child.stdin.end();
-  });
-}
-
-/** The interpreter `bin/fetch` runs, found the way the tool's own tests find
- * it; `python3` when the wrapper is not there. */
-let cachedPython: string | null = null;
-function wrapperPython(): string {
-  if (cachedPython) return cachedPython;
-  cachedPython = process.env.CUSTOM_TOOLING_FETCH_PYTHON || "";
-  if (!cachedPython) {
-    try {
-      const text = fs.readFileSync(path.join(agentHome(), "bin", "fetch"), "utf-8");
-      const match = /^exec (\S*python\S*) /m.exec(text);
-      if (match) cachedPython = match[1]!;
-    } catch {
-      // No wrapper: fall through to the interpreter on PATH.
-    }
-  }
-  if (!cachedPython) cachedPython = "python3";
-  return cachedPython;
-}
-
-function browserPython(): string {
-  return process.env.CUSTOM_TOOLING_FETCH_BROWSER_PYTHON || wrapperPython();
-}
-
-/** The variables bin/fetch exports for its browser child, without which
- * Chromium is not on that child's path. The service unit carries none
- * of them, so they are read from the wrapper the tool already depends on for
- * its interpreter, and anything already in the environment wins. */
-function browserEnv(): Record<string, string> {
-  const env: Record<string, string> = {};
-  let text = "";
-  try {
-    text = fs.readFileSync(path.join(agentHome(), "bin", "fetch"), "utf-8");
-  } catch {
-    return env;
-  }
-  for (const line of text.split("\n")) {
-    const match = /^export ([A-Z][A-Z0-9_]*)=(\S*)/.exec(line);
-    if (match && process.env[match[1]!] === undefined) env[match[1]!] = match[2]!;
-  }
-  return env;
-}
-
-function lastMeaningfulLine(text: string): string {
-  const lines = text.split("\n").map((line) => line.trim()).filter(Boolean);
-  return lines.length > 0 ? lines[lines.length - 1]! : "";
-}
-
-/** One useful line of Crawl4AI's failure text, without its store paths. */
+/** One useful line of a browser failure, without its call log noise. */
 function cleanError(message: unknown): string {
   if (!message) return "the page could not be loaded";
   const lines = String(message)
@@ -839,7 +769,7 @@ function cleanError(message: unknown): string {
     .filter(Boolean);
   for (const line of lines) {
     if (line.includes("net::ERR_")) {
-      return line.split(" at ")[0]!.replace(/^Page\.goto:\s*/, "").slice(0, 300);
+      return line.split(" at ")[0]!.replace(/^(Error:\s*)?page\.\w+:\s*/i, "").slice(0, 300);
     }
   }
   for (const line of lines) {
@@ -848,24 +778,6 @@ function cleanError(message: unknown): string {
   let text = lines.length > 0 ? lines[0]! : "the browser could not load the page";
   if (text.includes("):")) text = text.split("):").slice(1).join("):").trim() || text;
   return text.slice(0, 300);
-}
-
-const EXTRACT_PROGRAM = [
-  "import sys",
-  "from trafilatura import extract",
-  "body = sys.stdin.buffer.read()",
-  "text = extract(body, url=sys.argv[1], output_format='markdown', include_formatting=True, include_links=True)",
-  "sys.stdout.write((text or '').strip())",
-].join("\n");
-
-/** The article in `body` as markdown, or "". `body` is bytes: trafilatura
- * reads the encoding from the response and the meta tags itself. */
-async function trafilaturaText(body: Buffer, url: string): Promise<string> {
-  const captured = await spawnCapture(wrapperPython(), ["-c", EXTRACT_PROGRAM, url], body);
-  if (captured.status !== 0) {
-    throw new FetchFailed(cleanError(lastMeaningfulLine(captured.stderr.toString("utf-8"))));
-  }
-  return captured.stdout.toString("utf-8").trim();
 }
 
 function decodeText(body: Buffer, charset: string | null): string {
@@ -901,8 +813,8 @@ function isTextual(kind: string): boolean {
 }
 
 /** (text, extractor) for a response body. HTML, and a response with no type at
- * all, goes through trafilatura. A text or JSON body is returned as it is.
- * Anything else is refused: a PDF or an image is not a page to read. */
+ * all, goes through the article extractor. A text or JSON body is returned as
+ * it is. Anything else is refused: a PDF or an image is not a page to read. */
 async function bodyText(
   body: Buffer,
   headers: Headers,
@@ -913,7 +825,7 @@ async function bodyText(
     if (!isTextual(kind)) throw new FetchFailed(oneLine(`the response is ${kind}, not text`));
     return { text: decodeText(body, headerCharset(headers)).trim(), extractor: "raw" };
   }
-  return { text: await trafilaturaText(body, url), extractor: "trafilatura" };
+  return { text: extractArticle(body, url, headerCharset(headers)), extractor: "trafilatura" };
 }
 
 /** A note when the extracted text looks like a shell rather than a page. */
@@ -964,64 +876,29 @@ async function plainDocument(url: string): Promise<ReadDocument> {
 }
 
 // ---------------------------------------------------------------------------
-// The browser path: Crawl4AI and Playwright, wrapped.
-
-interface BrowserPayload {
-  fatal?: string;
-  success?: boolean;
-  text?: string;
-  route_error?: string | null;
-  error_message?: string | null;
-  final_url?: string | null;
-  final_status?: number | null;
-  redirected_url?: string | null;
-  redirected_status_code?: number | null;
-  status_code?: number | null;
-  media?: Record<string, unknown> | null;
-  screenshot?: string | null;
-}
-
-/** Render one page in Crawl4AI's Chromium through the wrapped child. The
- * browser it starts dies with that process. */
-async function runBrowser(url: string, wantImages: boolean, log: Sink): Promise<BrowserPayload> {
-  const driver = new URL("../fetch-browser.py", import.meta.url).pathname;
-  const captured = await spawnCapture(browserPython(), [driver, url, wantImages ? "1" : ""], null, browserEnv());
-  const stderr = captured.stderr.toString("utf-8");
-  if (stderr) log(stderr);
-  const stdout = captured.stdout.toString("utf-8").trim();
-  if (!stdout) {
-    throw new FetchFailed(cleanError(lastMeaningfulLine(stderr) || "the browser answered nothing"));
-  }
-  let payload: BrowserPayload;
-  try {
-    payload = JSON.parse(stdout) as BrowserPayload;
-  } catch (error) {
-    throw new FetchFailed(cleanError(error instanceof Error ? error.message : String(error)));
-  }
-  if (payload.fatal) throw new FetchFailed(cleanError(payload.fatal));
-  return payload;
-}
+// The browser path: Chromium through Playwright, in this process.
 
 async function browserDocument(url: string, wantImages: boolean, log: Sink): Promise<ReadDocument> {
-  const result = await runBrowser(url, wantImages, log);
-  const text = result.text ?? "";
+  const result: BrowserResult = await renderBrowserPage(url, wantImages, { isPublic, urlJoin });
+  if ("fatal" in result) throw new FetchFailed(cleanError(result.fatal));
+  const text = result.text;
   if (!result.success && !text) {
-    const raw = result.route_error || result.error_message;
+    const raw = result.routeError || result.errorMessage;
     if (process.env.FETCH_DEBUG) log(`fetch: raw error: ${raw}\n`);
     throw new FetchFailed(cleanError(raw));
   }
-  const finalUrl = result.final_url || result.redirected_url || url;
+  const finalUrl = result.finalUrl || url;
   if (!(await isPublic(finalUrl))) {
     throw new FetchFailed("the page redirected to a non-public address");
   }
-  let status = result.final_status ?? result.redirected_status_code ?? result.status_code ?? null;
+  let status = result.finalStatus ?? result.statusCode ?? null;
   if (status === null) status = result.success ? 200 : 502;
   return {
     text,
     status,
     url: finalUrl,
-    media: result.media ?? {},
-    screenshot: result.screenshot ?? null,
+    media: result.media,
+    screenshot: result.screenshot,
     extractor: "crawl4ai",
     note: null,
   };
