@@ -176,13 +176,24 @@ function messageOf(error: unknown): string {
   return String(error ?? "");
 }
 
+/* The state directory, 0700, made before anything binds into it: a bind into
+ * a directory that does not exist yet fails with EACCES and serves no watcher
+ * at all. The Python daemon's ensure_state makes it the same way first. An
+ * existing directory keeps whatever mode it has, so a loose one is tightened
+ * here instead of inherited. */
+function makeStateDir(): void {
+  const dir = watcherDir!;
+  fs.mkdirSync(dir, { mode: 0o700, recursive: true });
+  if ((fs.statSync(dir).mode & 0o777) !== 0o700) fs.chmodSync(dir, 0o700);
+}
+
 /* The registry. Node runs one thing at a time, so a load-modify-save in a
  * synchronous function cannot interleave; saveRegistry replaces the file
  * atomically, so a reader never sees half a registry. The lock file stays for
  * the Python daemon that shares this directory until the cut-over. */
 
 function ensureState(): void {
-  fs.mkdirSync(watcherDir!, { mode: 0o700, recursive: true });
+  makeStateDir();
   try {
     const handle = fs.openSync(lockPath(), fs.constants.O_CREAT | fs.constants.O_RDWR, 0o600);
     fs.closeSync(handle);
@@ -1060,6 +1071,15 @@ export async function startNotify(serveBackend: NotifyBackend): Promise<net.Serv
       return null;
     }
     silentUnlink(file);
+  }
+  // The directory comes first, the way the Python daemon's ensure_state
+  // does it; the port bound into a missing one and dropped the watcher.
+  try {
+    makeStateDir();
+  } catch (error) {
+    log(`cannot make ${chosen}: ${messageOf(error)}`);
+    watcherDir = null;
+    return null;
   }
   const bound = serveIpc();
   try {
