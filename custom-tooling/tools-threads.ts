@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ToolDef } from "./service.ts";
+import { notifyRequest, NotifyFailure } from "./notify.ts";
+import { bare, oneLine, short, splitThreadRef, tail, THREAD_MACHINES } from "./thread-refs.ts";
 
 /**
  * threads - live thread lists and reads through homelab's one MCP session.
@@ -27,8 +29,8 @@ const FULL_CHARS = 20000;
 const READ_ITEMS = 100;
 const LINK_HELP = "turn Linked environments on in T3 Settings, under Labs, then retry";
 const DEFAULT_URL = "http://localhost:3773";
-const HOME = "homelab";
-const PEER = "asus";
+// homelab first, asus second, the order threads.py uses.
+const [HOME, PEER] = THREAD_MACHINES;
 
 const NO_ENV_TOOLS = new Set([
   "t3_environment_links",
@@ -289,6 +291,45 @@ function psHelp(wide: number): string {
   return [usage, desc, options].join("\n\n").replace(/\n{3,}/g, "\n\n").replace(/\n+$/, "") + "\n";
 }
 
+function notifyUsage(wide: number): string {
+  return formatUsage(
+    "threads notify-me",
+    ["[-h]", "[--json]", "[--list]", "[--cancel ID]"],
+    ["[id]", "..."],
+    wide,
+  );
+}
+
+const NOTIFY_DESCRIPTION =
+  "Register CMD to run once when ID's current run finishes. CMD is everything " +
+  "after `--`, stored as one shell command string; quote shell syntax as one " +
+  "argument. The local watcher writes a 0600 registry under " +
+  "~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message on " +
+  "stdin and THREAD_* variables in the environment. A thread already done fires " +
+  "once on the next tick. --list shows registrations without their commands, and " +
+  "--cancel ID removes one.";
+
+function notifyHelp(wide: number): string {
+  const usage = notifyUsage(wide);
+  const desc = wrapGreedy(collapseWhitespace(NOTIFY_DESCRIPTION), wide).join("\n");
+  const positionals: Array<[string, string]> = [
+    ["id", "thread id prefix, with an optional machine"],
+    ["command", "-- followed by the shell command to run once"],
+  ];
+  const rows: Array<[string, string]> = [
+    ["-h, --help", "show this help message and exit"],
+    ["--json", "print the tool payloads"],
+    ["--list", "list registrations"],
+    ["--cancel ID", "cancel a registration by id prefix"],
+  ];
+  const actionMaxLength = Math.max(...positionals.map(([inv]) => inv.length), ...rows.map(([inv]) => inv.length)) + 2;
+  const positional =
+    "positional arguments:\n" +
+    positionals.map(([inv, text]) => formatAction(inv, text, actionMaxLength, wide)).join("");
+  const options = "options:\n" + rows.map(([inv, text]) => formatAction(inv, text, actionMaxLength, wide)).join("");
+  return [usage, desc, positional, options].join("\n\n").replace(/\n{3,}/g, "\n\n").replace(/\n+$/, "") + "\n";
+}
+
 function readHelp(wide: number): string {
   const usage = readUsage(wide);
   const desc = wrapGreedy(collapseWhitespace(READ_DESCRIPTION), wide).join("\n");
@@ -329,6 +370,17 @@ interface ParsedRead {
   full: number | null;
 }
 
+interface ParsedNotify {
+  id?: string;
+  /** Everything after the id, verbatim: argparse's REMAINDER. */
+  command: string[];
+  list: boolean;
+  cancel?: string;
+  /** Whether a `--` was consumed as the separator; the reserved-word check
+   * only fires when it was not. */
+  hasSeparator: boolean;
+}
+
 function isHelpToken(token: string): boolean {
   if (token === "-h" || token === "--help") return true;
   return token.length > 1 && token.startsWith("-") && !token.startsWith("--") && token.includes("h");
@@ -361,7 +413,9 @@ function pythonInt(text: string, func: string, cap: number | null, flag: string)
   return value;
 }
 
-type Parsed = { help: "top" | "ps" | "read" } | { verb: string; ps?: ParsedPs; read?: ParsedRead };
+type Parsed =
+  | { help: "top" | "ps" | "read" | "notify" }
+  | { verb: string; ps?: ParsedPs; read?: ParsedRead; notify?: ParsedNotify };
 
 function parseThreads(argv: string[], wide: number): Parsed {
   const failTop = (message: string): never => {
@@ -408,6 +462,12 @@ function parseThreads(argv: string[], wide: number): Parsed {
   if (rest.length === 0) failTop("the following arguments are required: command");
   const verb = rest[0]!;
   if (!VERBS.includes(verb)) invalidChoice(verb);
+  if (verb === "notify-me") {
+    if (leadingExtras.length > 0) failTop(`unrecognized arguments: ${leadingExtras.join(" ")}`);
+    const parsed = parseNotify(rest.slice(1), wide, failTop, failNotify(wide), argv.includes("--"));
+    if ("help" in parsed) return { help: "notify" };
+    return { verb, notify: parsed.notify };
+  }
   if (verb !== "ps" && verb !== "read") return { verb };
   if (leadingExtras.length > 0) failTop(`unrecognized arguments: ${leadingExtras.join(" ")}`);
   {
@@ -563,6 +623,102 @@ function parseThreads(argv: string[], wide: number): Parsed {
   }
 }
 
+/* notify-me, the one verb whose command is a verbatim tail. Argparse reaches
+ * it as `id` (nargs="?") then `command` (REMAINDER): options parse until the
+ * id, one `--` there is consumed as the separator, and everything after the
+ * id is the command word for word. */
+
+function failNotify(wide: number): (message: string) => never {
+  return (message: string): never => {
+    throw { top: false, message: `${notifyUsage(wide)}\nthreads notify-me: error: ${message}` };
+  };
+}
+
+function parseNotify(
+  tail: string[],
+  wide: number,
+  failTop: (message: string) => never,
+  failVerb: (message: string) => never,
+  /** `--` appears anywhere in argv, the way threads.py records it. */
+  hasSeparatorInArgv: boolean,
+): { notify: ParsedNotify } | { help: "notify" } {
+  const options = ["help", "json", "list", "cancel"];
+  let id: string | undefined;
+  let list = false;
+  let cancel: string | undefined;
+  let separatorBeforeId = false;
+  let optionsOver = false;
+  const extras: string[] = [];
+  let i = 0;
+  while (i < tail.length && id === undefined) {
+    const token = tail[i]!;
+    if (!optionsOver && token === "--") {
+      // Everything after the separator is positional, the id included.
+      optionsOver = true;
+      separatorBeforeId = true;
+      i++;
+      continue;
+    }
+    if (!optionsOver && isHelpToken(token)) return { help: "notify" };
+    if (!optionsOver && token.startsWith("--") && token.length > 2) {
+      const eq = token.indexOf("=");
+      const matched = matchLong(eq < 0 ? token : token.slice(0, eq), options);
+      if (matched === null) {
+        extras.push(token);
+        i++;
+        continue;
+      }
+      if (matched === "help") {
+        if (eq >= 0) failVerb(`argument -h/--help: ignored explicit argument '${token.slice(eq + 1)}'`);
+        return { help: "notify" };
+      }
+      if (matched === "json") {
+        if (eq >= 0) failVerb(`argument --json: ignored explicit argument '${token.slice(eq + 1)}'`);
+        i++;
+        continue;
+      }
+      if (matched === "list") {
+        if (eq >= 0) failVerb(`argument --list: ignored explicit argument '${token.slice(eq + 1)}'`);
+        list = true;
+        i++;
+        continue;
+      }
+      let taken = eq < 0 ? null : token.slice(eq + 1);
+      if (taken === null) {
+        const next = tail[i + 1];
+        if (next === undefined || looksLikeOption(next)) failVerb(`argument --${matched}: expected one argument`);
+        taken = next!;
+        i++;
+      }
+      cancel = taken;
+      i++;
+      continue;
+    }
+    if (!optionsOver && token.startsWith("-") && token.length > 1) {
+      extras.push(token);
+      i++;
+      continue;
+    }
+    id = token;
+    i++;
+  }
+  if (extras.length > 0) failTop(`unrecognized arguments: ${extras.join(" ")}`);
+  let command = tail.slice(i);
+  if (!separatorBeforeId && command.length > 0 && command[0] === "--") {
+    // The separator right after the id is the one argparse drops; a second
+    // one stays in the command.
+    command = command.slice(1);
+  }
+  return { notify: { id, command, list, cancel, hasSeparator: hasSeparatorInArgv } };
+}
+
+/** shlex.join: one shell word per argument, boundaries preserved. */
+function shlexJoin(words: string[]): string {
+  return words
+    .map((word) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) && word.length > 0 ? word : `'${word.replace(/'/g, `'"'"'`)}'`))
+    .join(" ");
+}
+
 /* The MCP streamable-HTTP transport. One handshake per tool call, the way
  * t3mcp.run_mcp opens a session of its own for every call. */
 
@@ -620,13 +776,6 @@ function expiredMessage(entry: McpEntry): string {
     return "the thread's own MCP token was refused; a new run gets a fresh one";
   }
   return `the session for ${entry.name} was refused; the bearer token in ${configPath()} may have expired`;
-}
-
-function oneLine(text: unknown): string {
-  return String(text ?? "")
-    .split(/\s+/)
-    .filter((part) => part.length > 0)
-    .join(" ");
 }
 
 async function postMcp(url: string, body: unknown, token: string, session: string | null): Promise<{ status: number; headers: Headers; text: string }> {
@@ -798,32 +947,6 @@ async function callOn(entry: McpEntry, tool: string, args: Record<string, unknow
 
 /* The thread model, in the same words as tooling/threads.py. */
 
-function bare(threadId: string): string {
-  return threadId.startsWith("mcp:") ? threadId.slice(4) : threadId;
-}
-
-function unquote(text: string): string {
-  return text.replace(/%[0-9A-Fa-f]{2}/g, (match) => {
-    try {
-      return decodeURIComponent(match);
-    } catch {
-      return match;
-    }
-  });
-}
-
-function tail(threadId: string): string {
-  const segments = unquote(bare(threadId)).split(":");
-  const last = segments[segments.length - 1]!;
-  if (segments.length > 1 && last.length < SHORT) return segments.slice(-2).join(":");
-  if (segments.length > 1) return last;
-  return segments[segments.length - 1]!;
-}
-
-function short(threadId: string, width: number = SHORT): string {
-  return [...tail(threadId)].slice(0, width).join("");
-}
-
 function label(machine: string, threadId: string): string {
   return `${machine}/${short(threadId)}`;
 }
@@ -987,18 +1110,6 @@ function itemLine(item: Record<string, unknown>): string {
   return `${name}: ${text}${item.textTruncated ? " [...]" : ""}`;
 }
 
-function splitThreadRef(raw: string): [string | null, string] {
-  let text = raw.trim();
-  if (text.includes("t3-thread://")) {
-    text = text.split("t3-thread://", 2)[1]!.split("/").pop()!.replace(/\)+$/, "");
-  }
-  const at = text.indexOf("/");
-  if (at >= 0) {
-    const head = text.slice(0, at);
-    if (head === HOME || head === PEER) return [head, text.slice(at + 1).trim()];
-  }
-  return [null, text.trim()];
-}
 
 function ambiguous(machine: string, prefix: string, matches: Array<Record<string, unknown>>, verb: string): string {
   let width = SHORT;
@@ -1364,6 +1475,137 @@ async function commandRead(opts: ParsedRead, stdin: string | undefined, cache: R
   return { text: ((payload.items as Array<Record<string, unknown>>) || []).map(itemLine).join("\n"), exitCode: 0 };
 }
 
+/* notify-me: the daemon owns the registry, so this only sends a request and
+ * prints what it answers. Nothing here polls T3, runs the command, or prints
+ * the command string. */
+
+async function commandNotify(
+  opts: ParsedNotify,
+  stdin: string | undefined,
+): Promise<{ text: string; exitCode: number }> {
+  const id = opts.id === "-" ? (stdin ?? "").trim() : opts.id;
+  if (id !== undefined && !id.trim()) throw new Usage("the id read nothing; pass one, or pipe it to -");
+  try {
+    if (opts.list) {
+      if (id !== undefined || opts.command.length > 0 || opts.cancel !== undefined) {
+        throw new Usage("notify-me --list takes no id, command, or --cancel");
+      }
+      const answer = await notifyRequest("list");
+      const rows = ((answer.registrations as Array<Record<string, unknown>>) || []).map((item) => [
+        String(item.id ?? "").slice(0, SHORT),
+        String(item.target ?? ""),
+        String(item.state ?? ""),
+        String(item.createdAt ?? ""),
+      ]);
+      return { text: rows.length === 0 ? "no completion notifications" : table(rows).join("\n"), exitCode: 0 };
+    }
+    if (opts.cancel !== undefined) {
+      if (id !== undefined || opts.command.length > 0) throw new Usage("notify-me --cancel ID takes no command");
+      const answer = await notifyRequest("cancel", { id: opts.cancel });
+      return { text: `cancelled completion notification ${String(answer.id ?? "").slice(0, SHORT)}`, exitCode: 0 };
+    }
+    if (id === undefined) throw new Usage("notify-me needs ID -- CMD, --list, or --cancel ID");
+    if (
+      !opts.hasSeparator &&
+      opts.command.length > 0 &&
+      (opts.command[0] === "--list" || opts.command[0] === "--cancel")
+    ) {
+      throw new Usage("notify-me options go before ID; --list and --cancel are reserved");
+    }
+    if (opts.command.length === 0) throw new Usage("notify-me needs -- followed by a command");
+    // One quoted argument is the shell text the user wrote. Several words are
+    // joined with quoting so their argument boundaries survive.
+    const command = opts.command.length === 1 ? opts.command[0]! : shlexJoin(opts.command);
+    if (!id.trim()) throw new Usage("notify-me needs a thread id");
+    if (!command.trim()) throw new Usage("notify-me needs a command");
+    const answer = await notifyRequest("register", { target: id.trim(), command, waitForWorking: false });
+    return {
+      text: `registered completion notification ${String(answer.id ?? "").slice(0, SHORT)} for ${id}`,
+      exitCode: 0,
+    };
+  } catch (error) {
+    if (error instanceof NotifyFailure) throw new Failure(error.message);
+    throw error;
+  }
+}
+
+/* The completion daemon's view of T3. One module-level route cache keeps the
+ * link list, the way threads.links() caches it for the life of the process. */
+
+const NOTIFY_ROUTES: RoutesCache = {};
+const NOTIFY_READ_ITEMS = 20;
+
+export interface NotifyMachineLists {
+  snapshots: Record<string, Array<Record<string, unknown>>>;
+  /** A machine that did not answer, and the line to log about it. */
+  failures: Record<string, string>;
+}
+
+/** One whole thread list per machine. A failed machine reads as an empty list
+ * and is named in failures, so the daemon never treats its silence as an
+ * absence. A homelab failure that no link could answer is thrown instead. */
+export async function machineSnapshots(): Promise<NotifyMachineLists> {
+  const states = await loadRoutes(NOTIFY_ROUTES);
+  const snapshots: Record<string, Array<Record<string, unknown>>> = {};
+  const failures: Record<string, string> = {};
+  await Promise.all(
+    states.map(async (state) => {
+      if (state.entry === null) {
+        snapshots[state.name] = [];
+        failures[state.name] = notLinked(state.name).message;
+        return;
+      }
+      try {
+        snapshots[state.name] = await allThreads(state.entry, state.env);
+      } catch (error) {
+        snapshots[state.name] = [];
+        failures[state.name] =
+          error instanceof Failure
+            ? error.message
+            : `${(error as Error)?.constructor?.name ?? "Error"}: ${error instanceof Error ? error.message : String(error)}`;
+      }
+    }),
+  );
+  return { snapshots, failures };
+}
+
+/** The last assistant message of the finished run, or the last item. Strict
+ * mode returns an empty string when the run left no assistant message
+ * instead of falling back to another run's text. */
+export async function machineFinalMessage(
+  machine: string,
+  thread: Record<string, unknown>,
+  strict: boolean,
+): Promise<string> {
+  const states = await loadRoutes(NOTIFY_ROUTES);
+  const route = states.find((state) => state.name === machine);
+  if (!route || route.entry === null) throw notLinked(machine);
+  const payload = (await callOn(
+    route.entry,
+    "t3_thread_read",
+    {
+      threadId: thread.threadId,
+      view: "messages",
+      limit: NOTIFY_READ_ITEMS,
+      maxCharsPerItem: FULL_CHARS,
+      beforePosition: END,
+    },
+    route.env,
+  )) as Record<string, unknown>;
+  const items = (payload.items as Array<Record<string, unknown>>) || [];
+  let assistant = items.filter((item) => item.type === "assistant_message");
+  const runId = thread.latestRunId;
+  if (runId) {
+    const fromRun = assistant.filter((item) => item.runId === runId);
+    if (fromRun.length > 0) assistant = fromRun;
+    else if (strict) return "";
+  }
+  const pool = assistant.length > 0 ? assistant : items;
+  const chosen = pool.slice(-1);
+  if (chosen.length === 0) return "";
+  return String(chosen[0]!.text || chosen[0]!.title || "");
+}
+
 /* Tool surface. */
 
 interface Reply {
@@ -1375,9 +1617,9 @@ interface Reply {
 
 export const threadsTool: ToolDef = {
   name: "threads",
-  description: "List and read T3 Code threads on homelab and asus.",
+  description: "List and read T3 Code threads on homelab and asus, and register a completion command.",
   usage:
-    "threads ps [--project P] [--limit N] [--search Q] [--include-settled] | threads read ID [--limit N] [--no-toolcalls] [--full[=C]] [--json]",
+    "threads ps [--project P] [--limit N] [--search Q] [--include-settled] | threads read ID [--limit N] [--no-toolcalls] [--full[=C]] [--json] | threads notify-me ID -- CMD | threads notify-me --list | threads notify-me --cancel ID",
   helpThroughRun: true,
   help: async () => topHelp(80),
   run: async (args: string[], ctx?: { stdin?: string; width?: number }) => {
@@ -1395,14 +1637,21 @@ export const threadsTool: ToolDef = {
     if ("help" in parsed) {
       if (parsed.help === "ps") return { ok: true, text: psHelp(wide), exitCode: 0 };
       if (parsed.help === "read") return { ok: true, text: readHelp(wide), exitCode: 0 };
+      if (parsed.help === "notify") return { ok: true, text: notifyHelp(wide), exitCode: 0 };
       return { ok: true, text: topHelp(wide), exitCode: 0 };
     }
-    if (parsed.verb !== "ps" && parsed.verb !== "read") {
-      return fail(`threads: ${parsed.verb} is not in this slice; custom-tooling routes ps and read`, 1);
+    if (parsed.verb !== "ps" && parsed.verb !== "read" && parsed.verb !== "notify-me") {
+      return fail(`threads: ${parsed.verb} is not in this slice; custom-tooling routes ps, read and notify-me`, 1);
     }
     const stderr: string[] = [];
     const cache: RoutesCache = {};
     try {
+      if (parsed.verb === "notify-me") {
+        const { text, exitCode } = await commandNotify(parsed.notify!, ctx?.stdin);
+        const reply: Reply = { ok: exitCode === 0, exitCode };
+        if (text) reply.text = text;
+        return reply;
+      }
       if (parsed.verb === "ps") {
         const { text, exitCode } = await commandPs(parsed.ps!, stderr, cache);
         const reply: Reply = { ok: exitCode === 0, exitCode };

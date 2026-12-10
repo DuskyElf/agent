@@ -6,9 +6,10 @@ import { zkTool } from "./tools-zk.ts";
 import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { atprotoTool } from "./tools-atproto.ts";
-import { threadsTool } from "./tools-threads.ts";
+import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
 import { discordTool } from "./tools-discord.ts";
 import { startDiscordService } from "./discord-service.ts";
+import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -136,7 +137,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, discordTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, discordTool, notifyServiceTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -360,8 +361,19 @@ export function serve(): net.Server {
       },
       (error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`),
     );
+    // The completion daemon is the second half of this service: one process
+    // owns the tool socket and the watcher's socket, so a bot's tools and its
+    // pending notification share one lifetime. It declines to bind where the
+    // Python daemon still answers, and when this instance runs out of a
+    // scratch state dir without THREADS_NOTIFY_STATE_DIR.
+    void startNotify({ snapshots: machineSnapshots, finalMessage: machineFinalMessage }).catch(
+      (error: unknown) => log(`notify: ${error instanceof Error ? error.message : String(error)}`),
+    );
   });
   const shutdown = async () => {
+    // The watcher's socket goes first: its close is synchronous, and a
+    // restart must not find a stale notify.sock behind a stopped daemon.
+    stopNotify();
     // Let a component give back what it holds (a socket, a lock) before the
     // process goes; the timer keeps a stuck one from holding the exit open.
     for (const hook of shutdownHooks.splice(0)) {
