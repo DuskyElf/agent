@@ -83,6 +83,8 @@ cat "$INOTES/state/bots/testbot.md" >>"$ITMP/bot-section"
 
 inject_case() {
   local name="$1" mode="$2" thread="$3" session="$4" state="$5" want="$6" want_calls="$7"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
+
   local out="$ITMP/out"
   local meta
   # The driver reads notes from cwd, so seed a fresh project per run.
@@ -114,13 +116,17 @@ rm -rf "$ITMP/project"
 mkdir -p "$ITMP/project/notes"
 printf 'BOTS-ONLY\n' >"$ITMP/project/notes/bots.md"
 meta=$(node "$ITMP/drive.mjs" worker "$AGENT" "$ITMP/project" worker-thread-1 "$ITMP/fake-state" 1 "$ITMP/out")
-if [ ! -f "$ITMP/out" ] && [[ "$meta" == *'"calls":1'* ]]; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "inject failed build reaches no session" ]; then
+  :
+elif [ ! -f "$ITMP/out" ] && [[ "$meta" == *'"calls":1'* ]]; then
   pass "inject failed build reaches no session"
 else
   fail "inject failed build" "meta=$meta"
 fi
 SLOW_MS=$(printf '%s' "$SLOW_META" | sed -n 's/.*"ms":\([0-9]*\).*/\1/p')
-if [ -n "$SLOW_MS" ] && [ "$SLOW_MS" -ge 2000 ] && [ "$SLOW_MS" -lt 4000 ]; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "inject slow socket gets nothing" ]; then
+  :
+elif [ -n "$SLOW_MS" ] && [ "$SLOW_MS" -ge 2000 ] && [ "$SLOW_MS" -lt 4000 ]; then
   pass "inject slow socket waited about two seconds"
 else
   fail "inject slow socket waited about two seconds" "ms=$SLOW_MS"

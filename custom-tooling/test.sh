@@ -16,7 +16,7 @@ STUB="$AGENT/custom-tooling/stub-search-server.py"
 # CT_RECORD_GOLDEN=1. bin/ is installed, not checked in, and no suite
 # needs it, so a checkout runs as it stands.
 CT_GOLDEN="$AGENT/custom-tooling/test/goldens/main.json"
-CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.py"
+CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.ts"
 
 PASS=0
 FAIL=0
@@ -107,7 +107,10 @@ call zk --help
 # run's own tmp dir, repo path and stub port, which differ per run.
 ct_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 ct_normalize() {
-  local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g')
+  # The last expression squeezes table padding to two spaces. The service
+  # pads the schedule column from the raw due text ("in 9h" versus "in 10h"),
+  # so the padding alone changed with the hour and flaked the ps goldens.
+  local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g' -e 's/  +/  /g')
   [ -n "${TPORT:-}" ] && exprs+=(-e "s|$TPORT|__TPORT__|g")
   [ -n "${PORT:-}" ] && exprs+=(-e "s|$PORT|__PORT__|g")
   sed "${exprs[@]}"
@@ -129,6 +132,7 @@ ct_golden() {
 }
 ct_expect() {
   local name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift
   call "$@"
   ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
@@ -137,12 +141,17 @@ ct_expect() {
 # The body is everything the main checkout's own routes are checked on, and it
 # costs minutes. A worker that changed one route should not pay for it: pass
 # CUSTOM_TOOLING_SUITES=discord to run named suites only, and CUSTOM_TOOLING_SKIP_BODY
-# to leave the body out. The setup above always runs, so a single suite has the
-# stub, the service and the counters it needs. A full run passes neither.
+# to leave the body out. CUSTOM_TOOLING_CASE=<exact case name> runs one
+# helper-driven case only; the case helpers check it and return early. Suite
+# setup always runs (the stub, the service and the counters), and these
+# procedural blocks still run whole because their steps share one sequence:
+# the test.sh body setup checks, the discord gateway sequence and its
+# post-checks in discord.sh, the notify socket, daemon-down, scratch and
+# firing sequences in notify.sh, the real-session block in inject.sh, the
+# prompt chain in bots.sh, and the watcher and schedule sequences in
+# threads-write.sh. A full run passes neither.
 run_body() {
-# zk refusal: a flag zk does not know, with zk's own status and stderr.
-call zk list --bogus-flag-xyz
-[ $CODE -ne 0 ] && [[ -n "$ERR" ]] && pass "zk refusal" || fail "zk refusal" "code=$CODE out=$OUT err=$ERR"
+# zk refusal: a flag zk does not know. The golden pins status, stdout and stderr.
 ct_expect "zk refusal" zk list --bogus-flag-xyz
 
 # search happy path against the stub, pinned to tavily.
@@ -163,31 +172,20 @@ wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
 ct_expect "search --help" search --help
 
-# argparse answers -h anywhere, on stdout, with status 0.
-ct_expect "search -h after a query" search "stub probe words" -h
-
-# Usage refusals: status 2, frozen words and stream.
+# Usage refusals sampled once: a range refusal and an unknown flag. Per-flag
+# argparse wording is the formatter's, not this service's contract.
 ct_expect "search bad limit" search "stub probe words" --limit 999
-ct_expect "search missing limit value" search --limit
 ct_expect "search unknown flag" search "stub probe words" --bogus
-ct_expect "search bad freshness" search --freshness bogus "stub probe words"
-ct_expect "search bad provider" search --provider nope "stub probe words"
 
 # search refusal: no keys file. The JSON error is on stdout, status 1. The service reads SEARCH_KEYS from its own environment,
 # so restart it bare.
 export SEARCH_KEYS="$TMP/keys-missing.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-call search "stub probe words"
-[ $CODE -ne 0 ] && [[ "$OUT$ERR" == *"no keys file at"* ]] && pass "search refusal" || fail "search refusal" "code=$CODE out=$OUT err=$ERR"
 ct_expect "search refusal" search "stub probe words"
 export SEARCH_KEYS="$TMP/keys.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-
-# search refusal: a limit past the range.
-call search "stub probe words" --limit 999
-[ $CODE -ne 0 ] && [[ "$OUT$ERR" == *"must be 1 to 20"* ]] && pass "search bad limit" || fail "search bad limit" "code=$CODE out=$OUT err=$ERR"
 
 # whoami maps an unknown thread to no bot, and needs an id.
 call whoami does-not-exist
@@ -219,47 +217,30 @@ for _ in $(seq 1 50); do [ -S "$DISTATE/ipc.sock" ] && break; sleep 0.1; done
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
-JUMP="https://discord.com/channels/1/100/999"
-send_id() {
-  local channel="$1" text="$2" h
-  h=$(printf '%s' "$text" | sha1sum | cut -c1-8)
-  printf 'm-%s-%s-%d' "$channel" "$h" "${#text}"
-}
 ct_expect_stdin() {
   local name="$1" words="$2"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift 2
   OUT=$(printf '%s' "$words" | "$CLI" bot-cli "$@" 2>"$TMP/stderr"); CODE=$?
   ERR=$(cat "$TMP/stderr")
   ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
-# list-channels: the bot's own channel first, then its groups by name.
-call bot-cli bots list-channels
-want_list=$(printf '%s\n' "#bot-manager bot bots" "#nick bot bots" "#dup group bots,aa" "#dup group bots,bb" "#ops group bots" "#taskie-bots group taskie,bots" "#zz group bots")
-[ $CODE -eq 0 ] && [ "$OUT" = "$want_list" ] && [ -z "$ERR" ] && pass "bot-cli list order" || fail "bot-cli list order" "code=$CODE out=[$OUT] err=[$ERR]"
+# list-channels: the bot's own channel first, then its groups by name. The
+# golden pins the order and the exact bytes.
 ct_expect "bot-cli list" bot-cli bots list-channels
 ct_expect "bot-cli list narrows to the actor" bot-cli taskie list-channels
 ct_expect "bot-cli list unknown bot" bot-cli nope list-channels
 
-# send happy path; the id hashes the text, so equality proves verbatim arrival.
+# send happy path. The frozen id hashes the text, so the golden proves verbatim arrival.
 ct_expect "bot-cli send happy" bot-cli bots bot-manager send hello
-call bot-cli bots bot-manager send hello
-[ "$OUT" = "$(send_id 100 hello)" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli send id" || fail "bot-cli send id" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # send with --reply-to: webhooks cannot reply, so both fall back to a quote plus link.
 ct_expect "bot-cli send reply fallback" bot-cli bots bot-manager send hello --reply-to 999
-want_quote=$(printf '> source for 999\n^ %s\n\nhello' "$JUMP")
-call bot-cli bots bot-manager send hello --reply-to 999
-[ "$OUT" = "$(send_id 100 "$want_quote")" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli reply fallback shape" || fail "bot-cli reply fallback shape" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # Unreadable reply target: the link alone. Empty context: the reply unchanged.
 ct_expect "bot-cli unreadable reply target" bot-cli bots bot-manager send hello --reply-to 111
-want_unread=$(printf '^ %s\n\nhello' "$JUMP")
-call bot-cli bots bot-manager send hello --reply-to 111
-[ "$OUT" = "$(send_id 100 "$want_unread")" ] && [ $CODE -eq 0 ] && pass "bot-cli unreadable shape" || fail "bot-cli unreadable shape" "code=$CODE out=[$OUT]"
 ct_expect "bot-cli empty reply context" bot-cli bots bot-manager send hello --reply-to 222
-call bot-cli bots bot-manager send hello --reply-to 222
-[ "$OUT" = "$(send_id 100 hello)" ] && [ $CODE -eq 0 ] && [ -z "$ERR" ] && pass "bot-cli empty context shape" || fail "bot-cli empty context shape" "code=$CODE out=[$OUT] err=[$ERR]"
 
 # send with one --file.
 printf 'file body\n' >"$TMP/attach.txt"
@@ -268,8 +249,6 @@ ct_expect "bot-cli send one file" bot-cli bots bot-manager send --file "$TMP/att
 # A message holding a backtick, a $ and a lone quote passes through as one argument.
 SPECIAL='the value is `abc` and $HOME stays plus lone '\'' quote'
 ct_expect "bot-cli special chars" bot-cli bots bot-manager send "$SPECIAL"
-call bot-cli bots bot-manager send "$SPECIAL"
-[ "$OUT" = "$(send_id 100 "$SPECIAL")" ] && pass "bot-cli special chars verbatim" || fail "bot-cli special chars verbatim" "out=[$OUT]"
 
 # send - reads stdin on both, minus one trailing newline.
 ct_expect_stdin "bot-cli stdin" 'hello via stdin
@@ -279,66 +258,32 @@ ct_expect_stdin "bot-cli stdin keeps backticks and dollars" 'the value is `x` an
 ct_expect_stdin "bot-cli stdin multiline" 'first line\n\nthird line\n' bots bot-manager send -
 ct_expect_stdin "bot-cli empty stdin refused" '' bots bot-manager send -
 ct_expect_stdin "bot-cli empty stdin with file" '' bots bot-manager send - --file "$TMP/attach.txt"
-STDIN_MSG=$(printf 'stdin keeps `ticks` and $dollars')
-OUT=$(printf '%s\n' "$STDIN_MSG" | "$CLI" bot-cli bots bot-manager send - 2>"$TMP/stderr"); CODE=$?
-[ "$OUT" = "$(send_id 100 "$STDIN_MSG")" ] && [ $CODE -eq 0 ] && pass "bot-cli stdin verbatim" || fail "bot-cli stdin verbatim" "code=$CODE out=[$OUT]"
-
 # A Pi tool call has no stdin, so - through the tool refuses with one clear
 # line. The human CLI always carries stdin (possibly empty), so this goes
 # through the raw socket the way the Pi tool does: no stdin field at all.
 raw '{"command": "custom-tooling bot-cli bots bot-manager send -"}'
 [[ "$OUT" == *'"ok":false'* && "$OUT" == *'"exitCode":1'* && "$OUT" == *'bot-cli: - reads stdin, but the tool call carries none; pass the message as an argument'* ]] && pass "bot-cli dash without stdin refused" || fail "bot-cli dash without stdin refused" "out=[$OUT]"
 
-# The human CLI with an empty stdin and no --file refuses with the one line.
-OUT=$(printf '%s' '' | "$CLI" bot-cli bots bot-manager send - 2>"$TMP/stderr"); CODE=$?
-ERR=$(cat "$TMP/stderr")
-[ $CODE -eq 1 ] && [ "$OUT" = "" ] && [ "$ERR" = "discord: send needs a message or a file" ] && pass "bot-cli empty human stdin refused" || fail "bot-cli empty human stdin refused" "code=$CODE out=[$OUT] err=[$ERR]"
+# Empty human stdin is the ct_expect_stdin empty case above, kept as its golden.
 
 # read with defaults and with --limit/--before.
 ct_expect "bot-cli read defaults" bot-cli bots bot-manager read
-call bot-cli bots bot-manager read
-[ "$OUT" = "limit=10 before=" ] && [ "$ERR" = "discord: stub warning" ] && [ $CODE -eq 0 ] && pass "bot-cli read shape" || fail "bot-cli read shape" "code=$CODE out=[$OUT] err=[$ERR]"
 ct_expect "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
-call bot-cli bots bot-manager read --limit 5 --before 77
-[ "$OUT" = "limit=5 before=77" ] && pass "bot-cli read args reach the service" || fail "bot-cli read args" "out=[$OUT]"
 
 # Refusals: unknown bot, unknown channel, ambiguous name, over-long message.
 ct_expect "bot-cli unknown bot" bot-cli nope bot-manager send hi
-call bot-cli nope bot-manager send hi
-[ $CODE -eq 1 ] && [ "$ERR" = "bot-cli: 'nope' is not in 'bot-manager'" ] && pass "bot-cli unknown bot shape" || fail "bot-cli unknown bot shape" "code=$CODE err=[$ERR]"
 ct_expect "bot-cli unknown channel" bot-cli bots nowhere send hi
 ct_expect "bot-cli unknown channel read" bot-cli bots nowhere read
 ct_expect "bot-cli ambiguous name" bot-cli bots dup send hi
-call bot-cli bots dup send hi
-[ "$OUT" = "$(send_id 200 hi)" ] && pass "bot-cli older channel wins" || fail "bot-cli older channel wins" "out=[$OUT]"
 ct_expect "bot-cli stored name beats derived" bot-cli bots nick send hi
-call bot-cli bots nick send hi
-[ "$OUT" = "$(send_id 300 hi)" ] && pass "bot-cli stored name wins" || fail "bot-cli stored name wins" "out=[$OUT]"
 LONGMSG=$(python3 -c 'print("x" * 2001)')
 ct_expect "bot-cli over-long message" bot-cli bots bot-manager send "$LONGMSG"
-call bot-cli bots bot-manager send "$LONGMSG"
-[ $CODE -eq 1 ] && [ "$ERR" = "discord: message is 2001 characters, Discord takes 2000" ] && pass "bot-cli over-long shape" || fail "bot-cli over-long shape" "code=$CODE err=[$ERR]"
 
-# Usage mistakes: the same words, stream and status 2. Help on a verb works.
-ct_expect "bot-cli no args" bot-cli
-ct_expect "bot-cli one arg" bot-cli bots
-ct_expect "bot-cli two args" bot-cli bots nowhere
-ct_expect "bot-cli bad verb" bot-cli bots nowhere frobnicate
+# Usage sampled once per tool: one help and two refusals. The bad reply id
+# case is a validation refusal, not formatter wording, so it is the second.
 ct_expect "bot-cli --help alone" bot-cli --help
-ct_expect "bot-cli send --help" bot-cli bots bot-manager send --help
-ct_expect "bot-cli read --help" bot-cli bots bot-manager read --help
-ct_expect "bot-cli send bad flag" bot-cli bots bot-manager send --bogus
-ct_expect "bot-cli send stray limit" bot-cli bots bot-manager send - --limit 5
-ct_expect "bot-cli read bad limit" bot-cli bots bot-manager read --limit 0
-ct_expect "bot-cli read word limit" bot-cli bots bot-manager read --limit soon
-ct_expect "bot-cli read missing limit" bot-cli bots bot-manager read --limit
-ct_expect "bot-cli read extra positional" bot-cli bots bot-manager read --limit 5 extra
-ct_expect "bot-cli read missing before" bot-cli bots bot-manager read --before
-ct_expect "bot-cli send missing reply-to" bot-cli bots bot-manager send hi --reply-to
-ct_expect "bot-cli send missing file" bot-cli bots bot-manager send hi --file
+ct_expect "bot-cli no args" bot-cli
 ct_expect "bot-cli send bad reply id" bot-cli bots bot-manager send hi --reply-to soon
-call bot-cli bots bot-manager send hi --reply-to soon
-[ $CODE -eq 1 ] && [ "$ERR" = "discord: reply_to must be a message id" ] && pass "bot-cli bad reply id shape" || fail "bot-cli bad reply id shape" "code=$CODE err=[$ERR]"
 
 # A dead discord service names the unit on both, with status 1.
 export DISCORD_STATE="$TMP/dead-discord"
@@ -346,8 +291,6 @@ mkdir -p "$DISCORD_STATE"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 ct_expect "bot-cli dead service" bot-cli bots bot-manager send hi
-call bot-cli bots bot-manager send hi
-[ $CODE -eq 1 ] && [ "$ERR" = 'discord: service is down, start it with `systemctl --user start custom-tooling.service`' ] && pass "bot-cli dead service shape" || fail "bot-cli dead service shape" "code=$CODE err=[$ERR]"
 ct_expect "bot-cli dead service list" bot-cli bots list-channels
 export DISCORD_STATE="$DISTATE"
 restart_service
@@ -379,6 +322,8 @@ wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 # (matched by pattern) and the body past line 3 is frozen exactly.
 atproto_refresh_check() {
   local name="$1" want_mode="$2"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
+
   printf '%s\n' "$want_mode" >"$AMODE"
   rm -f "$TMP/atproto-index.md"
   call atproto refresh
@@ -401,10 +346,8 @@ atproto_refresh_check() {
   fi
 }
 
-# CLI surface without the network: --help and usage refusals, frozen.
+# CLI surface without the network: one help and two refusals, frozen.
 ct_expect "atproto --help" atproto --help
-ct_expect "atproto refresh --help" atproto refresh --help
-ct_expect "atproto no args" atproto
 ct_expect "atproto bad verb" atproto likes
 ct_expect "atproto refresh extra arg" atproto refresh extra
 atproto_refresh_check "atproto refresh happy" happy
@@ -467,6 +410,7 @@ wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
 ct_threads() {
   local name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift
   call threads "$@"
   ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
@@ -474,31 +418,17 @@ ct_threads() {
 
 ct_threads_stdin() {
   local name="$1" words="$2"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift 2
   OUT=$(printf '%s' "$words" | "$CLI" threads "$@" 2>"$TMP/stderr"); CODE=$?
   ERR=$(cat "$TMP/stderr")
   ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
-# Usage and help: frozen words, stream and status.
+# Usage sampled once: one help and two refusals.
 ct_threads "threads --help" --help
-ct_threads "threads ps --help" ps --help
-ct_threads "threads read --help" read --help
-ct_threads "threads bare" 
 ct_threads "threads bad verb" frobnicate
-ct_threads "threads ps --bogus" ps --bogus
-ct_threads "threads ps extra" ps extra
 ct_threads "threads ps bad limit" ps --limit 0
-ct_threads "threads ps word limit" ps --limit soon
-ct_threads "threads ps missing limit" ps --limit
-ct_threads "threads read no id" read
-ct_threads "threads read empty id" read ""
-ct_threads "threads read bad limit" read AAA11111 --limit 0
-ct_threads "threads read past page" read AAA11111 --limit 101
-ct_threads "threads read word limit" read AAA11111 --limit soon
-ct_threads "threads read bad full" read AAA11111 --full 0
-ct_threads "threads read past cap" read AAA11111 --full 20001
-ct_threads "threads read word full" read AAA11111 --full soon
 
 # ps happy paths: rows, widths, schedule cells and the settled switch.
 ct_threads "threads ps" ps

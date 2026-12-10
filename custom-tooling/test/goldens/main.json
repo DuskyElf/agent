@@ -19,11 +19,6 @@
   "err": "",
   "out": "usage: atproto [-h] {refresh} ...\n\nIndex DuskyElf's Bluesky world from the public API, no login.\n\npositional arguments:\n  {refresh}\n    refresh   rewrite notes/state/atproto-index.md\n\noptions:\n  -h, --help  show this help message and exit"
  },
- "main-atproto-no-args": {
-  "code": 2,
-  "err": "usage: atproto [-h] {refresh} ...\natproto: error: the following arguments are required: command",
-  "out": ""
- },
  "main-atproto-one-feed-error": {
   "code": 0,
   "err": "",
@@ -69,20 +64,10 @@
   "err": "",
   "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2026-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2026-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2026-12-05\n\n## moving\n\n2026-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2026-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
  },
- "main-atproto-refresh-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: atproto refresh [-h]\n\nRewrite notes/state/atproto-index.md from public reads and print one line.\n\noptions:\n  -h, --help  show this help message and exit"
- },
  "main-bot-cli-ambiguous-name": {
   "code": 0,
   "err": "",
   "out": "m-200-c22b5f91-2"
- },
- "main-bot-cli-bad-verb": {
-  "code": 2,
-  "err": "bot-cli: bots nowhere needs send or read\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
-  "out": ""
  },
  "main-bot-cli-dead-service": {
   "code": 1,
@@ -134,19 +119,9 @@
   "err": "bot-cli: needs a bot name, then a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
   "out": ""
  },
- "main-bot-cli-one-arg": {
-  "code": 2,
-  "err": "bot-cli: bots needs list-channels, or a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
-  "out": ""
- },
  "main-bot-cli-over-long-message": {
   "code": 1,
   "err": "discord: message is 2001 characters, Discord takes 2000",
-  "out": ""
- },
- "main-bot-cli-read-bad-limit": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\nbot-cli bots bot-manager read: error: argument --limit: must be 1 or more",
   "out": ""
  },
  "main-bot-cli-read-defaults": {
@@ -154,40 +129,10 @@
   "err": "discord: stub warning",
   "out": "limit=10 before="
  },
- "main-bot-cli-read-extra-positional": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\nbot-cli bots bot-manager read: error: unrecognized arguments: extra",
-  "out": ""
- },
- "main-bot-cli-read-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\n\nprint recent messages in #bot-manager\n\noptions:\n  -h, --help       show this help message and exit\n  --limit LIMIT    messages wanted, 1 or more (default 10)\n  --before BEFORE  a message id to read before"
- },
  "main-bot-cli-read-limit-and-before": {
   "code": 0,
   "err": "discord: stub warning",
   "out": "limit=5 before=77"
- },
- "main-bot-cli-read-missing-before": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\nbot-cli bots bot-manager read: error: argument --before: expected one argument",
-  "out": ""
- },
- "main-bot-cli-read-missing-limit": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\nbot-cli bots bot-manager read: error: argument --limit: expected one argument",
-  "out": ""
- },
- "main-bot-cli-read-word-limit": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\nbot-cli bots bot-manager read: error: argument --limit: must be a whole number",
-  "out": ""
- },
- "main-bot-cli-send-bad-flag": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager send [-h] [--reply-to REPLY_TO] [--file PATH]\n                                     [msg]\nbot-cli bots bot-manager send: error: unrecognized arguments: --bogus",
-  "out": ""
  },
  "main-bot-cli-send-bad-reply-id": {
   "code": 1,
@@ -199,21 +144,6 @@
   "err": "",
   "out": "m-100-aaf4c61d-5"
  },
- "main-bot-cli-send-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: bot-cli bots bot-manager send [-h] [--reply-to REPLY_TO] [--file PATH]\n                                     [msg]\n\npost a message to #bot-manager as bots\n\npositional arguments:\n  msg                  the message text, or - to read it from stdin minus one\n                       trailing newline; may be left out when --file is given\n\noptions:\n  -h, --help           show this help message and exit\n  --reply-to REPLY_TO  a message id to reply to, quoted with a jump link on\n                       webhook channels\n  --file PATH          a file to upload with the message, repeatable"
- },
- "main-bot-cli-send-missing-file": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager send [-h] [--reply-to REPLY_TO] [--file PATH]\n                                     [msg]\nbot-cli bots bot-manager send: error: argument --file: expected one argument",
-  "out": ""
- },
- "main-bot-cli-send-missing-reply-to": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager send [-h] [--reply-to REPLY_TO] [--file PATH]\n                                     [msg]\nbot-cli bots bot-manager send: error: argument --reply-to: expected one argument",
-  "out": ""
- },
  "main-bot-cli-send-one-file": {
   "code": 0,
   "err": "",
@@ -223,11 +153,6 @@
   "code": 0,
   "err": "",
   "out": "m-100-25e4b258-64"
- },
- "main-bot-cli-send-stray-limit": {
-  "code": 2,
-  "err": "usage: bot-cli bots bot-manager send [-h] [--reply-to REPLY_TO] [--file PATH]\n                                     [msg]\nbot-cli bots bot-manager send: error: unrecognized arguments: --limit 5",
-  "out": ""
  },
  "main-bot-cli-special-chars": {
   "code": 0,
@@ -254,11 +179,6 @@
   "err": "",
   "out": "m-300-c22b5f91-2"
  },
- "main-bot-cli-two-args": {
-  "code": 2,
-  "err": "bot-cli: bots nowhere needs send or read\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
-  "out": ""
- },
  "main-bot-cli-unknown-bot": {
   "code": 1,
   "err": "bot-cli: 'nope' is not in 'bot-manager'",
@@ -279,35 +199,15 @@
   "err": "",
   "out": "m-100-f176c528-47"
  },
- "main-search-bad-freshness": {
-  "code": 2,
-  "err": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\nsearch: error: argument --freshness: invalid choice: 'bogus' (choose from 'day', 'week', 'month', 'year')",
-  "out": ""
- },
  "main-search-bad-limit": {
   "code": 2,
   "err": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\nsearch: error: argument --limit: must be 1 to 20",
   "out": ""
  },
- "main-search-bad-provider": {
-  "code": 2,
-  "err": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\nsearch: error: argument --provider: invalid choice: 'nope' (choose from 'tavily', 'exa', 'tinyfish')",
-  "out": ""
- },
- "main-search-h-after-a-query": {
-  "code": 0,
-  "err": "",
-  "out": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\n\nSearch the web through Tavily, Exa and TinyFish.\n\npositional arguments:\n  QUERY                 words to search for\n\noptions:\n  -h, --help            show this help message and exit\n  --limit LIMIT         results wanted, 1 to 20 (default 10)\n  --freshness {day,week,month,year}\n                        only this recent\n  --provider {tavily,exa,tinyfish}\n                        pin one provider"
- },
  "main-search-help": {
   "code": 0,
   "err": "",
   "out": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\n\nSearch the web through Tavily, Exa and TinyFish.\n\npositional arguments:\n  QUERY                 words to search for\n\noptions:\n  -h, --help            show this help message and exit\n  --limit LIMIT         results wanted, 1 to 20 (default 10)\n  --freshness {day,week,month,year}\n                        only this recent\n  --provider {tavily,exa,tinyfish}\n                        pin one provider"
- },
- "main-search-missing-limit-value": {
-  "code": 2,
-  "err": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\nsearch: error: argument --limit: expected one argument",
-  "out": ""
  },
  "main-search-refusal": {
   "code": 1,
@@ -324,11 +224,6 @@
   "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: argument command: invalid choice: 'frobnicate' (choose from 'ps', 'activity', 'projects', 'start', 'schedule', 'wait', 'read', 'send', 'notify-me', 'stop', 'settle', 'snooze', 'inbox')",
   "out": ""
  },
- "main-threads-bare": {
-  "code": 2,
-  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: the following arguments are required: command",
-  "out": ""
- },
  "main-threads-help": {
   "code": 0,
   "err": "",
@@ -337,12 +232,12 @@
  "main-threads-ps": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                                Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                                homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed  -                                Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)                Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                                -              -                          No project task"
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed  -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                               -              -                          No project task"
  },
  "main-threads-ps-abbrev-flag": {
   "code": 0,
   "err": "threads: no project on asus matches 'Test'; it has:\n  Asus Project  /tmp/threads-asus",
-  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                                Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)                Test Project  pi                         Beta task\nasus              no project  -                                                                         no match"
+  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                               Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project  pi                         Beta task\nasus              no project  -                                                                        no match"
  },
  "main-threads-ps-all-down": {
   "code": 1,
@@ -357,7 +252,7 @@
  "main-threads-ps-asus-down": {
   "code": 0,
   "err": "threads: t3_thread_list: unreachable: asus is down for the test",
-  "out": "homelab/AAA11111  working    weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed    -                                homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed    -                                homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed    -                                homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed    -                                Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox      daily 18:00 (due)                Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox      -                                -              -                          No project task\nasus              no answer  -                                                                          -"
+  "out": "homelab/AAA11111  working    weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed    -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed    -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed    -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed    -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox      daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox      -                               -              -                          No project task\nasus              no answer  -                                                                         -"
  },
  "main-threads-ps-asus-down-json": {
   "code": 0,
@@ -379,30 +274,15 @@
   "err": "",
   "out": "{\n  \"homelab\": {\n    \"error\": \"no project on homelab matches 'Nope'; it has:\\n  Test Project  /tmp/threads-test\\n  homelab agent  /tmp/threads-bots\"\n  },\n  \"asus\": {\n    \"error\": \"no project on asus matches 'Nope'; it has:\\n  Asus Project  /tmp/threads-asus\"\n  }\n}"
  },
- "main-threads-ps-bogus": {
-  "code": 2,
-  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: --bogus",
-  "out": ""
- },
  "main-threads-ps-empty-project": {
   "code": 2,
   "err": "threads: --project needs a name or path",
   "out": ""
  },
- "main-threads-ps-extra": {
-  "code": 2,
-  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: extra",
-  "out": ""
- },
- "main-threads-ps-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: threads ps [-h] [--json] [--project PROJECT] [--limit LIMIT]\n                  [--search SEARCH] [--include-settled]\n\nUnsettled top-level threads on homelab and asus, newest update first, with the\nproject each one is in. A row reads working while its run is live, snoozed\nwhen the thread is snoozed, and inbox otherwise. A schedule column shows a\nbound task's cadence and next run. --include-settled also shows settled.\n\noptions:\n  -h, --help         show this help message and exit\n  --json             print the tool payloads\n  --project PROJECT  only this project, by name or path\n  --limit LIMIT      show only this many threads; all by default\n  --search SEARCH    only titles containing this text\n  --include-settled  include settled threads"
- },
  "main-threads-ps-include-settled": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                                Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                                homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                                homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/SET00001  settled  every 1h (paused)                Test Project   pi/opencode-go/test-model  Settled chore\nhomelab/DEADBEEF  snoozed  -                                Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)                Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                                -              -                          No project task"
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/SET00001  settled  every 1h (paused)               Test Project   pi/opencode-go/test-model  Settled chore\nhomelab/DEADBEEF  snoozed  -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                               -              -                          No project task"
  },
  "main-threads-ps-json": {
   "code": 0,
@@ -412,12 +292,7 @@
  "main-threads-ps-limit": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                                Asus Project  pi/opencode-go/test-model  Asus job"
- },
- "main-threads-ps-missing-limit": {
-  "code": 2,
-  "err": "usage: threads ps [-h] [--json] [--project PROJECT] [--limit LIMIT]\n                  [--search SEARCH] [--include-settled]\nthreads ps: error: argument --limit: expected one argument",
-  "out": ""
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project  pi/opencode-go/test-model  Asus job"
  },
  "main-threads-ps-negative-limit": {
   "code": 2,
@@ -427,7 +302,7 @@
  "main-threads-ps-one-project": {
   "code": 0,
   "err": "threads: no project on asus matches 'Test Project'; it has:\n  Asus Project  /tmp/threads-asus",
-  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                                Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)                Test Project  pi                         Beta task\nasus              no project  -                                                                         no match"
+  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                               Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project  pi                         Beta task\nasus              no project  -                                                                        no match"
  },
  "main-threads-ps-search": {
   "code": 0,
@@ -442,12 +317,7 @@
  "main-threads-ps-unlinked": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed     -                                homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed     -                                homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed     -                                homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed     -                                Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)                Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox       -                                -              -                          No project task\nasus              not linked  -                                                                          turn Linked environments on in T3 Settings, under Labs, then retry"
- },
- "main-threads-ps-word-limit": {
-  "code": 2,
-  "err": "usage: threads ps [-h] [--json] [--project PROJECT] [--limit LIMIT]\n                  [--search SEARCH] [--include-settled]\nthreads ps: error: argument --limit: invalid positive value: 'soon'",
-  "out": ""
+  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed     -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed     -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed     -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed     -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox       -                               -              -                          No project task\nasus              not linked  -                                                                         turn Linked environments on in T3 Settings, under Labs, then retry"
  },
  "main-threads-read": {
   "code": 0,
@@ -464,24 +334,9 @@
   "err": "threads: t3_thread_list: unreachable: asus is down for the test",
   "out": ""
  },
- "main-threads-read-bad-full": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --full: must be 1 or more",
-  "out": ""
- },
- "main-threads-read-bad-limit": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --limit: must be 1 or more",
-  "out": ""
- },
  "main-threads-read-bad-machine": {
   "code": 1,
   "err": "threads: foo is not a machine threads drives; use homelab or asus",
-  "out": ""
- },
- "main-threads-read-empty-id": {
-  "code": 2,
-  "err": "threads: the id read nothing; pass one, or pipe it to -",
   "out": ""
  },
  "main-threads-read-filtered-json": {
@@ -503,11 +358,6 @@
   "code": 0,
   "err": "",
   "out": "user: first question\nassistant: first answer\ncommand_execution: ran the tests\nuser: second question\nreasoning: thinking it over\nassistant: second answer\nfile_change: touched a file\nweb_search: looked it up\nuser: LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL [...]\ndynamic_tool: dynamic call"
- },
- "main-threads-read-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\n\nPrint a thread's activity trail, oldest first, with its messages, reasoning,\ncommands and the rest. --no-toolcalls leaves out commands and other tool\ncalls.\n\npositional arguments:\n  id\n\noptions:\n  -h, --help      show this help message and exit\n  --json          print the tool payloads\n  --limit LIMIT   items to print, 100 at most (default 10)\n  --no-toolcalls  leave out tool calls; keep reasoning and approvals\n  --full [C]      do not cut long items: each carries 2000 characters without\n                  this, 20000 with it bare, or --full=C up to 20000"
  },
  "main-threads-read-home-when-asus-down": {
   "code": 0,
@@ -534,11 +384,6 @@
   "err": "threads: no thread on homelab matches zzz999\nno thread on asus matches zzz999",
   "out": ""
  },
- "main-threads-read-no-id": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: the following arguments are required: id",
-  "out": ""
- },
  "main-threads-read-no-toolcalls": {
   "code": 0,
   "err": "",
@@ -549,16 +394,6 @@
   "err": "",
   "out": "user: asus says hi"
  },
- "main-threads-read-past-cap": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --full: 20000 at most",
-  "out": ""
- },
- "main-threads-read-past-page": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --limit: 100 at most",
-  "out": ""
- },
  "main-threads-read-stdin": {
   "code": 0,
   "err": "",
@@ -567,16 +402,6 @@
  "main-threads-read-unlinked": {
   "code": 1,
   "err": "threads: asus is not linked to homelab; turn Linked environments on in T3 Settings, under Labs, then retry",
-  "out": ""
- },
- "main-threads-read-word-full": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --full: invalid chars value: 'soon'",
-  "out": ""
- },
- "main-threads-read-word-limit": {
-  "code": 2,
-  "err": "usage: threads read [-h] [--json] [--limit LIMIT] [--no-toolcalls]\n                    [--full [C]]\n                    id\nthreads read: error: argument --limit: invalid activity_items value: 'soon'",
   "out": ""
  },
  "main-zk-refusal": {

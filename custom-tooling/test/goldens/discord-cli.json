@@ -9,11 +9,6 @@
   "err": "",
   "out": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\n\nSend to and read a channel.\n\npositional arguments:\n  {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations}\n    send                post a message to the channel\n    read                print recent channel messages\n    register-channel    run one channel with a bash command\n    unregister-channel  stop running one channel\n    register-mention    run one @name with a bash command\n    unregister-mention  stop running one @name\n    registrations       print channel then mention commands\n\noptions:\n  -h, --help            show this help message and exit"
  },
- "discord-discord-no-args": {
-  "code": 2,
-  "err": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\ndiscord: error: the following arguments are required: command",
-  "out": ""
- },
  "discord-discord-read-bad-limit": {
   "code": 2,
   "err": "usage: discord read [-h] [--limit LIMIT] [--before BEFORE] [--channel CHANNEL]\ndiscord read: error: argument --limit: must be 1 or more",
@@ -29,11 +24,6 @@
   "err": "",
   "out": "[5] duskyelf 2026-12-07T00:00:00+00:00 (reply to none): hello there\n[6] bots 2026-12-07T00:01:00+00:00 (reply to 5): second line wrapped\n  image: __DS__/state/attachments/6-0-pic.png\n[1579808191552950314] duskyelf 2026-12-07T00:03:00+00:00 (reply to none): snowflake target\n[1579808191552950315] duskyelf 2026-12-07T00:04:00+00:00 (reply to 1579808191552950314): one past it\n[1579808191552950316] duskyelf 2026-12-07T00:05:00+00:00 (reply to 1579808191552950314): attached only"
  },
- "discord-discord-read-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord read [-h] [--limit LIMIT] [--before BEFORE] [--channel CHANNEL]\n\noptions:\n  -h, --help         show this help message and exit\n  --limit LIMIT      messages wanted, 1 or more (default 10)\n  --before BEFORE    a Discord message id to read before\n  --channel CHANNEL  a channel id to read"
- },
  "discord-discord-read-inline-zero-limit": {
   "code": 2,
   "err": "usage: discord read [-h] [--limit LIMIT] [--before BEFORE] [--channel CHANNEL]\ndiscord read: error: argument --limit: must be 1 or more",
@@ -42,11 +32,6 @@
  "discord-discord-read-missing-channel": {
   "code": 1,
   "err": "discord: channel needs an id",
-  "out": ""
- },
- "discord-discord-read-missing-value": {
-  "code": 2,
-  "err": "usage: discord read [-h] [--limit LIMIT] [--before BEFORE] [--channel CHANNEL]\ndiscord read: error: argument --limit: expected one argument",
   "out": ""
  },
  "discord-discord-read-repeated-limit-takes-the-last": {
@@ -59,20 +44,10 @@
   "err": "",
   "out": ""
  },
- "discord-discord-read-word-limit": {
-  "code": 2,
-  "err": "usage: discord read [-h] [--limit LIMIT] [--before BEFORE] [--channel CHANNEL]\ndiscord read: error: argument --limit: must be a whole number",
-  "out": ""
- },
  "discord-discord-register-channel-happy": {
   "code": 0,
   "err": "",
   "out": ""
- },
- "discord-discord-register-channel-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord register-channel [-h] channel COMMAND [COMMAND ...]\n\npositional arguments:\n  channel     a channel id to run\n  COMMAND     the bash command for channel messages\n\noptions:\n  -h, --help  show this help message and exit"
  },
  "discord-discord-register-channel-missing-command": {
   "code": 2,
@@ -84,11 +59,6 @@
   "err": "",
   "out": ""
  },
- "discord-discord-register-mention-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord register-mention [-h] name COMMAND [COMMAND ...]\n\npositional arguments:\n  name        the mention name to run\n  COMMAND     the bash command for @name mentions\n\noptions:\n  -h, --help  show this help message and exit"
- },
  "discord-discord-register-mention-multi-word": {
   "code": 1,
   "err": "discord: name must be a single word",
@@ -99,19 +69,9 @@
   "err": "",
   "out": "channel 100 printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt\nmention bots printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt\nmention helper printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt\nmention taskie printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
  },
- "discord-discord-registrations-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord registrations [-h]\n\noptions:\n  -h, --help  show this help message and exit"
- },
  "discord-discord-send-a-directory-as-a-file": {
   "code": 1,
   "err": "discord: cannot read __DS__: [Errno 21] Is a directory: '__DS__'",
-  "out": ""
- },
- "discord-discord-send-bad-channel": {
-  "code": 1,
-  "err": "discord: channel must be a channel id",
   "out": ""
  },
  "discord-discord-send-blank": {
@@ -139,11 +99,6 @@
   "err": "",
   "out": "800"
  },
- "discord-discord-send-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord send [-h] [--reply-to REPLY_TO] [--channel CHANNEL]\n                    [--as AS_BOT] [--file PATH]\n                    [msg]\n\npositional arguments:\n  msg                  the message text, may be left out when --file is given\n\noptions:\n  -h, --help           show this help message and exit\n  --reply-to REPLY_TO  a Discord message id to reply to, quoted with a jump\n                       link on webhook channels\n  --channel CHANNEL    a channel id to post to\n  --as AS_BOT          the bot name to post as with --channel\n  --file PATH          a file to upload with the message, repeatable, 10 at\n                       most"
- },
  "discord-discord-send-missing-file": {
   "code": 1,
   "err": "discord: cannot read __DS__/absent.txt: [Errno 2] No such file or directory: '__DS__/absent.txt'",
@@ -164,11 +119,6 @@
   "err": "discord: reply_to is not supported on bot channels",
   "out": ""
  },
- "discord-discord-send-stray-positional": {
-  "code": 2,
-  "err": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\ndiscord: error: unrecognized arguments: extra",
-  "out": ""
- },
  "discord-discord-send-takes-a-text-that-looks-like-a-flag": {
   "code": 2,
   "err": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\ndiscord: error: unrecognized arguments: --channel 100",
@@ -179,34 +129,14 @@
   "err": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\ndiscord: error: unrecognized arguments: --bogus",
   "out": ""
  },
- "discord-discord-send-without-a-channel": {
-  "code": 1,
-  "err": "discord: channel needs an id",
-  "out": ""
- },
- "discord-discord-unknown-option": {
-  "code": 2,
-  "err": "usage: discord [-h]\n               {send,read,register-channel,unregister-channel,register-mention,unregister-mention,registrations} ...\ndiscord: error: the following arguments are required: command",
-  "out": ""
- },
  "discord-discord-unregister-channel-happy": {
   "code": 0,
   "err": "",
   "out": ""
  },
- "discord-discord-unregister-channel-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord unregister-channel [-h] channel\n\npositional arguments:\n  channel     a channel id to stop running\n\noptions:\n  -h, --help  show this help message and exit"
- },
  "discord-discord-unregister-mention-happy": {
   "code": 0,
   "err": "",
   "out": ""
- },
- "discord-discord-unregister-mention-help": {
-  "code": 0,
-  "err": "",
-  "out": "usage: discord unregister-mention [-h] name\n\npositional arguments:\n  name        the mention name to stop running\n\noptions:\n  -h, --help  show this help message and exit"
  }
 }

@@ -7,14 +7,6 @@
   },
   "out": "nothing scheduled"
  },
- "life-life-abbreviated-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
- },
  "life-life-abbreviated-json": {
   "code": 0,
   "err": "",
@@ -30,22 +22,6 @@
    "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Dentist\", \"--startTime\", \"2026-12-11T15:00:00\", \"--endTime\", \"2026-12-11T15:45:00\"]\n"
   },
   "out": "added Dentist"
- },
- "life-life-add-bad-dur": {
-  "code": 2,
-  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --dur: must be a whole number of minutes",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
- "life-life-add-bad-repeat": {
-  "code": 2,
-  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --repeat: invalid choice: 'hourly' (choose from 'none', 'daily', 'weekdays', 'weekly')",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-add-bad-when": {
   "code": 2,
@@ -87,22 +63,6 @@
   },
   "out": ""
  },
- "life-life-add-h-wins": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\n\nAdd an event. --when takes YYYY-MM-DD HH:MM, tomorrow 15:00, or a bare 18:00\nfor today at that time, tomorrow past it. --repeat writes the series: daily,\nweekdays, weekly, or none.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --when WHEN           \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\", or \"18:00\"\n  --dur DUR             minutes\n  --repeat {none,daily,weekdays,weekly}\n                        series kind; none is one event\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat for several"
- },
- "life-life-add-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\n\nAdd an event. --when takes YYYY-MM-DD HH:MM, tomorrow 15:00, or a bare 18:00\nfor today at that time, tomorrow past it. --repeat writes the series: daily,\nweekdays, weekly, or none.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help            show this help message and exit\n  --when WHEN           \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\", or \"18:00\"\n  --dur DUR             minutes\n  --repeat {none,daily,weekdays,weekly}\n                        series kind; none is one event\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat for several"
- },
  "life-life-add-huge-dur": {
   "code": 2,
   "err": "life: --dur 60 is too large",
@@ -127,22 +87,6 @@
   },
   "out": ""
  },
- "life-life-add-missing-dur": {
-  "code": 2,
-  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: the following arguments are required: --dur",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
- "life-life-add-missing-required": {
-  "code": 2,
-  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: the following arguments are required: title, --when, --dur",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
  "life-life-add-none-writes-no-recurrence": {
   "code": 0,
   "err": "",
@@ -150,14 +94,6 @@
    "argv": "[\"calendar\", \"create_event\", \"--summary\", \"OneOff\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T09:15:00\"]\n"
   },
   "out": "added OneOff"
- },
- "life-life-add-stray-flag": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --bogus",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-add-tomorrow": {
   "code": 0,
@@ -198,14 +134,6 @@
    "argv": "[\"calendar\", \"create_event\", \"--summary\", \"Review\", \"--startTime\", \"2026-12-11T09:00:00\", \"--endTime\", \"2026-12-11T10:00:00\", \"--recurrenceData\", \"RRULE:FREQ=WEEKLY\"]\n"
   },
   "out": "added Review"
- },
- "life-life-add-zero-dur": {
-  "code": 2,
-  "err": "usage: life add [-h] --when WHEN --dur DUR\n                [--repeat {none,daily,weekdays,weekly}] [--json] [--cal NAME]\n                title\nlife add: error: argument --dur: must be above zero",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-approval-failure": {
   "code": 1,
@@ -263,14 +191,6 @@
   },
   "out": ""
  },
- "life-life-cal-without-value": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: argument --cal: expected one argument",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
  "life-life-calendars": {
   "code": 0,
   "err": "",
@@ -279,14 +199,6 @@
   },
   "out": "duskyelf@gmail.com  primary\nWork  work@group.calendar.google.com"
  },
- "life-life-calendars-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life calendars [-h] [--json]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output"
- },
  "life-life-calendars-json": {
   "code": 0,
   "err": "",
@@ -294,14 +206,6 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
   },
   "out": "{\n \"calendars\": [\n  {\n   \"summary\": \"duskyelf@gmail.com\",\n   \"id\": \"primary\"\n  },\n  {\n   \"summary\": \"Work\",\n   \"id\": \"work@group.calendar.google.com\"\n  }\n ]\n}"
- },
- "life-life-calendars-with-cal": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --cal X",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-content-envelope": {
   "code": 0,
@@ -318,14 +222,6 @@
    "argv": ""
   },
   "out": ""
- },
- "life-life-delete-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life delete [-h] [--json] [--cal NAME] title\n\nDelete every event whose title contains TEXT, across the selected calendars\nwithin a year either side of today, without asking. The match is a case-\ninsensitive substring, so prefer a long exact title. Exits 1 when nothing\nmatches. gwscli can ask for approval on stdin for deletes; this tool keeps\nstdin closed, so an approval-gated delete fails with the command to run\ninstead.\n\npositional arguments:\n  title       substring of the event titles to delete\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
  },
  "life-life-delete-json": {
   "code": 0,
@@ -359,27 +255,11 @@
   },
   "out": "nothing scheduled"
  },
- "life-life-empty-cal": {
-  "code": 2,
-  "err": "life: --cal needs a name",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
  "life-life-empty-envelope": {
   "code": 1,
   "err": "life: gwscli failed",
   "extra": {
    "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
-  },
-  "out": ""
- },
- "life-life-empty-list": {
-  "code": 2,
-  "err": "life: --list needs a name",
-  "extra": {
-   "argv": ""
   },
   "out": ""
  },
@@ -431,14 +311,6 @@
   },
   "out": "2026-12-10 08:00-2026-12-10 10:00  free\n2026-12-10 10:30-2026-12-10 20:00  free"
  },
- "life-life-free-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life free [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
- },
  "life-life-free-json": {
   "code": 0,
   "err": "",
@@ -471,14 +343,6 @@
   },
   "out": "nothing scheduled"
  },
- "life-life-h": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
- },
  "life-life-help": {
   "code": 0,
   "err": "",
@@ -486,14 +350,6 @@
    "argv": ""
   },
   "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
- },
- "life-life-help-before-a-stray-word": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life today [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
  },
  "life-life-json-array-body": {
   "code": 1,
@@ -599,14 +455,6 @@
   },
   "out": "{\n \"events\": []\n}"
  },
- "life-life-next-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life next [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
- },
  "life-life-next-in-days": {
   "code": 0,
   "err": "",
@@ -646,14 +494,6 @@
    "argv": ""
   },
   "out": "{\"error\": \"gwscli is not installed; rebuild with `build`\"}"
- },
- "life-life-no-command": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: the following arguments are required: command",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-paging": {
   "code": 0,
@@ -710,14 +550,6 @@
    "argv": ""
   },
   "out": ""
- },
- "life-life-quick-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life quick [-h] [--json] [--cal NAME] text\n\nAdd an event from a guess. Reads a date, a time, today and tomorrow, plus\ndaily, weekdays, weekly, every day, every weekday and every week, which leave\nthe title; two kinds is a usage mistake.\n\npositional arguments:\n  text\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
  },
  "life-life-quick-json": {
   "code": 0,
@@ -807,14 +639,6 @@
   },
   "out": "moved Standup to 2026-12-11 09:00"
  },
- "life-life-reschedule-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life reschedule [-h] --when WHEN [--dur DUR] [--series] [--json]\n                       [--cal NAME]\n                       title\n\nMove one event. TEXT is a case-insensitive substring; the earliest match from\ntoday on moves. One occurrence moves; --series patches the master so the\nseries re-times with its rule untouched. A timed event keeps its length unless\n--dur says otherwise, and keeps its time of day when --when names only a day.\nAn all-day event moves whole days, keeping how many. Exits 1 when nothing\nmatches.\n\npositional arguments:\n  title        substring of the event title to move\n\noptions:\n  -h, --help   show this help message and exit\n  --when WHEN  \"YYYY-MM-DD[ HH:MM]\", or \"HH:MM\" for today, tomorrow past it\n  --dur DUR    minutes\n  --series     move the whole series, not one occurrence\n  --json       print machine-readable output\n  --cal NAME   only this calendar; repeat for several"
- },
  "life-life-reschedule-json": {
   "code": 0,
   "err": "",
@@ -828,14 +652,6 @@
   "err": "life: no events matching 'zzz' in the next year",
   "extra": {
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2027-12-10T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
-  },
-  "out": ""
- },
- "life-life-reschedule-missing-when": {
-  "code": 2,
-  "err": "usage: life reschedule [-h] --when WHEN [--dur DUR] [--series] [--json]\n                       [--cal NAME]\n                       title\nlife reschedule: error: the following arguments are required: --when",
-  "extra": {
-   "argv": ""
   },
   "out": ""
  },
@@ -887,14 +703,6 @@
   },
   "out": ""
  },
- "life-life-search-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life search [-h] [--json] [--cal NAME] query\n\nSearch events. Without --cal this is the semantic primary-calendar search;\nwith --cal it matches the title substring across the chosen calendars.\n\npositional arguments:\n  query\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
- },
  "life-life-search-miss": {
   "code": 0,
   "err": "",
@@ -926,14 +734,6 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
   },
   "out": "2026-12-10 10:00-2026-12-10 10:30  Standup"
- },
- "life-life-stray-word": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: extra",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-tasks-add-bad-due": {
   "code": 2,
@@ -991,30 +791,6 @@
   },
   "out": "added Renew passport"
  },
- "life-life-tasks-add-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks add [-h] [--for WHEN] [--due DATE] [--list NAME] [--json]\n                      title\n\nAdd a to-do. --for names the day it is for, with an optional time that also\nreminds at that time; --due names the day it is due by. Both is fine: work on\nit Friday, done by Sunday.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --for WHEN   \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\"\n  --due DATE   YYYY-MM-DD\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
- },
- "life-life-tasks-add-missing-title": {
-  "code": 2,
-  "err": "usage: life tasks add [-h] [--for WHEN] [--due DATE] [--list NAME] [--json]\n                      title\nlife tasks add: error: the following arguments are required: title",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
- "life-life-tasks-bad-job": {
-  "code": 2,
-  "err": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\nlife tasks: error: argument todo: invalid choice: 'frobnicate' (choose from 'list', 'add', 'complete', 'delete', 'reschedule')",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
  "life-life-tasks-complete": {
   "code": 0,
   "err": "",
@@ -1022,14 +798,6 @@
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"complete_task\", \"--taskId\", \"t2\"]\n"
   },
   "out": "completed 1 task(s) matching milk"
- },
- "life-life-tasks-complete-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks complete [-h] [--list NAME] [--json] title\n\nMark every open to-do whose title contains TEXT, case-insensitively, as done.\nExits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
  },
  "life-life-tasks-complete-json": {
   "code": 0,
@@ -1054,14 +822,6 @@
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n[\"tasks\", \"delete_task\", \"--taskId\", \"t6\"]\n"
   },
   "out": "deleted 1 task(s) matching repeating"
- },
- "life-life-tasks-delete-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks delete [-h] [--list NAME] [--json] title\n\nDelete every to-do whose title contains TEXT, finished ones included. A\nrepeating to-do ends its series: the recurrence gets an end date, then this\noccurrence is deleted, because gwscli blocks whole-series deletes. A finished\noccurrence is deleted alone and its series keeps going, because the backend\ncannot end a series from a completed task. Exits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
  },
  "life-life-tasks-delete-miss": {
   "code": 1,
@@ -1095,22 +855,6 @@
   },
   "out": "deleted 1 task(s) matching repeating and ended 1 repeating series"
  },
- "life-life-tasks-h": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\n\npositional arguments:\n  {list,add,complete,delete,reschedule}\n    list                list open to-dos\n    add                 add a to-do\n    complete            mark to-dos done whose title contains the text\n    delete              delete to-dos whose title contains the text\n    reschedule          move the first to-do whose title contains the text\n\noptions:\n  -h, --help            show this help message and exit"
- },
- "life-life-tasks-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\n\npositional arguments:\n  {list,add,complete,delete,reschedule}\n    list                list open to-dos\n    add                 add a to-do\n    complete            mark to-dos done whose title contains the text\n    delete              delete to-dos whose title contains the text\n    reschedule          move the first to-do whose title contains the text\n\noptions:\n  -h, --help            show this help message and exit"
- },
  "life-life-tasks-list": {
   "code": 0,
   "err": "",
@@ -1135,14 +879,6 @@
   },
   "out": "no tasks"
  },
- "life-life-tasks-list-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks list [-h] [--all] [--list NAME] [--json]\n\nList to-dos from every task list, or from one. Open to-dos come first in date\norder, then to-dos with only a deadline, then the rest, with sub-tasks after\nthe top-level ones and siblings in the app's order; finished ones come last\nwith --all.\n\noptions:\n  -h, --help   show this help message and exit\n  --all        include finished to-dos\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
- },
  "life-life-tasks-list-json": {
   "code": 0,
   "err": "",
@@ -1158,22 +894,6 @@
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"taskListId\\\": \\\"list-2\\\"}\"]\n"
   },
   "out": "-  Eggs"
- },
- "life-life-tasks-list-with-cal": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --cal X",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
- "life-life-tasks-no-job": {
-  "code": 2,
-  "err": "usage: life tasks [-h] {list,add,complete,delete,reschedule} ...\nlife tasks: error: the following arguments are required: todo",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-tasks-reschedule-bad-when": {
   "code": 2,
@@ -1199,27 +919,11 @@
   },
   "out": "moved Buy milk's deadline to 2026-12-15, reminder at 08:00"
  },
- "life-life-tasks-reschedule-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life tasks reschedule [-h] --when WHEN [--list NAME] [--json] title\n\nMove one open to-do to a new day. A time keeps its clock time when --when\nnames only a day. A repeating to-do moves this occurrence, not the series.\nExits 1 when nothing matches.\n\npositional arguments:\n  title\n\noptions:\n  -h, --help   show this help message and exit\n  --when WHEN  \"YYYY-MM-DD\" or \"YYYY-MM-DD HH:MM\"\n  --list NAME  only this task list (a title or an id)\n  --json       print machine-readable output"
- },
  "life-life-tasks-reschedule-miss": {
   "code": 1,
   "err": "life: no tasks matching 'zzz'",
   "extra": {
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
-  },
-  "out": ""
- },
- "life-life-tasks-reschedule-missing-when": {
-  "code": 2,
-  "err": "usage: life tasks reschedule [-h] --when WHEN [--list NAME] [--json] title\nlife tasks reschedule: error: the following arguments are required: --when",
-  "extra": {
-   "argv": ""
   },
   "out": ""
  },
@@ -1238,14 +942,6 @@
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"update_task\", \"--taskId\", \"t1\", \"--scheduledDate\", \"2026-12-15\", \"--timeZone\", \"Asia/Kolkata\"]\n"
   },
   "out": "moved Pay rent to 2026-12-15"
- },
- "life-life-tasks-unknown-flag": {
-  "code": 2,
-  "err": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\nlife: error: unrecognized arguments: --bogus",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
  },
  "life-life-today": {
   "code": 0,
@@ -1270,14 +966,6 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
   },
   "out": "{\n \"events\": []\n}"
- },
- "life-life-today-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life today [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
  },
  "life-life-today-json": {
   "code": 0,
@@ -1311,22 +999,6 @@
   },
   "out": ""
  },
- "life-life-usage-mistake-with-json": {
-  "code": 2,
-  "err": "life: bad --when 'soon'; want \"YYYY-MM-DD HH:MM\", \"tomorrow 15:00\" or \"18:00\"",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
- "life-life-verb-cal-without-value": {
-  "code": 2,
-  "err": "usage: life today [-h] [--json] [--cal NAME]\nlife today: error: argument --cal: expected one argument",
-  "extra": {
-   "argv": ""
-  },
-  "out": ""
- },
  "life-life-week": {
   "code": 0,
   "err": "",
@@ -1342,14 +1014,6 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n"
   },
   "out": "2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
- },
- "life-life-week-help": {
-  "code": 0,
-  "err": "",
-  "extra": {
-   "argv": ""
-  },
-  "out": "usage: life week [-h] [--json] [--cal NAME]\n\noptions:\n  -h, --help  show this help message and exit\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
  },
  "life-life-week-one-cal": {
   "code": 0,

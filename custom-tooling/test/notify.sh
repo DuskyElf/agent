@@ -207,6 +207,8 @@ socket.on("data", (chunk) => {
 nslug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 ncheck() {
   local name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
+
   shift
   local ts_out ts_code ts_err
   ts_out=$(nts threads notify-me "$@" 2>"$NT/ts-err"); ts_code=$?
@@ -326,6 +328,7 @@ mkdir -p "$NSCRATCH" "$NSCRATCH_HOME"
 HOME="$NSCRATCH_HOME" CUSTOM_TOOLING_STATE_DIR="$NSCRATCH" node "$AGENT/custom-tooling/service.ts" >"$NT/scratch.log" 2>&1 &
 NSCRATCH_PID=$!
 nwait_socket "$NSCRATCH/custom-tooling.sock"
+nwait_until "grep -q 'threads-notify: off: a scratch state dir needs THREADS_NOTIFY_STATE_DIR' '$NT/scratch.log'"
 if grep -q "threads-notify: off: a scratch state dir needs THREADS_NOTIFY_STATE_DIR" "$NT/scratch.log" &&
   [ ! -e "$NSCRATCH_HOME/.pi/agent/.tmp/threads/notify.sock" ]; then
   pass "scratch service leaves the live registry alone"
