@@ -995,8 +995,13 @@ function normalizeId(text: string): string {
   return /^[0-9]+$/.test(digits) ? digits : "0";
 }
 
-/** (reply to X): the reference's id, else the id of the message it attaches. */
+/** (reply to X): the reference's id, else the id of the message it attaches.
+ * The wire name is message_reference; `reference` stays as a fallback for
+ * the stub fixtures, as in the gateway parser. */
 function replyIdOf(item: HistoryPage): string | null {
+  if (item.message_reference?.message_id !== undefined && item.message_reference?.message_id !== null) {
+    return String(item.message_reference.message_id);
+  }
   if (item.reference?.message_id !== undefined && item.reference?.message_id !== null) {
     return String(item.reference.message_id);
   }
@@ -1045,6 +1050,7 @@ interface HistoryPage {
   timestamp: string;
   author: { username: string; global_name?: string; bot?: boolean };
   reference: { message_id: string } | null;
+  message_reference?: { message_id: string } | null;
   referenced_message: { id: string; content: string } | null;
   attachments: Array<{ filename: string; content_type: string; url: string }>;
   guild_id?: string;
