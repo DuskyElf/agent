@@ -172,13 +172,10 @@ function isHelpFlag(args: string[]): boolean {
   return args.length === 1 && (args[0] === "--help" || args[0] === "-h");
 }
 
-export async function dispatch(command: string, stdin?: string, width?: number): Promise<ToolReply> {
-  let argv: string[];
-  try {
-    argv = splitCommand(command);
-  } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : String(error) };
-  }
+/** Run one command line already split into words. The Pi tool and the socket
+ * take this shape, so no quoting rule stands between a caller and the tool.
+ */
+export async function dispatchArgv(argv: string[], stdin?: string, width?: number): Promise<ToolReply> {
   if (argv.length === 0 || argv[0] !== "custom-tooling") {
     return { ok: false, error: "start the command with custom-tooling" };
   }
@@ -214,6 +211,17 @@ export async function dispatch(command: string, stdin?: string, width?: number):
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error), exitCode: 1 };
   }
+}
+
+/** The command line as one string, for the CLI on the path: split it here. */
+export async function dispatch(command: string, stdin?: string, width?: number): Promise<ToolReply> {
+  let argv: string[];
+  try {
+    argv = splitCommand(command);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+  return dispatchArgv(argv, stdin, width);
 }
 
 /** Send one command to a running service and read its one-line reply. */
@@ -278,17 +286,32 @@ async function handleLine(line: string): Promise<ToolReply> {
   if (typeof request !== "object" || request === null) {
     return { ok: false, error: "request is not an object" };
   }
-  const command = (request as Record<string, unknown>).command;
-  if (typeof command !== "string") {
-    return { ok: false, error: "request needs a command string" };
-  }
   const stdin = (request as Record<string, unknown>).stdin;
   const width = (request as Record<string, unknown>).width;
-  const reply = await dispatch(
-    command,
-    typeof stdin === "string" ? stdin : undefined,
-    typeof width === "number" ? width : undefined,
-  );
+  const sized = {
+    stdin: typeof stdin === "string" ? stdin : undefined,
+    width: typeof width === "number" ? width : undefined,
+  };
+
+  /* The array comes first: a caller that hands over its arguments needs no
+     quoting rule, and every word arrives as sent. A string is still accepted
+     for bin/custom-tooling and anything that already speaks that shape. */
+  const args = (request as Record<string, unknown>).args;
+  if (Array.isArray(args)) {
+    if (!args.every((word) => typeof word === "string")) {
+      return { ok: false, error: "request args must all be strings" };
+    }
+    const argv = ["custom-tooling", ...(args as string[])];
+    const reply = await dispatchArgv(argv, sized.stdin, sized.width);
+    log(`${argv.slice(1, 3).join(" ") || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
+    return reply;
+  }
+
+  const command = (request as Record<string, unknown>).command;
+  if (typeof command !== "string") {
+    return { ok: false, error: "request needs args, an array of words, or a command string" };
+  }
+  const reply = await dispatch(command, sized.stdin, sized.width);
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
   return reply;

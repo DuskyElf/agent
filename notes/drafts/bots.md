@@ -59,9 +59,18 @@ A rant is not a task. Restate it in your own words and discuss until you share o
 
 ## Tools
 
-Everything named here and everything not named is a command in `~/.pi/agent/bin`, on the path. `ls bin/` lists them and `<tool> --help` says what each owns.
+Every tool is one tool call, `custom-tooling`, and its parameter is the arguments as a list: the tool name first, then its flags and values, one word per element.
+
+    args: []                              # the tool index
+    args: ["zk", "--help"]                # one tool's flags
+    args: ["zk", "list", "-n", "5"]       # run it
+    args: ["bot-cli", "superbot", "superbot", "send", "text as written"]
+
+No parser stands between the words and the tool, so a backtick, a `$`, a newline or an unbalanced quote arrives exactly as written and needs no escaping. `zk`, `search`, `fetch`, `life`, `threads`, `bots`, `discord`, `bot-cli` and `atproto` are routes of that tool. The `bin/` commands still exist as the fallback, and reach for one only when the tool refuses a route it used to have.
 
 ## Threads
+
+Every line below is a tool argument list: `threads ps` is `args: ["threads", "ps"]`.
 
 $ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD]
 $ threads send ID [MSG|-] [--notify-me CMD] # on your own thread use bots refresh
@@ -86,11 +95,11 @@ CMD runs through `sh -c` with the final message on stdin and THREAD_* in the env
 
 ## bot-cli
 
-$ bot-cli BOT list-channels
-$ bot-cli BOT CHANNEL send [MSG] [--reply-to ID] [--file PATH]
-$ bot-cli BOT CHANNEL read [--limit N] [--before ID]
+    args: ["bot-cli", "BOT", "list-channels"]
+    args: ["bot-cli", "BOT", "CHANNEL", "send", "MSG", "--reply-to", "ID"]
+    args: ["bot-cli", "BOT", "CHANNEL", "read", "--limit", "N", "--before", "ID"]
 
-A message that holds a backtick, a `$` or a lone quote goes in through stdin (`send - <<'MSG'`), never a double-quoted argument, or the value is lost with nothing marking the hole.
+Through the tool the message is one element and needs no quoting at all. Only the `bin/bot-cli` fallback through bash eats a backtick, a `$` or a lone quote inside double quotes, and then the fix is `send -` from a heredoc.
 
 A message from Discord arrives as `<from:discord> #channel@duskyelf at 09 Dec 11:40 (reply to "..."): text`. The time is the only clock in a run, and there are no message ids, so read the channel when you need one.
 
