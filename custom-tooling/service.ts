@@ -6,7 +6,8 @@ import { zkTool } from "./tools-zk.ts";
 import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { atprotoTool } from "./tools-atproto.ts";
-import { threadsTool } from "./tools-threads.ts";
+import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
+import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -134,7 +135,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, notifyServiceTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -348,8 +349,17 @@ export function serve(): net.Server {
       process.exit(1);
     }
     log(`listening at ${sock}`);
+    // The completion daemon is the second half of this service: one process
+    // owns the tool socket and the watcher's socket, so a bot's tools and its
+    // pending notification share one lifetime. It declines to bind where the
+    // Python daemon still answers, and when this instance runs out of a
+    // scratch state dir without THREADS_NOTIFY_STATE_DIR.
+    void startNotify({ snapshots: machineSnapshots, finalMessage: machineFinalMessage }).catch(
+      (error: unknown) => log(`notify: ${error instanceof Error ? error.message : String(error)}`),
+    );
   });
   const shutdown = () => {
+    stopNotify();
     server.close(() => {
       try {
         fs.unlinkSync(sock);
