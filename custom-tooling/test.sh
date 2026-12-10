@@ -16,6 +16,7 @@ TMP=""
 SRV_PID=""
 STUB_PID=""
 DISCORD_PID=""
+THREADS_PID=""
 ATPROTO_PID=""
 
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n  %s\n' "$1" "$2"; }
@@ -26,6 +27,7 @@ cleanup() {
   if [ -n "$STUB_PID" ] && kill -0 "$STUB_PID" 2>/dev/null; then kill "$STUB_PID" 2>/dev/null; fi
   if [ -n "$DISCORD_PID" ] && kill -0 "$DISCORD_PID" 2>/dev/null; then kill "$DISCORD_PID" 2>/dev/null; fi
   if [ -n "${ATPROTO_PID:-}" ] && kill -0 "$ATPROTO_PID" 2>/dev/null; then kill "$ATPROTO_PID" 2>/dev/null; fi
+  if [ -n "${THREADS_PID:-}" ] && kill -0 "$THREADS_PID" 2>/dev/null; then kill "$THREADS_PID" 2>/dev/null; fi
   if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
@@ -470,6 +472,130 @@ if [ -n "$REAL_SUM" ]; then
 else
   [ ! -f "$REAL_INDEX" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index appeared"
 fi
+
+# threads parity against a stub MCP endpoint. bin/threads and the route run
+# the same commands against the same stub URL: the tool reads a throwaway
+# config file under a throwaway HOME, while the service prefers the
+# thread's own T3_MCP_URL and T3_MCP_BEARER_TOKEN from its environment.
+# Both carry a fake bearer the test makes up; no assertion echoes it, and
+# neither touches the real token or the real index.
+TSTUB="$AGENT/custom-tooling/stub-threads-server.py"
+TPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+TMODE="$TMP/threads-mode"
+printf 'happy\n' >"$TMODE"
+python3 "$TSTUB" "$TPORT" "$TMODE" >"$TMP/threads-stub.log" 2>&1 &
+THREADS_PID=$!
+sleep 0.5
+if ! kill -0 "$THREADS_PID" 2>/dev/null; then fail "threads-stub-start" "stub died: $(cat "$TMP/threads-stub.log")"; exit 1; fi
+THREADS_HOME="$TMP/t3home"
+mkdir -p "$THREADS_HOME/.pi/user/t3mcp"
+printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-%s"}' "$TPORT" "$$-$RANDOM" >"$THREADS_HOME/.pi/user/t3mcp/config.json"
+export T3_MCP_URL="http://127.0.0.1:$TPORT"
+export T3_MCP_BEARER_TOKEN="stub-fake-bearer-$$-$RANDOM"
+export HOME="$THREADS_HOME"
+restart_service
+wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
+
+threads_parity() {
+  local name="$1"
+  shift
+  local py_out py_code py_err
+  py_out=$("$AGENT/bin/threads" "$@" 2>"$TMP/py-err"); py_code=$?
+  py_err=$(cat "$TMP/py-err")
+  call threads "$@"
+  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
+    pass "$name"
+  else
+    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
+  fi
+}
+
+threads_parity_stdin() {
+  local name="$1" words="$2"
+  shift 2
+  local py_out py_code py_err
+  py_out=$(printf '%s' "$words" | "$AGENT/bin/threads" "$@" 2>"$TMP/py-err"); py_code=$?
+  py_err=$(cat "$TMP/py-err")
+  OUT=$(printf '%s' "$words" | "$CLI" threads "$@" 2>"$TMP/stderr"); CODE=$?
+  ERR=$(cat "$TMP/stderr")
+  if [ "$CODE" -eq "$py_code" ] && [ "$OUT" = "$py_out" ] && [ "$ERR" = "$py_err" ]; then
+    pass "$name"
+  else
+    fail "$name" "code=$CODE/$py_code out=[$OUT] pyout=[$py_out] err=[$ERR] pyerr=[$py_err]"
+  fi
+}
+
+# Usage and help: same words, same stream, same status.
+threads_parity "threads --help" --help
+threads_parity "threads ps --help" ps --help
+threads_parity "threads read --help" read --help
+threads_parity "threads bare" 
+threads_parity "threads bad verb" frobnicate
+threads_parity "threads ps --bogus" ps --bogus
+threads_parity "threads ps extra" ps extra
+threads_parity "threads ps bad limit" ps --limit 0
+threads_parity "threads ps word limit" ps --limit soon
+threads_parity "threads ps missing limit" ps --limit
+threads_parity "threads read no id" read
+threads_parity "threads read empty id" read ""
+threads_parity "threads read bad limit" read AAA11111 --limit 0
+threads_parity "threads read past page" read AAA11111 --limit 101
+threads_parity "threads read word limit" read AAA11111 --limit soon
+threads_parity "threads read bad full" read AAA11111 --full 0
+threads_parity "threads read past cap" read AAA11111 --full 20001
+threads_parity "threads read word full" read AAA11111 --full soon
+
+# ps happy paths: rows, widths, schedule cells and the settled switch.
+threads_parity "threads ps" ps
+threads_parity "threads ps --search" ps --search Unsettled
+threads_parity "threads ps search miss" ps --search zzz-no-match
+threads_parity "threads ps --include-settled" ps --include-settled
+threads_parity "threads ps --limit" ps --limit 2
+threads_parity "threads ps --json" ps --json
+threads_parity "threads ps abbrev flag" ps --proj Test
+threads_parity "threads ps negative limit" ps --limit -5
+
+# ps project paths: one machine answers, neither does, and empty is usage.
+threads_parity "threads ps one project" ps --project "Test Project"
+threads_parity "threads ps bad project" ps --project Nope
+threads_parity "threads ps bad project json" ps --project Nope --json
+threads_parity "threads ps empty project" ps --project ""
+
+# read paths: defaults, limits, tool-call filtering and the char cap.
+threads_parity "threads read" read AAA11111
+threads_parity "threads read --limit" read AAA11111 --limit 3
+threads_parity "threads read --no-toolcalls" read AAA11111 --no-toolcalls
+threads_parity "threads read filtered --limit" read AAA11111 --no-toolcalls --limit 3
+threads_parity "threads read --full" read AAA11111 --full
+threads_parity "threads read --full=C" read AAA11111 --full=100
+threads_parity "threads read --json" read AAA11111 --json
+threads_parity "threads read filtered --json" read AAA11111 --no-toolcalls --json
+threads_parity "threads read machine prefix" read homelab/AAA11111
+threads_parity "threads read other machine" read asus/ASUS1111
+threads_parity "threads read bad machine" read foo/bar
+threads_parity "threads read ambiguous" read DEADBEEF
+threads_parity "threads read missing" read zzz999
+threads_parity_stdin "threads read stdin" 'AAA11111' read -
+
+# A linked machine that does not answer: the same stderr line on both, and
+# the other machine's rows still print. The stub reports the failure as a
+# tool error, the way homelab reports an unreachable peer.
+printf 'asus-down\n' >"$TMODE"
+threads_parity "threads ps asus down" ps
+threads_parity "threads ps asus down json" ps --json
+threads_parity "threads read home when asus down" read AAA11111
+threads_parity "threads read asus down" read asus/ASUS1111
+
+# No link at all: the not-linked row and stderr line, answered by homelab.
+printf 'unlinked\n' >"$TMODE"
+threads_parity "threads ps unlinked" ps
+threads_parity "threads read unlinked" read asus/ASUS1111
+
+# Nothing answers: exit 1 on both, with both error lines.
+printf 'all-down\n' >"$TMODE"
+threads_parity "threads ps all down" ps
+threads_parity "threads ps all down json" ps --json
+printf 'happy\n' >"$TMODE"
 
 printf '\npass=%d fail=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]
