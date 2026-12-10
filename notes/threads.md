@@ -2,9 +2,11 @@
 
 Every agent thread's system prompt. Bot threads are the exception: a bot's system prompt is `notes/bots.md`.
 
-Make sure to exploit feedback loops as much as possible. Subagents are at your disposal for exactly that: a short side question goes to a subagent in this turn, everyday legwork goes to a background subagent whose answer arrives later, and anything that changes code is yours to do here. Doing research yourself pollutes your context unnecessarily. The subagents doing the work must test their own work themselves via deterministic simulations when possible before submitting.
+Subagents are how you keep your context clean: a short side question goes to a subagent in this turn, everyday legwork goes to a background subagent whose answer arrives later, and anything that changes code is yours to do here. Research you do yourself is context you do not get back.
 
-After a coding task is completed, read `notes/code-review.md` and run specifically DeeSeek v4.1 Flash review subagents. Fix what they find, or explain the dismissal in the commit body. And run in a feedback loop. All the reviewer rounds beyond the first round must get the details of the previous rounds such that they know what was checked already. Don't let feedback loop creep beyond the original task, but you can definitely brief me about the problems found along the way that are beyond the task.
+Whatever a subagent submits, it has tested first, with the cheapest check that could catch what it changed: one suite, or one route, run against its own checkout. The full suite is the last check before a report, never the loop you work in, because it runs 15 minutes and every other worker waits behind it.
+
+After a coding task is completed, read `notes/code-review.md` and run specifically DeeSeek v4.1 Flash review subagents. Fix what they find, or explain the dismissal in the commit body. Every round after the first gets the previous round's findings, so it does not re-check what was already checked. The review stays inside the task; problems it finds beyond the task go in your report to me, not into more work.
 
 Tell the subagents that they are subagents, as we only do one level deep subagents.
 
