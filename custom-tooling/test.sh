@@ -10,6 +10,17 @@ SVC="$AGENT/custom-tooling/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
 
+# bin/ is installed, not checked in, so a fresh worktree has none of it and
+# every parity assertion would fail on a missing oracle. Say so once instead.
+_HAVE_BIN=0
+for _entry in "$AGENT"/bin/*; do
+  if [ -x "$_entry" ]; then _HAVE_BIN=1; break; fi
+done
+if [ "$_HAVE_BIN" -eq 0 ]; then
+  printf 'custom-tooling: %s/bin has no executables; link the installed bin/ into the checkout, or set CUSTOM_TOOLING_REPO to one that has it\n' "$AGENT" >&2
+  exit 2
+fi
+
 PASS=0
 FAIL=0
 TMP=""
@@ -597,9 +608,15 @@ threads_parity "threads ps all down" ps
 threads_parity "threads ps all down json" ps --json
 printf 'happy\n' >"$TMODE"
 
-printf '\npass=%d fail=%d\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
 for _suite in "$AGENT"/custom-tooling/test/*.sh; do
   [ -f "$_suite" ] || continue
   . "$_suite"
 done
+
+# The suites share these counters, so one total covers the main body and
+# every suite, and one failing assertion anywhere fails the run. The line
+# carries the status, so a green total cannot be printed by a red run.
+STATUS=0
+[ "$FAIL" -eq 0 ] || STATUS=1
+printf '\npass=%d fail=%d assertions=%d exit=%d\n' "$PASS" "$FAIL" "$((PASS + FAIL))" "$STATUS"
+exit "$STATUS"
