@@ -22,6 +22,33 @@ export function socketPath(): string {
   return path.join(dir, "custom-tooling.sock");
 }
 
+/**
+ * The route's own environment, by name.
+ *
+ * A channel command runs as `bin/bots notify`, which is a client, so the
+ * values the service set for that command (who wrote the message, which
+ * message, what it replied to) live in this process and would be lost on the
+ * way to the service. They are names, never the whole environment: the
+ * service keeps its own.
+ */
+const ROUTE_ENV = [
+  "DISCORD_CHANNEL",
+  "DISCORD_MSG_ID",
+  "DISCORD_AUTHOR",
+  "DISCORD_REPLY_TO",
+  "DISCORD_REPLY_TEXT",
+  "DISCORD_MENTION",
+];
+
+function routeEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of ROUTE_ENV) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
+
 /** Send one command to the service and read its one-line reply. */
 export function sendCommand(
   command: string,
@@ -38,7 +65,16 @@ export function sendCommand(
     }, timeoutMs);
     let buffer = "";
     sock.on("connect", () => {
-      sock.write(JSON.stringify({ command, ...(stdin === undefined ? {} : { stdin }), ...(width === undefined ? {} : { width }), ...(cwd === undefined ? {} : { cwd }) }) + "\n");
+      const env = routeEnv();
+      sock.write(
+        JSON.stringify({
+          command,
+          ...(stdin === undefined ? {} : { stdin }),
+          ...(width === undefined ? {} : { width }),
+          ...(cwd === undefined ? {} : { cwd }),
+          ...(Object.keys(env).length === 0 ? {} : { env }),
+        }) + "\n",
+      );
     });
     sock.on("data", (chunk: Buffer) => {
       buffer += chunk.toString("utf-8");

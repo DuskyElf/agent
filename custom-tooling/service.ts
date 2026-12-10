@@ -11,6 +11,7 @@ import { botsTool } from "./tools-bots.ts";
 import { routesPath } from "./discord-ipc.ts";
 import { lifeTool } from "./tools-life.ts";
 import { discordTool } from "./tools-discord.ts";
+import { runWithEnv } from "./env-scope.ts";
 import { startDiscordService } from "./discord-service.ts";
 import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 import { fetchTool } from "./tools-fetch.ts";
@@ -299,6 +300,22 @@ async function handleLine(line: string): Promise<ToolReply> {
     return { ok: false, error: "request is not an object" };
   }
   const stdin = (request as Record<string, unknown>).stdin;
+  /* The route's own environment travels with the request: a channel command
+     runs as a client, and the names the service set for that one command
+     would not otherwise reach it. Names only, and scoped to this dispatch. */
+  const carried = (request as Record<string, unknown>).env;
+  const env: Record<string, string> = {};
+  if (carried !== undefined && carried !== null) {
+    if (typeof carried !== "object" || Array.isArray(carried)) {
+      return { ok: false, error: "request env must be an object of strings" };
+    }
+    for (const [name, value] of Object.entries(carried as Record<string, unknown>)) {
+      if (typeof value !== "string") {
+        return { ok: false, error: "request env must be an object of strings" };
+      }
+      env[name] = value;
+    }
+  }
   const width = (request as Record<string, unknown>).width;
   const sized = {
     stdin: typeof stdin === "string" ? stdin : undefined,
@@ -315,7 +332,7 @@ async function handleLine(line: string): Promise<ToolReply> {
       return { ok: false, error: "request args must all be strings" };
     }
     const argv = ["custom-tooling", ...(args as string[])];
-    const reply = await dispatchArgv(argv, sized.stdin, sized.width, sized.cwd);
+    const reply = await runWithEnv(env, () => dispatchArgv(argv, sized.stdin, sized.width, sized.cwd));
     log(`${argv.slice(1, 3).join(" ") || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
     return reply;
   }
@@ -324,7 +341,7 @@ async function handleLine(line: string): Promise<ToolReply> {
   if (typeof command !== "string") {
     return { ok: false, error: "request needs args, an array of words, or a command string" };
   }
-  const reply = await dispatch(command, sized.stdin, sized.width, sized.cwd);
+  const reply = await runWithEnv(env, () => dispatch(command, sized.stdin, sized.width, sized.cwd));
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
   return reply;

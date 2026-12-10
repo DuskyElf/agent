@@ -18,6 +18,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { envValue } from "./env-scope.ts";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -664,9 +665,9 @@ function channelLabel(routes: Routes, cid: string): string {
 }
 
 function replyExcerptEnv(): string | null {
-  const repliedTo = (process.env.DISCORD_REPLY_TO || "").trim();
+  const repliedTo = (envValue("DISCORD_REPLY_TO") || "").trim();
   if (!repliedTo || repliedTo === "none") return null;
-  return process.env.DISCORD_REPLY_TEXT || "";
+  return envValue("DISCORD_REPLY_TEXT") || "";
 }
 
 /* One command's answer: what Python would print on each stream, and its status. */
@@ -1204,7 +1205,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   if (picked.length !== 1) return fail("bots: notify needs --channel CHANNEL or --mention NAME");
   const text = (stdin ?? "").trim();
   if (!text) return ok();
-  const author = (process.env.DISCORD_AUTHOR || "").trim() || "unknown";
+  const author = (envValue("DISCORD_AUTHOR") || "").trim() || "unknown";
   const replyText = replyExcerptEnv();
   const routes = loadRoutes();
   let label: string;
@@ -1220,7 +1221,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
     if (!routes.bots.has(mention)) return fail(`bots: unknown bot ${pyRepr(mention)}`);
     // A mention can come from any channel, so label that one when routes
     // knows it and fall back to the bot name otherwise.
-    const origin = (process.env.DISCORD_CHANNEL || "").trim();
+    const origin = (envValue("DISCORD_CHANNEL") || "").trim();
     members = [mention];
     const found = channelEntry(routes.channels, origin);
     label = found === null ? mention : channelName(found[0], found[1]);
