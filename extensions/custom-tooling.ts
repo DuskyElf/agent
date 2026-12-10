@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SOCK_NAME = "custom-tooling.sock";
-const SERVICE_FILE = "service.ts";
+const SERVICE_FILE = "src/service.ts";
 
 function stateDir(): string {
   return (

@@ -15,7 +15,7 @@ it carries the guard because Playwright's route hooks only exist in Python:
 Crawl4AI is a library here, no server and no stored profile, and the browser
 dies with this process.
 
-Nothing else in the tree reads this file; `custom-tooling/tools-fetch.ts`
+Nothing else in the tree reads this file; `custom-tooling/src/tools-fetch.ts`
 spawns it, lazily, once per `--crawl4ai` run. The tests replace it with
 `stub-fetch-crawl4ai.py` plus a fake `crawl4ai` package on `PYTHONPATH`, so the
 guard below runs against scripted requests and the service's accounting is

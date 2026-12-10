@@ -16,7 +16,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { quoteArgument, sendCommand } from "../custom-tooling/client.ts";
+import { quoteArgument, sendCommand } from "../custom-tooling/src/client.ts";
 
 /** A local whoami answer is milliseconds; a hung service must not hold a run. */
 const ASK_TIMEOUT_MS = 2000;

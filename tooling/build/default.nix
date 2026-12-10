@@ -6,7 +6,7 @@
 #   python3 ../tests/test-avatar.py    the avatar CLI's PNG output, needs bin/avatar and rsvg-convert
 #
 # This directory holds `build` and `default.nix`. The service's routes are
-# clients onto custom-tooling/service.ts (mkServiceTool below); avatar is the
+# clients onto custom-tooling/src/service.ts (mkServiceTool below); avatar is the
 # Go module in `../avatar`, zk is the nixpkgs binary, and the service wrapper
 # carries the one Python interpreter fetch's browser path still needs.
 # It is not `~/.pi/agent/tools`: Pi reads that name as a deprecated extension
@@ -201,7 +201,7 @@ let
     export CRAWL4AI_NO_CLOUD_NOTICE=1
     export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
     umask 077
-    exec node ${serviceSrc}/service.ts
+    exec node ${serviceSrc}/src/service.ts
   '';
 
   # avatar draws one 128px PNG per bot name from a small Go CLI over the
@@ -224,7 +224,7 @@ let
     # avatar is the Go CLI behind every bot picture: bots create runs it when
     # no --avatar file was given. It only needs rsvg-convert, exported above.
     inherit avatar;
-    # Every route below is answered by custom-tooling/service.ts, so the entry
+    # Every route below is answered by custom-tooling/src/service.ts, so the entry
     # point is the node client for that route and nothing else. life has no
     # entry here: it is a route in the service, reached as
     # `custom-tooling life`, and no caller runs it as a bare command.

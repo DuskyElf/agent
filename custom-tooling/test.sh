@@ -6,7 +6,7 @@
 set -u
 
 AGENT="${CUSTOM_TOOLING_REPO:-$HOME/.pi/agent}"
-SVC="$AGENT/custom-tooling/service.ts"
+SVC="$AGENT/custom-tooling/src/service.ts"
 CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
 

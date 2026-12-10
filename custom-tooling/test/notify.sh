@@ -240,7 +240,7 @@ nstart_ts() {
   rm -f "$NTS_STATE/custom-tooling.sock" "$NTSDIR/notify.sock"
   CUSTOM_TOOLING_STATE_DIR="$NTS_STATE" THREADS_NOTIFY_STATE_DIR="$NTSDIR" CUSTOM_TOOLING_NOTIFY_POLL=0.2 \
     T3_MCP_URL="http://127.0.0.1:$NPORT" T3_MCP_BEARER_TOKEN="stub-fake-bearer-notify" \
-    node "$AGENT/custom-tooling/service.ts" >"$NT/ts-run.log" 2>&1 &
+    node "$AGENT/custom-tooling/src/service.ts" >"$NT/ts-run.log" 2>&1 &
   NTS_PID=$!
   nwait_socket "$NTS_STATE/custom-tooling.sock" && nwait_socket "$NTSDIR/notify.sock"
 }
@@ -305,7 +305,7 @@ ncheck "notify-me empty id" "" -- echo hi
 NDOWN_HOME="$NT/down-home"
 NDOWN_STATE="$NT/down-state"
 mkdir -p "$NDOWN_STATE" "$NDOWN_HOME"
-HOME="$NDOWN_HOME" CUSTOM_TOOLING_STATE_DIR="$NDOWN_STATE" node "$AGENT/custom-tooling/service.ts" >"$NT/down.log" 2>&1 &
+HOME="$NDOWN_HOME" CUSTOM_TOOLING_STATE_DIR="$NDOWN_STATE" node "$AGENT/custom-tooling/src/service.ts" >"$NT/down.log" 2>&1 &
 NDOWN_PID=$!
 nwait_socket "$NDOWN_STATE/custom-tooling.sock"
 NODAEMON_TS=$(CUSTOM_TOOLING_STATE_DIR="$NDOWN_STATE" "$NCLI" threads notify-me --list 2>&1)
@@ -325,7 +325,7 @@ nstop "$NDOWN_PID"
 NSCRATCH="$NT/scratch-state"
 NSCRATCH_HOME="$NT/scratch-home"
 mkdir -p "$NSCRATCH" "$NSCRATCH_HOME"
-HOME="$NSCRATCH_HOME" CUSTOM_TOOLING_STATE_DIR="$NSCRATCH" node "$AGENT/custom-tooling/service.ts" >"$NT/scratch.log" 2>&1 &
+HOME="$NSCRATCH_HOME" CUSTOM_TOOLING_STATE_DIR="$NSCRATCH" node "$AGENT/custom-tooling/src/service.ts" >"$NT/scratch.log" 2>&1 &
 NSCRATCH_PID=$!
 nwait_socket "$NSCRATCH/custom-tooling.sock"
 nwait_until "grep -q 'threads-notify: off: a scratch state dir needs THREADS_NOTIFY_STATE_DIR' '$NT/scratch.log'"
@@ -496,7 +496,7 @@ fi
 NREG_SUM=$(sha1sum "$NTSDIR/notify.json" | cut -d' ' -f1)
 CUSTOM_TOOLING_STATE_DIR="$NT/second-state" THREADS_NOTIFY_STATE_DIR="$NTSDIR" CUSTOM_TOOLING_NOTIFY_POLL=0.2 \
   T3_MCP_URL="http://127.0.0.1:$NPORT" T3_MCP_BEARER_TOKEN="stub-fake-bearer-notify" \
-  node "$AGENT/custom-tooling/service.ts" >"$NT/second.log" 2>&1 &
+  node "$AGENT/custom-tooling/src/service.ts" >"$NT/second.log" 2>&1 &
 NSECOND_PID=$!
 # Its own tool socket binding comes right before the watcher's refusal in one
 # listen callback, so wait for both: a fixed second outlasts a cold start of

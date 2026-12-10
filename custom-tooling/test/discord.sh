@@ -431,7 +431,7 @@ export CUSTOM_TOOLING_DISCORD=1
 export CUSTOM_TOOLING_DISCORD_API="http://127.0.0.1:$DPORT/api/v10"
 export CUSTOM_TOOLING_STATE_DIR="$DS/ct"
 
-node "$AGENT/custom-tooling/service.ts" >"$DS/svc.log" 2>&1 &
+node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc.log" 2>&1 &
 DSVC=$!
 wait_for_discord() {
   for _ in $(seq 1 100); do [ -S "$STATE/ipc.sock" ] && return 0; sleep 0.1; done
@@ -703,7 +703,7 @@ else
 fi
 
 # --- one forwarder per state dir -------------------------------------------
-CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/service.ts" >"$DS/svc2.log" 2>&1 &
+CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc2.log" 2>&1 &
 DSVC2=$!
 for _ in $(seq 1 80); do [ -S "$DS/ct2/custom-tooling.sock" ] && break; sleep 0.1; done
 sleep 0.8
@@ -721,7 +721,7 @@ DSVC2=""
 
 # --- a missing keys file waits, and says so once ----------------------------
 CUSTOM_TOOLING_STATE_DIR="$DS/ct3" DISCORD_STATE="$DS/state3" DISCORD_KEYS="$DS/absent.env" \
-  node "$AGENT/custom-tooling/service.ts" >"$DS/svc3.log" 2>&1 &
+  node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc3.log" 2>&1 &
 DSVC3=$!
 for _ in $(seq 1 120); do
   grep -q "waits for secrets, retrying" "$DS/svc3.log" 2>/dev/null && break
@@ -738,7 +738,7 @@ grep -q "discord: no secrets at $DS/absent.env" "$DS/svc3.log" &&
 # --- a rejected token waits on the slower clock -----------------------------
 python3 "$DS/post.py" "$DPORT" /stub/world '{"user_mode": "401"}'
 CUSTOM_TOOLING_STATE_DIR="$DS/ct4" DISCORD_STATE="$DS/state4" \
-  node "$AGENT/custom-tooling/service.ts" >"$DS/svc4.log" 2>&1 &
+  node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc4.log" 2>&1 &
 DSVC4=$!
 for _ in $(seq 1 120); do
   grep -q "the token was rejected, retrying" "$DS/svc4.log" 2>/dev/null && break

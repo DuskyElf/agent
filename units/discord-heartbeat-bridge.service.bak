@@ -1,5 +1,5 @@
 # Retired by the custom-tooling cut-over: the gateway forwarder and the
-# send/read socket are custom-tooling/service.ts's Discord component now, so a
+# send/read socket are custom-tooling/src/service.ts's Discord component now, so a
 # second unit would be a second gateway. Kept here as the record of what ran
 # before. Its one value the service cannot derive, DISCORD_GUILD_ID, is on
 # custom-tooling.service now, and the name the refusal line still quotes

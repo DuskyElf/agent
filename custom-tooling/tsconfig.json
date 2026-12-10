@@ -15,5 +15,5 @@
   // extensionless file in the program, so it sits outside this project.
   // ESLint lints it with the TypeScript parser, and the client.ts it imports
   // is checked here.
-  "include": ["*.ts"]
+  "include": ["src/*.ts"]
 }
