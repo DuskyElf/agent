@@ -1789,7 +1789,7 @@ async function commandPs(opts: ParsedPs, stderr: string[], cache: RoutesCache): 
   return { text: lines.join("\n"), exitCode: 0 };
 }
 
-interface RoutesCache {
+export interface RoutesCache {
   base?: McpEntry;
   ids?: Record<string, string>;
   home?: McpEntry;
@@ -3697,10 +3697,9 @@ export async function startThread(
 }
 
 /** Deliver one message through the same path as `threads send`. */
-export async function sendText(threadId: string, message: string, fresh: boolean): Promise<unknown> {
+export async function sendText(threadId: string, message: string, fresh: boolean, cache: RoutesCache = {}): Promise<unknown> {
   if (!threadId.trim()) throw new Usage("send_text needs a thread id");
   if (!message.trim()) throw new Usage("send_text needs a message; it read nothing");
-  const cache: RoutesCache = {};
   const settled = await onAgent(
     threadId,
     "send",
@@ -3727,8 +3726,7 @@ export async function sendText(threadId: string, message: string, fresh: boolean
 }
 
 /** Rename a thread's title; the update answer. */
-export async function retitleThread(threadId: string, title: string): Promise<unknown> {
-  const cache: RoutesCache = {};
+export async function retitleThread(threadId: string, title: string, cache: RoutesCache = {}): Promise<unknown> {
   const settled = await onAgent(
     threadId,
     "rename",
@@ -3740,8 +3738,7 @@ export async function retitleThread(threadId: string, title: string): Promise<un
 }
 
 /** Point the thread at this machine's launch model before a fresh send. */
-export async function configureModel(threadId: string): Promise<unknown> {
-  const cache: RoutesCache = {};
+export async function configureModel(threadId: string, cache: RoutesCache = {}): Promise<unknown> {
   const settled = await onAgent(
     threadId,
     "refresh",
