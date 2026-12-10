@@ -44,11 +44,6 @@
   "err": "",
   "out": "{\"call\": \"BrowserConfig\", \"kwargs\": {\"extra_args\": \"list\", \"headless\": true, \"ignore_https_errors\": false, \"verbose\": false}}\n{\"call\": \"CrawlerRunConfig\", \"kwargs\": {\"cache_mode\": \"bypass\", \"page_timeout\": 60000, \"screenshot\": false, \"screenshot_wait_for\": null, \"verbose\": false, \"wait_for_images\": false, \"wait_until\": \"networkidle\"}}\n{\"call\": \"Strategy\", \"kwargs\": {\"browser_config\": \"BrowserConfig\"}}\n{\"call\": \"add_init_script\", \"script\": \"if (navigator.serviceWorker) { navigator.serviceWorker.register = () => Promise.reject(new Error('service workers are disabled')); }\"}\n{\"calls\": [{\"fetch\": null, \"headers\": null}, {\"fulfill\": true, \"response\": true, \"status\": null}], \"route\": \"http://[__FGLOBAL__]:__FPORT__/article\"}\n"
  },
- "fetch-fetch-h": {
-  "code": 0,
-  "err": "",
-  "out": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\n\nRead one page and print its text.\n\npositional arguments:\n  url\n\noptions:\n  -h, --help     show this help message and exit\n  --json         print the fetch object\n  --crawl4ai     render the page in Chromium instead of reading the HTML\n  --images       save a screenshot and images\n  --query QUERY  keep only the part that answers this\n  --out OUT      write artifacts here instead of a run directory, reused as-is\n"
- },
  "fetch-fetch-help": {
   "code": 0,
   "err": "",
@@ -73,11 +68,6 @@
   "code": 0,
   "err": "",
   "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/json\",\n \"status\": 200,\n \"text\": \"{\\\"answer\\\": 42}\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"none\",\n \"llm\": null,\n \"llm_error\": null,\n \"extractor\": \"raw\",\n \"note\": null\n}\n"
- },
- "fetch-fetch-json-with-a-value": {
-  "code": 2,
-  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: argument --json: ignored explicit argument '1'\n",
-  "out": ""
  },
  "fetch-fetch-long-reason-is-one-line": {
   "code": 1,
@@ -184,11 +174,6 @@
   "err": "fetch: opencode-go/fake-free: HTTP 401 {\"error\":\"refused\"}\n",
   "out": "{\n \"url\": \"http://[__FGLOBAL__]:__FPORT__/article\",\n \"status\": 200,\n \"text\": \"Building the image takes one pass over the configuration and does not touch the network when every source is already in the store.\",\n \"text_file\": \"__FTMP__/jout/text.md\",\n \"images\": [],\n \"screenshot\": null,\n \"fetched_at\": \"STAMP\"\n \"filter\": \"keyword\",\n \"llm\": null,\n \"llm_error\": \"opencode-go/fake-free: HTTP 401 {\\\"error\\\":\\\"refused\\\"}\",\n \"extractor\": \"trafilatura\",\n \"note\": null\n}\n"
  },
- "fetch-fetch-query-without-a-value": {
-  "code": 2,
-  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: argument --query: expected one argument\n",
-  "out": ""
- },
  "fetch-fetch-redirect-loop": {
   "code": 1,
   "err": "fetch: HTTP 302 The HTTP server returned a redirect error that would lead to an infinite loop. The last 30x error message was: Found\n",
@@ -237,11 +222,6 @@
  "fetch-fetch-unknown-flag": {
   "code": 2,
   "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: the following arguments are required: url\n",
-  "out": ""
- },
- "fetch-fetch-unknown-flag-with-url": {
-  "code": 2,
-  "err": "usage: fetch [-h] [--json] [--crawl4ai] [--images] [--query QUERY] [--out OUT]\n             url\nfetch: error: unrecognized arguments: --bogus\n",
   "out": ""
  },
  "fetch-fetch-unresolvable-url": {

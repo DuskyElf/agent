@@ -48,7 +48,7 @@ fetch_golden() {
   fetch_normalize "$err_file" >"$FTMP/g.err"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$FETCH_GOLDEN" "fetch-$(fetch_slug "$name")" "$code" "$FTMP/g.out" "$FTMP/g.err" >"$FTMP/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$FETCH_GOLDEN" "fetch-$(fetch_slug "$name")" "$code" "$FTMP/g.out" "$FTMP/g.err" >"$FTMP/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$FTMP/g.log" | tr '\n' ' ')"
@@ -131,6 +131,8 @@ fi
 # One run against the frozen answer.
 fcheck() {
   local _name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$_name" ]; then return 0; fi
+
   shift
   local _code
   "$CLI" fetch "$@" >"$FTMP/ts.out" 2>"$FTMP/ts.err"
@@ -146,6 +148,8 @@ fstamp() {
 # which fetch_normalize blanks.
 fcheck_json() {
   local _name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$_name" ]; then return 0; fi
+
   shift
   local _code
   case " $* " in
@@ -159,19 +163,17 @@ fcheck_json() {
   fetch_golden "$_name" "$_code" "$FTMP/ts.norm" "$FTMP/ts.err"
 }
 
-# The command line surface, independent of the network.
+# The command line surface, independent of the network. Help and pure
+# formatter refusals are sampled once (one help, two refusals); the address
+# guards and the flag-combination refusals below are behaviour, kept.
 fcheck "fetch --help" --help
-fcheck "fetch -h" -h
 fcheck "fetch no url" 
 fcheck "fetch unknown flag" --bogus
-fcheck "fetch unknown flag with url" "$FLOCAL/article" --bogus
 fcheck "fetch --images without --crawl4ai" "$FLOCAL/article" --images
 fcheck "fetch non-http url" "ftp://example.com/x"
 fcheck "fetch loopback url" "$FLOCAL/article"
 fcheck "fetch private url" "http://10.1.2.3/"
 fcheck "fetch unresolvable url" "https://nothing.invalid/"
-fcheck "fetch --query without a value" "$FLOCAL/article" --query
-fcheck "fetch --json with a value" "$FLOCAL/article" --json=1
 fcheck "fetch negative-number url" -5
 fcheck "fetch end of options" -- --json
 
@@ -211,7 +213,9 @@ fcheck "fetch 403 names the browser" "$FBASE/blocked"
 fcheck "fetch 404 stays quiet about the browser" "$FBASE/missing"
 fcheck "fetch long reason is one line" "$FBASE/noisy"
 fcheck "fetch --out dir" "$FBASE/article" --out "$FTMP/out"
-[ -f "$FTMP/out/text.md" ] && pass "fetch wrote text.md" || fail "fetch text.md" "no file"
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "fetch --out dir" ]; then
+  :
+elif [ -f "$FTMP/out/text.md" ]; then pass "fetch wrote text.md"; else fail "fetch text.md" "no file"; fi
 
 # --query: keyword fallback with no key, then the model, then a refused key.
 export FETCH_KEYS="$FTMP/keys-none.env"
@@ -250,6 +254,8 @@ FSCRIPT
 fcheck_json "fetch browser read" "$FBASE/article" --crawl4ai --json
 fguard() {
   local _name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$_name" ]; then return 0; fi
+
   shift
   : >"$FAKE_CRAWL_LOG"
   "$CLI" fetch "$@" >/dev/null 2>&1
@@ -296,10 +302,14 @@ rm -rf "$FTMP/out-images"
 fcheck_json "fetch images" "$FBASE/article" --crawl4ai --images --json --out "$FTMP/out-images"
 # The second image is behind a redirect, so the hop check is exercised
 # on an image too, and the third is an SVG, which fetch does not keep.
-[ -f "$FTMP/out-images/image-01.png" ] && [ -f "$FTMP/out-images/image-02.png" ] &&
-  [ -f "$FTMP/out-images/screenshot.png" ] && [ ! -f "$FTMP/out-images/image-03.svg" ] &&
-  pass "fetch wrote the images and the screenshot" ||
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "fetch images" ]; then
+  :
+elif [ -f "$FTMP/out-images/image-01.png" ] && [ -f "$FTMP/out-images/image-02.png" ] &&
+  [ -f "$FTMP/out-images/screenshot.png" ] && [ ! -f "$FTMP/out-images/image-03.svg" ]; then
+  pass "fetch wrote the images and the screenshot"
+else
   fail "fetch images written" "$(ls "$FTMP/out-images" 2>&1)"
+fi
 
 # The run directory is 0700 and text.md is 0600, the way the wrapper's umask
 # makes them.

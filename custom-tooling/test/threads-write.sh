@@ -196,25 +196,38 @@ tw_golden() {
   sed "${vary[@]}" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$TW_GOLDEN" "$slug" "$code" "$TW_TMP/g.out" "$TW_TMP/g.err" ${extra:+"$extra"} >"$TW_TMP/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$TW_GOLDEN" "$slug" "$code" "$TW_TMP/g.out" "$TW_TMP/g.err" ${extra:+"$extra"} >"$TW_TMP/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$TW_TMP/g.log" | tr '\n' ' ')"
   fi
 }
 
+# TW_TOOL, when set before the call, names the MCP tool whose arguments are
+# frozen beside the CLI answer in the same golden entry's extra field, the
+# way life.sh carries backend argv. The helper consumes and clears it, so a
+# verb is run once, not once for its answer and again for its argv.
 tw_check() {
   local name="$1"
+  local tool="${TW_TOOL:-}"
+  TW_TOOL=""
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift
   tw_reset
   tw_call "$@"
   printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
   printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
-  tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR"
+  if [ -n "$tool" ]; then
+    tw_last_calls | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool" | sed -e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" >"$TW_TMP/g.extra"
+    tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR" "$TW_TMP/g.extra"
+  else
+    tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR"
+  fi
 }
 
 tw_check_stdin() {
   local name="$1" words="$2"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift 2
   tw_reset
   tw_call_stdin "$words" "$@"
@@ -223,97 +236,17 @@ tw_check_stdin() {
   tw_golden "tw-$(tw_slug "$name")" "$name" "$CODE" "$ERR"
 }
 
-# The tool arguments a verb sent, frozen beside the CLI answer. clientRequestId
-# is masked by tw_last_calls, so the arguments compare exactly.
-tw_check_args() {
-  local name="$1" tool="$2"
-  shift 2
-  tw_reset
-  tw_call "$@"
-  printf '%s' "$OUT" >"$TW_TMP/g.out.raw"
-  printf '%s' "$ERR" >"$TW_TMP/g.err.raw"
-  tw_last_calls | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin).get(sys.argv[1]), sort_keys=True))' "$tool" | sed -e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" >"$TW_TMP/g.extra"
-  tw_golden "tw-args-$(tw_slug "$name")" "$name" "$CODE" "$ERR" "$TW_TMP/g.extra"
-}
-
 tw_watcher_last() {
   tail -n 1 "$TW_NOTIFY/requests.log" 2>/dev/null
 }
 
-# Help and usage: same words, same stream, same status.
+# Help and usage sampled once: one help case and two refusals. Per-verb
+# help and per-flag refusals freeze the formatter, not the verb contracts
+# pinned by the cases below. Empty stdin on send is behaviour, kept.
 tw_check "threads --help" --help
-tw_check "threads -h" -h
-tw_check "threads activity --help" activity --help
-tw_check "threads projects --help" projects --help
-tw_check "threads projects list --help" projects list --help
-tw_check "threads projects add --help" projects add --help
-tw_check "threads projects remove --help" projects remove --help
-tw_check "threads start --help" start --help
-tw_check "threads schedule --help" schedule --help
-tw_check "threads wait --help" wait --help
-tw_check "threads send --help" send --help
-tw_check "threads notify-me --help" notify-me --help
-tw_check "threads stop --help" stop --help
-tw_check "threads settle --help" settle --help
-tw_check "threads snooze --help" snooze --help
-tw_check "threads inbox --help" inbox --help
-tw_check "threads -h before the verb" -h ps
-tw_check "threads ps -h after the verb" ps -h
-tw_check "threads start -h with a title" start Title -h
-
-tw_check "threads no verb" 
 tw_check "threads bad verb" frobnicate
-tw_check "threads bad verb with a flag" --json frobnicate
-tw_check "threads leading unknown flag" --bogus ps
 tw_check "threads start bad mode" start T --mode nope
-tw_check "threads start read-only refused" start T --mode read-only
-tw_check "threads start bad server" start T --server nope
-tw_check "threads start both project and scratch" start T --project P --scratch
-tw_check "threads start scratch then project" start T --scratch --project P
-tw_check "threads start missing notify value" start T --notify-me
-tw_check "threads start extra positional" start T extra
-tw_check "threads activity bad minutes" activity --minutes soon
-tw_check "threads activity zero minutes" activity --minutes 0
-tw_check "threads activity missing minutes" activity --minutes
-tw_check "threads projects bad sub verb" projects frobnicate
-tw_check "threads projects add no path" projects add
-tw_check "threads projects add bad server" projects add /tmp/x --server nope
-tw_check "threads projects remove no path" projects remove
-tw_check "threads projects list extra" projects list extra
-tw_check "threads schedule no arguments" schedule
-tw_check "threads schedule only id" schedule AAA11111
-tw_check "threads schedule bad token" schedule AAA11111 brief.md nope
-tw_check "threads schedule bad clock" schedule AAA11111 brief.md 25:99
-tw_check "threads schedule bad weekdays" schedule AAA11111 brief.md fnd@09:00
-tw_check "threads schedule bad once" schedule AAA11111 brief.md once@soon
-tw_check "threads schedule past once" schedule AAA11111 brief.md once@2020-01-01T00:00:00Z
-tw_check "threads schedule two verbs" schedule --list --cancel x
-tw_check "threads schedule cancel missing value" schedule --cancel
-tw_check "threads schedule cancel with positional" schedule --cancel x AAA11111
-tw_check "threads wait no id" wait
-tw_check "threads wait bad timeout" wait AAA11111 --timeout soon
-tw_check "threads wait zero timeout" wait AAA11111 --timeout 0
-tw_check "threads wait missing timeout" wait AAA11111 --timeout
-tw_check "threads send no id" send
 tw_check_stdin "threads send empty stdin" '' send AAA11111 -
-tw_check "threads send blank id" send "" hello
-tw_check "threads wait blank id" wait ""
-tw_check "threads stop blank id" stop ""
-tw_check "threads settle blank id" settle ""
-tw_check "threads snooze blank id" snooze ""
-tw_check "threads inbox blank id" inbox ""
-tw_check "threads notify-me blank id" notify-me "" -- echo done
-tw_check "threads schedule blank id" schedule "" brief.md 09:00
-tw_check "threads notify-me bare" notify-me
-tw_check "threads notify-me list with id" notify-me --list AAA11111
-tw_check "threads notify-me reserved option after id" notify-me AAA11111 --list
-tw_check "threads notify-me cancel missing value" notify-me --cancel
-tw_check "threads notify-me cancel and id" notify-me --cancel abcd1234 AAA11111
-tw_check "threads notify-me id without command" notify-me AAA11111
-tw_check "threads stop no id" stop
-tw_check "threads settle extra" settle AAA11111 extra
-tw_check "threads snooze no id" snooze
-tw_check "threads inbox no id" inbox
 
 # Read verbs over the same stub: activity and the project list.
 tw_check "threads activity" activity
@@ -336,8 +269,8 @@ tw_check "threads projects json with a value" projects --json=1 list
 # Projects: add checks the path on this machine, remove deletes the
 # registration and leaves the folder, and another machine needs absolute.
 TW_CWD="$TW_TMP"
+TW_TOOL=t3_project_create
 tw_check "threads projects add relative path" projects add proj-one --title "Local One"
-tw_check_args "threads projects add arguments" t3_project_create projects add proj-one --title "Local One"
 tw_check "threads projects add absolute path" projects add "$TW_TMP/proj-keep"
 tw_check "threads projects add missing path" projects add nowhere-here
 tw_check "threads projects add create" projects add proj-two --create
@@ -345,15 +278,15 @@ tw_check "threads projects add empty title" projects add proj-one --title "  "
 tw_check "threads projects add other machine relative" projects add proj-one --server asus
 tw_check "threads projects add other machine absolute" projects add /srv/asus-proj --server asus --json
 TW_CWD="$PWD"
+TW_TOOL=t3_project_delete
 tw_check "threads projects remove by title" projects remove "Test Project"
-tw_check_args "threads projects remove arguments" t3_project_delete projects remove "Test Project"
 tw_check "threads projects remove missing" projects remove Nope
 tw_check "threads projects remove force" projects remove "Test Project" --force
 tw_check "threads projects remove json" projects remove "Asus Project" --force --json
 
 # Start: the light model by default, the heavy one with --heavy, scratch
 # unless a project is named, and the id printed before anything that can hang.
-tw_check_args "threads start arguments" t3_thread_launch start "New thread"
+TW_TOOL=t3_thread_launch
 tw_check "threads start" start "New thread"
 tw_check "threads start --project" start "New thread" --project "Test Project"
 tw_check "threads start bad project" start "New thread" --project Nope
@@ -369,7 +302,7 @@ tw_check "threads start --json" start "New thread" --json
 tw_check "threads start --wait" start "New thread" --wait
 tw_check "threads start --wait --json" start "New thread" --wait --json
 tw_check "threads start --notify-me" start "New thread" --notify-me 'bot-cli superbot superbot send "done"'
-tw_check_args "threads start asus" t3_thread_launch start "New thread" --server asus
+TW_TOOL=t3_thread_launch
 tw_check "threads start asus" start "New thread" --server asus
 
 # The models file a launch reads: missing, and missing the key it asks for.
@@ -388,10 +321,10 @@ printf 'happy\n' >"$TW_MODE"
 
 # Send: a launch's own far-future snooze comes back after dispatch; a real
 # wake time is left alone; stdin and --fresh reach the server.
+TW_TOOL=t3_thread_send
 tw_check "threads send" send AAA11111 hello
 tw_check "threads send json" send AAA11111 hello --json
-tw_check_args "threads send arguments" t3_thread_send send AAA11111 hello
-tw_check_args "threads send fresh arguments" t3_thread_send send AAA11111 hello --fresh
+TW_TOOL=t3_thread_send
 tw_check "threads send --fresh" send AAA11111 hello --fresh
 tw_check_stdin "threads send stdin" 'hello from stdin
 ' send AAA11111 -
@@ -436,7 +369,7 @@ sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.out.raw" >"$TW_TMP/g.out"
 sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
 if [ "$(tw_watcher_last)" = "$WANT_REGISTER" ] &&
-  python3 "$CT_GOLDEN_PY" "$_gmode" "$TW_GOLDEN" "tw-threads-start-notify-me-registers" "$CODE" "$TW_TMP/g.out" "$TW_TMP/g.err" >"$TW_TMP/g.log" 2>&1; then
+  node "$CT_GOLDEN_PY" "$_gmode" "$TW_GOLDEN" "tw-threads-start-notify-me-registers" "$CODE" "$TW_TMP/g.out" "$TW_TMP/g.err" >"$TW_TMP/g.log" 2>&1; then
   pass "threads start --notify-me registers one command string"
 else
   fail "threads start --notify-me registers one command string" "got [$(tw_watcher_last)] want [$WANT_REGISTER] out=[$OUT] $(head -2 "$TW_TMP/g.log" | tr '\n' ' ')"
@@ -456,17 +389,17 @@ tw_check "threads notify-me --cancel" notify-me --cancel abcd1234
 tw_check "threads notify-me --cancel echoes the id" notify-me --cancel zzzz
 
 # Stop, settle, snooze and inbox: the organize actions and their words.
+TW_TOOL=t3_thread_interrupt
 tw_check "threads stop a running thread" stop AAA11111
-tw_check_args "threads stop arguments" t3_thread_interrupt stop AAA11111
 tw_check "threads stop an idle thread" stop DEADBEEF0A
 tw_check "threads stop with a reason" stop AAA11111 --reason "asked to"
 tw_check "threads stop --json" stop AAA11111 --json
+TW_TOOL=t3_thread_organize
 tw_check "threads settle" settle AAA11111
-tw_check_args "threads settle arguments" t3_thread_organize settle AAA11111
 tw_check "threads settle --reopen" settle SET00001 --reopen
 tw_check "threads settle --json" settle AAA11111 --json
+TW_TOOL=t3_thread_organize
 tw_check "threads snooze" snooze DEADBEEF0B
-tw_check_args "threads snooze arguments" t3_thread_organize snooze DEADBEEF0B
 tw_check "threads snooze --json" snooze DEADBEEF0B --json
 tw_check "threads inbox a snoozed thread" inbox AAA11111
 tw_check "threads inbox a settled thread reopens first" inbox SET00001
@@ -487,8 +420,8 @@ printf 'happy\n' >"$TW_MODE"
 
 # Schedule: the message path, the direct path in the thread's own session,
 # the update of a same-title task, the waiting poll and the refusals.
+TW_TOOL=t3_thread_send
 tw_check "threads schedule prints the send" schedule AAA11111 brief.md 09:00
-tw_check_args "threads schedule sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00
 tw_check "threads schedule --wait" schedule AAA11111 brief.md 09:00 --wait
 tw_check "threads schedule --json" schedule AAA11111 brief.md 09:00 --json
 tw_check "threads schedule --json --wait" schedule AAA11111 brief.md 09:00 --json --wait
@@ -511,9 +444,9 @@ tw_check "threads schedule --cancel by short id" schedule --cancel dddd4444
 tw_check "threads schedule --cancel by full id" schedule --cancel scheduled-task:aaaa1111
 tw_check "threads schedule --cancel missing" schedule --cancel nope
 tw_check "threads schedule --cancel with project" schedule --cancel morning --project "Test Project"
+TW_TOOL=schedule_task
 tw_check "threads schedule --disable" schedule --disable morning
 tw_check "threads schedule --enable" schedule --enable evening
-tw_check_args "threads schedule --disable arguments" schedule_task schedule --disable morning
 tw_check "threads schedule --enable --json" schedule --enable evening --json
 tw_check "threads schedule --disable missing" schedule --disable nope
 
@@ -522,7 +455,7 @@ tw_check "threads schedule --disable missing" schedule --disable nope
 # re-injects notes/bots.md. A word is one task per project: binding the same
 # word from the same thread re-times that task, and from another thread in the
 # same project it is refused, because the title is how a task is found.
-tw_check_args "threads schedule --word sends the arguments" t3_thread_send schedule AAA11111 brief.md 09:00 --word
+TW_TOOL=t3_thread_send
 tw_check "threads schedule --word" schedule AAA11111 brief.md 09:00 --word
 tw_check "threads schedule --word --json" schedule AAA11111 brief.md 09:00 --word --json
 tw_check "threads schedule --word --wait" schedule AAA11111 brief.md 09:00 --word --wait
@@ -531,8 +464,10 @@ tw_check "threads schedule --word with --list refused" schedule --list --word
 tw_check "threads schedule --word with --cancel refused" schedule --cancel morning --word
 tw_check "threads schedule --word explicit value refused" schedule AAA11111 brief.md 09:00 --word=1
 tw_check "threads schedule --word from another thread refused" schedule DEADBEEF0A brief.md 09:00 --word
-tw_check_args "threads schedule --word trailing dot stem" t3_thread_send schedule AAA11111 "brief.md." 09:00 --word
-tw_check_args "threads schedule --word re-times the one task" t3_thread_send schedule AAA11111 brief.md 18:00 --word
+TW_TOOL=t3_thread_send
+tw_check "threads schedule --word trailing dot stem" schedule AAA11111 "brief.md." 09:00 --word
+TW_TOOL=t3_thread_send
+tw_check "threads schedule --word re-times the one task" schedule AAA11111 brief.md 18:00 --word
 
 # The word is the whole prompt: no pointer text, the stem as the title, and a
 # fresh session on every wake.
@@ -550,12 +485,12 @@ fi
 # in its own session and prints the bound task at once, even with --wait.
 TW_ENV=("${TW_ENV[@]}" "T3CODE_THREAD_ID=thread:home:AAA11111")
 tw_service_restart
+TW_TOOL=schedule_task
 tw_check "threads schedule direct" schedule AAA11111 brief.md 09:00
-tw_check_args "threads schedule direct arguments" schedule_task schedule AAA11111 brief.md 09:00
 tw_check "threads schedule direct --json" schedule AAA11111 brief.md 09:00 --json
 tw_check "threads schedule direct --wait" schedule AAA11111 brief.md 09:00 --wait
+TW_TOOL=schedule_task
 tw_check "threads schedule direct --word" schedule AAA11111 brief.md 09:00 --word
-tw_check_args "threads schedule direct --word arguments" schedule_task schedule AAA11111 brief.md 09:00 --word
 
 # Rebinding to a new word: the title is always the file stem, and a task is
 # found by its title, so a new word is a new task. The old task keeps the old

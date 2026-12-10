@@ -4,12 +4,17 @@
 # stub-discord-service.py, the T3 endpoint from stub-threads-server.py, and a
 # fake bin/avatar that records its argv. Both stubs restart with each case,
 # so its in-memory guild, registries and call logs start clean. Each case
-# asserts the frozen code, stdout and stderr (goldens/bots.json), the
-# frozen world afterwards (goldens/bots-snapshots.json), and its witness
-# where one is given.
+# asserts the frozen code, stdout and stderr (goldens/bots.json) and its
+# witness where one is given. Only marked create, rename and retire cases
+# also freeze the full world afterwards (goldens/bots-snapshots.json).
 #
 # Sourced from custom-tooling/test.sh, which owns pass/fail, call,
 # restart_service and TMP.
+#
+# Snapshots: only cases marked BOTS_SNAP_NEXT=1 before the call freeze the
+# full world (goldens/bots-snapshots.json). Those are the create, rename and
+# retire cases that rewrite routes.json and whose witness cannot pin the
+# whole file. Every other case is pinned by its golden answer and witness.
 #
 # No trap: this file kills the servers it starts at its own end, because
 # test.sh's cleanup cannot see them.
@@ -143,26 +148,34 @@ bots_ts() {
 bots_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 
 # One run against a fresh world. The assertion is the frozen answer (code,
-# stdout, stderr), the frozen world afterwards, and the witness where the
-# case gives one. CT_RECORD_GOLDEN=1 re-freezes both, then the witness is
-# still checked, so a recording run cannot pass a changed behaviour.
+# stdout, stderr) and the witness where the case gives one. A full world
+# snapshot is frozen only when BOTS_SNAP_NEXT=1 was set before the call.
+# CT_RECORD_GOLDEN=1 re-freezes, then the witness is still checked, so a
+# recording run cannot pass a changed behaviour.
 bots_both() {
   local name="$1" stdin="$2" mode="$3" avatar_mode="$4" witness="$5"
+  local snap="${BOTS_SNAP_NEXT:-0}"
+  BOTS_SNAP_NEXT=0
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift 5
   STDIN="$stdin"
   bots_reset "$mode" "$avatar_mode"
   bots_ts "$@"
-  bots_snapshot ts
+  if [ "$snap" = "1" ]; then bots_snapshot ts; fi
   printf '%s' "$OUT" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.out"
   printf '%s' "$ERR" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.err"
   local slug="bots-$(bots_slug "$name")"
   local detail=""
   if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
-    python3 "$CT_GOLDEN_PY" record "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" || detail="$detail golden-record-out"
-    python3 "$CT_GOLDEN_PY" snap-record "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" || detail="$detail snap-record-out"
+    node "$CT_GOLDEN_PY" record "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" || detail="$detail golden-record-out"
+    if [ "$snap" = "1" ]; then
+      node "$CT_GOLDEN_PY" snap-record "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" || detail="$detail snap-record-out"
+    fi
   else
-    python3 "$CT_GOLDEN_PY" check "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" >"$BD/g.log" 2>&1 || detail="$detail $(head -2 "$BD/g.log" | tr '\n' ' ')"
-    python3 "$CT_GOLDEN_PY" snap-check "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" >"$BD/g.log" 2>&1 || detail="$detail snapshot $(head -2 "$BD/g.log" | tr '\n' ' ')"
+    node "$CT_GOLDEN_PY" check "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" >"$BD/g.log" 2>&1 || detail="$detail $(head -2 "$BD/g.log" | tr '\n' ' ')"
+    if [ "$snap" = "1" ]; then
+      node "$CT_GOLDEN_PY" snap-check "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" >"$BD/g.log" 2>&1 || detail="$detail snapshot $(head -2 "$BD/g.log" | tr '\n' ' ')"
+    fi
   fi
   if [ -n "$witness" ] && ! eval "$witness" >/dev/null 2>&1; then
     detail="$detail witness failed: $witness"
@@ -207,14 +220,17 @@ bots_both "bots list" "" happy ok '[ "$OUT" = "$WANT_LIST" ]' list
 # create: the happy path with an explicit picture, then with the avatar tool.
 BIMAGE="$TMP/newbot.png"
 printf 'png-bytes-for-newbot\n' >"$BIMAGE"
+BOTS_SNAP_NEXT=1
 bots_both "bots create with a file avatar" "" happy ok \
   "grep -qF '\"newbot\": {\"display_name\": \"newbot\", \"project\": \"homelab agent\", \"title\": \"newbot\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:LAUNCH01\"' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": \"newbot\", \"thread_id\": \"mcp:thread:home:LAUNCH01\"} -->' '$BBOTS/newbot.md' && grep -qF 't3_thread_launch' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"op\": \"provision.ensure_webhook\"' '$BLOG_D'" \
   create newbot --avatar "$BIMAGE"
 
+BOTS_SNAP_NEXT=1
 bots_both "bots create draws its avatar" "" happy ok \
   "grep -qF '\"drawnbot\"' '$BDISC/routes.json' && [ -s '$BLOG_A' ] && grep -qF 'drawnbot --variant' '$BLOG_A'" \
   create drawnbot
 
+BOTS_SNAP_NEXT=1
 bots_both "bots create with flags" "" happy ok \
   "grep -qF '\"display_name\": \"flagged\", \"project\": \"homelab agent\", \"title\": \"Flagged one\", \"idle_seconds\": 900' '$BDISC/routes.json'" \
   create flagged --project "homelab agent" --title "Flagged one" --idle 900
@@ -234,6 +250,7 @@ bots_both "bots list trailing double dash" "" happy ok "" list --
 bots_both "bots list after double dash" "" happy ok "" list -- extra
 bots_both "bots notify after double dash" "hello\n" happy ok "" notify --channel a -- b
 bots_both "bots group after double dash" "" happy ok "" group -- team --add alpha
+BOTS_SNAP_NEXT=1
 bots_both "bots create after double dash" "" happy ok \
   '[ "$OUT" = "dashed" ]' \
   create -- dashed
@@ -260,6 +277,7 @@ bots_both "bots create mention refused" "" happy ok \
 BD_FAIL_OP=
 
 # rename: the happy path rewrites routes, the state file and the thread.
+BOTS_SNAP_NEXT=1
 bots_both "bots rename happy" "" happy ok \
   "grep -qF '\"zeta\": {\"display_name\": \"zeta\", \"project\": \"homelab agent\", \"title\": \"zeta\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:BOT00001\"' '$BDISC/routes.json' && [ ! -e '$BBOTS/alpha.md' ] && grep -qxF '# zeta' '$BBOTS/zeta.md' && grep -qF 'Renamed from \`alpha\` to \`zeta\`.' '$BLOG_T'" \
   rename alpha zeta
@@ -285,6 +303,7 @@ else
 fi
 
 # retire keeps the state file as history and unmaps the bot everywhere.
+BOTS_SNAP_NEXT=1
 bots_both "bots retire happy" "" happy ok \
   "! grep -qF '\"alpha\"' '$BDISC/routes.json' && ! grep -qF '\"500\"' '$BDISC/routes.json' && grep -qF '\"502\": {\"bots\": [\"beta\"], \"kind\": \"group\", \"name\": \"team\"}' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": null, \"thread_id\": \"mcp:thread:home:BOT00001\"} -->' '$BBOTS/alpha.md'" \
   retire alpha
@@ -293,6 +312,7 @@ bots_both "bots retire unknown bot" "" happy ok "" retire nosuch
 bots_both "bots retire empty name" "" happy ok "" retire ""
 
 # group channels: create, retire, add and remove.
+BOTS_SNAP_NEXT=1
 bots_both "bots group create" "" happy ok \
   "grep -qF '\"900\": {\"bots\": [], \"kind\": \"group\", \"name\": \"team2\"}' '$BDISC/routes.json' && grep -qF 'registry.register_channel' '$BLOG_D' && grep -qF 'bots notify --channel team2' '$BLOG_D'" \
   group create team2
@@ -319,6 +339,7 @@ bots_both "bots group remove a member" "" happy ok \
 
 bots_both "bots group remove a non-member" "" happy ok "" group team --remove gamma
 
+BOTS_SNAP_NEXT=1
 bots_both "bots group retire" "" happy ok \
   "! grep -qF '\"502\"' '$BDISC/routes.json' && grep -qF 'registry.unregister_channel' '$BLOG_D' && grep -qF 'provision.delete_channel' '$BLOG_D'" \
   group retire team

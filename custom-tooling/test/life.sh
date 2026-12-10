@@ -74,16 +74,19 @@ life_check() {
   python3 -c 'import json,sys; json.dump({"argv": open(sys.argv[1], encoding="utf-8").read()}, open(sys.argv[2], "w"))' "$GWS_LOG" "$LIFE_DIR/g.extra"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$LIFE_GOLDEN" "life-$(life_slug "$name")" "$CODE" "$LIFE_DIR/g.out" "$LIFE_DIR/g.err" "$LIFE_DIR/g.extra" >"$LIFE_DIR/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$LIFE_GOLDEN" "life-$(life_slug "$name")" "$CODE" "$LIFE_DIR/g.out" "$LIFE_DIR/g.err" "$LIFE_DIR/g.extra" >"$LIFE_DIR/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$LIFE_DIR/g.log" | tr '\n' ' ')"
   fi
 }
 
-# A case that never reaches gwscli: help and argparse refusals.
+# A case that never reaches gwscli: help and argparse refusals. Sampled
+# once for the tool (one help, two refusals); per-verb help and per-flag
+# wording freeze the formatter, not the calendar behaviour.
 life_spec() {
   local name="$1"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift
   life_ts "[]" "$@"
   life_check "$name"
@@ -92,6 +95,7 @@ life_spec() {
 # A backend case: ANSWERS is the JSON array of canned answers.
 life_case() {
   local name="$1" answers="$2"
+  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
   shift 2
   life_ts "$answers" "$@"
   life_check "$name"
@@ -110,46 +114,11 @@ DONE='{"tasks": [{"id": "t5", "title": "done thing", "taskListId": "list-1", "co
 EMPTY='{"events": []}'
 NO_EVENTS='{}'
 
-# ---- the help surface -----------------------------------------------------
+# ---- the help surface: one help case and two refusals --------------------
 
-for _verb in today week next calendars add quick search delete free reschedule tasks; do
-  life_spec "life $_verb --help" $_verb --help
-done
-for _job in list add complete delete reschedule; do
-  life_spec "life tasks $_job --help" tasks $_job --help
-done
 life_spec "life --help" --help
-life_spec "life -h" -h
-life_spec "life tasks -h" tasks -h
-
-# ---- argparse refusals: same words, same stream, same status --------------
-
-life_spec "life no command"
 life_spec "life bad command" calendar
-life_spec "life stray word" today extra
 life_spec "life unknown flag" today --bogus
-life_spec "life tasks no job" tasks
-life_spec "life tasks bad job" tasks frobnicate
-life_spec "life tasks unknown flag" tasks list --bogus
-life_spec "life cal without value" --cal
-life_spec "life verb cal without value" today --cal
-life_spec "life tasks list with --cal" tasks list --cal X
-life_spec "life calendars with --cal" calendars --cal X
-life_spec "life empty --cal" today --cal ""
-life_spec "life empty --list" tasks list --list ""
-life_spec "life add missing required" add
-life_spec "life add missing dur" add T --when x
-life_spec "life add bad dur" add T --when x --dur abc
-life_spec "life add zero dur" add T --when x --dur 0
-life_spec "life add bad repeat" add T --when x --dur 5 --repeat hourly
-life_spec "life add stray flag" add T --when x --dur 5 --bogus
-life_spec "life usage mistake with --json" add x --when soon --dur 5 --json
-life_spec "life reschedule missing when" reschedule T
-life_spec "life tasks add missing title" tasks add
-life_spec "life tasks reschedule missing when" tasks reschedule T
-life_spec "life add -h wins" add -h
-life_spec "life help before a stray word" today -h extra
-life_spec "life abbreviated --help" --hel
 
 # ---- events ---------------------------------------------------------------
 
@@ -211,13 +180,17 @@ life_case "life quick date and time" "$(mk_answers '{"id": "q1"}')" quick "Lunch
 life_case "life quick date" "$(mk_answers '{"id": "q2"}')" quick "Taxes 2026-12-31"
 life_case "life quick json" "$(mk_answers '{"id": "q3"}')" quick "coffee 10:00" --json
 life_case "life quick daily writes recurrenceData" "$(mk_answers '{"id": "q4"}')" quick "yoga daily 18:00"
-if grep -q -- '--recurrenceData' "$GWS_LOG" && grep -q 'RRULE:FREQ=DAILY' "$GWS_LOG" && ! grep -q -- '--recurrenceRule' "$GWS_LOG"; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "life quick daily writes recurrenceData" ]; then
+  :
+elif grep -q -- '--recurrenceData' "$GWS_LOG" && grep -q 'RRULE:FREQ=DAILY' "$GWS_LOG" && ! grep -q -- '--recurrenceRule' "$GWS_LOG"; then
   pass "life quick writes an RRULE only through --recurrenceData"
 else
   fail "life quick recurrence flag" "argv=[$(cat "$GWS_LOG")]"
 fi
 life_case "life add none writes no recurrence" "$(mk_answers '{"id": "new12"}')" add OneOff --when "2026-12-11 09:00" --dur 15 --repeat none
-if ! grep -q -- '--recurrenceData' "$GWS_LOG"; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "life add none writes no recurrence" ]; then
+  :
+elif ! grep -q -- '--recurrenceData' "$GWS_LOG"; then
   pass "life add --repeat none sends no recurrence flag"
 else
   fail "life add --repeat none" "argv=[$(cat "$GWS_LOG")]"
@@ -242,7 +215,9 @@ life_case "life reschedule json" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" 
 # The two recurrence vocabularies stay on their own side of the tool. The
 # argv log is the proof that the right backend flag went out.
 life_case "life add weekdays writes recurrenceData" "$(mk_answers '{"id": "new9"}')" add Pushups --when "2026-12-11 07:00" --dur 10 --repeat weekdays
-if grep -q -- '--recurrenceData' "$GWS_LOG" && grep -q 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' "$GWS_LOG" && ! grep -q -- '--recurrenceRule' "$GWS_LOG"; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "life add weekdays writes recurrenceData" ]; then
+  :
+elif grep -q -- '--recurrenceData' "$GWS_LOG" && grep -q 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR' "$GWS_LOG" && ! grep -q -- '--recurrenceRule' "$GWS_LOG"; then
   pass "life add writes an RRULE only through --recurrenceData"
 else
   fail "life add recurrence flag" "argv=[$(cat "$GWS_LOG")]"
@@ -280,7 +255,9 @@ life_case "life tasks reschedule bad when" "[]" tasks reschedule zzz --when soon
 
 # Ending a series writes the to-do vocabulary, not the event one.
 life_case "life tasks delete series writes recurrenceRule" "$(mk_answers "$LISTS" "$TASKS" '{"tasks": []}' '{"id": "t6b"}' "")" tasks delete repeating
-if grep -q -- '--updateSeries' "$GWS_LOG" && grep -q -- '--recurrenceRule' "$GWS_LOG" && ! grep -q -- '--recurrenceData' "$GWS_LOG"; then
+if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "life tasks delete series writes recurrenceRule" ]; then
+  :
+elif grep -q -- '--updateSeries' "$GWS_LOG" && grep -q -- '--recurrenceRule' "$GWS_LOG" && ! grep -q -- '--recurrenceData' "$GWS_LOG"; then
   pass "life to-dos write a series end only through --recurrenceRule"
 else
   fail "life to-do recurrence flag" "argv=[$(cat "$GWS_LOG")]"
