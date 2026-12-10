@@ -478,14 +478,23 @@ tw_parity "threads send missing" send zzz999 hello
 tw_parity "threads send --wait" send AAA11111 hello --wait
 tw_parity "threads send --notify-me" send AAA11111 hello --notify-me 'echo done'
 
-# A watcher that is not there names the socket and stops at status 1.
-TW_ENV=("${TW_ENV[@]}" "THREADS_NOTIFY_STATE_DIR=$TW_TMP/no-watcher")
+# A watcher that is not there names the socket and stops at status 1. The
+# service hosts the watcher itself now, so the way to have none is a service
+# that names no directory (a scratch state dir and no THREADS_NOTIFY_STATE_DIR
+# serves no daemon) and a client whose home holds none either.
+TW_ENV_WITH_WATCHER=("${TW_ENV[@]}")
+TW_ENV_NO_WATCHER=()
+for _word in "${TW_ENV[@]}"; do
+  case "$_word" in THREADS_NOTIFY_STATE_DIR=*) continue ;; esac
+  TW_ENV_NO_WATCHER+=("$_word")
+done
+TW_ENV=("${TW_ENV_NO_WATCHER[@]}")
 tw_service_restart
 tw_parity "threads notify-me without a watcher" notify-me AAA11111 -- echo done
 tw_parity "threads notify-me list without a watcher" notify-me --list
 tw_parity "threads start --notify-me without a watcher" start "New thread" --notify-me 'echo done'
 tw_parity "threads send --notify-me without a watcher" send AAA11111 hello --notify-me 'echo done'
-TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
+TW_ENV=("${TW_ENV_WITH_WATCHER[@]}")
 tw_service_restart
 
 # The watcher sees exactly the registration the spec promises: one command
@@ -654,4 +663,6 @@ TW_PASS=$((PASS - TW_PASS0))
 TW_FAIL=$((FAIL - TW_FAIL0))
 printf 'threads-write: pass=%d fail=%d\n' "$TW_PASS" "$TW_FAIL"
 tw_stop
-[ "$FAIL" -eq 0 ] || exit 1
+# No exit here: test.sh sources the suites, prints the one total and carries
+# the status. An exit on this suite's own failure would hide the body's and
+# the other suites' assertions behind it.
