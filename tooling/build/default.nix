@@ -168,7 +168,7 @@ let
   # above from its own source, and a Go edit only has to rebuild that one.
   #
   # This keeps whole directories, so a helper module or a package added later
-  # still reaches the store. mkTool throws when a declared tool has no source,
+  # still reaches the store. mkPythonTool throws when a declared tool has no source,
   # which turns a filter mistake into a build error instead of a wrapper that
   # fails at run time.
   src = lib.cleanSourceWith {
@@ -193,28 +193,65 @@ let
         );
   };
 
-  # A Python tool is `<name>.py` run by the shared interpreter. `variables`
-  # are exported first; fetch uses them to keep Crawl4AI off its cloud notice, to
-  # keep Chromium's renderer sandbox (Crawl4AI strips --no-sandbox), and to
-  # name the browser that ships with playwright-driver instead of downloading
-  # one. The wrapper stays a plain file with an `exec` line, because
-  # test-fetch*.py read this line to find the interpreter and the sources;
-  # test-threads.py reads it for the interpreter.
-  mkTool =
-    {
-      name,
-      variables ? { },
-    }:
+  # A Python tool is `<name>.py` run by the shared interpreter. This is what a
+  # route the service does not answer yet gets; `mkServiceTool` below is what
+  # every ported route gets. The wrapper stays a plain file with an `exec`
+  # line, because the Python suites read that line to find the interpreter.
+  mkPythonTool =
+    { name }:
     if !(builtins.pathExists "${src}/${name}.py") then
       throw "${name}.py is missing from the sources of the ${name} tool"
     else
       pkgs.writeShellScript name ''
-        ${lib.concatStringsSep "\n" (
-          lib.mapAttrsToList (key: value: "export ${key}=${lib.escapeShellArg value}") variables
-        )}
         umask 077
         exec ${pythonEnv}/bin/python ${src}/${name}.py "$@"
       '';
+
+  # A route the TypeScript service answers is two lines: bash, then the node
+  # client for the service, with `$HOME` naming the live tree so the file keeps
+  # working wherever the checkout it was built from has gone. The tool name is
+  # the service's own (`custom-tooling threads ps` is `bin/threads ps`), and
+  # nothing else is exported: the service holds the dependencies now, not the
+  # wrapper. `$HOME` is a literal here, not a nix interpolation, so the same
+  # binary serves a worktree and the installed tree.
+  mkServiceTool =
+    { name }:
+    pkgs.writeTextFile {
+      name = name;
+      executable = true;
+      text = ''
+        #!/usr/bin/env bash
+        exec node "$HOME/.pi/agent/custom-tooling/bin/custom-tooling" ${name} "$@"
+      '';
+    };
+
+  # The service itself: node, the sources, and every dependency the old Python
+  # wrappers used to export. `bin/zk` and `bin/life` were the only two that
+  # needed a store path in their environment, and both live on PATH here, so a
+  # route that shells out to `zk` or `gwscli` finds it without the unit naming
+  # a store path. python3 is the same shared interpreter, because the browser
+  # path in tools-fetch.ts runs fetch-browser.py and needs Crawl4AI and
+  # Playwright from it.
+  custom-tooling-service = pkgs.writeShellScript "custom-tooling-service" ''
+    export PATH=${
+      lib.makeBinPath [
+        pkgs.nodejs
+        pythonEnv
+        gwscliBin
+        pkgs.zk
+        pkgs.librsvg
+        pkgs.coreutils
+        pkgs.util-linux
+        pkgs.bash
+      ]
+    }:$PATH
+    export PLAYWRIGHT_BROWSERS_PATH=${pkgs.playwright-driver.browsers}
+    export CRAWL4AI_CHROMIUM_SANDBOX=true
+    export CRAWL4AI_NO_CLOUD_NOTICE=1
+    export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
+    umask 077
+    exec node ${src}/custom-tooling/service.ts
+  '';
 
   # avatar draws one 128px PNG per bot name from a small Go CLI over the
   # vendored boring-avatars-go generators (beam, bauhaus, ring) in
@@ -236,37 +273,33 @@ let
     # avatar is the Go CLI behind every bot picture: bots create runs it when
     # no --avatar file was given. It only needs rsvg-convert, exported above.
     inherit avatar;
-    fetch = mkTool {
-      name = "fetch";
-      variables = {
-        CRAWL4AI_NO_CLOUD_NOTICE = "1";
-        CRAWL4AI_CHROMIUM_SANDBOX = "true";
-        PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
-      };
-    };
-    search = mkTool { name = "search"; };
-    threads = mkTool { name = "threads"; };
-    # threads-notify-service owns the completion registry and polls T3. The
-    # threads CLI sends it register, list and cancel requests over a 0600
-    # unix socket, so no command runs in the CLI process.
-    threads-notify-service = mkTool { name = "threads-notify-service"; };
+    # Every route below is answered by custom-tooling/service.ts, so the entry
+    # point is the node client for that route and nothing else. The Python that
+    # used to sit behind these names is the oracle the suites measure against,
+    # not a program on PATH.
+    fetch = mkServiceTool { name = "fetch"; };
+    search = mkServiceTool { name = "search"; };
+    threads = mkServiceTool { name = "threads"; };
+    # The completion registry and the T3 poller are the service's own notify
+    # component now: this name is the register/list/cancel client, and the
+    # daemon behind it is the service's socket.
+    threads-notify-service = mkServiceTool { name = "threads-notify-service"; };
     # life is the only Google Workspace tool: calendar events and to-dos in
-    # one command, on the pinned gwscli.
-    life = mkTool {
-      name = "life";
-      variables = { GWSCLI = "${gwscliBin}/bin/gwscli"; };
-    };
-    discord = mkTool { name = "discord"; };
-    # discord-bot-service is the one long-lived Discord process: the gateway
-    # forwarder plus the send/read socket the `discord` client talks to.
-    discord-bot-service = mkTool { name = "discord-bot-service"; };
+    # one command. gwscli comes from the service wrapper's PATH, which is why
+    # the client exports nothing.
+    life = mkServiceTool { name = "life"; };
+    discord = mkServiceTool { name = "discord"; };
     # bots provisions channels and wakes bot threads: list, create, retire,
     # refresh, notify and group verbs over routes.json, which the service reads.
-    bots = mkTool { name = "bots"; };
+    bots = mkServiceTool { name = "bots"; };
     # bot-cli is what each bot runs: list-channels, then send and read by
     # readable channel name, posted as the bot calling it.
-    bot-cli = mkTool { name = "bot-cli"; };
-    t3mcp = mkTool { name = "t3mcp"; };
+    bot-cli = mkServiceTool { name = "bot-cli"; };
+    # The service itself, in the same directory as the clients because the unit
+    # starts it from there: no store path typed into a unit file.
+    inherit custom-tooling-service;
+    # t3mcp has no route in the service yet: its CLI is still the Python one.
+    t3mcp = mkPythonTool { name = "t3mcp"; };
     # zk is the nixpkgs binary behind the agent's notebook. The variable is
     # a default, not an override: a notebook at or above cwd still wins.
     zk = pkgs.writeShellScript "zk" ''
