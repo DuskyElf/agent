@@ -36,37 +36,6 @@ BPID_T=""
 # service was given it when it started.
 BPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 
-# Python still sends the retired `Read notes/bots.md ...` pre-text; the route
-# does not. That is the one deliberate difference, so the pre-text is
-# stripped from the call log before the two are compared, and the content
-# that followed it still has to match byte for byte.
-bots_strip_pretext() {
-  python3 - "$1" <<'STRIP'
-import json, sys
-
-PRE = "Read `notes/bots.md` as your system prompt."
-for line in open(sys.argv[1], encoding="utf-8"):
-    line = line.strip()
-    if not line:
-        continue
-    try:
-        entry = json.loads(line)
-    except ValueError:
-        print(line)
-        continue
-    arguments = entry.get("arguments")
-    if isinstance(arguments, dict) and isinstance(arguments.get("message"), str):
-        message = arguments["message"]
-        if message.startswith(PRE):
-            if entry.get("tool") == "t3_thread_launch":
-                del arguments["message"]
-            else:
-                head, _, rest = message.partition("\n\n")
-                arguments["message"] = rest
-    print(json.dumps(entry))
-STRIP
-}
-
 bots_normalize() {
   sed -e 's/"clientRequestId": "[0-9a-f-]*"/"clientRequestId": "UUID"/g' \
       -e 's/at [0-9][0-9] [A-Z][a-z][a-z] [0-9][0-9]:[0-9][0-9]/at STAMP/g' \
@@ -164,8 +133,7 @@ bots_snapshot() {
     if [ -f "$log" ]; then bots_normalize "$log" >"$dir/$(basename "$log")"; fi
   done
   if [ -f "$BLOG_T" ]; then
-    bots_strip_pretext "$BLOG_T" >"$dir/threads.log"
-    bots_normalize "$dir/threads.log" >"$dir/threads.log.tmp" && mv "$dir/threads.log.tmp" "$dir/threads.log"
+    bots_normalize "$BLOG_T" >"$dir/threads.log"
   fi
 }
 

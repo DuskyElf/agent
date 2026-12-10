@@ -338,13 +338,7 @@ def main():
             check("create starts thread", fakes.start_calls[-1][:2], ("homelab agent", "helper"))
             check("create launches the heavy model", fakes.start_calls[-1][3], True)
             task = fakes.start_calls[-1][2]
-            check("create task names bots.md", "notes/bots.md" in task, True)
-            check("create task calls bots.md the system prompt",
-                  ("notes/bots.md" in task, "system prompt" in task), (True, True))
-            check("create task drops threads.md", "notes/threads.md" in task, False)
-            check("create task names the state file",
-                  "notes/state/bots/helper.md" in task, True)
-            check("create task names bot", "helper" in task, True)
+            check("create launches an idle thread, no pre-text", task, None)
             check("create provisions", "create_channel" in kinds, True)
             check("create registers channel", "register_channel" in kinds, True)
             check("create registers mention", "register_mention" in kinds, True)
@@ -632,11 +626,10 @@ def main():
                       [c[0] for c in fakes.send_calls], ["tid-helper", "tid-picbot"])
                 old = [c for c in fakes.send_calls if c[0] == "tid-helper"][0]
                 check("notify 30 minutes on asks for fresh context", old[2], True)
-                check("fresh message is the bot task",
-                      old[1].startswith(tool.bot_task("helper")), True)
-                check("fresh message keeps the forward line", old[1].endswith(
-                    f"\n\n<from:discord> #team@duskyelf at {FIXED_ARRIVAL}: still there"), True)
-                check("fresh message names the bot", "`helper` bot" in old[1], True)
+                check("fresh message carries no pre-text",
+                      "notes/bots.md" not in old[1], True)
+                check("fresh message is the forward line alone", old[1],
+                      f"<from:discord> #team@duskyelf at {FIXED_ARRIVAL}: still there")
                 young = [c for c in fakes.send_calls if c[0] == "tid-picbot"][0]
                 check("notify 29 minutes keeps the session", young[2], False)
                 check("kept session sends the forward line only", young[1],
@@ -698,23 +691,23 @@ def main():
             check("refresh one send", len(fakes.send_calls), 1)
             check("refresh keeps the bot's thread", fakes.send_calls[0][0], "tid-helper")
             check("refresh asks for fresh context", fakes.send_calls[0][2], True)
-            check("refresh sends the bot task then the reason", fakes.send_calls[0][1],
-                  f"{tool.bot_task('helper')}\n\ncheck the state")
-            check("refresh task names bots.md",
-                  "notes/bots.md" in fakes.send_calls[0][1], True)
+            check("refresh sends the reason alone", fakes.send_calls[0][1],
+                  "check the state")
+            check("refresh carries no pre-text",
+                  "notes/bots.md" not in fakes.send_calls[0][1], True)
             check("refresh starts no thread", len(fakes.start_calls), starts)
 
             fakes.send_calls.clear()
             code, out, err = run_cli(tool, ["refresh", "helper"], fake, fakes)
             check("refresh default ok", (code, out, err), (0, queued_line, ""))
             check("refresh default reason", fakes.send_calls[0][1],
-                  f"{tool.bot_task('helper')}\n\n{tool.MANUAL_REFRESH_MESSAGE}")
+                  tool.MANUAL_REFRESH_MESSAGE)
 
             fakes.send_calls.clear()
             code, out, err = run_cli(tool, ["refresh", "helper", "--message", "   "], fake, fakes)
             check("refresh blank message uses default", (code, out, err), (0, queued_line, ""))
             check("refresh blank message reason", fakes.send_calls[0][1],
-                  f"{tool.bot_task('helper')}\n\n{tool.MANUAL_REFRESH_MESSAGE}")
+                  tool.MANUAL_REFRESH_MESSAGE)
 
             before = len(fakes.send_calls)
             code, out, err = run_cli(tool, ["refresh", "nobody"], fake, fakes)
@@ -989,9 +982,8 @@ def main():
             check("rename renames the group entry too",
                   ("rename_channel_bot", "1003", "helper", "superbot")
                   in fake.calls, True)
-            check("rename wakes the new task fresh",
-                  any(tid == "tid-helper" and fresh
-                      and "notes/state/bots/superbot.md" in message
+            check("rename wakes the new thread fresh, with no pre-text",
+                  any(tid == "tid-helper" and fresh and message == "Renamed from `helper` to `superbot`."
                       for tid, message, fresh in fakes.send_calls), True)
             check("rename registers the new channel command",
                   ("register_channel", "1001",

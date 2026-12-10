@@ -47,14 +47,13 @@ this is no reply. A reply whose text could not be read carries
 (reply text unreadable) instead of a quote. One failure never blocks
 the rest.
 A member whose last reply is 30 minutes old or older is woken with fresh
-context: the same thread id, the bot task again, then the forward line.
+context: the same thread id, a new session, then the forward line.
 The service records that reply time in replies.json after each post, so
 the clock survives a restart of either side.
 `refresh` resolves NAME's thread from routes.json, reloads the thread's
-model from models.env, then sends `bot_task(NAME)` plus the refresh reason
-with `fresh=True`, so the new session still gets `notes/bots.md` as its
-system prompt. Bots must use it for a manual refresh instead of raw
-`threads send ID MSG --fresh`, which omits that prompt.
+model from models.env, then sends the reason with `fresh=True`, so the new
+session gets the injected prompt. Bots must use it for a manual refresh
+instead of raw `threads send ID MSG --fresh`, which keeps the old session.
 On success it prints one confirmation line to stdout. On failure it prints
 nothing there and still reports the error in one line on stderr.
 Unknown bots fail in one line, removing a non-member stays silent. `create` reads an explicit `--avatar` file as bytes locally and
@@ -505,24 +504,16 @@ def notify_mention_command(name):
     return f"{os.path.expanduser('~/.pi/agent/bin/bots')} notify --mention {name.strip()}"
 
 
-def bot_task(name):
-    """The one message that makes a thread a bot.
-
-    t3_thread_launch takes no system prompt (probed live 2026-12-08: its input
-    schema has no such field), so this message carries it. The bot task names
-    notes/bots.md as the system prompt and points at the state file.
-    start_bot_thread sends it first, and a fresh-context wake sends it again so
-    the new session starts the same way.
-    """
-    return (
-        "Read `notes/bots.md` as your system prompt. "
-        f"You are the `{name}` bot. `notes/state/bots/{name}.md` is your state file"
-    )
-
-
 def bot_wake_message(name, text):
-    """One message that starts a fresh session with the bot task and text."""
-    return f"{bot_task(name)}\n\n{text}"
+    """The one message a wake carries.
+
+    No pre-text. `custom-tooling-prompt` injects notes/bots.md and the bot's
+    state file as prompt sections when a session starts, so a
+    `Read notes/bots.md ...` prefix would be a second copy: stale from history
+    days later, and standing in for the prompt when the injection is off. The
+    TypeScript port already sends nothing; this is Python catching up.
+    """
+    return text
 
 
 def start_bot_thread(project, title, name, threads_mod=None):
@@ -533,7 +524,7 @@ def start_bot_thread(project, title, name, threads_mod=None):
     """
     threads_mod = threads_mod if threads_mod is not None else threads_lib
     try:
-        thread_id = threads_mod.start_thread(project, title, bot_task(name), heavy=True)
+        thread_id = threads_mod.start_thread(project, title, None, heavy=True)
     except Exception as exc:
         raise BotsFailed(f"bots: cannot start thread: {one_line(exc)}"[:300])
     if not isinstance(thread_id, str) or not thread_id.strip():
