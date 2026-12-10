@@ -120,11 +120,11 @@ ct_golden() {
   printf '%s' "$out" | ct_normalize >"$TMP/g.out"
   printf '%s' "$err" | ct_normalize >"$TMP/g.err"
   if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
-    python3 "$CT_GOLDEN_PY" record "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" || fail "$name" "golden record failed"
+    node "$CT_GOLDEN_PY" record "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" || fail "$name" "golden record failed"
     pass "$name"
     return
   fi
-  if python3 "$CT_GOLDEN_PY" check "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" check "$CT_GOLDEN" "$slug" "$code" "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$TMP/g.log" | tr '\n' ' ')"
@@ -333,10 +333,10 @@ atproto_refresh_check() {
     tail -n +4 "$TMP/atproto-index.md" >"$TMP/g.out"
     : >"$TMP/g.err"
     if head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp" &&
-      python3 "$CT_GOLDEN_PY" check "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
+      node "$CT_GOLDEN_PY" check "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
       pass "$name file"
     elif [ -n "${CT_RECORD_GOLDEN:-}" ] && head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp"; then
-      python3 "$CT_GOLDEN_PY" record "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err"
+      node "$CT_GOLDEN_PY" record "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err"
       pass "$name file"
     else
       fail "$name file" "stamp or body past line 3 differs, or index missing"

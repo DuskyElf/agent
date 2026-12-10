@@ -74,7 +74,7 @@ life_check() {
   python3 -c 'import json,sys; json.dump({"argv": open(sys.argv[1], encoding="utf-8").read()}, open(sys.argv[2], "w"))' "$GWS_LOG" "$LIFE_DIR/g.extra"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$LIFE_GOLDEN" "life-$(life_slug "$name")" "$CODE" "$LIFE_DIR/g.out" "$LIFE_DIR/g.err" "$LIFE_DIR/g.extra" >"$LIFE_DIR/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$LIFE_GOLDEN" "life-$(life_slug "$name")" "$CODE" "$LIFE_DIR/g.out" "$LIFE_DIR/g.err" "$LIFE_DIR/g.extra" >"$LIFE_DIR/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$LIFE_DIR/g.log" | tr '\n' ' ')"

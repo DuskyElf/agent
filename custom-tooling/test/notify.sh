@@ -219,7 +219,7 @@ ncheck() {
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
   # nnormalize strips trailing newlines through the pipe; record and check
   # both see that same text.
-  if python3 "$CT_GOLDEN_PY" "$mode" "$NOTIFY_GOLDEN" "notify-$(nslug "$name")" "$ts_code" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$NOTIFY_GOLDEN" "notify-$(nslug "$name")" "$ts_code" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "code=$ts_code out=[$ts_out] err=[$ts_err] $(head -2 "$NT/g.log" | tr '\n' ' ')"
@@ -275,7 +275,7 @@ printf '%s' "" >"$NT/g.err.raw"
 sed -e "s|$NT|__NT__|g" "$NT/g.out.raw" >"$NT/g.out"
 : >"$NT/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-help" "$NTHELP_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 && pass "notify-me --help" || fail "notify-me --help" "$(head -2 "$NT/g.log" | tr '\n' ' ')"
+node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-help" "$NTHELP_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 && pass "notify-me --help" || fail "notify-me --help" "$(head -2 "$NT/g.log" | tr '\n' ' ')"
 ncheck "notify-me bad flag" --bogus
 ncheck "notify-me needs id"
 ncheck "notify-me cancel needs value" --cancel
@@ -292,7 +292,7 @@ for NPROBE in '{"op":"frobnicate"}' '{"op":"cancel","id":""}' '{"op":"register",
   printf '%s' "$NRAW_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
   : >"$NT/g.err"
   _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-  python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-socket-$(nslug "$NPROBE")" 0 "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+  node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-socket-$(nslug "$NPROBE")" 0 "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
     pass "notify socket $NPROBE" || fail "notify socket $NPROBE" "ts=[$NRAW_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 done
 ncheck "notify-me unknown cancel" --cancel zzz
@@ -313,7 +313,7 @@ NODAEMON_TS_CODE=$?
 printf '%s' "$NODAEMON_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
 : >"$NT/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-if python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-daemon-down" "$NODAEMON_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
+if node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-daemon-down" "$NODAEMON_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1; then
   pass "notify daemon down refusal"
 else
   fail "notify daemon down refusal" "code=$NODAEMON_TS_CODE out=[$NODAEMON_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
@@ -342,7 +342,7 @@ NREG_TS=$(nts threads notify-me AAA11111 -- 'echo hi' 2>&1); NREG_TS_CODE=$?
 nnormalize "$NREG_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
 : >"$NT/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-register" "$NREG_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-register" "$NREG_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
   pass "notify-me register" || fail "notify-me register" "code=$NREG_TS_CODE out=[$NREG_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 [[ "$NREG_TS" =~ ^registered\ completion\ notification\ [0-9a-f]{8}\ for\ AAA11111$ ]] &&
   pass "notify-me register line shape" || fail "notify-me register line shape" "got [$NREG_TS]"
@@ -360,7 +360,7 @@ NCANCEL_TS=$(nts threads notify-me --cancel "$NTS_ID" 2>&1); NCANCEL_TS_CODE=$?
 nnormalize "$NCANCEL_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
 : >"$NT/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-cancel" "$NCANCEL_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-cancel" "$NCANCEL_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
   pass "notify-me cancel" || fail "notify-me cancel" "code=$NCANCEL_TS_CODE out=[$NCANCEL_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 [ "$(nregs "$NTSDIR")" = "0" ] && pass "notify-me cancel removed it" || fail "notify-me cancel removed it" "registry still has $(nregs "$NTSDIR")"
 [ "$(nts threads notify-me --list)" = "no completion notifications" ] && pass "notify-me list after cancel" || fail "notify-me list after cancel" "got [$(nts threads notify-me --list)]"
@@ -377,7 +377,7 @@ NSTDIN_TS=$(printf 'AAA11111\n' | nts threads notify-me - -- echo hi 2>&1); NSTD
 nnormalize "$NSTDIN_TS" | sed -e "s|$NT|__NT__|g" >"$NT/g.out"
 : >"$NT/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
-python3 "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-id-from-stdin" "$NSTDIN_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
+node "$CT_GOLDEN_PY" "$_gmode" "$NOTIFY_GOLDEN" "notify-notify-me-id-from-stdin" "$NSTDIN_TS_CODE" "$NT/g.out" "$NT/g.err" >"$NT/g.log" 2>&1 &&
   pass "notify-me id from stdin" || fail "notify-me id from stdin" "code=$NSTDIN_TS_CODE out=[$NSTDIN_TS] $(head -2 "$NT/g.log" | tr '\n' ' ')"
 
 # Two ids that share a prefix: whichever matches more than one is ambiguous.

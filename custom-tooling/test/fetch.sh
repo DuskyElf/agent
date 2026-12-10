@@ -48,7 +48,7 @@ fetch_golden() {
   fetch_normalize "$err_file" >"$FTMP/g.err"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$FETCH_GOLDEN" "fetch-$(fetch_slug "$name")" "$code" "$FTMP/g.out" "$FTMP/g.err" >"$FTMP/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$FETCH_GOLDEN" "fetch-$(fetch_slug "$name")" "$code" "$FTMP/g.out" "$FTMP/g.err" >"$FTMP/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$FTMP/g.log" | tr '\n' ' ')"

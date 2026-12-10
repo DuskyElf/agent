@@ -630,7 +630,7 @@ dcli_check() {
   printf '%s' "$ts_err" | sed -e "s|$DS|__DS__|g" >"$DS/g.err"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$DISCORD_CLI_GOLDEN" "discord-$(dslug "$name")" "$ts_code" "$DS/g.out" "$DS/g.err" >"$DS/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$DISCORD_CLI_GOLDEN" "discord-$(dslug "$name")" "$ts_code" "$DS/g.out" "$DS/g.err" >"$DS/g.log" 2>&1; then
     dok "$name"
   else
     dfail "$name" "code=$ts_code out=[$ts_out] err=[$ts_err] $(head -2 "$DS/g.log" | tr '\n' ' ')"

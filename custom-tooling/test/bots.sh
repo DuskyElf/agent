@@ -167,14 +167,14 @@ bots_both() {
   local slug="bots-$(bots_slug "$name")"
   local detail=""
   if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
-    python3 "$CT_GOLDEN_PY" record "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" || detail="$detail golden-record-out"
+    node "$CT_GOLDEN_PY" record "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" || detail="$detail golden-record-out"
     if [ "$snap" = "1" ]; then
-      python3 "$CT_GOLDEN_PY" snap-record "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" || detail="$detail snap-record-out"
+      node "$CT_GOLDEN_PY" snap-record "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" || detail="$detail snap-record-out"
     fi
   else
-    python3 "$CT_GOLDEN_PY" check "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" >"$BD/g.log" 2>&1 || detail="$detail $(head -2 "$BD/g.log" | tr '\n' ' ')"
+    node "$CT_GOLDEN_PY" check "$BOTS_GOLDEN" "$slug" "$CODE" "$BD/g.out" "$BD/g.err" >"$BD/g.log" 2>&1 || detail="$detail $(head -2 "$BD/g.log" | tr '\n' ' ')"
     if [ "$snap" = "1" ]; then
-      python3 "$CT_GOLDEN_PY" snap-check "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" >"$BD/g.log" 2>&1 || detail="$detail snapshot $(head -2 "$BD/g.log" | tr '\n' ' ')"
+      node "$CT_GOLDEN_PY" snap-check "$BOTS_SNAP_GOLDEN" "$slug" "$BSNAP/ts" >"$BD/g.log" 2>&1 || detail="$detail snapshot $(head -2 "$BD/g.log" | tr '\n' ' ')"
     fi
   fi
   if [ -n "$witness" ] && ! eval "$witness" >/dev/null 2>&1; then

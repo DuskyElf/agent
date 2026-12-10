@@ -196,7 +196,7 @@ tw_golden() {
   sed "${vary[@]}" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
   local mode=check
   [ -n "${CT_RECORD_GOLDEN:-}" ] && mode=record
-  if python3 "$CT_GOLDEN_PY" "$mode" "$TW_GOLDEN" "$slug" "$code" "$TW_TMP/g.out" "$TW_TMP/g.err" ${extra:+"$extra"} >"$TW_TMP/g.log" 2>&1; then
+  if node "$CT_GOLDEN_PY" "$mode" "$TW_GOLDEN" "$slug" "$code" "$TW_TMP/g.out" "$TW_TMP/g.err" ${extra:+"$extra"} >"$TW_TMP/g.log" 2>&1; then
     pass "$name"
   else
     fail "$name" "$(head -4 "$TW_TMP/g.log" | tr '\n' ' ')"
@@ -369,7 +369,7 @@ sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.out.raw" >"$TW_TMP/g.out"
 sed -e "s|$TW_TMP|__TW_TMP__|g" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
 _gmode=check; [ -n "${CT_RECORD_GOLDEN:-}" ] && _gmode=record
 if [ "$(tw_watcher_last)" = "$WANT_REGISTER" ] &&
-  python3 "$CT_GOLDEN_PY" "$_gmode" "$TW_GOLDEN" "tw-threads-start-notify-me-registers" "$CODE" "$TW_TMP/g.out" "$TW_TMP/g.err" >"$TW_TMP/g.log" 2>&1; then
+  node "$CT_GOLDEN_PY" "$_gmode" "$TW_GOLDEN" "tw-threads-start-notify-me-registers" "$CODE" "$TW_TMP/g.out" "$TW_TMP/g.err" >"$TW_TMP/g.log" 2>&1; then
   pass "threads start --notify-me registers one command string"
 else
   fail "threads start --notify-me registers one command string" "got [$(tw_watcher_last)] want [$WANT_REGISTER] out=[$OUT] $(head -2 "$TW_TMP/g.log" | tr '\n' ' ')"
