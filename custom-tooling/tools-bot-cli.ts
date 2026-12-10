@@ -47,24 +47,26 @@ type Channels = Record<string, unknown>;
 
 const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
 
-function base36Encode(value: number): string {
-  if (!Number.isInteger(value) || value <= 0) throw new Error("base36 needs a positive number");
+/* A Discord snowflake is past 2^53, so base36 runs on BigInt: a Number loses
+   the low digits and the handle decodes back to a channel nobody configured. */
+function base36Encode(value: bigint): string {
+  if (value <= 0n) throw new Error("base36 needs a positive integer");
   let digits = "";
   let rest = value;
-  while (rest > 0) {
-    digits = BASE36[rest % 36]! + digits;
-    rest = Math.floor(rest / 36);
+  while (rest > 0n) {
+    digits = BASE36[Number(rest % 36n)]! + digits;
+    rest = rest / 36n;
   }
   return digits;
 }
 
-function base36Decode(text: string): number {
+function base36Decode(text: string): bigint {
   if (!text) throw new Error("empty base36");
-  let value = 0;
+  let value = 0n;
   for (const char of text.toLowerCase()) {
     const index = BASE36.indexOf(char);
     if (index < 0) throw new Error(`bad base36 ${JSON.stringify(text)}`);
-    value = value * 36 + index;
+    value = value * 36n + BigInt(index);
   }
   return value;
 }
@@ -75,14 +77,14 @@ function badHandle(handle: unknown): never {
 
 function encodeHandle(channel: unknown, name: unknown): string {
   const cid = String(channel ?? "").trim();
-  if (!/^[0-9]+$/.test(cid) || Number(cid) <= 0) {
+  if (!/^[0-9]+$/.test(cid) || BigInt(cid) <= 0n) {
     throw new Error(`discord: bad channel id ${pyRepr(String(channel))}`.slice(0, 300));
   }
   const webhook = String(name ?? "").trim();
   if (!webhook || /\s/.test(webhook)) {
     throw new Error(`discord: bad webhook name ${pyRepr(String(name))}`.slice(0, 300));
   }
-  return `${base36Encode(Number(cid))}.${webhook}`;
+  return `${base36Encode(BigInt(cid))}.${webhook}`;
 }
 
 function splitHandle(handle: unknown): [string, string | null] {
@@ -94,13 +96,13 @@ function splitHandle(handle: unknown): [string, string | null] {
     const at = text.indexOf(".");
     const prefix = text.slice(0, at);
     const name = text.slice(at + 1);
-    let cid = 0;
+    let cid = 0n;
     try {
       cid = base36Decode(prefix);
     } catch {
-      cid = 0;
+      cid = 0n;
     }
-    if (cid <= 0 || !name) badHandle(handle);
+    if (cid <= 0n || !name) badHandle(handle);
     return [String(cid), name];
   }
   if (!text.includes(":") && !text.includes("/")) {
