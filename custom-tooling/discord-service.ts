@@ -496,7 +496,7 @@ function mentionCommand(
 let gateway: Gateway | null = null;
 
 function readyGateway(): Gateway {
-  if (gateway === null || !gateway.established) {
+  if (gateway === null || !gateway.isEstablished) {
     throw new DiscordFailed("discord: the gateway is not connected");
   }
   return gateway;
@@ -1442,7 +1442,7 @@ async function answerSend(request: Record<string, unknown>): Promise<Answer> {
   }
   readKeys();
   const name = typeof bot === "string" ? bot.trim() : null;
-  return (await routeSend((channel as string).trim(), name, text, paths as string[])) as Answer;
+  return (await routeSend((channel as string).trim(), name, text, paths as string[])) as unknown as Answer;
 }
 
 async function answerRead(request: Record<string, unknown>): Promise<Answer> {
@@ -1864,7 +1864,7 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
       stopped = true;
       gateway?.close();
       gateway = null;
-      server.closeAllConnections?.();
+      (server as { closeAllConnections?: () => void }).closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       try {
         fs.unlinkSync(ipcPath());

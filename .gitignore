@@ -43,3 +43,8 @@ keys.env
 *.key
 id_rsa*
 id_ed25519*
+
+# Dev-only npm installs for custom-tooling. shell.nix provides node and npm,
+# npm ci fills this from the committed lockfile, and the nix service wrapper
+# copies the sources without it.
+custom-tooling/node_modules/

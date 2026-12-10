@@ -645,7 +645,7 @@ async function commandListChannels(actor: string): Promise<Reply> {
     if (error instanceof ServiceDown) return refusal(error.message);
     return refusal(backendError(error));
   }
-  return { ok: true, text: listLines(actor, channels).join("\n") };
+  return { ok: true, text: listLines(actor, channels).join("\n"), exitCode: 0 };
 }
 
 function reportSend(answer: unknown): Reply {
@@ -656,7 +656,7 @@ function reportSend(answer: unknown): Reply {
     return refusal(`${PROG}: the backend answer was malformed`);
   }
   const id = (answer as Record<string, unknown>).id || "";
-  return { ok: true, text: String(id) };
+  return { ok: true, text: String(id), exitCode: 0 };
 }
 
 async function postSend(

@@ -265,7 +265,7 @@ export async function rest(method: string, endpoint: string, options: RestOption
   const headers: Record<string, string> = {
     "User-Agent": "DiscordBot (https://github.com/duskyelf/agent, 1.0)",
   };
-  let payload: BodyInit | undefined;
+  let payload: string | FormData | undefined;
   if (options.files && options.files.length > 0) {
     const form = new FormData();
     form.append("payload_json", JSON.stringify(options.body ?? {}));
@@ -537,6 +537,10 @@ export class Gateway {
   private acked = true;
   private established = false;
   private stopped = false;
+
+  get isEstablished(): boolean {
+    return this.established;
+  }
 
   private hooks: GatewayHooks;
 

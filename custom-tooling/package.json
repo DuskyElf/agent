@@ -1,0 +1,20 @@
+{
+  "name": "custom-tooling",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "test": "sh -c 'STATE_DIR=$(mktemp -d); trap \"rm -rf $STATE_DIR\" EXIT; export TMPDIR=/tmp; if [ -n \"$1\" ]; then export CUSTOM_TOOLING_SKIP_BODY=\"${CUSTOM_TOOLING_SKIP_BODY:-1}\"; fi; CUSTOM_TOOLING_REPO=$(pwd)/.. CUSTOM_TOOLING_STATE_DIR=$STATE_DIR CUSTOM_TOOLING_SUITES=${1:-${CUSTOM_TOOLING_SUITES:-}} sh ./test.sh' sh"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "eslint": "10.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

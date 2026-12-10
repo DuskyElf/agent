@@ -2523,7 +2523,8 @@ function commandReschedule(values: Values, cal: string[]): void {
   if (slot === null) {
     usageMistake(`bad --when ${pyRepr(String(when ?? ""))}; want "YYYY-MM-DD[ HH:MM]" or "HH:MM"`);
   }
-  let [moved, timed] = slot!;
+  const [slotStamp, timed] = slot!;
+  let moved = slotStamp;
   const first = midnight(dateOf(now()));
   const triples = events(iso(first), iso(addDays(first, YEAR_DAYS)), cal);
   const found = matches(triples, title.toLowerCase());
