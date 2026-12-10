@@ -1248,7 +1248,16 @@ async function runFor(
   const fromUser = !botPost && author.id === userInt;
   if (!fromUser && !botPost) return [];
   const text = textOf(message);
-  if (!text) return [];
+  if (!fromUser && !botPost) {
+    // A message from someone who is neither the user nor a bot is not ours to
+    // run, but silence here once hid a whole channel: name it and move on.
+    log(`${LOG_PREFIX}: ignored msg=${message.id} author=${author.id} bot=${author.bot} chars=${text.length}`);
+    return [];
+  }
+  if (!text) {
+    log(`${LOG_PREFIX}: empty msg=${message.id} author=${author.id} bot=${botPost}`);
+    return [];
+  }
   const registry = loadRegistry();
   const mentions = registry.mentions;
   const fired: string[] = [];
@@ -1798,7 +1807,10 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
         continue;
       }
       secretsLogged = false;
-      const userInt = String(pyInt(userId));
+      // The user id is a snowflake past 2^53, so it stays a string: pyInt
+      // would round 820957214264000513 to ...500 and no user message would
+      // ever look like his.
+      const userInt = userId.trim();
       const current = new Gateway({
         onReady: () => log(`${LOG_PREFIX}: listens to guilds`),
         onMessage: (message: DiscordMessage) => {

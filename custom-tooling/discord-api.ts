@@ -706,7 +706,17 @@ export class Gateway {
     }
     if (name === "MESSAGE_CREATE" && data) {
       const message = messageOf(data);
-      if (!message) return;
+      if (!message) {
+        // An event without ids is not a message we can act on, but silence
+        // here once hid a whole channel.
+        this.hooks.log(`discord: event without ids`);
+        return;
+      }
+      // One line per message the gateway delivers, before any filtering: this
+      // is the only evidence that Discord handed a message over at all.
+      this.hooks.log(
+        `discord: event msg=${message.id} author=${message.author.id} bot=${message.author.bot} chars=${message.content.length}`,
+      );
       // The python client dropped its own posts before the watcher saw them.
       if (this.ownUserId && message.author.id === this.ownUserId) return;
       this.hooks.onMessage(message);
