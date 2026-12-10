@@ -479,7 +479,11 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
     payload.channel_id === undefined || payload.channel_id === null ? "" : String(payload.channel_id);
   if (!id || !channelId) return null;
   const author = (payload.author ?? {}) as Record<string, unknown>;
-  const reference = (payload.reference ?? null) as Record<string, unknown> | null;
+  // The wire name is message_reference. `reference` was the discord.py
+  // attribute name the test fixtures borrowed, so it stays as a fallback
+  // while they transition. referenced_message.id is the last resort, the
+  // same fallback the REST reader applies.
+  const reference = (payload.message_reference ?? payload.reference ?? null) as Record<string, unknown> | null;
   const referenced = (payload.referenced_message ?? null) as Record<string, unknown> | null;
   const rawAttachments = Array.isArray(payload.attachments) ? payload.attachments : [];
   const attachments: DiscordAttachment[] = rawAttachments.map((item) => {
@@ -504,7 +508,9 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
     referenceId:
       reference && reference.message_id !== undefined && reference.message_id !== null
         ? String(reference.message_id)
-        : null,
+        : referenced && referenced.id !== undefined && referenced.id !== null
+          ? String(referenced.id)
+          : null,
     referencedText: referenced && typeof referenced.content === "string" ? referenced.content : null,
     attachments,
     timestamp: typeof payload.timestamp === "string" ? payload.timestamp : "",

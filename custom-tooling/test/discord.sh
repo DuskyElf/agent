@@ -478,7 +478,10 @@ for item in json.load(open(sys.argv[1], encoding="utf-8")):
         "timestamp": "2026-12-07T00:00:00+00:00",
     }
     if item.get("reference"):
-        message["reference"] = {"message_id": item["reference"]}
+        # The real wire name. discord.py calls this field `reference` on the
+        # object it builds from it, which is how the wrong name got in.
+        message["message_reference"] = {"message_id": item["reference"],
+                                         "channel_id": item["channel"], "guild_id": "9"}
     if item.get("reply_text"):
         message["referenced_message"] = {"id": item["reference"],
                                          "content": item["reply_text"]}
@@ -553,10 +556,11 @@ fi
 
 # The gateway does not always attach the message a reply answers. The python
 # client fetched it then; the port must too. This runs on the port alone: the
-# oracle's fan-out fixture takes the answered text as an input.
+# oracle's fan-out fixture takes the answered text as an input. The payload
+# is the real wire shape, message_reference with no referenced_message.
 BEFORE=$(wc -l <"$MARKER")
 python3 "$DS/post.py" "$DPORT" /stub/dispatch \
-  '{"t": "MESSAGE_CREATE", "d": {"id": "39", "channel_id": "100", "content": "fetched reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "reference": {"message_id": "5"}, "attachments": [], "timestamp": "2026-12-07T00:06:00+00:00"}}'
+  '{"t": "MESSAGE_CREATE", "d": {"id": "39", "channel_id": "100", "content": "fetched reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "message_reference": {"message_id": "5", "channel_id": "100", "guild_id": "9"}, "attachments": [], "timestamp": "2026-12-07T00:06:00+00:00"}}'
 for _ in $(seq 1 100); do
   [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
   sleep 0.1
@@ -565,6 +569,40 @@ if awk -F'\t' '$1 == "100" && $2 == "39" && $4 == "5" && $6 == "hello there"' "$
   dok "a reply the gateway did not attach is fetched for its text"
 else
   dfail "fetched reply text" "$(tail -3 "$MARKER")"
+fi
+
+# The same wire payload with referenced_message attached: the id comes from
+# message_reference and the quoted text from the attached message, and both
+# reach the channel command as DISCORD_REPLY_TO and DISCORD_REPLY_TEXT. The
+# bots suite proves those two env values become the `(reply to "...")`
+# forward line.
+BEFORE=$(wc -l <"$MARKER")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch \
+  '{"t": "MESSAGE_CREATE", "d": {"id": "41", "channel_id": "100", "content": "wire reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "message_reference": {"message_id": "5", "channel_id": "100", "guild_id": "9"}, "referenced_message": {"id": "5", "content": "hello there"}, "attachments": [], "timestamp": "2026-12-07T00:08:00+00:00"}}'
+for _ in $(seq 1 100); do
+  [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
+  sleep 0.1
+done
+if awk -F'\t' '$1 == "100" && $2 == "41" && $4 == "5" && $6 == "hello there" && $7 == "wire reply"' "$MARKER" | grep -q .; then
+  dok "a wire reply carries reply id and text to the channel command"
+else
+  dfail "wire reply env" "$(tail -3 "$MARKER")"
+fi
+
+# A reply whose text cannot be read still names the id it answers, with no
+# text. That is the env pair the bots side renders as (reply text unreadable)
+# rather than silence.
+BEFORE=$(wc -l <"$MARKER")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch \
+  '{"t": "MESSAGE_CREATE", "d": {"id": "42", "channel_id": "100", "content": "unreadable reply", "author": {"id": "111", "username": "duskyelf", "bot": false}, "message_reference": {"message_id": "987654", "channel_id": "100", "guild_id": "9"}, "attachments": [], "timestamp": "2026-12-07T00:09:00+00:00"}}'
+for _ in $(seq 1 100); do
+  [ "$(wc -l <"$MARKER")" -gt "$BEFORE" ] && break
+  sleep 0.1
+done
+if awk -F'\t' '$1 == "100" && $2 == "42" && $4 == "987654" && $6 == "" && $7 == "unreadable reply"' "$MARKER" | grep -q .; then
+  dok "an unreadable wire reply keeps its id and carries no text"
+else
+  dfail "unreadable wire reply env" "$(tail -3 "$MARKER")"
 fi
 
 if [ -n "$ORACLE_PY" ] && [ -x "$ORACLE_PY" ]; then
