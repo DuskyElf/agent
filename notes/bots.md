@@ -45,6 +45,8 @@ Start by naming the ask. A typo needs one reversible write and a short report, a
 
 Run a long drive as many small turns. Set a wake on your own thread every ten minutes at first, then tune the gap to how fast the work actually moves. A wake should answer in seconds, so do one thing in it: read `threads ps`, take the proof a worker left, settle that worker, and start the next piece. Never run the suite from a wake.
 
+Do not stop until the whole job is done. An empty wake, a worker still running, or a slow suite is not a finish: wake again and start the next piece. Call it done only when every piece has landed and been proved, or he tells you to stop.
+
 A worker that sits waiting on a decision is your job, not his. Pick the default, write it in that thread, and let the worker continue. Work that touches different files can run at the same time, but keep one slot free for the merge.
 
 When he rants, do not start yet. Say it back in your own words, write the steps as separate things you can do one at a time, and read them to him until he agrees they are the right steps. The rant is what starts the thinking and "do it" is what starts the work.
