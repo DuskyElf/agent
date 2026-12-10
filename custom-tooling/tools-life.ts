@@ -1254,30 +1254,65 @@ function resolveCals(cal: string[]): Array<[string, string]> {
   return cal.map((name) => byKey.get(name.toLowerCase()) ?? [name, name]);
 }
 
+/** Whether a failure is gwscli's policy refusal, the one reasonError names. */
+function policyBlocked(error: unknown): boolean {
+  return error instanceof LifeFailure && error.message.startsWith("gwscli blocked this by policy:");
+}
+
+/** One calendar window's triples, halving the window on a policy refusal.
+ *
+ * One DLP-restricted event makes gwscli refuse a whole list_events window,
+ * however wide, so a two-year read fails for one restricted day. Halving
+ * keeps the healthy window to the one call it always made and narrows only
+ * the refused slice, down to a day: a day that still refuses is skipped, and
+ * every other failure still reaches the caller. A multi-day event can come
+ * back from both halves, so callers dedupe by id.
+ */
+function eventsInWindow(label: string, cid: string, first: Stamp, last: Stamp): Trio[] {
+  const argv = [
+    CALENDAR,
+    LIST_EVENTS,
+    F_START,
+    iso(first),
+    F_END,
+    iso(last),
+    F_ORDER,
+    ORDER_START,
+    F_PAGE_SIZE,
+    PAGE_EVENTS,
+  ];
+  if (cid) argv.push(F_CALENDAR_ID, cid);
+  try {
+    // gwscli leaves "events" out of an empty day's answer.
+    return fetchPages(argv, K_EVENTS, true).map((obj): Trio => [cid, obj, normEvent(obj, label)]);
+  } catch (error) {
+    if (!policyBlocked(error)) throw error;
+    const days = Math.round(secondsBetween(first, last) / DAY_SECONDS);
+    if (days < 2) return [];
+    const mid = addDays(first, Math.floor(days / 2));
+    return [...eventsInWindow(label, cid, first, mid), ...eventsInWindow(label, cid, mid, last)];
+  }
+}
+
 /** (calendar id, raw event, event dict) triples across the calendars. */
 function events(startIso: string, endIso: string, cal: string[]): Trio[] {
   const triples: Trio[] = [];
   for (const [label, cid] of resolveCals(cal)) {
-    const argv = [
-      CALENDAR,
-      LIST_EVENTS,
-      F_START,
-      startIso,
-      F_END,
-      endIso,
-      F_ORDER,
-      ORDER_START,
-      F_PAGE_SIZE,
-      PAGE_EVENTS,
-    ];
-    if (cid) argv.push(F_CALENDAR_ID, cid);
-    // gwscli leaves "events" out of an empty day's answer.
-    for (const obj of fetchPages(argv, K_EVENTS, true)) {
-      triples.push([cid, obj, normEvent(obj, label)]);
-    }
+    const first = fromIsoformat(startIso);
+    const last = fromIsoformat(endIso);
+    triples.push(...eventsInWindow(label, cid, first, last));
   }
-  triples.sort((left, right) => compareText(left[2].start, right[2].start) || compareText(left[2].title, right[2].title));
-  return triples;
+  const seen = new Set<string>();
+  const unique = triples.filter((triple) => {
+    const id = triple[2].id;
+    if (!id) return true;
+    const key = `${triple[0]}\0${id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  unique.sort((left, right) => compareText(left[2].start, right[2].start) || compareText(left[2].title, right[2].title));
+  return unique;
 }
 
 /** Python compares str by code point; JS compares by UTF-16 unit. */
