@@ -472,7 +472,7 @@ class Connection:
 
     def run(self):
         log("ws-open")
-        self.send_json({"op": 10, "d": {"heartbeat_interval": self.state.world.get("heartbeat_ms", 100)}})
+        self.send_json({"op": 10, "d": {"heartbeat_interval": self.state.world.get("heartbeat_ms", 41250)}})
         while self.alive:
             frame = self.read_frame()
             if frame is None:

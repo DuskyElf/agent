@@ -335,7 +335,11 @@ world = {
     "user_id": "111",   # the human the watcher answers
     "bot_id": "900",    # this bot's own account, whose posts never fan out
     "guild": {"id": "9", "name": "Stub Guild"},
-    "heartbeat_ms": 120,
+    # The real interval is 41.25 s. The port closes a socket when the ack
+    # misses the next tick, so the stub moves it down to test time only as far
+    # as the suite can wait: five seconds still fits two beats inside the run
+    # and leaves the local ack 40 times the 120 ms that used to lose it.
+    "heartbeat_ms": 5000,
     "channels": {
         "31": {"name": "Bots", "type": 4},
         "32": {"name": "Other", "type": 4},
@@ -438,6 +442,12 @@ dcheck "gateway identify asks for guilds, messages and content" "intents" "$CHEC
 dcheck "gateway identify carries the token from the keys file" "token" "$CHECK" identify-token "$STUBLOG" stub-token-discord-suite
 grep -q "discord: service: listens to guilds" "$DS/svc.log" &&
   dok "gateway ready is logged" || dfail "gateway ready" "$(head -5 "$DS/svc.log")"
+# Two beats at the stub's five-second interval. The check below asks for both,
+# and the first lands well before this loop gives up.
+for _ in $(seq 1 150); do
+  [ "$(grep -c '"ev": "heartbeat"' "$STUBLOG" 2>/dev/null)" -ge 2 ] && break
+  sleep 0.1
+done
 dcheck "gateway heartbeat beats on the hello interval with the last seq" "beats" "$CHECK" heartbeats "$STUBLOG"
 
 # --- the fan-out: exactly the mentioned bot, nothing else -------------------
@@ -500,9 +510,13 @@ PYEOF
 fi
 
 # --- resume: a dropped socket comes back with the session and the sequence ---
+# Count the resumes first. A socket that reconnected earlier in the run leaves
+# a resume record of its own, so grepping for any record waits for nothing and
+# the dispatch below lands on a socket that is not open yet.
+RESUMES=$(grep -c '"ev": "resume"' "$STUBLOG" 2>/dev/null || true)
 python3 "$DS/post.py" "$DPORT" /stub/drop '{}'
 for _ in $(seq 1 120); do
-  grep -q '"ev": "resume"' "$STUBLOG" 2>/dev/null && break
+  [ "$(grep -c '"ev": "resume"' "$STUBLOG" 2>/dev/null || true)" -gt "$RESUMES" ] && break
   sleep 0.1
 done
 dcheck "gateway resumes with the session id and the last seq" "resume" "$CHECK" resume "$STUBLOG"
