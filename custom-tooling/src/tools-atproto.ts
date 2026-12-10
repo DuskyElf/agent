@@ -6,12 +6,12 @@ import type { ToolDef } from "./service.ts";
 /**
  * atproto - index DuskyElf's Bluesky world from the public API, no login.
  *
- * Reached as `custom-tooling atproto refresh`.
- * Byte-for-byte parity with `python3 tooling/atproto.py`: same argv, same
- * stdout summary line, same single `atproto: ...` stderr line and exit 1 on
- * any failure, same rewrite of notes/state/atproto-index.md including its
- * stamp line. Credentials come from ~/.pi/user/atproto.env or $ATPROTO_KEYS,
- * read per run, never printed. Tests point the public appview and the index
+ * Reached as `custom-tooling atproto refresh`. Argv, the stdout summary
+ * line, the single `atproto: ...` stderr line with exit 1 on any failure,
+ * and the rewrite of notes/state/atproto-index.md including its stamp line
+ * are the contract callers read. Credentials come from
+ * ~/.pi/user/atproto.env or $ATPROTO_KEYS, read per run, never printed.
+ * Tests point the public appview and the index
  * at a stub through CUSTOM_TOOLING_ATPROTO_URL / CUSTOM_TOOLING_ATPROTO_INDEX.
  */
 

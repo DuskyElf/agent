@@ -2,18 +2,18 @@
  * bots - provision bot and group channels, and wake bot threads.
  *
  * Reached as `custom-tooling bots ...`: list, create, rename, retire,
- * refresh, group and notify, the argv in bin/bots --help. Byte-for-byte
- * parity with bin/bots on argv, defaults, stdout, stderr, exit status and
- * refusal text, because bots quote those refusals back. One deliberate
- * difference: the `Read notes/bots.md ...` pre-text is gone from what a bot
- * thread is sent, because the prompt is injected now (see below).
+ * refresh, group and notify, the argv in bin/bots --help. Argv, defaults,
+ * stdout, stderr, exit status and refusal text are fixed, because bots
+ * quote those refusals back. A bot thread gets no `Read notes/bots.md ...`
+ * pre-text in the sent message, because the prompt is injected separately
+ * (see below).
  *
- * Three files are shared with the Python machinery that still runs during
- * the cut-over, and all three keep their byte shape: routes.json (read and
- * rewritten whole, key order included), notes/state/bots/<name>.md with its
- * `bots-handles` comment, and replies.json (read only). The discord side is
- * the same socket the service serves, the threads side the same MCP entry
- * `threads` uses, and a new bot's picture is still drawn by bin/avatar.
+ * Three files keep a fixed byte shape, because other tools read them:
+ * routes.json (read and rewritten whole, key order included),
+ * notes/state/bots/<name>.md with its `bots-handles` comment, and
+ * replies.json (read only). The discord side is the socket the service
+ * serves, the threads side is the same MCP entry `threads` uses, and a new
+ * bot's picture is drawn by bin/avatar.
  */
 
 import crypto from "node:crypto";
@@ -41,7 +41,7 @@ const FORWARD_SOURCE = "<from:discord>";
 const EXCERPT_CHARS = 60;
 const RECORD_RE = /<!--\s*bots-handles:\s*(\{[\s\S]*?\})\s*-->/;
 
-/* Paths, each honouring the override its Python module honours. */
+/* Paths, each honouring its environment override. */
 
 function botsDir(): string {
   const override = process.env.BOTS_DIR;
@@ -97,8 +97,8 @@ function base64Bytes(value: string): Buffer | null {
  * routes.json as bots sees it: channels keyed by raw channel id, each with
  * its members, its kind and the name a human uses; bots keyed by name.
  *
- * The old bare-list channel shape reads as kind bot. Anything malformed is
- * dropped, never guessed, which is what the Python loader does.
+ * A channel entry written as a bare list of bot names reads as kind bot.
+ * Anything malformed is dropped, never guessed.
  */
 function loadRoutes(): Routes {
   const target = routesPath();
@@ -191,7 +191,8 @@ function loadRoutes(): Routes {
   return routes;
 }
 
-/** Write routes.json whole, in the docs' order, with the Python separators. */
+/** Write routes.json whole, in the docs' order, with `", "` and `": "`
+ * separators. */
 function saveRoutes(routes: Routes): void {
   const target = routesPath();
   const directory = path.dirname(target) || ".";
@@ -402,7 +403,7 @@ function spawnAvatar(tool: string, argv: string[]): { status: number; stderr: st
   if (done.error) {
     const error = done.error as NodeJS.ErrnoException;
     if (error.code === "ETIMEDOUT") {
-      // Python's TimeoutExpired names the argv as a list of repr'd words.
+      // A timeout refusal names the argv as a list of quoted words.
       const shown = `[${[tool, ...argv].map((word) => pyRepr(word)).join(", ")}]`;
       throw new BotsFailed(
         `bots: cannot run the avatar tool: Command ${shown} timed out after 60 seconds`.slice(0, 300),
@@ -436,8 +437,8 @@ function renderAvatar(name: string, variant: string): Buffer {
   }
 }
 
-/* The discord backend, the names tooling/discord.py exposes. Every request
- * and every refusal spells what the Python module spells. */
+/* The discord backend, over ipc.sock. Every request and every refusal
+ * keeps the service's exact words. */
 
 function refused(answer: Record<string, unknown>, what: string): string {
   const line = answer.error;
@@ -597,8 +598,7 @@ async function botAvatarB64(routes: Routes, name: string): Promise<string | null
  * `custom-tooling-prompt` injects notes/bots.md plus the bot's state file as
  * prompt sections at session start, so a `Read notes/bots.md ...` prefix
  * would be a second copy that goes stale and is still readable from history
- * days later. It also used to stand in for the prompt when the injection
- * gate was off; notes/custom-tooling-target.md holds that decision. */
+ * days later. */
 
 function notifyChannelCommand(channel: string): string {
   return `${path.join(os.homedir(), ".pi", "agent", "bin", "bots")} notify --channel ${channel.trim()}`;
@@ -639,7 +639,7 @@ function excerpt(text: unknown, limit = EXCERPT_CHARS): string | null {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** Python's `%d %b %H:%M` in local time, the stamp a forward line carries. */
+/** `%d %b %H:%M` in local time, the stamp a forward line carries. */
 function stampAt(when: Date): string {
   const day = String(when.getDate()).padStart(2, "0");
   const month = MONTHS[when.getMonth()]!;
@@ -670,7 +670,7 @@ function replyExcerptEnv(): string | null {
   return envValue("DISCORD_REPLY_TEXT") || "";
 }
 
-/* One command's answer: what Python would print on each stream, and its status. */
+/* One command's answer: what goes to each stream, and its status. */
 
 interface Answer {
   code: number;
@@ -1037,14 +1037,13 @@ async function commandRename(args: Args): Promise<Answer> {
     try {
       saveRoutes(routes);
     } catch {
-      // The routes file keeps the old shape from before the rename.
+      // The routes file is rewritten with the pre-rename routes.
     }
     return fail(`bots: cannot rename ${pyRepr(old)}: ${step}: ${backendError(error)}`.slice(0, 300));
   }
   // The wake is last, after the commit, because the fresh session asks the
   // service which bot this thread is: committed first, whoami answers the new
-  // name and the prompt section is the state file that now exists. bots.py
-  // waked first and rolled the rename back when the wake failed; with no
+  // name and the prompt section is the state file that now exists. With no
   // identity in the message, that session would inject the old file and the
   // move would take it away again. A wake that fails here keeps the rename,
   // which is already the user's answer, and says so in one line.
@@ -1231,8 +1230,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const now = Date.now() / 1000;
   const replies = loadReplies();
   // One lookup for the whole fan-out, not one per member: the first send
-  // resolves the link list and the rest reuse it, as threads.links() does
-  // for one Python run.
+  // resolves the link list and the rest reuse it.
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);

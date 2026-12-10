@@ -1,3 +1,8 @@
+/** Client for the custom-tooling service socket: send one command line,
+ * read one JSON reply line. Exports ToolReply, quoteArgument, socketPath
+ * and sendCommand. Only the route DISCORD_* names travel with a call,
+ * never the whole environment; the service scopes them to one dispatch.
+ */
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";

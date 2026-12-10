@@ -1,3 +1,8 @@
+/** search - web search through Tavily, Exa and TinyFish, one provider at a
+ * time within a time budget. Exports searchTool (ToolDef). Provider keys
+ * come from SEARCH_KEYS or ~/.pi/user/search/keys.env, read per call and
+ * never printed; a failed search writes its JSON to stdout and exits 1.
+ */
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -383,7 +388,7 @@ export const searchTool: ToolDef = {
       if (error instanceof SearchFailed) {
         const failure: Record<string, unknown> = { error: error.message };
         if (error.errors.length > 0) failure.errors = error.errors;
-        // The Python tool writes this JSON to stdout and exits 1.
+        // A failed search writes this JSON to stdout and exits 1.
         return { ok: false, text: JSON.stringify(failure, null, 1), exitCode: 1 };
       }
       return { ok: false, error: error instanceof Error ? error.message : String(error), exitCode: 1 };

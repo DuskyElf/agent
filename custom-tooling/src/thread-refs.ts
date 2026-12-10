@@ -1,6 +1,5 @@
 /**
- * The thread-id rules every `threads` verb and the completion watcher share,
- * in threads.py's words.
+ * The thread-id rules every `threads` verb and the completion watcher share.
  *
  * An id may arrive as a full `mcp:` id, a `t3-thread://` link, a
  * `machine/prefix` reference, or a bare unique tail, whose colons may be

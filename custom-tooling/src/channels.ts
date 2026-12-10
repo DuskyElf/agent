@@ -1,10 +1,10 @@
 /**
  * The one readable name for a Discord channel, and the lookup back from it.
  *
- * A port of tooling/channels.py. routes.json stores a `name` per channel,
- * e.g. `bot-manager`, so the label in a forwarded line, `bots list` and
- * `bot-cli` all say the same thing. An entry written before names were
- * stored falls back to its bot's name, its members, or its id, in that order.
+ * routes.json stores a `name` per channel, e.g. `bot-manager`, so the
+ * label in a forwarded line, `bots list` and `bot-cli` all say the same
+ * thing. An entry with no stored name falls back to its bot's name, its
+ * members, or its id, in that order.
  *
  * Pure functions over the routes channel map: no printing, no state. The map
  * arrives either as the plain object routes.channels answers with, or as the

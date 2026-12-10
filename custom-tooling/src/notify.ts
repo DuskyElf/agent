@@ -14,15 +14,12 @@ import { bare, oneLine, splitThreadRef, tail, THREAD_MACHINES } from "./thread-r
  * `threads notify-me` registers a command for a thread; this module owns the
  * registry and the polling, binds `notify.sock` in the watcher's own
  * directory, and runs the command once through `sh -c` when the thread's run
- * finishes. It is the port of tooling/threads-notify-service.py: same
- * requests, same replies, same registry file, same claim protocol, same log
- * lines, same graces.
+ * finishes.
  *
- * What it does not do is block a caller. The Python daemon answered no argv
- * and served until killed; here the daemon starts with the service, and the
- * `threads-notify-service` tool refuses every argument with the same line the
- * Python binary prints. A socket tool cannot hold a call open forever, so a
- * bare call reports where it is watching instead.
+ * What it does not do is block a caller. The daemon starts with the
+ * service, and the `threads-notify-service` tool refuses every argument.
+ * A socket tool cannot hold a call open forever, so a bare call reports
+ * where it is watching instead.
  *
  * State lives in ~/.pi/agent/.tmp/threads, or THREADS_NOTIFY_STATE_DIR for
  * local runs: notify.json (0600, command strings), notify.lock, notify.sock
@@ -57,11 +54,11 @@ import { bare, oneLine, splitThreadRef, tail, THREAD_MACHINES } from "./thread-r
  * THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and
  * THREAD_NOTIFY_ID in its environment.
  *
- * Clock: process.hrtime is CLOCK_MONOTONIC, the clock Python's time.monotonic
- * reads, so the stamps in notify.json keep their meaning across the cut-over.
- * CUSTOM_TOOLING_NOTIFY_POLL shortens the tick for a test that cannot wait
- * five seconds a phase; the test fakes the clock by planting old monotonic
- * stamps, so both graces stay at the Python values.
+ * Clock: process.hrtime is CLOCK_MONOTONIC, so the stamps in notify.json
+ * read the same clock the graces measure on. CUSTOM_TOOLING_NOTIFY_POLL
+ * shortens the tick for a test that cannot wait five seconds a phase; the
+ * test fakes the clock by planting old monotonic stamps, so both graces
+ * stay at their full values.
  */
 
 const POLL_SECONDS = numberFromEnv("CUSTOM_TOOLING_NOTIFY_POLL", 5);
@@ -176,11 +173,10 @@ function messageOf(error: unknown): string {
   return String(error ?? "");
 }
 
-/* The state directory, 0700, made before anything binds into it: a bind into
- * a directory that does not exist yet fails with EACCES and serves no watcher
- * at all. The Python daemon's ensure_state makes it the same way first. An
- * existing directory keeps whatever mode it has, so a loose one is tightened
- * here instead of inherited. */
+/* The state directory, 0700, made before anything binds into it: a bind
+ * into a directory that does not exist yet fails with EACCES and serves no
+ * watcher at all. An existing directory keeps whatever mode it has, so a
+ * loose one is tightened here instead of inherited. */
 function makeStateDir(): void {
   const dir = watcherDir!;
   fs.mkdirSync(dir, { mode: 0o700, recursive: true });
@@ -189,8 +185,7 @@ function makeStateDir(): void {
 
 /* The registry. Node runs one thing at a time, so a load-modify-save in a
  * synchronous function cannot interleave; saveRegistry replaces the file
- * atomically, so a reader never sees half a registry. The lock file stays for
- * the Python daemon that shares this directory until the cut-over. */
+ * atomically, so a reader never sees half a registry. */
 
 function ensureState(): void {
   makeStateDir();
@@ -433,9 +428,9 @@ function socketAnswers(file: string): Promise<boolean> {
   });
 }
 
-/** One reply line, byte for byte what the Python handler writes:
- * json.dumps(..., ensure_ascii=False) with its default `", "` and `": "`
- * separators. The CLI parses it either way; a raw reader sees no difference. */
+/** One reply line: JSON text with unescaped non-ASCII, `", "` between
+ * items and `": "` after keys. The CLI parses it either way; a raw reader
+ * sees no difference. */
 function pythonJson(value: unknown): string {
   const text = JSON.stringify(value);
   let out = "";
@@ -1063,7 +1058,7 @@ export async function startNotify(serveBackend: NotifyBackend): Promise<net.Serv
   const file = notifySocketPath();
   if (fs.existsSync(file)) {
     if (await socketAnswers(file)) {
-      // Another daemon owns this socket, today the Python one. Two pollers
+      // Another daemon owns this socket. Two pollers
       // over one registry would fire twice, so this instance stops before it
       // reads or writes anything there.
       log(`already running at ${file}`);
@@ -1072,8 +1067,8 @@ export async function startNotify(serveBackend: NotifyBackend): Promise<net.Serv
     }
     silentUnlink(file);
   }
-  // The directory comes first, the way the Python daemon's ensure_state
-  // does it; the port bound into a missing one and dropped the watcher.
+  // Make the directory first. Binding into a missing directory fails and
+  // drops the watcher.
   try {
     makeStateDir();
   } catch (error) {
@@ -1120,9 +1115,7 @@ export function stopNotify(): void {
   }
 }
 
-/* The client. `threads notify-me` sends one request and prints one line, and
- * the same words come out whether the daemon is this process or the Python
- * one that held the socket before the cut-over. */
+/* The client. `threads notify-me` sends one request and prints one line. */
 
 export class NotifyFailure extends Error {}
 
@@ -1180,8 +1173,7 @@ export const notifyServiceTool: ToolDef = {
   name: "threads-notify-service",
   description: "The completion daemon: registrations and the poll that fires them.",
   usage: "threads-notify-service",
-  // The Python daemon has no argparse: every argument, --help included, is
-  // the same refusal.
+  // Every argument, --help included, gets the same refusal.
   helpThroughRun: true,
   help: () => "",
   run: async (args: string[]) => {
