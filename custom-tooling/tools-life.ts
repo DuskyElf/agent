@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import type { ToolContext, ToolDef, ToolReply } from "./service.ts";
 
 /**
@@ -668,10 +669,23 @@ function now(): Stamp {
   return localStamp(Date.now());
 }
 
-/** The gwscli binary: $GWSCLI from the nix wrapper, nothing else. */
+/** The gwscli binary: `$GWSCLI` when a caller names one, otherwise the
+ * `gwscli` the service wrapper puts on PATH. The variable stays the override
+ * it was in the nix wrapper, so the parity harness can point both sides at a
+ * fake and a rebuild can move the real binary without editing this file. */
 function binary(): string {
-  const path = process.env.GWSCLI;
-  if (path) return path;
+  const named = process.env.GWSCLI;
+  if (named) return named;
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!dir) continue;
+    const candidate = path.join(dir, "gwscli");
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // Not in this directory; keep looking.
+    }
+  }
   throw new LifeFailure("gwscli is not installed; rebuild with `build`");
 }
 
