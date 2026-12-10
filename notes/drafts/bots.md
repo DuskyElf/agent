@@ -13,8 +13,6 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 5. Update the state file for the next run, which has no chat history.
 6. Snooze your own thread. Inbox instead only when a decision waits for him in T3Code or `bot-cli` is broken.
 
-`notes/examples/bot-run.md` shows the shape.
-
 ## Fresh context
 
 A gap of thirty minutes or more wakes you with no chat history: this file and the new message, nothing else. So never disappear into research; say where you are. The substance goes in the message after the instant one.
