@@ -235,9 +235,12 @@ kill -0 "$NSTUB" 2>/dev/null || fail "notify stub started" "stub died: $(cat "$N
 
 mkdir -p "$NT/home/.pi/user/t3mcp"
 printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-notify"}' "$NPORT" >"$NT/home/.pi/user/t3mcp/config.json"
-# The interpreter the installed daemon runs under: its mcp client needs it.
-NINTERPRETER=$(sed -n 's/^exec \([^ ]*\) .*/\1/p' "$AGENT/bin/threads-notify-service")
-[ -x "$NINTERPRETER" ] || NINTERPRETER=python3
+# The interpreter the oracle's mcp client needs. bin/threads-notify-service is
+# the service's register/list/cancel client now, so the Python side takes the
+# interpreter from the one wrapper that still runs Python: t3mcp, whose env
+# carries mcp.
+NINTERPRETER=$(sed -n 's/^exec \([^ ]*python[^ ]*\) .*/\1/p' "$AGENT/bin/t3mcp")
+[ -x "${NINTERPRETER:-}" ] || NINTERPRETER=python3
 
 nstart_py() {
   # A daemon killed by a signal leaves its socket file behind; the caller

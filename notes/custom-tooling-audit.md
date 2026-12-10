@@ -167,7 +167,7 @@ State: none. Keys from `~/.pi/user/search/keys.env` (or `$SEARCH_KEYS`), read ev
 
 Callers: bots by runbook (atproto, gitbot), the gitbot-daily schedule, Duskyelf by hand.
 
-Built on: ours in Python wrapping three outside HTTP APIs. Each run picks one keyed provider at random and fails over to the next on 401, 402, 429, 5xx or timeout.
+Built on: `custom-tooling/tools-search.ts` since the cut-over; `tooling/search.py` was deleted with the port, so the line numbers below name the file that is gone. Ours wrapping three outside HTTP APIs. Each run picks one keyed provider at random and fails over to the next on 401, 402, 429, 5xx or timeout.
 
 Cost: `python3 /tmp/mtime.py bin/search --help` gives middle 0.26 s. Heaviest imports are stdlib (`urllib.request` 48026 us cumulative).
 
@@ -317,7 +317,7 @@ Arcana: `bin/` also holds Pi's own `fd` and `rg`; the manifest is what keeps the
 
 ## The systemd units
 
-`threads-notify.service`: runs `bin/threads-notify-service`, restart always, 10 s. `discord-heartbeat-bridge.service`: runs `bin/discord-bot-service`, restart always, 10 s, with `DISCORD_GUILD_ID=1579463156250497155` from `discord-heartbeat-bridge.service.d/guild.conf`. Despite the bridge name, the unit runs the gateway: keep the name in the rewrite or every refusal string that names it (`tooling/discord.py:68-69`) changes with it. Neither unit takes arguments; both die and restart clean because the registry, the claims and `replies.json` all survive the process.
+`threads-notify.service`: runs `bin/threads-notify-service`, restart always, 10 s. `discord-heartbeat-bridge.service`: runs `bin/discord-bot-service`, restart always, 10 s, with `DISCORD_GUILD_ID=1579463156250497155` from `discord-heartbeat-bridge.service.d/guild.conf`. Despite the bridge name, the unit runs the gateway. The cut-over retires both units (`units/*.service.bak`) because the service hosts the gateway and the watcher itself, and the guild id moves onto `custom-tooling.service`. The refusal strings still name the bridge (`tooling/discord.py:68-69`, `custom-tooling/tools-discord.ts:25`, `custom-tooling/discord-ipc.ts:17`): they cannot change before the Python goes, because the bots and threads-write suites compare those two strings, so renaming them to `custom-tooling.service` belongs in the commit that deletes the Python. Neither unit takes arguments; both die and restart clean because the registry, the claims and `replies.json` all survive the process.
 
 ## The state, file by file
 

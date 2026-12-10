@@ -62,7 +62,10 @@ DSTUB="$AGENT/custom-tooling/test/stub-discord-api.py"
 ORACLE="$AGENT/custom-tooling/test/discord-oracle.py"
 IPCC="$AGENT/custom-tooling/test/discord-ipc.py"
 PNG_B64="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
-ORACLE_PY=$(grep -o '^exec [^ ]*python[^ ]*' "$AGENT/bin/discord-bot-service" 2>/dev/null | cut -d' ' -f2)
+# The interpreter the Python oracle needs. bin/discord-bot-service is gone with
+# the flip: the gateway is a component of the service now, so the interpreter
+# comes from the one wrapper that still runs Python, which is the same env.
+ORACLE_PY=$(grep -o '^exec [^ ]*python[^ ]*' "$AGENT/bin/t3mcp" 2>/dev/null | cut -d' ' -f2)
 
 DPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 mkdir -p "$STATE" "$DS/pystate"
@@ -452,7 +455,7 @@ dcheck "gateway heartbeat beats on the hello interval with the last seq" "beats"
 
 # --- the fan-out: exactly the mentioned bot, nothing else -------------------
 if [ -z "$ORACLE_PY" ] || [ ! -x "$ORACLE_PY" ]; then
-  dfail "discord oracle python" "no interpreter in bin/discord-bot-service"
+  dfail "discord oracle python" "no interpreter in bin/t3mcp"
 else
   # The python oracle and the port run the same registry commands: the oracle
   # fakes the subprocess, the port really runs it and writes the same fields.

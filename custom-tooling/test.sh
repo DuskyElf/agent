@@ -11,11 +11,13 @@ CLI="$AGENT/custom-tooling/bin/custom-tooling"
 STUB="$AGENT/custom-tooling/stub-search-server.py"
 
 # bin/ is installed, not checked in, so a checkout has none of it and every
-# parity assertion would fail on a missing oracle. The suites call these nine
-# through $AGENT/bin, so name the ones that are missing instead of failing
-# once per case on them. fetch stays off the list because the fetch suite
-# resolves its own wrapper, falling back to the main worktree's bin/.
-BIN_ORACLES="bot-cli bots discord discord-bot-service life search threads threads-notify-service zk"
+# parity assertion would fail on a missing oracle. The suites reach these nine
+# in $AGENT/bin, so name the ones that are missing instead of failing once per
+# case on them. fetch stays off the list because the fetch suite resolves its
+# own wrapper, falling back to the main worktree's bin/. t3mcp is on the list
+# because it is the last wrapper that names the Python interpreter, and the
+# notify and discord suites read that line to run their Python oracles.
+BIN_ORACLES="bot-cli bots discord life search threads threads-notify-service t3mcp zk"
 _MISSING=""
 for _oracle in $BIN_ORACLES; do
   _entry="$AGENT/bin/$_oracle"
