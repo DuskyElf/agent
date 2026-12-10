@@ -120,6 +120,12 @@ parity() {
   fi
 }
 
+# The body is everything the main checkout's own routes are checked on, and it
+# costs minutes. A worker that changed one route should not pay for it: pass
+# CUSTOM_TOOLING_SUITES=discord to run named suites only, and CUSTOM_TOOLING_SKIP_BODY
+# to leave the body out. The setup above always runs, so a single suite has the
+# stub, the service and the counters it needs. A full run passes neither.
+run_body() {
 # zk refusal: a flag zk does not know, with zk's own status and stderr.
 call zk list --bogus-flag-xyz
 [ $CODE -ne 0 ] && [[ -n "$ERR" ]] && pass "zk refusal" || fail "zk refusal" "code=$CODE out=$OUT err=$ERR"
@@ -608,8 +614,16 @@ threads_parity "threads ps all down" ps
 threads_parity "threads ps all down json" ps --json
 printf 'happy\n' >"$TMODE"
 
+}
+
+[ -n "${CUSTOM_TOOLING_SKIP_BODY:-}" ] || run_body
+
 for _suite in "$AGENT"/custom-tooling/test/*.sh; do
   [ -f "$_suite" ] || continue
+  case "$(basename "$_suite" .sh)" in
+    ${CUSTOM_TOOLING_SUITES:-*}) ;;
+    *) continue ;;
+  esac
   . "$_suite"
 done
 
