@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "forceConsistentCasingInFileNames": true,
+    "skipLibCheck": true
+  },
+  // bin/custom-tooling has no extension, and tsc will not put an
+  // extensionless file in the program, so it sits outside this project.
+  // ESLint lints it with the TypeScript parser, and the client.ts it imports
+  // is checked here.
+  "include": ["*.ts"]
+}

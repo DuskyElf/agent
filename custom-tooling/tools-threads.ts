@@ -1043,6 +1043,22 @@ type Parsed =
       command: string[];
     };
 
+interface ParsedPs {
+  json: boolean;
+  project?: string;
+  limit?: number;
+  search?: string;
+  includeSettled: boolean;
+}
+
+interface ParsedRead {
+  json: boolean;
+  id: string;
+  limit: number;
+  noToolcalls: boolean;
+  full: number | null;
+}
+
 function parseThreads(argv: string[]): Parsed {
   const failTop = (message: string): never => {
     throw new ArgError(message, "top", "threads");
@@ -1800,7 +1816,7 @@ async function loadRoutes(cache: RoutesCache): Promise<Route[]> {
   if (cache.base === undefined || cache.ids === undefined) {
     const self = threadEntry() ?? homeEntry();
     const base = self.tokenSource === "thread" ? { ...self, name: HOME } : self;
-    let ids: Record<string, string> = {};
+    const ids: Record<string, string> = {};
     try {
       const payload = (await toolCall(base, "t3_environment_links", {})) as Record<string, unknown>;
       for (const link of (payload.links as Array<Record<string, unknown>>) || []) {

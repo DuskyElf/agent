@@ -1462,17 +1462,18 @@ function parseBots(argv: string[], wide: number): Parsed {
     break;
   }
   if (choice === null) topFail("the following arguments are required: command");
-  if (!(VERBS as readonly string[]).includes(choice)) {
+  const verb = choice!;
+  if (!(VERBS as readonly string[]).includes(verb)) {
     topFail(
-      `argument command: invalid choice: ${pyRepr(choice)} (choose from ${VERBS.map((verb) => `'${verb}'`).join(", ")})`,
+      `argument command: invalid choice: ${pyRepr(verb)} (choose from ${VERBS.map((name) => `'${name}'`).join(", ")})`,
     );
   }
-  const spec = VERB_SPECS[choice]!;
-  const positions = POSITIONALS[choice]!;
+  const spec = VERB_SPECS[verb]!;
+  const positions = POSITIONALS[verb]!;
   const subFail = (message: string): never => {
-    throw { message: `${spec.usage(wide)}\nbots ${choice}: error: ${message}` } satisfies ParseError;
+    throw { message: `${spec.usage(wide)}\nbots ${verb}: error: ${message}` } satisfies ParseError;
   };
-  const args: Args = { command: choice };
+  const args: Args = { command: verb };
   const values = new Map<string, string>();
   const positional: string[] = [];
   const tail = argv.slice(at);
@@ -1499,7 +1500,7 @@ function parseBots(argv: string[], wide: number): Parsed {
       if (keep) extras.splice(extrasBefore, 0, "--");
       break;
     }
-    if (isHelpToken(token)) return { help: true, verb: choice };
+    if (isHelpToken(token)) return { help: true, verb };
     if (token.startsWith("--") && token.length > 2) {
       const eq = token.indexOf("=");
       const matched = matchLong(eq < 0 ? token : token.slice(0, eq), spec.options);
@@ -1511,7 +1512,7 @@ function parseBots(argv: string[], wide: number): Parsed {
       const inline = eq < 0 ? null : token.slice(eq + 1);
       if (matched === "help") {
         if (inline !== null) subFail(`argument -h/--help: ignored explicit argument ${pyRepr(inline)}`);
-        return { help: true, verb: choice };
+        return { help: true, verb };
       }
       let taken = inline;
       if (taken === null) {
@@ -1541,10 +1542,10 @@ function parseBots(argv: string[], wide: number): Parsed {
   }
   if (extras.length > 0) topFail(`unrecognized arguments: ${extras.join(" ")}`);
   const at0 = positional[0];
-  if (choice === "rename") {
+  if (verb === "rename") {
     args.old = at0;
     args.new = positional[1];
-  } else if (choice === "group") {
+  } else if (verb === "group") {
     args.target = at0;
     args.value = positional[1];
   } else if (positions.required > 0) {

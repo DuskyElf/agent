@@ -590,7 +590,7 @@ function requestOnce(
     const { host, port } = hostInfo(parts.netloc);
     const secure = parts.scheme.toLowerCase() === "https";
     const requestPath = parts.path + (parts.query ? "?" + parts.query : "");
-    const options: http.RequestOptions = {
+    const options: https.RequestOptions = {
       host,
       port: port ?? (secure ? 443 : 80),
       path: requestPath || "/",
