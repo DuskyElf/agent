@@ -2110,6 +2110,18 @@ function notifyStateDir(): string {
 
 function notifyRequest(op: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
   const socketPath = path.join(notifyStateDir(), "notify.sock");
+  // A service from a scratch state dir serves no watcher unless
+  // THREADS_NOTIFY_STATE_DIR names one, so its clients have nowhere to
+  // connect. Refuse here instead of falling back to the shared home
+  // directory, where a live daemon would answer for a registry this
+  // instance must not touch. The text names the missing socket the way a
+  // failed connect would, so the refusal matches the Python CLI byte for
+  // byte.
+  if (process.env.CUSTOM_TOOLING_STATE_DIR && !process.env.THREADS_NOTIFY_STATE_DIR) {
+    return Promise.reject(
+      new Failure(`threads-notify-service is not answering at ${socketPath}: [Errno 2] No such file or directory`),
+    );
+  }
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath);
     let buffer = "";
