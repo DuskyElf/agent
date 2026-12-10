@@ -50,6 +50,40 @@ import { bare, oneLine, splitThreadRef, tail, THREAD_MACHINES } from "./thread-r
  * back to `armed`. A failed command is logged in one line with its exit
  * status and removed, never retried.
  *
+ * Registration state in memory is one discriminated union, `RegistrationState`.
+ * `armed` is waiting for a tick to fire or drop it. It carries a `Wait` and a
+ * missing stamp or null. `Wait` is `fireOnDone` for a plain notify-me, or
+ * `awaitingRun` for a start or send dispatch. Both carry `seenWorking` and
+ * the run baseline, known with its run id or unknown. `firing` holds the
+ * claim token and carries the same `Wait` and missing stamp, because a
+ * re-arm puts both back. `other` is a stored state this build does not know.
+ * It stays inert and round-trips untouched, so a record written by another
+ * version is listed and can be cancelled, but it is never polled, fired or
+ * dropped by a tick.
+ *
+ * The legal transitions run through named functions that narrow on the kind.
+ * register creates `armed`. A tick that sees the run working sets
+ * `seenWorking` on either `Wait`. A tick that finds no target stamps the
+ * miss, and finding the target clears it. fire moves `armed` to `firing`.
+ * A spawn failure, a child error, and the claim recovery cases that ran
+ * nothing move `firing` back to `armed` and clear the token. A child close
+ * with a matching token, a cancel, an expired miss and a stale dispatch
+ * remove the record. Nothing else changes the kind. `lastError` sits beside
+ * the union on every kind. It is a diagnostic, not state, and the error
+ * helpers write it in any kind, `other` included.
+ *
+ * The claim file is its own lifecycle, written by this daemon and finished
+ * by the child. `waiting` is before the daemon records the spawn.
+ * `spawned` holds the child pid when it has one. `started` means the child
+ * passed the gate, so the command is running and owes no second run. The
+ * daemon writes only `waiting` and `spawned`.
+ *
+ * notify.json keeps its old shape field for field. `toRegistration` turns a
+ * stored record into the union on load and `toStored` writes it back on
+ * save. `other` records are the one exception to that tidy split. They
+ * keep their stored record whole, so the missing-stamp helpers below read
+ * and clear stamps on it by hand.
+ *
  * The command gets the final assistant message on stdin and THREAD_ID,
  * THREAD_MACHINE, THREAD_TITLE, THREAD_STATUS, THREAD_LINK, THREAD_RUN_ID and
  * THREAD_NOTIFY_ID in its environment.
@@ -73,7 +107,7 @@ const CHILD = path.join(path.dirname(new URL(import.meta.url).pathname), "../not
 const TEMP_PREFIX = ".tmp-";
 
 /** A registration as it sits in notify.json. Extra fields come and go. */
-interface Registration {
+interface StoredRegistration {
   id: string;
   target: string;
   command: string;
@@ -81,9 +115,60 @@ interface Registration {
   [field: string]: unknown;
 }
 
-interface Registry {
+interface StoredRegistry {
   version?: number;
+  registrations: StoredRegistration[];
+}
+
+/** The run id a start or send registration was dispatched against. Known
+ * carries the id that was current at dispatch, which may itself be null.
+ * Unknown means dispatch could not read one, and the stale path treats it
+ * as no baseline at all. */
+type Baseline = { kind: "known"; runId: unknown } | { kind: "unknown" };
+
+/** What an armed registration still waits for. `fireOnDone` fires on the
+ * first finished tick. `awaitingRun` waits until it has seen the run
+ * working, or the wait grace runs out. Both carry `seenWorking`, because a
+ * tick marks working on either kind, and the baseline, because a stored
+ * record may carry one on a plain registration where nothing reads it. */
+type Wait =
+  | { kind: "fireOnDone"; seenWorking: boolean; baseline: Baseline }
+  | { kind: "awaitingRun"; seenWorking: boolean; baseline: Baseline };
+
+/** When the target last went missing from the thread lists. Either stamp
+ * may be absent in a stored record, and dropMissing reads the monotonic
+ * one only, so the two stay beside each other as they sat on disk. */
+interface MissingStamp {
+  since: unknown;
+  sinceMono: unknown;
+}
+
+/** Registration state in memory. `armed` has no token. `firing` carries the
+ * token its claim was written with, which is null only in a stored record
+ * this daemon did not write. Recovery treats that null as the token
+ * mismatch it is and re-arms. `other` keeps the whole stored record,
+ * because nothing here may rewrite a state it does not know. */
+type RegistrationState =
+  | { kind: "armed"; wait: Wait; missing: MissingStamp | null }
+  | { kind: "firing"; token: string | null; wait: Wait; missing: MissingStamp | null }
+  | { kind: "other"; record: StoredRegistration };
+
+interface Registration {
+  id: string;
+  target: string;
+  command: string;
+  state: RegistrationState;
+  createdAt: unknown;
+  createdMonotonic: unknown;
+  lastError: unknown;
+  /** Stored fields this build does not read. They ride along untouched. */
+  extra: Record<string, unknown>;
+}
+
+interface Registry {
+  version: unknown;
   registrations: Registration[];
+  extra: Record<string, unknown>;
 }
 
 /** What the daemon needs from T3: two thread lists and one final message. */
@@ -206,12 +291,126 @@ function ensureState(): void {
   }
 }
 
+const STORED_FIELDS = new Set([
+  "id",
+  "target",
+  "command",
+  "state",
+  "waitForWorking",
+  "seenWorking",
+  "createdAt",
+  "createdMonotonic",
+  "token",
+  "lastError",
+  "baselineRunId",
+  "notFoundSince",
+  "notFoundSinceMono",
+]);
+
+function stampPresent(value: unknown): boolean {
+  return value !== undefined && value !== null;
+}
+
+function stringField(value: unknown): string {
+  return typeof value === "string" ? value : String(value ?? "");
+}
+
+/** One stored record into the in-memory union. Records this daemon writes
+ * always conform. A stored record that does not is normalized at this
+ * boundary, where the flag code carried the odd values through. Ids,
+ * targets and commands read as strings, the two flags read by truthiness,
+ * a firing token that is not a string reads as null, and an armed record
+ * loses a stray token. That normalization touches only records no writer
+ * in this codebase produces. A state this build does not know becomes
+ * `other` and keeps its record whole. */
+function toRegistration(stored: StoredRegistration): Registration {
+  const extra: Record<string, unknown> = {};
+  for (const key of Object.keys(stored)) {
+    if (!STORED_FIELDS.has(key)) extra[key] = stored[key];
+  }
+  const base = {
+    id: stringField(stored.id),
+    target: stringField(stored.target),
+    command: stringField(stored.command),
+    createdAt: stored.createdAt,
+    createdMonotonic: stored.createdMonotonic,
+    lastError: stored.lastError,
+    extra,
+  };
+  if (stored.state !== "armed" && stored.state !== "firing") {
+    return { ...base, state: { kind: "other", record: stored } };
+  }
+  const wait: Wait = {
+    kind: stored.waitForWorking ? "awaitingRun" : "fireOnDone",
+    seenWorking: Boolean(stored.seenWorking),
+    baseline: Object.hasOwn(stored, "baselineRunId")
+      ? { kind: "known", runId: stored.baselineRunId }
+      : { kind: "unknown" },
+  };
+  const missing: MissingStamp | null =
+    !stampPresent(stored.notFoundSince) && !stampPresent(stored.notFoundSinceMono)
+      ? null
+      : { since: stored.notFoundSince, sinceMono: stored.notFoundSinceMono };
+  if (stored.state === "armed") {
+    return { ...base, state: { kind: "armed", wait, missing } };
+  }
+  return {
+    ...base,
+    state: {
+      kind: "firing",
+      token: typeof stored.token === "string" ? stored.token : null,
+      wait,
+      missing,
+    },
+  };
+}
+
+/** The stored state name for list output. `other` records keep the name
+ * they were stored with, whatever this build makes of it. */
+function stateName(item: Registration): unknown {
+  return item.state.kind === "other" ? item.state.record.state : item.state.kind;
+}
+
+/** One in-memory registration back to its stored record, field for field
+ * and in the order register writes them. An `other` record goes back as it
+ * came, with only `lastError` synced, because the error helpers write it
+ * beside the union in any kind. Assigning a key that is already there
+ * keeps its place, and a new one lands at the end, as it did when the
+ * flag code set the field directly. */
+function toStored(item: Registration): StoredRegistration {
+  if (item.state.kind === "other") {
+    const record = item.state.record;
+    if (item.lastError !== record.lastError) record.lastError = item.lastError;
+    return record;
+  }
+  const state = item.state;
+  const stored: StoredRegistration = {
+    id: item.id,
+    target: item.target,
+    command: item.command,
+    state: state.kind,
+    waitForWorking: state.wait.kind === "awaitingRun",
+    seenWorking: state.wait.seenWorking,
+    createdAt: item.createdAt,
+    createdMonotonic: item.createdMonotonic,
+    token: state.kind === "firing" ? state.token : null,
+    lastError: item.lastError,
+  };
+  if (state.wait.baseline.kind === "known") stored.baselineRunId = state.wait.baseline.runId;
+  if (state.missing !== null) {
+    if (state.missing.since !== undefined) stored.notFoundSince = state.missing.since;
+    if (state.missing.sinceMono !== undefined) stored.notFoundSinceMono = state.missing.sinceMono;
+  }
+  Object.assign(stored, item.extra);
+  return stored;
+}
+
 function loadRegistry(): Registry {
   let text: string;
   try {
     text = fs.readFileSync(registryPath(), "utf-8");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, registrations: [] };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { version: 1, registrations: [], extra: {} };
     throw error;
   }
   let payload: unknown;
@@ -220,10 +419,19 @@ function loadRegistry(): Registry {
   } catch (error) {
     throw new Error(`${registryPath()} is not valid JSON: ${messageOf(error)}`);
   }
-  if (typeof payload !== "object" || payload === null || !Array.isArray((payload as Registry).registrations)) {
+  if (typeof payload !== "object" || payload === null || !Array.isArray((payload as StoredRegistry).registrations)) {
     throw new Error(`${registryPath()} has no registration list`);
   }
-  return payload as Registry;
+  const storedPayload = payload as StoredRegistry & Record<string, unknown>;
+  const extra: Record<string, unknown> = {};
+  for (const key of Object.keys(storedPayload)) {
+    if (key !== "version" && key !== "registrations") extra[key] = storedPayload[key];
+  }
+  return {
+    version: storedPayload.version,
+    registrations: storedPayload.registrations.map(toRegistration),
+    extra,
+  };
 }
 
 /** Replace a file with 0600 content: temp file, fsync, rename, and fsync the
@@ -259,7 +467,12 @@ function writeFileAtomic(file: string, text: string): void {
 
 function saveRegistry(payload: Registry): void {
   ensureState();
-  writeFileAtomic(registryPath(), JSON.stringify(payload, null, 2) + "\n");
+  const stored: Record<string, unknown> = {
+    version: payload.version,
+    registrations: payload.registrations.map(toStored),
+    ...payload.extra,
+  };
+  writeFileAtomic(registryPath(), JSON.stringify(stored, null, 2) + "\n");
 }
 
 /** Load the registry, hand it to change, and save it when change returns
@@ -282,28 +495,48 @@ function silentUnlink(file: string): void {
   }
 }
 
-/* Claims. */
+/* Claims. The daemon writes `waiting`, then `spawned` with the child pid.
+ * The child rewrites the file with `started` true before it runs the
+ * command, and that rewrite is its own code in notify-child.mjs. */
 
-interface Claim {
-  token: string;
-  spawned: boolean;
-  started: boolean;
-  pid: number | null;
-  command: string;
-}
+type Claim =
+  | { kind: "waiting"; token: unknown; command: unknown }
+  | { kind: "spawned"; token: unknown; pid: unknown; command: unknown }
+  | { kind: "started"; token: unknown; pid: unknown; command: unknown };
 
-function claimPayload(token: string, command: string, spawned = false, pid: number | null = null): Claim {
-  return { token, spawned, started: false, pid, command };
+/** The stored claim shape, field for field. `started` is written only by
+ * the child, but the mapping covers it so a claim round-trips whole. */
+function storedClaim(claim: Claim): Record<string, unknown> {
+  return {
+    token: claim.token,
+    spawned: claim.kind !== "waiting",
+    started: claim.kind === "started",
+    pid: claim.kind === "waiting" ? null : claim.pid,
+    command: claim.command,
+  };
 }
 
 function writeClaim(registrationId: string, token: string, command: string, spawned = false, pid: number | null = null): void {
-  writeFileAtomic(claimPath(registrationId), JSON.stringify(claimPayload(token, command, spawned, pid)));
+  const claim: Claim = spawned
+    ? { kind: "spawned", token, pid, command }
+    : { kind: "waiting", token, command };
+  writeFileAtomic(claimPath(registrationId), JSON.stringify(storedClaim(claim)));
 }
 
+/** A claim file into its phase. The checks stay in the order the flag code
+ * read them. Anything that does not say spawned is `waiting`, even if it
+ * also says started, and recovery re-arms on that. The token stays as read,
+ * so a claim with a missing or non-string token matches no registration
+ * token, which is the mismatch the old comparison produced. */
 function readClaim(file: string): Claim | null {
   try {
-    const value = JSON.parse(fs.readFileSync(file, "utf-8")) as Claim;
-    return typeof value === "object" && value !== null ? value : null;
+    const value: unknown = JSON.parse(fs.readFileSync(file, "utf-8"));
+    if (typeof value !== "object" || value === null) return null;
+    const fields = value as Record<string, unknown>;
+    const token = fields.token;
+    if (!fields.spawned) return { kind: "waiting", token, command: fields.command };
+    if (fields.started) return { kind: "started", token, pid: fields.pid, command: fields.command };
+    return { kind: "spawned", token, pid: fields.pid, command: fields.command };
   } catch {
     return null;
   }
@@ -335,20 +568,21 @@ async function register(target: string, command: string, waitForWorking = false)
   // so a run that starts after dispatch reads as changed. Only a
   // waitForWorking registration consults it, so only that path pays for the
   // snapshot; a failed snapshot leaves the baseline unknown.
-  const baseline = waitForWorking && backend !== null ? await baselineRunId(cleanTarget) : UNKNOWN;
+  const baseline: Baseline =
+    waitForWorking && backend !== null ? await baselineRunId(cleanTarget) : { kind: "unknown" };
+  const wait: Wait = waitForWorking
+    ? { kind: "awaitingRun", seenWorking: false, baseline }
+    : { kind: "fireOnDone", seenWorking: false, baseline: { kind: "unknown" } };
   const record: Registration = {
     id: randomUUID().replace(/-/g, ""),
     target: cleanTarget,
     command: cleanCommand,
-    state: "armed",
-    waitForWorking: Boolean(waitForWorking),
-    seenWorking: false,
+    state: { kind: "armed", wait, missing: null },
     createdAt: now(),
     createdMonotonic: mono(),
-    token: null,
     lastError: null,
+    extra: {},
   };
-  if (baseline !== UNKNOWN) record.baselineRunId = baseline;
   update((payload) => {
     payload.registrations.push(record);
     return true;
@@ -378,7 +612,7 @@ function listing(): Array<Record<string, unknown>> {
   return loadRegistry().registrations.map((item) => ({
     id: item.id,
     target: item.target,
-    state: item.state,
+    state: stateName(item),
     createdAt: item.createdAt,
   }));
 }
@@ -536,25 +770,23 @@ function listFailedFor(target: string, failed: Set<string>): boolean {
   return THREAD_MACHINES.every((name) => failed.has(name));
 }
 
-const UNKNOWN = Symbol("baseline unknown");
-
-async function baselineRunId(target: string): Promise<string | null | typeof UNKNOWN> {
+async function baselineRunId(target: string): Promise<Baseline> {
   let listed: Snapshots;
   try {
     listed = await listThreads();
   } catch {
-    return UNKNOWN;
+    return { kind: "unknown" };
   }
-  if (listFailedFor(target, listed.failed)) return UNKNOWN;
+  if (listFailedFor(target, listed.failed)) return { kind: "unknown" };
   let found: [string, Record<string, unknown>] | null;
   try {
     found = findThread(target, listed.snapshots);
   } catch {
-    return UNKNOWN;
+    return { kind: "unknown" };
   }
-  if (found === null) return UNKNOWN;
+  if (found === null) return { kind: "unknown" };
   const runId = found[1].latestRunId;
-  return typeof runId === "string" && runId ? runId : null;
+  return { kind: "known", runId: typeof runId === "string" && runId ? runId : null };
 }
 
 
@@ -581,33 +813,76 @@ function findThread(
   throw new Error(`${target} matches ${matches.length} threads`);
 }
 
-/* Bookkeeping per registration. */
+/* Bookkeeping per registration. `lastError` is not part of the state union.
+ * It is written beside it in any kind, `other` included, exactly as the
+ * flag code wrote it. */
 
-function noteError(item: Registration, error: unknown): void {
+function noteError(registrationId: string, error: unknown): void {
   const text = oneLine(messageOf(error));
   let written = false;
   update((payload) => {
-    const current = recordOf(payload, item.id);
+    const current = recordOf(payload, registrationId);
     if (current === undefined || current.lastError === text) return false;
     current.lastError = text;
     written = true;
     return true;
   });
-  if (written) log(`${item.id.slice(0, SHORT)} ${text}`);
+  if (written) log(`${registrationId.slice(0, SHORT)} ${text}`);
 }
 
-function clearError(item: Registration): void {
+function clearError(registrationId: string): void {
   update((payload) => {
-    const current = recordOf(payload, item.id);
+    const current = recordOf(payload, registrationId);
     if (current === undefined || !current.lastError) return false;
     current.lastError = null;
     return true;
   });
 }
 
-function resetRecord(item: Registration): void {
-  item.state = "armed";
-  item.token = null;
+/** `armed` to `firing`. The wait and the missing stamp carry over, because
+ * a re-arm puts them back. False when the record is not armed. */
+function beginFiring(item: Registration, token: string): boolean {
+  const state = item.state;
+  if (state.kind !== "armed") return false;
+  item.state = { kind: "firing", token, wait: state.wait, missing: state.missing };
+  return true;
+}
+
+/** `firing` back to `armed`, as a spawn that ran nothing used to. False
+ * when the record is not firing. */
+function rearm(item: Registration): boolean {
+  const state = item.state;
+  if (state.kind !== "firing") return false;
+  item.state = { kind: "armed", wait: state.wait, missing: state.missing };
+  return true;
+}
+
+/** Re-arm only the firing record that owns this token. An armed record has
+ * no token to match, and a firing record with a null token matches none,
+ * which is what the old token comparison produced. */
+function rearmWithToken(item: Registration, token: string): boolean {
+  const state = item.state;
+  return state.kind === "firing" && state.token === token ? rearm(item) : false;
+}
+
+/** The missing stamp in any kind. An `other` record keeps its stamps in the
+ * stored record it carries, and they stay inert there. */
+function missingOf(item: Registration): MissingStamp | null {
+  const state = item.state;
+  if (state.kind !== "other") return state.missing;
+  const since = state.record.notFoundSince;
+  const sinceMono = state.record.notFoundSinceMono;
+  if (!stampPresent(since) && !stampPresent(sinceMono)) return null;
+  return { since, sinceMono };
+}
+
+/** A missing stamp with its present stamps removed. A stamp stored as
+ * null stays, because the old per-field deletes removed a stamp only when
+ * it was neither absent nor null. Both gone reads as no stamp. */
+function clearedMissing(missing: MissingStamp): MissingStamp | null {
+  const since = stampPresent(missing.since) ? undefined : missing.since;
+  const sinceMono = stampPresent(missing.sinceMono) ? undefined : missing.sinceMono;
+  return since === undefined && sinceMono === undefined ? null : { since, sinceMono };
 }
 
 /** Resolve firing claims left by a restart or a finished child process. */
@@ -616,14 +891,17 @@ function recoverClaims(): void {
     let changed = false;
     const keep: Registration[] = [];
     for (const item of payload.registrations) {
-      if (item.state !== "firing") {
+      const state = item.state;
+      // A record that is not firing is left alone, `other` included. That
+      // tolerance is deliberate. An unknown state is never rewritten here.
+      if (state.kind !== "firing") {
         keep.push(item);
         continue;
       }
       const file = claimPath(item.id);
       if (!fs.existsSync(file)) {
         // No claim at all: the daemon died before writing one, so nothing ran.
-        resetRecord(item);
+        rearm(item);
         changed = true;
         keep.push(item);
         continue;
@@ -635,21 +913,21 @@ function recoverClaims(): void {
         silentUnlink(file);
         continue;
       }
-      if (claim.token !== item.token || !claim.spawned) {
-        resetRecord(item);
+      if (claim.token !== state.token || claim.kind === "waiting") {
+        rearm(item);
         changed = true;
         keep.push(item);
         silentUnlink(file);
         continue;
       }
-      if (claim.started) {
+      if (claim.kind === "started") {
         // The command started; the ping is owed by that child, not by us.
         changed = true;
         silentUnlink(file);
         continue;
       }
       if (!processAlive(claim.pid)) {
-        resetRecord(item);
+        rearm(item);
         changed = true;
         keep.push(item);
         silentUnlink(file);
@@ -683,67 +961,80 @@ function isDone(thread: Record<string, unknown>): boolean {
   return !runOpen(thread) && stateOf(thread) !== "working";
 }
 
-/** True when a dispatched run has not been observed finishing yet. */
+/** True when a dispatched run has not been observed finishing yet. Only an
+ * `awaitingRun` wait that has not seen working can be in this state. */
 function waitingForRun(item: Registration, thread: Record<string, unknown>): boolean {
-  if (!item.waitForWorking || item.seenWorking) return false;
+  const state = item.state;
+  if (state.kind !== "armed" || state.wait.kind !== "awaitingRun" || state.wait.seenWorking) return false;
   if (runOpen(thread)) return true;
   const status = thread.status;
   return status === undefined || status === null || status === "idle";
 }
 
+/** Record that the run was seen working. An armed record takes the mark on
+ * either wait kind, as a tick has always done. A firing or `other` record
+ * takes nothing, and no tick hands one here. */
+function observeWorking(item: Registration): boolean {
+  const state = item.state;
+  if (state.kind !== "armed" || state.wait.seenWorking) return false;
+  state.wait.seenWorking = true;
+  return true;
+}
+
 function markWorking(item: Registration): void {
   update((payload) => {
     const current = recordOf(payload, item.id);
-    if (current === undefined || current.seenWorking) return false;
-    current.seenWorking = true;
-    return true;
+    if (current === undefined) return false;
+    return observeWorking(current);
   });
-  clearError(item);
+  clearError(item.id);
 }
 
-function monoAge(item: Registration, field: string): number | null {
-  const raw = item[field];
+function ageOfStamp(raw: unknown): number | null {
   if (raw === undefined || raw === null) return null;
   const value = Number(raw);
   if (!Number.isFinite(value)) return null;
   return mono() - value;
 }
 
-function restamp(item: Registration, field: string): void {
+function restampCreated(item: Registration): void {
   update((payload) => {
     const current = recordOf(payload, item.id);
     if (current === undefined) return false;
-    current[field] = mono();
+    current.createdMonotonic = mono();
     return true;
   });
 }
 
 function waitGraceExpired(item: Registration): boolean {
-  const age = monoAge(item, "createdMonotonic");
+  const age = ageOfStamp(item.createdMonotonic);
   if (age === null) return false;
   if (age < 0) {
-    restamp(item, "createdMonotonic");
+    restampCreated(item);
     return false;
   }
   return age >= WAIT_GRACE_SECONDS;
 }
 
-/** Forget a past miss now that the target is listed again. */
+/** Forget a past miss now that the target is listed again. The stamp is
+ * cleared in any kind that carries one, as the field deletes always did. */
 function clearMissing(item: Registration): void {
-  if (!item.notFoundSince && (item.notFoundSinceMono === undefined || item.notFoundSinceMono === null)) return;
+  const snapshot = missingOf(item);
+  if (snapshot === null) return;
+  // The old gate, kept. A snapshot whose since stamp is falsy and whose
+  // mono stamp is absent never reached the update at all.
+  if (!snapshot.since && (snapshot.sinceMono === undefined || snapshot.sinceMono === null)) return;
   update((payload) => {
     const current = recordOf(payload, item.id);
-    if (current === undefined) return false;
-    let changed = false;
-    if (current.notFoundSince !== undefined && current.notFoundSince !== null) {
-      delete current.notFoundSince;
-      changed = true;
+    if (current === undefined || missingOf(current) === null) return false;
+    const state = current.state;
+    if (state.kind === "other") {
+      if (stampPresent(state.record.notFoundSince)) delete state.record.notFoundSince;
+      if (stampPresent(state.record.notFoundSinceMono)) delete state.record.notFoundSinceMono;
+    } else if (state.missing !== null) {
+      state.missing = clearedMissing(state.missing);
     }
-    if (current.notFoundSinceMono !== undefined && current.notFoundSinceMono !== null) {
-      delete current.notFoundSinceMono;
-      changed = true;
-    }
-    return changed;
+    return true;
   });
 }
 
@@ -752,20 +1043,23 @@ function dropMissing(item: Registration): boolean {
   let dropped = false;
   update((payload) => {
     const current = recordOf(payload, item.id);
-    if (current === undefined || current.state !== "armed") {
+    if (current === undefined || current.state.kind !== "armed") {
+      // Tolerated as before. A record that left `armed` since the tick
+      // snapshot, or vanished, answers true here and the caller logs the
+      // dropping line over a record this function did not drop.
       dropped = true;
       return false;
     }
-    if (current.notFoundSinceMono === undefined || current.notFoundSinceMono === null) {
-      current.notFoundSince = now();
-      current.notFoundSinceMono = mono();
+    const state = current.state;
+    const missing = state.missing;
+    if (missing === null || missing.sinceMono === undefined || missing.sinceMono === null) {
+      state.missing = { since: now(), sinceMono: mono() };
       return true;
     }
-    const age = mono() - Number(current.notFoundSinceMono);
+    const age = mono() - Number(missing.sinceMono);
     if (!Number.isFinite(age)) return false;
     if (age < 0) {
-      current.notFoundSince = now();
-      current.notFoundSinceMono = mono();
+      state.missing = { since: now(), sinceMono: mono() };
       return true;
     }
     if (age < MISSING_GRACE_SECONDS) return false;
@@ -788,22 +1082,20 @@ async function fire(
     try {
       text = await backend!.finalMessage(machine, thread, false);
     } catch (error) {
-      noteError(item, `final message failed: ${messageOf(error)}`);
+      noteError(item.id, `final message failed: ${messageOf(error)}`);
       return;
     }
   }
   const token = randomUUID().replace(/-/g, "");
-  let armed = false;
+  let began = false;
   update((payload) => {
     const current = recordOf(payload, item.id);
-    if (current === undefined || current.state !== "armed") return false;
-    current.state = "firing";
-    current.token = token;
+    if (current === undefined || !beginFiring(current, token)) return false;
     current.lastError = null;
-    armed = true;
+    began = true;
     return true;
   });
-  if (!armed) return;
+  if (!began) return;
   const file = claimPath(item.id);
   let child: ChildProcess | null = null;
   try {
@@ -822,12 +1114,11 @@ async function fire(
     }
     update((payload) => {
       const current = recordOf(payload, item.id);
-      if (current === undefined || current.token !== token) return false;
-      resetRecord(current);
+      if (current === undefined || !rearmWithToken(current, token)) return false;
       return true;
     });
     silentUnlink(file);
-    noteError(item, `command failed to start: ${messageOf(error)}`);
+    noteError(item.id, `command failed to start: ${messageOf(error)}`);
     return;
   }
   child.stdin?.on("error", () => undefined);
@@ -847,12 +1138,11 @@ function finishCommand(child: ChildProcess, registrationId: string, token: strin
     handled = true;
     update((payload) => {
       const current = recordOf(payload, registrationId);
-      if (current === undefined || current.token !== token) return false;
-      resetRecord(current);
+      if (current === undefined || !rearmWithToken(current, token)) return false;
       return true;
     });
     unlinkClaimIfToken(registrationId, token);
-    noteError({ id: registrationId, target: "", command: "", state: "armed" }, `command failed to start: ${messageOf(error)}`);
+    noteError(registrationId, `command failed to start: ${messageOf(error)}`);
   });
   child.on("close", (code, signal) => {
     if (handled) return;
@@ -860,8 +1150,11 @@ function finishCommand(child: ChildProcess, registrationId: string, token: strin
     if (signal) log(`notification ${registrationId.slice(0, SHORT)} died by signal ${signalNumber(signal)}`);
     else if (code !== 0 && code !== null) log(`notification ${registrationId.slice(0, SHORT)} exited ${code}`);
     update((payload) => {
+      // Only the firing record that owns this token is removed. An armed
+      // record has no token to match, as a null token never matched.
       const kept = payload.registrations.filter(
-        (item) => !(item.id === registrationId && item.token === token),
+        (item) =>
+          !(item.id === registrationId && item.state.kind === "firing" && item.state.token === token),
       );
       if (kept.length === payload.registrations.length) return false;
       payload.registrations = kept;
@@ -899,18 +1192,22 @@ async function resolveStaleWait(
   thread: Record<string, unknown>,
 ): Promise<void> {
   const runId = thread.latestRunId;
-  const baseline = item.baselineRunId === undefined ? UNKNOWN : item.baselineRunId;
-  if (baseline !== UNKNOWN && runId === baseline) {
+  // The tick hands over an armed snapshot, so its wait holds the baseline.
+  // A firing snapshot carries the same wait. Anything else reads as no
+  // baseline, which is the path an absent baselineRunId always took.
+  const snapshot = item.state;
+  const baseline: Baseline = snapshot.kind === "other" ? { kind: "unknown" } : snapshot.wait.baseline;
+  if (baseline.kind === "known" && runId === baseline.runId) {
     dropRecord(item);
     log(`${item.id.slice(0, SHORT)} dispatch went nowhere, thread never ran, dropping`);
     return;
   }
-  const strict = baseline !== UNKNOWN;
+  const strict = baseline.kind === "known";
   let message: string;
   try {
     message = await backend!.finalMessage(machine, thread, strict);
   } catch (error) {
-    noteError(item, `final message failed: ${messageOf(error)}`);
+    noteError(item.id, `final message failed: ${messageOf(error)}`);
     return;
   }
   if (!message && !strict) {
@@ -940,8 +1237,8 @@ async function tick(): Promise<void> {
   try {
     recoverClaims();
     const armed = loadRegistry()
-      .registrations.filter((item) => item.state === "armed")
-      .map((item) => ({ ...item }));
+      .registrations.filter((item) => item.state.kind === "armed")
+      .map((item) => structuredClone(item));
     if (armed.length === 0) return;
     const { snapshots, failed } = await listThreads();
     for (const item of armed) {
@@ -949,7 +1246,7 @@ async function tick(): Promise<void> {
       try {
         found = findThread(String(item.target || ""), snapshots);
       } catch (error) {
-        noteError(item, error);
+        noteError(item.id, error);
         continue;
       }
       if (found === null) {
@@ -957,7 +1254,7 @@ async function tick(): Promise<void> {
         // ticks where its machine actually answered.
         if (listFailedFor(String(item.target || ""), failed)) continue;
         if (dropMissing(item)) continue;
-        noteError(item, `${item.target} is not in the thread list`);
+        noteError(item.id, `${item.target} is not in the thread list`);
         continue;
       }
       clearMissing(item);
@@ -968,7 +1265,7 @@ async function tick(): Promise<void> {
       }
       if (waitingForRun(item, thread)) {
         if (waitGraceExpired(item)) await resolveStaleWait(item, machine, thread);
-        else clearError(item);
+        else clearError(item.id);
         continue;
       }
       await fire(item, machine, thread);
@@ -978,9 +1275,13 @@ async function tick(): Promise<void> {
   }
 }
 
-/** Whether the loop owes anyone a poll: an armed or firing registration. */
+/** Whether the loop owes anyone a poll: an armed or firing registration.
+ * An `other` record owes none. It sits inert until a cancel or a list
+ * touches it, as an unknown state string always did. */
 function hasPending(): boolean {
-  return loadRegistry().registrations.some((item) => item.state === "armed" || item.state === "firing");
+  return loadRegistry().registrations.some(
+    (item) => item.state.kind === "armed" || item.state.kind === "firing",
+  );
 }
 
 /* The loop. It sleeps with no timeout while nothing is pending, and
