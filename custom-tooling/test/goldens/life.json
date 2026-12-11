@@ -197,7 +197,7 @@
   "extra": {
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n"
   },
-  "out": "duskyelf@gmail.com  primary\nWork  work@group.calendar.google.com"
+  "out": "duskyelf@gmail.com\nWork"
  },
  "life-life-calendars-json": {
   "code": 0,
@@ -999,6 +999,30 @@
   },
   "out": "-  Eggs"
  },
+ "life-life-tasks-list-two-lists": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "2026-12-11  Pay rent  [Default]\n2026-12-11  Eggs  [Shopping]"
+ },
+ "life-life-tasks-lists": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "Default\nShopping"
+ },
+ "life-life-tasks-lists-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "{\n \"taskLists\": [\n  {\n   \"title\": \"Default\",\n   \"id\": \"list-1\"\n  },\n  {\n   \"title\": \"Shopping\",\n   \"id\": \"list-2\"\n  }\n ]\n}"
+ },
  "life-life-tasks-reschedule-bad-when": {
   "code": 2,
   "err": "life: bad --when 'soon'; want \"YYYY-MM-DD[ HH:MM]\"",
@@ -1079,6 +1103,14 @@
   },
   "out": "{\n \"events\": [\n  {\n   \"start\": \"2026-12-10 10:00\",\n   \"end\": \"2026-12-10 10:30\",\n   \"title\": \"Standup\",\n   \"calendar\": \"duskyelf@gmail.com\",\n   \"id\": \"e1\",\n   \"repeats\": false,\n   \"series\": \"e1\"\n  },\n  {\n   \"start\": \"2026-12-10 18:00\",\n   \"end\": \"2026-12-10 19:00\",\n   \"title\": \"Gym\",\n   \"calendar\": \"duskyelf@gmail.com\",\n   \"id\": \"e3\",\n   \"repeats\": true,\n   \"series\": \"series-1\"\n  }\n ]\n}"
  },
+ "life-life-today-two-calendars": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-11T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "2026-12-10-2026-12-11  Holiday  [Work]\n2026-12-10 10:00-2026-12-10 10:30  Standup  [duskyelf@gmail.com]"
+ },
  "life-life-two-titles-one-start": {
   "code": 0,
   "err": "",
@@ -1109,7 +1141,7 @@
   "extra": {
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
   },
-  "out": "2026-12-10-2026-12-11  Holiday\n2026-12-10 10:00-2026-12-10 10:30  Standup\n2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+  "out": "2026-12-10-2026-12-11  Holiday  [Work]\n2026-12-10 10:00-2026-12-10 10:30  Standup  [duskyelf@gmail.com]\n2026-12-10 18:00-2026-12-10 19:00  Gym  [duskyelf@gmail.com]  [repeats]"
  },
  "life-life-week-cal-by-id": {
   "code": 0,
