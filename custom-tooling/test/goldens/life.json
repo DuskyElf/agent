@@ -815,6 +815,22 @@
   },
   "out": ""
  },
+ "life-life-search-omitted-events-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"zzz\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-search-omitted-events-key-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"search_events\", \"--query\", \"zzz\"]\n"
+  },
+  "out": "{\n \"events\": []\n}"
+ },
  "life-life-search-semantic": {
   "code": 0,
   "err": "",
@@ -919,6 +935,14 @@
   },
   "out": ""
  },
+ "life-life-tasks-complete-omitted-tasks-key-miss": {
+  "code": 1,
+  "err": "life: no tasks matching 'milk'",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": ""
+ },
  "life-life-tasks-delete-done-repeating": {
   "code": 0,
   "err": "",
@@ -975,6 +999,14 @@
   },
   "out": "2026-12-10  Repeating  [repeats]\n2026-12-11 09:00  Pay rent\ndue 2026-12-12  Buy milk\n-  Someday\n-  Sub thing\n[x] -  done thing"
  },
+ "life-life-tasks-list-all-omitted-tasks-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"state\\\": \\\"COMPLETED\\\"}\"]\n"
+  },
+  "out": "{\n \"tasks\": []\n}"
+ },
  "life-life-tasks-list-empty": {
   "code": 0,
   "err": "",
@@ -990,6 +1022,22 @@
    "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
   },
   "out": "{\n \"tasks\": [\n  {\n   \"title\": \"Repeating\",\n   \"when\": \"2026-12-10\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t6\",\n   \"done\": false,\n   \"repeats\": true,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Pay rent\",\n   \"when\": \"2026-12-11 09:00\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t1\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Buy milk\",\n   \"when\": \"\",\n   \"due\": \"2026-12-12\",\n   \"list\": \"Default\",\n   \"id\": \"t2\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Someday\",\n   \"when\": \"\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t3\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"\"\n  },\n  {\n   \"title\": \"Sub thing\",\n   \"when\": \"\",\n   \"due\": \"\",\n   \"list\": \"Default\",\n   \"id\": \"t4\",\n   \"done\": false,\n   \"repeats\": false,\n   \"parent\": \"t3\"\n  }\n ]\n}"
+ },
+ "life-life-tasks-list-omitted-tasks-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\"]\n"
+  },
+  "out": "no tasks"
+ },
+ "life-life-tasks-list-omitted-tasks-key-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"tasks\", \"list_task_lists\", \"--pageSize\", \"100\"]\n[\"tasks\", \"list_tasks\", \"--pageSize\", \"100\", \"--filter\", \"{\\\"taskListId\\\": \\\"list-2\\\"}\"]\n"
+  },
+  "out": "{\n \"tasks\": []\n}"
  },
  "life-life-tasks-list-one-list": {
   "code": 0,

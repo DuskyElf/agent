@@ -165,6 +165,8 @@ life_case "life today two calendars" "$(mk_answers "$CALS" "{\"events\": [$TIMED
 life_case "life search semantic" "$(mk_answers "{\"events\": [$TIMED]}")" search stand
 life_case "life search semantic json" "$(mk_answers "{\"events\": [$TIMED]}")" search stand --json
 life_case "life search miss" "$(mk_answers "$EMPTY")" search zzz
+life_case "life search omitted events key" "$(mk_answers '{}')" search zzz
+life_case "life search omitted events key json" "$(mk_answers '{}')" search zzz --json
 life_case "life search with cal" "$(mk_answers "$CALS" "{\"events\": [$TIMED, $REPEAT]}")" search stand --cal Work
 life_case "life search empty query" "[]" search "  "
 life_case "life delete match" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "$EMPTY" '{"id": "e1"}')" delete stand
@@ -250,6 +252,10 @@ life_case "life tasks list json" "$(mk_answers "$LISTS" "$TASKS")" tasks list --
 life_case "life tasks list all" "$(mk_answers "$LISTS" "$TASKS" "$DONE")" tasks list --all
 life_case "life tasks list one list" "$(mk_answers "$LISTS" '{"tasks": [{"id": "t9", "title": "Eggs", "taskListId": "list-2"}]}')" tasks list --list Shopping
 life_case "life tasks list empty" "$(mk_answers "$LISTS" '{"tasks": []}')" tasks list
+life_case "life tasks list omitted tasks key" "$(mk_answers "$LISTS" '{}')" tasks list
+life_case "life tasks list omitted tasks key json" "$(mk_answers "$LISTS" '{}')" tasks list --list Shopping --json
+life_case "life tasks list all omitted tasks key" "$(mk_answers "$LISTS" '{}' '{}')" tasks list --all --json
+life_case "life tasks complete omitted tasks key miss" "$(mk_answers "$LISTS" '{}')" tasks complete milk
 life_case "life tasks list two lists" "$(mk_answers "$LISTS" '{"tasks": [{"id": "t1", "title": "Pay rent", "taskListId": "list-1", "scheduledDate": "2026-12-11"}, {"id": "t9", "title": "Eggs", "taskListId": "list-2", "scheduledDate": "2026-12-11"}]}')" tasks list
 life_case "life tasks lists" "$(mk_answers "$LISTS")" tasks lists
 life_case "life tasks lists json" "$(mk_answers "$LISTS")" tasks lists --json
