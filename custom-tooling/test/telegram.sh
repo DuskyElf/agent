@@ -282,6 +282,22 @@ if [ $CODE -ne 0 ] && [[ "$ERR" == *"not a recognised photo"* ]] && [ "$(tg_phot
 else
   fail "telegram send-photo not a photo" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
 fi
+cp "$TELEGRAM_DIR/not-a-photo.txt" "$TELEGRAM_DIR/renamed-text.jpg"
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/renamed-text.jpg"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"not a recognised photo"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses plain text renamed to .jpg"
+else
+  fail "telegram send-photo renamed text" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+python3 -c 'import sys; f = open(sys.argv[1], "wb"); f.write(bytes([255, 216, 255, 224])); f.truncate(10485761); f.close()' "$TELEGRAM_DIR/too-big.jpg"
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/too-big.jpg"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"10485760"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a photo over 10 MB before the network"
+else
+  fail "telegram send-photo oversize file" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
 TG_BEFORE=$(tg_photos)
 tg_call send-photo 111 "$TELEGRAM_DIR/outgoing.jpg" --caption "$(python3 -c 'print("x"*1025)')"
 if [ $CODE -ne 0 ] && [[ "$ERR" == *"1024"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
@@ -447,7 +463,7 @@ else
   fail "telegram listener photo without caption" "threads=$(cat "$TELEGRAM_DIR/threads.jsonl" 2>/dev/null) media=$(ls -l "$TG_DISC/telegram-media" 2>/dev/null)"
 fi
 if grep -qF 'telegram: @duskyelf: [photo: 106-16-stub-caption.jpg] explain this diagram please' "$TELEGRAM_DIR/discord.jsonl" \
-  && grep -qF '106-16-stub-caption.jpg' "$TELEGRAM_DIR/discord.jsonl"; then
+  && grep -qF '"files": ["'"$TG_DISC"'/telegram-media/106-16-stub-caption.jpg"]' "$TELEGRAM_DIR/discord.jsonl"; then
   pass "telegram listener mirrors an allowed photo with sender, caption and file"
 else
   fail "telegram listener photo mirror" "discord=$(cat "$TELEGRAM_DIR/discord.jsonl" 2>/dev/null)"
