@@ -158,6 +158,7 @@ life_case "life free" "$(mk_answers "$CALS" "{\"events\": [$TIMED, $DECLINED]}" 
 life_case "life free json" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "$EMPTY")" free --json
 life_case "life free nothing" "$(mk_answers "$CALS" "{\"events\": [$ALLDAY]}" "$EMPTY")" free
 life_case "life free overlap" "$(mk_answers "$CALS" '{"events": [{"id": "o1", "summary": "A", "start": {"dateTime": "2026-12-10T09:00:00+05:30"}, "end": {"dateTime": "2026-12-10T12:00:00+05:30"}}, {"id": "o2", "summary": "B", "start": {"dateTime": "2026-12-10T10:00:00+05:30"}, "end": {"dateTime": "2026-12-10T13:00:00+05:30"}}]}' "$EMPTY")" free
+life_case "life today two calendars" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "{\"events\": [$ALLDAY]}")" today
 
 # ---- search, delete, add, quick, reschedule -------------------------------
 
@@ -249,6 +250,9 @@ life_case "life tasks list json" "$(mk_answers "$LISTS" "$TASKS")" tasks list --
 life_case "life tasks list all" "$(mk_answers "$LISTS" "$TASKS" "$DONE")" tasks list --all
 life_case "life tasks list one list" "$(mk_answers "$LISTS" '{"tasks": [{"id": "t9", "title": "Eggs", "taskListId": "list-2"}]}')" tasks list --list Shopping
 life_case "life tasks list empty" "$(mk_answers "$LISTS" '{"tasks": []}')" tasks list
+life_case "life tasks list two lists" "$(mk_answers "$LISTS" '{"tasks": [{"id": "t1", "title": "Pay rent", "taskListId": "list-1", "scheduledDate": "2026-12-11"}, {"id": "t9", "title": "Eggs", "taskListId": "list-2", "scheduledDate": "2026-12-11"}]}')" tasks list
+life_case "life tasks lists" "$(mk_answers "$LISTS")" tasks lists
+life_case "life tasks lists json" "$(mk_answers "$LISTS")" tasks lists --json
 life_case "life tasks add for and due" "$(mk_answers "$LISTS" '{"id": "ta1"}')" tasks add "Renew passport" --for "2026-12-12 10:00" --due 2026-12-20
 life_case "life tasks add day only" "$(mk_answers "$LISTS" '{"id": "ta2"}')" tasks add "Call bank" --for 2026-12-12
 life_case "life tasks add due only" "$(mk_answers "$LISTS" '{"id": "ta3"}')" tasks add Taxes --due 2026-12-31 --list Default

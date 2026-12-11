@@ -1362,10 +1362,12 @@ function showEvents(rows: EventRow[], asJson: boolean): void {
     out(pyJson({ events: rows }, 1));
     return;
   }
+  const calendars = new Set(rows.map((event) => event.calendar).filter(Boolean));
   for (const event of rows) {
     let when = event.start;
     if (event.start && event.end) when = `${event.start}-${event.end}`;
     let line = trimText(`${when}  ${event.title}`);
+    if (calendars.size > 1 && event.calendar) line = trimText(`${line}  [${event.calendar}]`);
     if (event.repeats) line = trimText(`${line}  [repeats]`);
     out(line);
   }
@@ -1564,10 +1566,12 @@ function showTasks(rows: TaskTrio[], asJson: boolean): void {
     out("no tasks");
     return;
   }
+  const lists = new Set(tasks.map((task) => task.list).filter(Boolean));
   for (const task of tasks) {
     let when = task.when;
     if (!when) when = task.due ? `due ${task.due}` : "-";
     let line = `${task.done ? "[x] " : ""}${when}  ${task.title}`;
+    if (lists.size > 1 && task.list) line += `  [${task.list}]`;
     if (task.repeats) line += "  [repeats]";
     out(line);
   }
@@ -2092,6 +2096,7 @@ const TOP_ROWS: Array<[string, string]> = [
 
 const TODO_ROWS: Array<[string, string]> = [
   ["list", "list open to-dos"],
+  ["lists", "list task lists"],
   ["add", "add a to-do"],
   ["complete", "mark to-dos done whose title contains the text"],
   ["delete", "delete to-dos whose title contains the text"],
@@ -2143,6 +2148,10 @@ function buildLifeParser(): Parser {
       jsonOpt(),
     ],
   );
+  const tasksLists = makeParser("life tasks lists", "List the task lists to-dos live in, in the app's order.", [
+    helpOpt(),
+    jsonOpt(),
+  ]);
   const tasksAdd = makeParser(
     "life tasks add",
     "Add a to-do. --for names the day it is for, with an optional time that also " +
@@ -2197,10 +2206,11 @@ function buildLifeParser(): Parser {
       kind: "sub",
       spec: {
         dest: "todo",
-        metavar: "{list,add,complete,delete,reschedule}",
+        metavar: "{list,lists,add,complete,delete,reschedule}",
         rows: TODO_ROWS,
         parsers: new Map([
           ["list", tasksList],
+          ["lists", tasksLists],
           ["add", tasksAdd],
           ["complete", tasksComplete],
           ["delete", tasksDelete],
@@ -2349,7 +2359,7 @@ function commandCalendars(values: Values): void {
     out(pyJson({ calendars: ordered.map(([summary, id]) => ({ summary, id })) }, 1));
     return;
   }
-  for (const [summary, cid] of ordered) out(`${summary}  ${cid}`);
+  for (const [summary] of ordered) out(summary);
 }
 
 function commandNext(values: Values, cal: string[]): void {
@@ -2643,6 +2653,15 @@ function addSeconds(s: Stamp, seconds: number): Stamp {
 
 // ---- to-do commands -------------------------------------------------------
 
+function commandTasksLists(values: Values): void {
+  const { ordered } = taskLists();
+  if (values.json) {
+    out(pyJson({ taskLists: ordered.map(([title, id]) => ({ title, id })) }, 1));
+    return;
+  }
+  for (const [title] of ordered) out(title);
+}
+
 function commandTasksList(values: Values): void {
   const [, cid] = resolveList(values.list);
   let rows = taskRows(STATE_OPEN, cid);
@@ -2839,6 +2858,9 @@ function lifeMain(argv: string[], wide: number): void {
           case "list":
             commandTasksList(values);
             return;
+          case "lists":
+            commandTasksLists(values);
+            return;
           case "add":
             commandTasksAdd(values);
             return;
@@ -2870,7 +2892,7 @@ export const lifeTool: ToolDef = {
   name: "life",
   description: "Calendar events and Google to-dos through Google's GWSCLI.",
   usage:
-    "life today | week | next | calendars | free | add TITLE --when WHEN --dur MINUTES | quick TEXT | search QUERY | delete TITLE [--exact] | delete --id ID | reschedule TITLE --when WHEN | tasks list|add|complete|delete|reschedule",
+    "life today | week | next | calendars | free | add TITLE --when WHEN --dur MINUTES | quick TEXT | search QUERY | delete TITLE [--exact] | delete --id ID | reschedule TITLE --when WHEN | tasks list|lists|add|complete|delete|reschedule",
   helpThroughRun: true,
   help: () => buildLifeParser().help(formatWidth(undefined)),
   run: async (args: string[], ctx?: ToolContext): Promise<ToolReply> => {
