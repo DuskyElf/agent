@@ -77,6 +77,9 @@ bots_world() {
   cat >"$BDISC/routes.json" <<'ROUTES'
 {"channels": {"500": {"bots": ["alpha"], "kind": "bot", "name": "alpha"}, "501": {"bots": ["bots"], "kind": "bot", "name": "bot-manager"}, "502": {"bots": ["alpha", "beta"], "kind": "group", "name": "team"}, "503": {"bots": [], "kind": "group", "name": "empty"}, "504": {"bots": ["gamma"], "kind": "bot"}}, "bots": {"alpha": {"display_name": "alpha", "project": "homelab agent", "title": "alpha", "idle_seconds": 600, "thread_id": "mcp:thread:home:BOT00001"}, "beta": {"display_name": "beta", "project": "homelab agent", "title": "beta", "idle_seconds": 600, "thread_id": "mcp:thread:home:BOT00002"}, "bots": {"display_name": "bots", "project": "homelab agent", "title": "bots", "idle_seconds": 600, "thread_id": "mcp:thread:home:BOT00002"}, "gamma": {"display_name": "gamma", "project": "homelab agent", "title": "gamma", "idle_seconds": 600}}}
 ROUTES
+  # replies.json stays as a seed even though bots no longer reads it to
+  # decide freshness: alpha last replied 2400s ago and beta 600s ago, and
+  # the fan-out case below proves neither wake is fresh any more.
   NOW=$(date +%s)
   printf '{"alpha": %d, "beta": %d}\n' "$((NOW - 2400))" "$((NOW - 600))" >"$BDISC/replies.json"
 
@@ -370,14 +373,16 @@ unset DISCORD_REPLY_TEXT
 restart_service
 wait_for_sock || fail "bots-service-restart" "no socket after restart"
 
+# Discord wakes are never fresh: the stale alpha in replies.json and the
+# recent beta both keep their context, and so does a mention.
 bots_both "bots notify fan out" "hello from discord
 " happy ok \
-  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\", \"freshContext\": true' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
+  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\"}' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -qF '\"freshContext\"' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
   notify --channel team
 
 bots_both "bots notify a mention" "hello there
 " happy ok \
-  "grep -qF '#alpha@duskyelf at ' '$BLOG_T'" \
+  "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && ! grep -qF '\"freshContext\"' '$BLOG_T'" \
   notify --mention alpha
 
 export DISCORD_REPLY_TO="999"

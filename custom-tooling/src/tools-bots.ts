@@ -5,15 +5,15 @@
  * refresh, group and notify. Argv, defaults,
  * stdout, stderr, exit status and refusal text are fixed, because bots
  * quote those refusals back. A bot thread gets no `Read notes/bots.md ...`
- * pre-text in the sent message, because the prompt is injected separately
- * (see below).
+ * pre-text in the sent message, because automatic wakes keep its context
+ * and it reads its state file at each run start (see below).
  *
- * Three files keep a fixed byte shape, because other tools read them:
- * routes.json (read and rewritten whole, key order included),
- * notes/state/bots/<name>.md with its `bots-handles` comment, and
- * replies.json (read only). The discord side is the socket the service
- * serves, the threads side is the same MCP entry `threads` uses, and a new
- * bot's picture is drawn by the `avatar` tool on PATH.
+ * Two files keep a fixed byte shape, because other tools read them:
+ * routes.json (read and rewritten whole, key order included) and
+ * notes/state/bots/<name>.md with its `bots-handles` comment. The discord
+ * side is the socket the service serves, the threads side is the same MCP
+ * entry `threads` uses, and a new bot's picture is drawn by the `avatar`
+ * tool on PATH.
  */
 
 import crypto from "node:crypto";
@@ -25,7 +25,7 @@ import { spawnSync } from "node:child_process";
 import type { ToolDef } from "./service.ts";
 import { buildHelp, formatUsage, formatWidth, type HelpRow } from "./argparse.ts";
 import { channelEntry, channelName, compareChannelOrder, newChannelName, slugify } from "./channels.ts";
-import { exchange, expandUser, routesPath, ServiceDown, stateDir } from "./discord-ipc.ts";
+import { exchange, expandUser, routesPath, ServiceDown } from "./discord-ipc.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
 import { configureModel, retitleThread, sendText, startThread } from "./tools-threads.ts";
@@ -35,7 +35,6 @@ const IDLE_DEFAULT_SECONDS = 600;
 const AVATAR_VARIANTS = ["beam", "bauhaus", "ring"];
 const AVATAR_TIMEOUT_MS = 60000;
 const PROJECT_DEFAULT = "homelab agent";
-const FRESH_WINDOW_SECONDS = 1800;
 const MANUAL_REFRESH_MESSAGE = "Manual refresh.";
 const FORWARD_SOURCE = "<from:discord>";
 const EXCERPT_CHARS = 60;
@@ -47,10 +46,6 @@ function botsDir(): string {
   const override = process.env.BOTS_DIR;
   if (override) return expandUser(override);
   return path.join(os.homedir(), ".pi", "agent", "notes", "state", "bots");
-}
-
-function repliesPath(): string {
-  return path.join(stateDir(), "replies.json");
 }
 
 function botPath(name: string): string {
@@ -228,34 +223,6 @@ function cloneRoutes(routes: Routes): Routes {
   }
   for (const [name, config] of routes.bots) copy.bots.set(name, { ...config });
   return copy;
-}
-
-/** {bot name: epoch seconds of its last successful reply}. */
-function loadReplies(): Map<string, number> {
-  const target = repliesPath();
-  const replies = new Map<string, number>();
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fs.readFileSync(target, "utf-8"));
-  } catch {
-    return replies;
-  }
-  const record = asRecord(parsed);
-  if (record === null) return replies;
-  for (const [name, when] of Object.entries(record)) {
-    if (!name.trim()) continue;
-    if (typeof when !== "number" || !Number.isFinite(when)) continue;
-    replies.set(name.trim(), when);
-  }
-  return replies;
-}
-
-/** True when this bot replied FRESH_WINDOW_SECONDS ago or longer. */
-function needsFreshContext(replies: Map<string, number>, name: string, now?: number): boolean {
-  const when = replies.get(name);
-  if (when === undefined) return false;
-  const at = now === undefined ? Date.now() / 1000 : now;
-  return at - when >= FRESH_WINDOW_SECONDS;
 }
 
 function validName(name: unknown): name is string {
@@ -596,10 +563,11 @@ async function botAvatarB64(routes: Routes, name: string): Promise<string | null
 
 /* No pre-text. Every message to a bot thread carries only what it says:
  * the launch is idle, a wake is the forward line, a refresh is the reason.
- * `custom-tooling-prompt` injects notes/bots.md plus the bot's state file as
- * prompt sections at session start, so a `Read notes/bots.md ...` prefix
- * would be a second copy that goes stale and is still readable from history
- * days later. */
+ * Automatic wakes keep the bot's context and never send fresh, whatever the
+ * gap since its last reply. The bot reads its state file at the start of
+ * every run, so a continuing session does not act on a stale copy. Only a
+ * manual refresh sends fresh, and that new session re-injects notes/bots.md
+ * plus the bot's state file through `custom-tooling-prompt`. */
 
 function notifyChannelCommand(channel: string): string {
   return `custom-tooling bots notify --channel ${channel.trim()}`;
@@ -1089,8 +1057,10 @@ async function commandRename(args: Args): Promise<Answer> {
   // service which bot this thread is: committed first, whoami answers the new
   // name and the prompt section is the state file that now exists. With no
   // identity in the message, that session would inject the old file and the
-  // move would take it away again. A wake that fails here keeps the rename,
-  // which is already the user's answer, and says so in one line.
+  // move would take it away again. This explicit admin notice stays fresh
+  // for that reason. It is not a schedule, thread completion, or Discord
+  // wake. A wake that fails here keeps the rename, which is already the
+  // user's answer, and says so in one line.
   try {
     await sendText(threadId, `Renamed from \`${old}\` to \`${next}\`.`, true, threadCache);
   } catch (error) {
@@ -1241,13 +1211,13 @@ async function commandGroup(args: Args): Promise<Answer> {
   return ok();
 }
 
-/** Send one line to a bot's thread, with the fresh flag commandNotify computes. */
+/** Send one line to a bot's thread. Automatic wakes are never fresh, so a
+ * thread notification cannot clear a message that arrived just before it. */
 export async function sendToBotThread(name: string, line: string): Promise<unknown> {
   const routes = loadRoutes();
   const threadId = routes.bots.get(name)?.thread_id;
   if (!threadId) throw new Error(`bots: cannot send to ${pyRepr(name)}: missing thread`);
-  const fresh = needsFreshContext(loadReplies(), name);
-  return await sendText(threadId, line, fresh, {});
+  return await sendText(threadId, line, false, {});
 }
 
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {
@@ -1280,10 +1250,9 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   }
   const line = forwardLine(label, text, author, replyText);
   const err: string[] = [];
-  const now = Date.now() / 1000;
-  const replies = loadReplies();
   // One lookup for the whole fan-out, not one per member: the first send
-  // resolves the link list and the rest reuse it.
+  // resolves the link list and the rest reuse it. Discord wakes are never
+  // fresh, whatever the gap since a bot last replied.
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);
@@ -1292,9 +1261,8 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
       err.push(`bots: cannot notify ${pyRepr(member)}: missing thread`);
       continue;
     }
-    const fresh = needsFreshContext(replies, member, now);
     try {
-      await sendText(threadId, line, fresh, threadCache);
+      await sendText(threadId, line, false, threadCache);
     } catch (error) {
       err.push(
         `bots: cannot notify ${pyRepr(member)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
