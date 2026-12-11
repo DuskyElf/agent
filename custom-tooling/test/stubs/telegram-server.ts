@@ -12,6 +12,8 @@
  *   GET sendMessage  records the call and answers message_id 42
  *   POST sendPhoto   records chat_id, caption, filename, content type and
  *                    whether the file bytes marker arrived, answers 43
+ *   POST sendDocument records chat_id, caption, filename, content type and
+ *                    whether the file bytes marker arrived, answers 44
  *   GET getFile      maps a stub file_id to a stub file_path
  *   GET /file/...    serves stub photo bytes for that file_path
  *
@@ -311,6 +313,36 @@ const server = http.createServer((req, res) => {
           date: 1765066080,
           caption: field("caption"),
           photo: [{ file_id: "sent-photo-1", file_unique_id: "u-sent", width: 800, height: 600, file_size: body.length }],
+        },
+      });
+      return;
+    }
+    if (method === "sendDocument") {
+      const text = body.toString("latin1");
+      const field = (name: string): string => {
+        const match = new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r\\n]+)`).exec(text);
+        return match === null ? "" : match[1]!;
+      };
+      const fileMatch = /name="document"; filename="([^"]+)"/.exec(text);
+      const typeMatch = /name="document"; filename="[^"]+"\r\nContent-Type: ([^\r\n]+)/.exec(text);
+      log({
+        ev: "sendDocument",
+        chat_id: field("chat_id"),
+        caption: field("caption"),
+        filename: fileMatch === null ? "" : fileMatch[1]!,
+        content_type: typeMatch === null ? "" : typeMatch[1]!,
+        has_marker: text.includes("document-send-marker-xyz"),
+        body_bytes: body.length,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        result: {
+          message_id: 44,
+          from: { id: 777, is_bot: true, first_name: "Prahlad", username: "prahlad_ak_bot" },
+          chat: { id: Number(field("chat_id")) || 0, type: "private" },
+          date: 1765066080,
+          caption: field("caption"),
+          document: { file_id: "sent-document-1", file_unique_id: "u-sent-doc", file_name: fileMatch === null ? "" : fileMatch[1]!, file_size: body.length },
         },
       });
       return;

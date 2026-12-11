@@ -316,6 +316,95 @@ else
   fail "telegram send-photo oversize caption" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
 fi
 
+# --- send-document: multipart file and caption, mirrored to Discord -------
+tg_docs() { grep -c '"sendDocument"' "$TELEGRAM_DIR/telegram.jsonl" 2>/dev/null || true; }
+python3 -c 'import sys; open(sys.argv[1], "wb").write(b"%PDF-1.7\n" + b"document-send-marker-xyz" + b"\0" * 64)' "$TELEGRAM_DIR/outgoing.pdf"
+
+TG_BEFORE=$(tg_docs)
+tg_call send-document 111 "$TELEGRAM_DIR/outgoing.pdf" --caption "here is a pdf"
+if [ $CODE -eq 0 ] && [[ "$OUT" == *"telegram_message_id=44"* && "$OUT" == *"discord_message_id=m-105-"* \
+  && "$OUT" == *"mirror=prahlad"* ]] && [ "$(tg_docs)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendDocument".*"chat_id": "111".*"caption": "here is a pdf".*"filename": "outgoing.pdf".*"content_type": "application/pdf".*"has_marker": true' "$TELEGRAM_DIR/telegram.jsonl" \
+  && grep -qF 'Telegram to chat @duskyelf: [document: outgoing.pdf] here is a pdf' "$TELEGRAM_DIR/discord.jsonl" \
+  && grep -qF '"files": ["'"$TELEGRAM_DIR"'/outgoing.pdf"]' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram send-document sends multipart with caption and mirrors the file"
+else
+  fail "telegram send-document" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl") discord=$(cat "$TELEGRAM_DIR/discord.jsonl")"
+fi
+
+TG_BEFORE=$(tg_docs)
+tg_call send-document @duskyelf "$TELEGRAM_DIR/outgoing.pdf"
+if [ $CODE -eq 0 ] && [[ "$OUT" == *"telegram_message_id=44"* ]] \
+  && [ "$(tg_docs)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendDocument".*"chat_id": "111".*"caption": ""' "$TELEGRAM_DIR/telegram.jsonl" \
+  && grep -qF 'Telegram to chat @duskyelf: [document: outgoing.pdf]' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram send-document by @username resolves, caption optional"
+else
+  fail "telegram send-document by username" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl") discord=$(cat "$TELEGRAM_DIR/discord.jsonl")"
+fi
+
+TG_BEFORE=$(tg_docs)
+tg_call send-document duskyelf "$TELEGRAM_DIR/outgoing.pdf" --caption=bare
+if [ $CODE -eq 0 ] && [ "$(tg_docs)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendDocument".*"chat_id": "111".*"caption": "bare"' "$TELEGRAM_DIR/telegram.jsonl"; then
+  pass "telegram send-document by bare username resolves to the numeric chat id"
+else
+  fail "telegram send-document by bare username" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl")"
+fi
+
+# --- send-document refusals: before the network, every one -----------------
+TG_BEFORE=$(tg_docs)
+tg_call send-document 999 "$TELEGRAM_DIR/outgoing.pdf" --caption "nope"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"not in TELEGRAM_ALLOWED_CHAT_IDS"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses a non-allowlisted chat before the network"
+else
+  fail "telegram send-document refusal" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_docs)
+tg_call send-document @nosuchuser "$TELEGRAM_DIR/outgoing.pdf"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"nosuchuser"* && "$ERR" == *"not known yet"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses an unknown username before the network"
+else
+  fail "telegram send-document unknown username" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_docs)
+tg_call send-document @stranger "$TELEGRAM_DIR/outgoing.pdf"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"999"* && "$ERR" == *"not in TELEGRAM_ALLOWED_CHAT_IDS"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses a known non-allowlisted username before the network"
+else
+  fail "telegram send-document non-allowlisted username" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_docs)
+tg_call send-document 111 "$TELEGRAM_DIR/no-such-document.pdf"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"cannot read document"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses a missing file before the network"
+else
+  fail "telegram send-document missing file" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+python3 -c 'import sys; f = open(sys.argv[1], "wb"); f.write(b"%PDF-1.7\n"); f.truncate(52428801); f.close()' "$TELEGRAM_DIR/too-big.pdf"
+TG_BEFORE=$(tg_docs)
+tg_call send-document 111 "$TELEGRAM_DIR/too-big.pdf"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"52428800"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses a file over 50 MB before the network"
+else
+  fail "telegram send-document oversize file" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_docs)
+tg_call send-document 111 "$TELEGRAM_DIR/outgoing.pdf" --caption "$(python3 -c 'print("x"*1025)')"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"1024"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses a caption over 1024 characters"
+else
+  fail "telegram send-document oversize caption" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+: >"$TELEGRAM_DIR/empty.pdf"
+TG_BEFORE=$(tg_docs)
+tg_call send-document 111 "$TELEGRAM_DIR/empty.pdf"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"is empty"* ]] && [ "$(tg_docs)" = "$TG_BEFORE" ]; then
+  pass "telegram send-document refuses an empty file before the network"
+else
+  fail "telegram send-document empty file" "code=$CODE out=$OUT err=$ERR docs=$(tg_docs) before=$TG_BEFORE"
+fi
+
 # --- listener: gated long poll delivers to prahlad, mirrors, persists --
 tg_cursor_is() {
   python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if d.get("offset") == int(sys.argv[2]) else 1)' "$TG_DISC/telegram-offset.json" "$1" 2>/dev/null
