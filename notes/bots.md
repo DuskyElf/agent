@@ -69,13 +69,15 @@ $ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--he
 $ threads send ID [MSG|-] [--notify-me CMD] # on your own thread use bots refresh
 $ threads read ID [--limit N] [--no-toolcalls] [--full]
 $ threads settle ID | stop ID --reason R | snooze ID | inbox ID
-$ threads ps [--search Q] [--include-settled] | threads schedule --list | --cancel ID | ID PROMPT WHEN
+$ threads ps [--search Q] [--include-settled] | threads schedule --list [--all] | --cancel ID | ID PROMPT WHEN
 
 One thread per task, and an update goes to the same thread. The `--task` links `notes/threads.md` and says it is the thread's system prompt. A worker stopped with uncommitted work leaves a written verdict, pop or rebuild.
 
+Plain `threads ps` and `threads read` print short `homelab/xxxx` refs only. `snooze` and the other id verbs accept the short form `ps` prints back, and full ids stay in JSON. Plain `ps` puts a pending count on a thread state when background tasks are pending, as in `snoozed (2 pending)`.
+
 Settle every worker once its work is done; a finished thread that snoozes is litter. Your own thread snoozes itself.
 
-A bot may schedule its own thread to wake itself, and it is underused: the wake is a word, not a brief, and the prompt file `notes/personal/schedules/<bot>/<word>.md` is self-contained and time-agnostic.
+A bot may schedule its own thread to wake itself, and it is underused: the wake is a word, not a brief, and the prompt file `notes/personal/schedules/<bot>/<word>.md` is self-contained and time-agnostic. Scheduling your own thread binds directly in a fresh session, and scheduling another thread still goes through the send path. `threads schedule --list` defaults to the current thread, shows next runs in IST with an IST label, and takes `--all` to widen to every thread. When no current thread reaches the call, it shows all rows under an `all scheduled tasks (current thread unknown)` header.
 
 A merge is its own thread and runs on the heavy model (`--heavy`).
 
@@ -90,9 +92,9 @@ CMD runs through `sh -c` with the final message on stdin and THREAD_* in the env
 
     args: ["bot-cli", "BOT", "list-channels"]
     args: ["bot-cli", "BOT", "CHANNEL", "send", "MSG", "--reply-to", "ID"]
-    args: ["bot-cli", "BOT", "CHANNEL", "read", "--limit", "N", "--before", "ID"]
+    args: ["bot-cli", "BOT", "CHANNEL", "read", "--limit", "N", "--before", "ID", "--since", "ID", "--mention", "NAME", "--ids"]
 
-The time on that line is the only clock in a run, and there are no message ids, so read the channel when you need one.
+Plain read prints the short IST date and time, the author, and the text. There is no long message id, no full timestamp, and no reply chain on a plain line. `--since` takes a message id or an ISO timestamp, and `--mention NAME` keeps lines whose text contains `@NAME`. `--ids` restores the full header with the message id, timestamp, and reply chain, and a quoted fallback block is dropped either way, so the line is the answer only. An empty read prints `no messages`.
 
 A mention of `@NAME` is the only thing that wakes another bot. One message mentions one bot, and only the bot with something to do; carry the mention of the bot you answer. Don't pass `--reply-to` when the message you answer is the last one in the channel, and keep a quoted reply short since the quote eats the length.
 
