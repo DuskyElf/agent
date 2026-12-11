@@ -279,6 +279,21 @@
   "err": "",
   "out": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\n\nSearch the web through Tavily, Exa and TinyFish.\n\npositional arguments:\n  QUERY                 words to search for\n\noptions:\n  -h, --help            show this help message and exit\n  --limit LIMIT         results wanted, 1 to 20 (default 10)\n  --freshness {day,week,month,year}\n                        only this recent\n  --provider {tavily,exa,tinyfish}\n                        pin one provider"
  },
+ "main-search-limit-exa": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"provider\": \"exa\",\n \"results\": [\n  {\n   \"title\": \"Stub Exa Many 1\",\n   \"url\": \"https://example.com/exa-many-1\",\n   \"content\": \"exa many 1\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Exa Many 2\",\n   \"url\": \"https://example.com/exa-many-2\",\n   \"content\": \"exa many 2\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Exa Many 3\",\n   \"url\": \"https://example.com/exa-many-3\",\n   \"content\": \"exa many 3\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  }\n ]\n}"
+ },
+ "main-search-limit-tavily": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"provider\": \"tavily\",\n \"results\": [\n  {\n   \"title\": \"Stub Tavily Many 1\",\n   \"url\": \"https://example.com/tavily-many-1\",\n   \"content\": \"tavily many 1\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Tavily Many 2\",\n   \"url\": \"https://example.com/tavily-many-2\",\n   \"content\": \"tavily many 2\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Tavily Many 3\",\n   \"url\": \"https://example.com/tavily-many-3\",\n   \"content\": \"tavily many 3\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  }\n ]\n}"
+ },
+ "main-search-limit-tinyfish": {
+  "code": 0,
+  "err": "",
+  "out": "{\n \"provider\": \"tinyfish\",\n \"results\": [\n  {\n   \"title\": \"Stub Tinyfish Many 1\",\n   \"url\": \"https://example.com/tinyfish-many-1\",\n   \"content\": \"tinyfish many 1\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Tinyfish Many 2\",\n   \"url\": \"https://example.com/tinyfish-many-2\",\n   \"content\": \"tinyfish many 2\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  },\n  {\n   \"title\": \"Stub Tinyfish Many 3\",\n   \"url\": \"https://example.com/tinyfish-many-3\",\n   \"content\": \"tinyfish many 3\",\n   \"published_at\": \"2026-12-01T00:00:00Z\"\n  }\n ]\n}"
+ },
  "main-search-refusal": {
   "code": 1,
   "err": "",
