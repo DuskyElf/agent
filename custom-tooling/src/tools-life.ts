@@ -1541,7 +1541,8 @@ function taskRows(state: string, listId: string): TaskTrio[] {
   if (Object.keys(filter).length > 0) argv.push(F_FILTER, pyJson(filter, null));
   const labels = new Map(taskLists().ordered.map(([title, cid]) => [cid, title] as [string, string]));
   const rows: TaskTrio[] = [];
-  for (const obj of fetchPages(argv, K_TASKS)) {
+  // gwscli leaves "tasks" out of an empty list's answer, as it does for events.
+  for (const obj of fetchPages(argv, K_TASKS, true)) {
     if (typeof obj !== "object" || obj === null || Array.isArray(obj)) continue;
     const raw = obj as Record<string, unknown>;
     const cid = String(raw[K_TASK_LIST_ID] ?? "") || listId || "";
@@ -2449,7 +2450,8 @@ function commandSearch(values: Values, cal: string[]): void {
     found = triples.map((triple) => triple[2]).filter((event) => event.title.toLowerCase().includes(needle));
     found.sort((left, right) => compareText(left.start, right.start) || compareText(left.title, right.title));
   } else {
-    const items = fetchPages([CALENDAR, SEARCH_EVENTS, F_QUERY, query], K_EVENTS);
+    // gwscli leaves "events" out of an empty answer here too, as in list_events.
+    const items = fetchPages([CALENDAR, SEARCH_EVENTS, F_QUERY, query], K_EVENTS, true);
     found = items.map((item) => normEvent(item, ""));
     found.sort((left, right) => compareText(left.start, right.start) || compareText(left.title, right.title));
   }
