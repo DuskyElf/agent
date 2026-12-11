@@ -96,7 +96,7 @@
  },
  "main-bot-cli-help-alone": {
   "code": 2,
-  "err": "bot-cli: --help needs list-channels, or a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
+  "err": "bot-cli: --help needs list-channels, or a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
   "out": ""
  },
  "main-bot-cli-list": {
@@ -116,7 +116,7 @@
  },
  "main-bot-cli-no-args": {
   "code": 2,
-  "err": "bot-cli: needs a bot name, then a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
+  "err": "bot-cli: needs a bot name, then a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
   "out": ""
  },
  "main-bot-cli-over-long-message": {
@@ -127,12 +127,17 @@
  "main-bot-cli-read-defaults": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": "limit=10 before="
+  "out": "Dec 12 07:03 taskie: limit=10 before=\nDec 12 07:04 bots: the answer"
+ },
+ "main-bot-cli-read-ids": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "[1579808191552950314] taskie 2026-12-12T01:33:00.123456+00:00 (reply to none): limit=10 before=\n[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 the answer"
  },
  "main-bot-cli-read-limit-and-before": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": "limit=5 before=77"
+  "out": "Dec 12 07:03 taskie: limit=5 before=77\nDec 12 07:04 bots: the answer"
  },
  "main-bot-cli-send-bad-reply-id": {
   "code": 1,

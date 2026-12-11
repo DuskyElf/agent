@@ -275,9 +275,11 @@ raw '{"command": "custom-tooling bot-cli bots bot-manager send -"}'
 
 # Empty human stdin is the ct_expect_stdin empty case above, kept as its golden.
 
-# read with defaults and with --limit/--before.
+# read with defaults and with --limit/--before. Plain read is compact;
+# --ids restores the backend line with its full header.
 ct_expect "bot-cli read defaults" bot-cli bots bot-manager read
 ct_expect "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
+ct_expect "bot-cli read ids" bot-cli bots bot-manager read --ids
 
 # Refusals: unknown bot, unknown channel, ambiguous name, over-long message.
 ct_expect "bot-cli unknown bot" bot-cli nope bot-manager send hi

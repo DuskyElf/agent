@@ -11,7 +11,7 @@ import { oneLine, pyRepr } from "./py-text.ts";
  *
  * Reached as `custom-tooling bot-cli BOT list-channels`,
  * `custom-tooling bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]`,
- * `custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID]`.
+ * `custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]`.
  * Argv, stdout, stderr and status are fixed for callers. Speaks the
  * discord service socket directly over $DISCORD_STATE/ipc.sock.
  */
@@ -23,7 +23,7 @@ const MAX_SEND_FILES = 10;
 const USAGE_BLOCK = [
   "usage: bot-cli BOT list-channels",
   "       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]",
-  "       bot-cli BOT CHANNEL read [--limit N] [--before ID]",
+  "       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
 ].join("\n");
 
 class ReplyUnsupported extends Error {}
@@ -386,7 +386,7 @@ function formatAction(
 
 const SEND_OPT_PARTS = ["[-h]", "[--reply-to REPLY_TO]", "[--file PATH]"];
 const SEND_POS_PARTS = ["[msg]"];
-const READ_OPT_PARTS = ["[-h]", "[--limit LIMIT]", "[--before BEFORE]"];
+const READ_OPT_PARTS = ["[-h]", "[--limit LIMIT]", "[--before BEFORE]", "[--ids]"];
 const READ_POS_PARTS: string[] = [];
 
 export function helpScreen(
@@ -456,6 +456,7 @@ function readHelp(actor: string, channel: string, wide: number): string {
       ["-h, --help", "show this help message and exit"],
       ["--limit LIMIT", "messages wanted, 1 or more (default 10)"],
       ["--before BEFORE", "a message id to read before"],
+      ["--ids", "show the full message id, timestamp and reply chain on every line"],
     ],
     wide,
   );
@@ -474,10 +475,11 @@ interface ParsedRead {
   error?: string;
   limit?: number;
   before?: string;
+  ids?: boolean;
 }
 
 const SEND_OPTIONS = ["reply-to", "file", "help"] as const;
-const READ_OPTIONS = ["limit", "before", "help"] as const;
+const READ_OPTIONS = ["limit", "before", "help", "ids"] as const;
 
 function matchOption(token: string, options: readonly string[]): string | null {
   const body = token.slice(2);
@@ -550,6 +552,7 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
   });
   let limit = 10;
   let before: string | undefined;
+  let ids = false;
   const positionals: string[] = [];
   const extras: string[] = [];
   let i = 0;
@@ -569,6 +572,15 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
         continue;
       }
       if (matched === "help") return { help: true };
+      if (matched === "ids") {
+        const value = eq < 0 ? "true" : token.slice(eq + 1);
+        if (value !== "true" && value !== "false") {
+          return fail(`argument --ids: expected true or false`);
+        }
+        ids = value === "true";
+        i++;
+        continue;
+      }
       let taken = eq < 0 ? null : token.slice(eq + 1);
       if (taken === null) {
         const next = tail[i + 1];
@@ -600,7 +612,7 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
   }
   if (positionals.length > 0) extras.push(...positionals);
   if (extras.length > 0) return fail(`unrecognized arguments: ${extras.join(" ")}`);
-  return { limit, before };
+  return { limit, before, ids };
 }
 
 /* Commands. */
@@ -749,6 +761,53 @@ async function commandSend(
   return reportSend(posted.answer);
 }
 
+/* Plain read lines. The backend composes `[id] author stamp (reply to X):
+   text`, so the plain form parses that shape back apart and keeps only the
+   short IST time, the author and the text. `--ids` skips this and prints the
+   backend line as it arrived. Lines in any other shape, including the
+   backend's indented image lines, pass through unchanged. */
+
+const READ_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const READ_LINE_WITH_STAMP = /^\[\d+\] (.+?) (\d{4}-\d{2}-\d{2}T\S+) \(reply to [^)]*\): (.*)$/;
+const READ_LINE_WITHOUT_STAMP = /^\[\d+\] (.+?) \(reply to [^)]*\): (.*)$/;
+const QUOTED_FALLBACK = /^> .*? \^ https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+(?: (.*))?$/;
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function istStamp(stamp: string): string | null {
+  const when = Date.parse(stamp);
+  if (!Number.isFinite(when)) return null;
+  const ist = new Date(when + 330 * 60 * 1000);
+  return `${READ_MONTHS[ist.getUTCMonth()]} ${pad2(ist.getUTCDate())} ${pad2(ist.getUTCHours())}:${pad2(ist.getUTCMinutes())}`;
+}
+
+/* A webhook reply fallback embeds the quoted message and its jump link in
+   the text itself, ahead of the answer. The missing reply reference is why
+   the backend line says reply to none for such a message. Drop that quoted
+   block when its link token is present. Without the link, the backend's
+   one-line flattening has already lost where the quote ends, so the text
+   stays as it arrived. */
+function dropQuotedFallback(text: string): string {
+  if (!text.startsWith("> ")) return text;
+  const quoted = text.match(QUOTED_FALLBACK);
+  if (!quoted) return text;
+  return quoted[1] ?? "";
+}
+
+function compactReadLine(line: string): string {
+  const stamped = line.match(READ_LINE_WITH_STAMP);
+  if (stamped) {
+    const stamp = istStamp(stamped[2]!);
+    if (stamp === null) return line;
+    return `${stamp} ${stamped[1]}: ${dropQuotedFallback(stamped[3]!)}`;
+  }
+  const unstamped = line.match(READ_LINE_WITHOUT_STAMP);
+  if (unstamped) return `${unstamped[1]}: ${dropQuotedFallback(unstamped[2]!)}`;
+  return line;
+}
+
 async function commandRead(handle: string, parsed: ParsedRead): Promise<Reply> {
   let answer: Record<string, unknown>;
   try {
@@ -763,7 +822,8 @@ async function commandRead(handle: string, parsed: ParsedRead): Promise<Reply> {
     }
     return refusal(`${PROG}: the backend answer was malformed`);
   }
-  const lines = Array.isArray(answer.lines) ? answer.lines.map((line) => String(line)) : [];
+  const backendLines = Array.isArray(answer.lines) ? answer.lines.map((line) => String(line)) : [];
+  const lines = parsed.ids ? backendLines : backendLines.map(compactReadLine);
   const warnings = Array.isArray(answer.warnings)
     ? answer.warnings.map((line) => String(line))
     : [];
@@ -838,7 +898,7 @@ export const botCliTool: ToolDef = {
   name: "bot-cli",
   description: "One bot's Discord, addressed by readable channel names.",
   usage:
-    "bot-cli BOT list-channels | BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH] | BOT CHANNEL read [--limit N] [--before ID]",
+    "bot-cli BOT list-channels | BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH] | BOT CHANNEL read [--limit N] [--before ID] [--ids]",
   helpThroughRun: true,
   help: async () => USAGE_BLOCK,
   run: async (args: string[], ctx?: { stdin?: string; width?: number }) =>
