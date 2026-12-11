@@ -21,6 +21,7 @@ import { runWithEnv } from "./env-scope.ts";
 import { startDiscordService } from "./discord-service.ts";
 import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 import { fetchTool } from "./tools-fetch.ts";
+import { startTelegramListener, telegramTool } from "./tools-telegram.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -146,7 +147,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -419,6 +420,12 @@ export function serve(): net.Server {
         if (component) shutdownHooks.push(component.close);
       },
       (error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`),
+    );
+    void startTelegramListener().then(
+      (component) => {
+        if (component) shutdownHooks.push(component.close);
+      },
+      (error: unknown) => log(`telegram: ${error instanceof Error ? error.message : String(error)}`),
     );
     // The completion daemon is the second half of this service: one process
     // owns the tool socket and the watcher's socket, so a bot's tools and its

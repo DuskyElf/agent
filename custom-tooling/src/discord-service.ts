@@ -1737,7 +1737,7 @@ interface ForwarderLock {
   release: () => void;
 }
 
-function acquireForwarderLock(file: string): Promise<ForwarderLock | null> {
+export function acquireForwarderLock(file: string): Promise<ForwarderLock | null> {
   return new Promise((resolve) => {
     let child: ChildProcess;
     try {

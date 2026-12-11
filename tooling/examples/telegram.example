@@ -1,0 +1,16 @@
+# Copy this to ~/.pi/user/telegram/keys.env, fill in, and chmod 600:
+#   cp tooling/examples/telegram.example ~/.pi/user/telegram/keys.env
+#   chmod 600 ~/.pi/user/telegram/keys.env
+# telegram reads that file on every run, so an edit is live immediately.
+# Keep it out of a repository: it is a credential. Point TELEGRAM_KEYS
+# at another file to read secrets from elsewhere.
+#
+# TELEGRAM_BOT_TOKEN is the token BotFather gives Prahlad
+# (@prahlad_ak_bot). TELEGRAM_ALLOWED_CHAT_IDS is a comma separated list
+# of chat ids allowed to talk to the bot and to receive sends. Add a
+# chat id to the list to let a new person in. TELEGRAM_MIRROR_CHANNEL
+# names the Discord channel, in bot-cli terms for bot prahlad, that
+# telegram mirrors to. It is optional and defaults to prahlad.
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_ALLOWED_CHAT_IDS=
+TELEGRAM_MIRROR_CHANNEL=prahlad

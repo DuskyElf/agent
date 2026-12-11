@@ -19,6 +19,7 @@ Environment=DISCORD_GUILD_ID=1579463152360497155
 # Without this the Discord component never starts: the service then answers
 # threads but no bot hears a message. The cut-over is what turns it on.
 Environment=CUSTOM_TOOLING_DISCORD=1
+Environment=CUSTOM_TOOLING_TELEGRAM=1
 Environment=ZK_NOTEBOOK_DIR=%h/.pi/agent/notes
 Restart=always
 RestartSec=10
