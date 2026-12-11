@@ -100,7 +100,11 @@ Mention `@superbot` when a custom tool misbehaves or when friction would be easi
 
 ## asus
 
-Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, a read-only look does not. Read `notes/asus.md` first. It reboots under you without asking, so after any boot replay the file changes of whoever held a checkout.
+Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, asked to `@turnip` in `asus-turns`, a read-only look does not. Read `notes/asus.md` first. It reboots under you without asking, so after any boot replay the file changes of whoever held a checkout.
+
+## homelab
+
+Homelab heavy work needs a turn too, in `homelab-turns`: a build, a full suite, a wrapper rebuild, a service restart, a worktree or a kill there asks `@turnip` first, naming the project, the command and the caps, and waits for a go, a hold, or a go with a cap. One job per turn, one done or gave-up line back when it ends. A read-only look does not need a turn. Read `notes/homelab.md` first, and link it in any brief that hands homelab work to a thread.
 
 ## Research
 

@@ -47,6 +47,7 @@ Kill what you started, and say so if you leave something running.
 ## Where to look
 
 - `notes/asus.md` before anything that is a build, a worktree, a kill or a reboot on asus.
+- `notes/homelab.md` before anything that is a build, a full suite, a service restart, a worktree, a kill or a reboot on homelab.
 - `notes/git-commits.md` before committing code.
 - `notes/talking-in-user-inbox.md` for how a thread talks to him and ends in the inbox or in snooze.
 - `notes/recovering-lost-edits.md` before redoing work that a reboot, a settle or a stop took away.
