@@ -157,7 +157,9 @@ const TOP_EPILOG =
 const PS_DESCRIPTION =
   "Unsettled top-level threads on homelab and asus, newest update first, with the " +
   "project each one is in. A row reads working while its run is live, snoozed when " +
-  "the thread is snoozed, and inbox otherwise. A schedule column shows a bound " +
+  "the thread is snoozed, and inbox otherwise. When background tasks are still " +
+  "pending on a thread, its state carries the count, as in snoozed (2 pending). " +
+  "A schedule column shows a bound " +
   "task's cadence and next run. --include-settled also shows settled.";
 
 const READ_DESCRIPTION =
@@ -604,6 +606,7 @@ const FORMS: Record<string, VerbForm> = {
       "[--server {homelab,asus}]",
       "[--wait]",
       "[--list]",
+      "[--all]",
       "[--cancel ID]",
       "[--disable ID]",
       "[--enable ID]",
@@ -618,8 +621,9 @@ const FORMS: Record<string, VerbForm> = {
       "arguments; when ID is the thread the command runs in, it calls schedule_task " +
       "there directly instead. --wait polls the task list instead of waiting on the " +
       "thread's own run, and returns at once on the direct path. Re-running the " +
-      "same title in the same project updates the task. --list shows tasks with " +
-      "their short ids, and --cancel deletes one by title or id. --disable pauses " +
+      "same title in the same project updates the task. --list shows tasks bound " +
+      "to the current thread, or every task with --all, with their short ids, " +
+      "and --cancel deletes one by title or id. --disable pauses " +
       "one by title or id and --enable resumes it; both keep its prompt, schedule, " +
       "title and thread binding and flip enabled only. --word makes the task " +
       "prompt the file stem alone, the wake word a bot's own schedule uses, " +
@@ -641,7 +645,8 @@ const FORMS: Record<string, VerbForm> = {
       ],
       ["--server {homelab,asus}", "machine holding the thread; homelab is the default"],
       ["--wait", "poll for the task, then report; returns at once on the direct path"],
-      ["--list", "list scheduled tasks"],
+      ["--list", "list scheduled tasks bound to the current thread"],
+      ["--all", "with --list, show tasks for every thread"],
       ["--cancel ID", "delete a task by title, short id, or full id"],
       [
         "--disable ID",
@@ -663,6 +668,7 @@ const FORMS: Record<string, VerbForm> = {
       VALUE("server", "server", { choices: MACHINE_CHOICES }),
       FLAG("wait", "wait"),
       FLAG("list", "list"),
+      FLAG("all", "all"),
       VALUE("cancel", "cancel"),
       VALUE("disable", "disable"),
       VALUE("enable", "enable"),
@@ -671,7 +677,7 @@ const FORMS: Record<string, VerbForm> = {
     ],
     required: [],
     max: 3,
-    defaults: { json: false, wait: false, list: false, server: HOME, word: false },
+    defaults: { json: false, wait: false, list: false, all: false, server: HOME, word: false },
   },
   wait: {
     prog: "threads wait",
@@ -1444,6 +1450,21 @@ function stateOf(thread: Record<string, unknown>): string {
   return "inbox";
 }
 
+/** Pending background tasks on a thread, as a count. The list payload may
+ * carry the count itself or the tasks; either reads the same here. */
+function pendingCount(thread: Record<string, unknown>): number {
+  const pending = thread.pendingBackgroundTasks;
+  if (typeof pending === "number" && Number.isFinite(pending)) return Math.max(0, Math.trunc(pending));
+  if (Array.isArray(pending)) return pending.length;
+  return 0;
+}
+
+function stateCell(thread: Record<string, unknown>): string {
+  const state = stateOf(thread);
+  const pending = pendingCount(thread);
+  return pending > 0 ? `${state} (${pending} pending)` : state;
+}
+
 function projectsOf(payload: Record<string, unknown>): Array<Record<string, unknown>> {
   const projects = Array.isArray(payload.projects) ? payload.projects : [];
   return projects.filter(
@@ -1777,7 +1798,7 @@ async function commandPs(opts: ParsedPs, stderr: string[], cache: RoutesCache): 
   const sliced = opts.limit !== undefined ? found.slice(0, opts.limit) : found;
   const rows: Array<[string, string, string, string, string, string]> = sliced.map(([_, name, thread, titles]) => [
     label(name, String(thread.threadId)),
-    stateOf(thread),
+    stateCell(thread),
     scheduleCell(scheduled.get(`${name}\n${bare(String(thread.threadId))}`)),
     titles[String(thread.projectId)] || "-",
     modelOf(thread),
@@ -2022,12 +2043,14 @@ function ageText(iso: unknown): string {
   return "<1m";
 }
 
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+
 function nextText(iso: unknown): string {
   const when = momentMs(iso);
   if (when === null) return "-";
-  const at = new Date(when);
+  const at = new Date(when + IST_OFFSET_MS);
   const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())} ${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}Z`;
+  return `${at.getUTCFullYear()}-${pad(at.getUTCMonth() + 1)}-${pad(at.getUTCDate())} ${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())} IST`;
 }
 
 /* The scheduling tokens: 30m, 1h30m, 09:00, mon-fri@09:00, an ISO stamp. */
@@ -3177,6 +3200,7 @@ async function commandSchedule(
   const chosen = modes.filter(([, on]) => on).map(([name]) => name);
   if (chosen.length > 1) throw new Usage(`${chosen.join(" and ")} are separate; pick one`);
   if (values.word && chosen.length > 0) throw new Usage(`${chosen[0]} takes no --word`);
+  if (values.all && !values.list) throw new Usage("--all goes with --list");
   if (values.list) return commandScheduleList(values, positionals, sink, cache);
   if (values.cancel !== undefined) return commandScheduleCancel(values, positionals, sink, cache);
   if (values.disable !== undefined) return commandScheduleSetEnabled(values, positionals, sink, cache, false);
@@ -3401,8 +3425,33 @@ async function commandScheduleList(
   const tasks = (((await callOn(entry, "list_scheduled_tasks", args, env)) as Record<string, unknown>)
     .tasks as Array<Record<string, unknown>>) || [];
   if (titleError !== null) sink.err.push(`threads: project titles unavailable: ${titleError}`);
+  if (values.json) {
+    emitJson(sink, { tasks });
+    return EXIT_OK;
+  }
+  // Plain --list defaults to tasks bound to this thread. When this call
+  // carries no current thread id, showing every task with a line saying so
+  // beats filtering to the wrong thread.
+  const selfId = (process.env.T3CODE_THREAD_ID || "").trim() || null;
+  let header: string | null = null;
+  let shown = tasks;
+  if (!values.all) {
+    if (selfId !== null) {
+      const [, selfPrefixRaw] = splitThreadRef(selfId);
+      const wanted = selfPrefixRaw.startsWith("mcp:") ? selfPrefixRaw.slice(4) : selfPrefixRaw;
+      shown = tasks.filter(
+        (task) =>
+          task.boundThreadId &&
+          (bare(String(task.boundThreadId)).startsWith(wanted) ||
+            tail(String(task.boundThreadId)).startsWith(wanted)),
+      );
+      header = `scheduled tasks for ${HOME}/${short(selfPrefixRaw)}`;
+    } else {
+      header = "all scheduled tasks (current thread unknown)";
+    }
+  }
   const rows: Array<Array<string>> = [];
-  const ordered = [...tasks].sort((left, right) => {
+  const ordered = [...shown].sort((left, right) => {
     const leftKey = String(left.nextRunAt || "9999");
     const rightKey = String(right.nextRunAt || "9999");
     if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
@@ -3424,14 +3473,11 @@ async function commandScheduleList(
       scheduleText((task.schedule as Record<string, unknown>) || {}),
       nextText(task.nextRunAt),
       state,
-      task.boundThreadId ? short(String(task.boundThreadId)) : "-",
+      task.boundThreadId ? label(HOME, String(task.boundThreadId)) : "-",
       titles[String(task.projectId)] || "-",
     ]);
   }
-  if (values.json) {
-    emitJson(sink, { tasks });
-    return EXIT_OK;
-  }
+  if (header !== null) sink.out.push(header);
   if (rows.length === 0) {
     sink.out.push("no scheduled tasks");
     return EXIT_OK;
@@ -3778,8 +3824,8 @@ export async function retitleThread(threadId: string, title: string, cache: Rout
   const settled = await onAgent(
     threadId,
     "rename",
-    async (entry, env) =>
-      callOn(entry, "t3_thread_update", { threadId, action: "rename", title }, env),
+    async (entry, env, _machine, thread) =>
+      callOn(entry, "t3_thread_update", { threadId: thread.threadId, action: "rename", title }, env),
     cache,
   );
   return settled.value;
