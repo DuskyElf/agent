@@ -13,6 +13,7 @@ import {
   wrapGreedy,
 } from "./argparse.ts";
 import { oneLine, pyRepr } from "./py-text.ts";
+import { envValue } from "./env-scope.ts";
 
 /**
  * threads - every `threads` verb, through homelab's one MCP session.
@@ -1240,8 +1241,8 @@ function homeEntry(): McpEntry {
 }
 
 function threadEntry(): McpEntry | null {
-  const url = process.env.T3_MCP_URL;
-  const token = process.env.T3_MCP_BEARER_TOKEN;
+  const url = envValue("T3_MCP_URL");
+  const token = envValue("T3_MCP_BEARER_TOKEN");
   if (!url || !token) return null;
   return { name: "thread", url: url.endsWith("/mcp") ? url.slice(0, -4) : url, token, tokenSource: "thread" };
 }
@@ -3221,7 +3222,7 @@ async function commandSchedule(
   const [threadMachine, threadPrefix] = splitThreadRef(threadRef);
   const machineRoute = await picked((threadMachine || values.server) as string | undefined, cache);
   const selfEntry = threadEntry();
-  const selfId = process.env.T3CODE_THREAD_ID || null;
+  const selfId = envValue("T3CODE_THREAD_ID") || null;
 
   const setup = async (): Promise<
     | { problem: string }
@@ -3297,7 +3298,15 @@ async function commandSchedule(
       };
     }
     if (matches.length > 0) args.scheduledTaskId = matches[0]!.scheduledTaskId;
-    if (selfEntry && selfId && bare(String(thread.threadId)) === bare(selfId)) {
+    if (selfId && bare(String(thread.threadId)) === bare(selfId)) {
+      if (!selfEntry) {
+        return {
+          problem:
+            `thread ${label(machineRoute.name, String(thread.threadId))} is this thread, but no thread MCP session reached the service; ` +
+            "call the raw MCP schedule_task tool with bindToCurrentThread true and these arguments:\n" +
+            pyJsonDumps(args),
+        };
+      }
       return { thread, project: project!, args, sent: null, direct: true };
     }
     const text =
@@ -3432,7 +3441,7 @@ async function commandScheduleList(
   // Plain --list defaults to tasks bound to this thread. When this call
   // carries no current thread id, showing every task with a line saying so
   // beats filtering to the wrong thread.
-  const selfId = (process.env.T3CODE_THREAD_ID || "").trim() || null;
+  const selfId = (envValue("T3CODE_THREAD_ID") || "").trim() || null;
   let header: string | null = null;
   let shown = tasks;
   if (!values.all) {

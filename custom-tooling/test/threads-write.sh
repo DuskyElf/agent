@@ -176,8 +176,10 @@ print(json.dumps(masked(calls), sort_keys=True))
 TW_LAST
 }
 
+TW_CALL_ENV=()
+
 tw_call() {
-  OUT=$(cd "$TW_CWD" && "${TW_ENV[@]}" "$CLI" threads "$@" 2>"$TW_TMP/stderr")
+  OUT=$(cd "$TW_CWD" && "${TW_ENV[@]}" "${TW_CALL_ENV[@]}" "$CLI" threads "$@" 2>"$TW_TMP/stderr")
   CODE=$?
   ERR=$(cat "$TW_TMP/stderr")
 }
@@ -491,10 +493,24 @@ else
   fail "threads schedule --word prompt is the word alone" "body=[$WAKE_BODY] want=[$WAKE_WANT] code=$CODE err=[$ERR]"
 fi
 
-# The direct path: this process is the target thread, so schedule_task runs
+# The direct path: the caller is the target thread, so schedule_task runs
 # in its own session and prints the bound task at once, even with --wait.
-TW_ENV=("${TW_ENV[@]}" "T3CODE_THREAD_ID=thread:home:AAA11111")
+# The service starts with no thread identity or session of its own, the way
+# the live long-running service runs. The caller process carries all three
+# and the client forwards them by name scoped to the one call, so a pass
+# here proves the per-request carry, not service environment.
+TW_ENV_WITH_THREAD=("${TW_ENV[@]}")
+TW_ENV=("env" "-u" "T3CODE_THREAD_ID" "-u" "T3_MCP_URL" "-u" "T3_MCP_BEARER_TOKEN")
+for _word in "${TW_ENV_WITH_THREAD[@]:3}"; do
+  case "$_word" in T3_MCP_URL=*|T3_MCP_BEARER_TOKEN=*|T3CODE_THREAD_ID=*) continue ;; esac
+  TW_ENV+=("$_word")
+done
 tw_service_restart
+TW_CALL_ENV=(
+  "T3CODE_THREAD_ID=thread:home:AAA11111"
+  "T3_MCP_URL=http://127.0.0.1:$TW_PORT"
+  "T3_MCP_BEARER_TOKEN=$TW_TOKEN"
+)
 TW_TOOL=schedule_task
 tw_check "threads schedule direct" schedule AAA11111 brief.md 09:00
 tw_check "threads schedule direct --json" schedule AAA11111 brief.md 09:00 --json
@@ -503,6 +519,17 @@ TW_TOOL=schedule_task
 tw_check "threads schedule direct --word" schedule AAA11111 brief.md 09:00 --word
 tw_check "threads schedule --list current thread" schedule --list
 tw_check "threads schedule --list current thread all" schedule --list --all
+
+# The thread id reaches the service without its MCP session: scheduling this
+# thread refuses at exit 2 and names the raw MCP schedule_task route, instead
+# of sending the thread its own schedule_task arguments as if that bound it.
+TW_CALL_ENV=("T3CODE_THREAD_ID=thread:home:AAA11111")
+tw_check "threads schedule direct without a thread session refused" schedule AAA11111 brief.md 09:00
+TW_CALL_ENV=(
+  "T3CODE_THREAD_ID=thread:home:AAA11111"
+  "T3_MCP_URL=http://127.0.0.1:$TW_PORT"
+  "T3_MCP_BEARER_TOKEN=$TW_TOKEN"
+)
 
 # Rebinding to a new word: the title is always the file stem, and a task is
 # found by its title, so a new word is a new task. The old task keeps the old
@@ -529,7 +556,8 @@ t3-thread://homelab/thread:home:AAA11111" ] \
 else
   fail "threads schedule --word rebinding keeps the old title" "before=[$LIST_BEFORE] both=[$LIST_BOTH] cancel=[$CANCEL_NEW] after=[$LIST_AFTER]"
 fi
-TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
+TW_ENV=("${TW_ENV_WITH_THREAD[@]}")
+TW_CALL_ENV=()
 tw_service_restart
 
 # Plain ps carries a pending count on the state when background tasks are
