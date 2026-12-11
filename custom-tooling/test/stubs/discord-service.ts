@@ -209,9 +209,16 @@ function handle(request: unknown): JsonRecord {
   if (op === "read") {
     const limit = Object.hasOwn(recordRequest, "limit") ? recordRequest["limit"] : 10;
     const before = recordRequest["before"] || "";
+    // Backend-shaped lines, as the real service composes them. The first
+    // text carries the limit and cursor, so the goldens still prove both
+    // reached the service. The second is a webhook reply fallback, quote
+    // and jump link embedded in its text, for the plain read to drop.
     return {
       ok: true,
-      lines: [`limit=${pyStr(limit)} before=${pyStr(before)}`],
+      lines: [
+        `[1579808191552950314] taskie 2026-12-12T01:33:00.123456+00:00 (reply to none): limit=${pyStr(limit)} before=${pyStr(before)}`,
+        `[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 the answer`,
+      ],
       warnings: ["discord: stub warning"],
     };
   }
