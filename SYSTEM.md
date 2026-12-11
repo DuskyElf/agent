@@ -20,7 +20,7 @@ The homelab tools are one tool call, `custom-tooling`, and its parameter is `arg
 - zk list [PATH...] [-m QUERY] [-M fts|exact|re] [-t TAG] [-x PATH] [-n COUNT] [-i] [-s created|modified|path|title|random|word-count[+|-]] # find notes: repeatable -m ANDs (fts: term OR/|, "phrase", NOT/-term, title:/body:, edi*, ^prefix); PATH is a prefix match, so a note id works
 - zk list [--link-to PATH] [--linked-by PATH] [-r # recursive link] [--max-distance N] [--mention PATH] [--mentioned-by PATH] [--orphan] [--missing-backlink] [--broken-links] [--created|--modified|--created-before/after|--modified-before/after DATE] # every <path> option takes a list, so chain queries: --exclude "$(zk list -qf '{{path}}' --delimiter , --orphan)"
 
-Every other tool belongs to the prompt that owns it: `notes/bots.md` for a bot's, `notes/threads.md` for a worker's, and a bot's own state file for what only it does (`life` is taskie's, `atproto` is atproto's). `--help` on a tool carries its flags, so ask it instead of guessing. `bin/` is the fallback, and you reach for one only when the tool refuses a route it used to have.
+Every other tool belongs to the prompt that owns it: `notes/bots.md` for a bot's, `notes/threads.md` for a worker's, and a bot's own state file for what only it does (`life` is taskie's, `atproto` is atproto's). `--help` on a tool carries its flags, so ask it instead of guessing. Call every homelab tool through the custom-tooling tool. There is no per-tool command fallback.
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.

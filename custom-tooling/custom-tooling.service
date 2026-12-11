@@ -7,11 +7,11 @@ Wants=network-online.target
 Type=simple
 # The wrapper tooling/build/default.nix generates: node, the tree's sources,
 # the Playwright driver for the fetch browser path, and the PATH (gwscli, zk,
-# rsvg). No store path here, so a rebuild moves the service with it.
-ExecStart=/home/duskyelf/.pi/agent/bin/custom-tooling-service
+# avatar, rsvg). No store path here, so a rebuild moves the service with it.
+ExecStart=%h/.local/state/nix/gcroots/pi-tools/custom-tooling-service
 # flock, sh and the rest of the system's own commands still come from here;
-# the wrapper puts gwscli, zk and rsvg-convert in front.
-Environment=PATH=/home/duskyelf/.pi/agent/bin:/home/duskyelf/.nix-profile/bin:/run/current-system/sw/bin
+# the wrapper puts gwscli, zk, avatar and rsvg-convert in front.
+Environment=PATH=%h/.local/state/nix/gcroots/pi-tools:/home/duskyelf/.nix-profile/bin:/run/current-system/sw/bin
 # The gateway refuses without the guild id, and the bridge's drop-in was the
 # only place it lived. It is a snowflake, not a secret, and it is the same one
 # the retired unit's .bak records.

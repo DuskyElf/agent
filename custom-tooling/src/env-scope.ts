@@ -3,13 +3,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 /**
  * The environment one request carries.
  *
- * A channel command runs through the client (`bin/bots notify --channel x`),
- * and the client is a separate process: the route's `DISCORD_*` values are in
- * its environment, not in the service's. The client sends the names it holds
- * with the request, they are scoped to that one dispatch, and a tool reads
- * them through `envValue` the way it would read `process.env`. Nothing is
- * written to the service's own environment, so two requests cannot see each
- * other's values.
+ * A `bots notify` call through the client CLI (`custom-tooling bots notify
+ * --channel x`) is a separate process, and the route's `DISCORD_*` values
+ * are in its environment, not in the service's. The client sends the names
+ * it holds with the request, they are scoped to that one dispatch, and a
+ * tool reads them through `envValue` the way it would read `process.env`.
+ * Nothing is written to the service's own environment, so two requests
+ * cannot see each other's values.
  */
 const store = new AsyncLocalStorage<Record<string, string>>();
 

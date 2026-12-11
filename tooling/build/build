@@ -1,50 +1,31 @@
 #!/bin/sh
-# Rebuild every tool from default.nix and point ~/.pi/agent/bin/<name> at its
-# store path. Pi adds that directory to the PATH of every command it runs, so a
-# rebuilt tool is callable by name with no other setup. Run after editing
-# anything here. A rebuild that changes nothing takes a few seconds. When the
-# service wrapper moved, custom-tooling.service restarts on it, so the live
-# service always runs the tree's code.
+# Rebuild the custom-tooling service from default.nix and point the GC root
+# at the fresh wrapper. Run after editing anything here. A rebuild that
+# changes nothing takes a few seconds. When the service wrapper moved,
+# custom-tooling.service restarts on it, so the live service always runs
+# the tree's code.
 #
 # The out-link is a GC root, and it has to be one: nix-collect-garbage runs
-# daily on this host and would delete wrappers that only an ordinary symlink
-# points at. A single root holds the linkFarm, which holds every tool,
-# the interpreter env and the browser.
+# daily on this host and would delete a wrapper that only an ordinary
+# symlink points at. The linkFarm behind it holds the one service entry.
+# Agents reach every route through the custom-tooling Pi tool, so nothing
+# is linked into ~/.pi/agent/bin any more.
 set -eu
 here=$(dirname -- "$(readlink -f -- "$0")")
 cd -- "$here"
 
-bin="$here/../../bin"
-manifest="$bin/.pi-tools"
 # The one unit in the tree. The bridge and the watcher are components of this
 # service now, so their own units are retired and nothing here restarts them:
 # the wrapper embeds the whole source directory, so any edit to the service or
 # to a tool it answers moves this link and the service has to pick it up.
-service_link="$bin/custom-tooling-service"
+root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
+service_link="$root/custom-tooling-service"
 old_service=""
 if [ -L "$service_link" ]; then
   old_service=$(readlink -f "$service_link")
 fi
-root="${XDG_STATE_HOME:-$HOME/.local/state}/nix/gcroots/pi-tools"
-mkdir -p "$(dirname "$root")" "$bin"
+mkdir -p "$(dirname "$root")"
 nix-build default.nix -A all -o "$root" >/dev/null
-built=$(readlink -f "$root")
-
-# Drop the links the last build made and this one did not, so a renamed or
-# removed tool leaves no dangling command behind. Pi keeps its own fd and rg in
-# this directory, and the manifest is what keeps them out of reach.
-if [ -f "$manifest" ]; then
-  while read -r name; do
-    if [ -n "$name" ] && [ ! -e "$built/$name" ]; then
-      rm -f "$bin/$name"
-    fi
-  done <"$manifest"
-fi
-
-for binary in "$built"/*; do
-  ln -sfn "$(readlink -f "$binary")" "$bin/$(basename "$binary")"
-done
-ls "$built" >"$manifest"
 
 # The service wrapper carries gwscli on its PATH now. The drop-in that used to
 # name the store path is removed rather than rewritten: a store path left there

@@ -30,7 +30,7 @@ export function socketPath(): string {
 /**
  * The route's own environment, by name.
  *
- * A channel command runs as `bin/bots notify`, which is a client, so the
+ * A `bots notify` call through the client CLI is a separate process, so the
  * values the service set for that command (who wrote the message, which
  * message, what it replied to) live in this process and would be lost on the
  * way to the service. They are names, never the whole environment: the

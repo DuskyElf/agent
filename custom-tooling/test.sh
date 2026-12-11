@@ -13,7 +13,7 @@ STUB="$AGENT/custom-tooling/test/stubs/search-server.ts"
 # The suites measure the service through its client CLI. Nothing here
 # compares against a second implementation: a case asserts the code,
 # stdout and stderr frozen in test/goldens/main.json, re-frozen with
-# CT_RECORD_GOLDEN=1. bin/ is installed, not checked in, and no suite
+# CT_RECORD_GOLDEN=1. The gcroot holds only the service wrapper and no suite
 # needs it, so a checkout runs as it stands.
 CT_GOLDEN="$AGENT/custom-tooling/test/goldens/main.json"
 CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.ts"

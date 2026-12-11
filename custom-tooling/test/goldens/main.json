@@ -326,7 +326,7 @@
  },
  "main-threads-read-ambiguous": {
   "code": 1,
-  "err": "threads: 2 threads on homelab match DEADBEEF:\n  homelab/DEADBEEF0A  Alpha task\n  homelab/DEADBEEF0B  Beta task\nrerun as: ~/.pi/agent/bin/threads read homelab/DEADBEEF0A",
+  "err": "threads: 2 threads on homelab match DEADBEEF:\n  homelab/DEADBEEF0A  Alpha task\n  homelab/DEADBEEF0B  Beta task\nrerun as: custom-tooling threads read homelab/DEADBEEF0A",
   "out": ""
  },
  "main-threads-read-asus-down": {

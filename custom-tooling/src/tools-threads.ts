@@ -29,7 +29,6 @@ import { oneLine, pyRepr } from "./py-text.ts";
  * tests point at a stub with a fake bearer they make up.
  */
 
-const SELF = "~/.pi/agent/bin/threads";
 const END = 2 ** 31 - 1;
 const EXIT_OK = 0;
 const EXIT_FAILED = 1;
@@ -1590,7 +1589,7 @@ function ambiguous(machine: string, prefix: string, matches: Array<Record<string
     lines.push(`  ${machine}/${candidates[index]}  ${thread.title || "(untitled)"}`);
   });
   if (candidates.length > 10) lines.push(`  and ${candidates.length - 10} more`);
-  lines.push(`rerun as: ${SELF} ${verb} ${machine}/${candidates[0]}${verb === "send" ? " -" : ""}`);
+  lines.push(`rerun as: custom-tooling threads ${verb} ${machine}/${candidates[0]}${verb === "send" ? " -" : ""}`);
   return lines.join("\n");
 }
 
@@ -2414,9 +2413,7 @@ function pointerPrompt(
   if (once) text += " This is a one-time scheduled run.";
   else if (threadId) {
     text +=
-      ` This is scheduled thread ${threadId}. After the prompt's work, run ` +
-      `\`${SELF} snooze ${threadId}\` unless you need the user; if you do, run ` +
-      `\`${SELF} inbox ${threadId}\`.`;
+      ` This is scheduled thread ${threadId}. After the prompt's work, call the custom-tooling tool with args ["threads", "snooze", "${threadId}"] unless you need the user; if you do, call it with args ["threads", "inbox", "${threadId}"] instead.`;
   } else if (setup) {
     text +=
       " This is a scheduled run; threads schedule is still setting up this " +
