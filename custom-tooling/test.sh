@@ -18,6 +18,15 @@ STUB="$AGENT/custom-tooling/test/stubs/search-server.ts"
 CT_GOLDEN="$AGENT/custom-tooling/test/goldens/main.json"
 CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.ts"
 
+# The service under test spawns bare `zk`, which the live wrapper puts on
+# PATH from nixpkgs. This script starts the service with node directly, so
+# it must put zk on PATH itself when the caller did not. Resolving from
+# nixpkgs gives the same store path the wrapper carries.
+if ! command -v zk >/dev/null 2>&1; then
+  ZK_BIN=$(nix-build --no-out-link -E 'with import <nixpkgs> {}; lib.getBin zk' 2>/dev/null) && [ -n "$ZK_BIN" ] && export PATH="$ZK_BIN/bin:$PATH"
+fi
+command -v zk >/dev/null 2>&1 || { printf 'FAIL zk-bootstrap\n  zk not on PATH and nix-build could not resolve it\n'; exit 1; }
+
 PASS=0
 FAIL=0
 TMP=""
