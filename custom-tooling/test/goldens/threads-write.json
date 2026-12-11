@@ -2,7 +2,7 @@
  "tw-threads-activity": {
   "code": 0,
   "err": "",
-  "out": "5d homelab/AAA11111 2026-12-05T12:00:00.000Z"
+  "out": "N homelab/AAA11111 2026-12-05T12:00:00.000Z"
  },
  "tw-threads-activity-fresh": {
   "code": 0,
@@ -180,12 +180,32 @@
  "tw-threads-ps-after-the-write-verbs": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed  -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                               -              -                          No project task"
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                             Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed  -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                             -              -                          No project task"
+ },
+ "tw-threads-ps-pending-background": {
+  "code": 0,
+  "err": "",
+  "out": "homelab/AAA11111  working (2 pending)  weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox                -                             Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed              -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed              -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/BOT00002  snoozed              -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/DEADBEEF  snoozed (3 pending)  -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox                daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox                -                             -              -                          No project task"
+ },
+ "tw-threads-read-short-ref": {
+  "code": 0,
+  "err": "",
+  "out": "user: first question\nassistant: first answer\ncommand_execution: ran the tests\nuser: second question\nreasoning: thinking it over\nassistant: second answer\nfile_change: touched a file\nweb_search: looked it up\nuser: LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL [...]\ndynamic_tool: dynamic call"
+ },
+ "tw-threads-read-short-ref-json": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"items\": [\n    {\n      \"type\": \"user_message\",\n      \"text\": \"first question\",\n      \"createdBy\": \"user\",\n      \"updatedAt\": \"2026-11-01T10:00:00.000Z\"\n    },\n    {\n      \"type\": \"assistant_message\",\n      \"text\": \"first answer\"\n    },\n    {\n      \"type\": \"command_execution\",\n      \"text\": \"ran the tests\"\n    },\n    {\n      \"type\": \"user_message\",\n      \"text\": \"second question\",\n      \"createdBy\": \"user\",\n      \"updatedAt\": \"2026-11-02T10:00:00.000Z\"\n    },\n    {\n      \"type\": \"reasoning\",\n      \"text\": \"thinking it over\"\n    },\n    {\n      \"type\": \"assistant_message\",\n      \"text\": \"second answer\",\n      \"runId\": \"run-1\"\n    },\n    {\n      \"type\": \"file_change\",\n      \"text\": \"touched a file\"\n    },\n    {\n      \"type\": \"web_search\",\n      \"text\": \"looked it up\"\n    },\n    {\n      \"type\": \"user_message\",\n      \"text\": \"LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL\",\n      \"createdBy\": \"user\",\n      \"updatedAt\": \"2026-12-05T12:00:00.000Z\",\n      \"textTruncated\": true\n    },\n    {\n      \"type\": \"dynamic_tool\",\n      \"text\": \"dynamic call\"\n    }\n  ]\n}"
  },
  "tw-threads-schedule-absolute-prompt": {
   "code": 0,
   "err": "",
   "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
+ },
+ "tw-threads-schedule-all-without-list": {
+  "code": 2,
+  "err": "threads: --all goes with --list",
+  "out": ""
  },
  "tw-threads-schedule-ambiguous-thread": {
   "code": 2,
@@ -330,12 +350,27 @@
  "tw-threads-schedule-list": {
   "code": 0,
   "err": "",
-  "out": "task      title        schedule                        next               state         thread    project\neeee5555  other        daily 18:00                     2026-12-10 12:30Z  ready         DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 03:30Z  failed        AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 03:30Z  ready         AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                  blocked       -         Test Project\nbbbb2222  evening      every 1h                        -                  paused        SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                  setup failed  DEADBEEF  Test Project"
+  "out": "all scheduled tasks (current thread unknown)\ntask      title        schedule                        next                  state         thread            project\neeee5555  other        daily 18:00                     2026-12-10 18:00 IST  ready         homelab/DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 09:00 IST  failed        homelab/AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 09:00 IST  ready         homelab/AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                     blocked       -                 Test Project\nbbbb2222  evening      every 1h                        -                     paused        homelab/SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                     setup failed  homelab/DEADBEEF  Test Project"
+ },
+ "tw-threads-schedule-list-all": {
+  "code": 0,
+  "err": "",
+  "out": "task      title        schedule                        next                  state         thread            project\neeee5555  other        daily 18:00                     2026-12-10 18:00 IST  ready         homelab/DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 09:00 IST  failed        homelab/AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 09:00 IST  ready         homelab/AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                     blocked       -                 Test Project\nbbbb2222  evening      every 1h                        -                     paused        homelab/SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                     setup failed  homelab/DEADBEEF  Test Project"
  },
  "tw-threads-schedule-list-bad-project": {
   "code": 2,
   "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
   "out": ""
+ },
+ "tw-threads-schedule-list-current-thread": {
+  "code": 0,
+  "err": "",
+  "out": "scheduled tasks for homelab/AAA11111\ntask      title    schedule        next                  state   thread            project\ndddd4444  brief    weekdays 09:00  2026-12-11 09:00 IST  failed  homelab/AAA11111  Test Project\naaaa1111  morning  daily 09:00     2026-12-11 09:00 IST  ready   homelab/AAA11111  Test Project"
+ },
+ "tw-threads-schedule-list-current-thread-all": {
+  "code": 0,
+  "err": "",
+  "out": "task      title        schedule                        next                  state         thread            project\neeee5555  other        daily 18:00                     2026-12-10 18:00 IST  ready         homelab/DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 09:00 IST  failed        homelab/AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 09:00 IST  ready         homelab/AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                     blocked       -                 Test Project\nbbbb2222  evening      every 1h                        -                     paused        homelab/SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                     setup failed  homelab/DEADBEEF  Test Project"
  },
  "tw-threads-schedule-list-json": {
   "code": 0,
@@ -345,7 +380,7 @@
  "tw-threads-schedule-list-project": {
   "code": 0,
   "err": "",
-  "out": "task      title        schedule                        next               state         thread    project\neeee5555  other        daily 18:00                     2026-12-10 12:30Z  ready         DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 03:30Z  failed        AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 03:30Z  ready         AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                  blocked       -         Test Project\nbbbb2222  evening      every 1h                        -                  paused        SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                  setup failed  DEADBEEF  Test Project"
+  "out": "all scheduled tasks (current thread unknown)\ntask      title        schedule                        next                  state         thread            project\neeee5555  other        daily 18:00                     2026-12-10 18:00 IST  ready         homelab/DEADBEEF  Test Project\ndddd4444  brief        weekdays 09:00                  2026-12-11 09:00 IST  failed        homelab/AAA11111  Test Project\naaaa1111  morning      daily 09:00                     2026-12-11 09:00 IST  ready         homelab/AAA11111  Test Project\nffff6666  blocked one  once 2026-12-31T03:30:00+00:00  -                     blocked       -                 Test Project\nbbbb2222  evening      every 1h                        -                     paused        homelab/SET00001  Test Project\ncccc3333  stuck        weekdays 07:15                  -                     setup failed  homelab/DEADBEEF  Test Project"
  },
  "tw-threads-schedule-once-in-the-future": {
   "code": 0,
@@ -410,7 +445,7 @@
  },
  "tw-threads-schedule-word-explicit-value-refused": {
   "code": 2,
-  "err": "usage: threads schedule [-h] [--json] [--project PROJECT]\n                        [--server {homelab,asus}] [--wait] [--list]\n                        [--cancel ID] [--disable ID] [--enable ID] [--word]\n                        [id] [prompt] [schedule]\nthreads schedule: error: argument --word: ignored explicit argument '1'",
+  "err": "usage: threads schedule [-h] [--json] [--project PROJECT]\n                        [--server {homelab,asus}] [--wait] [--list] [--all]\n                        [--cancel ID] [--disable ID] [--enable ID] [--word]\n                        [id] [prompt] [schedule]\nthreads schedule: error: argument --word: ignored explicit argument '1'",
   "out": ""
  },
  "tw-threads-schedule-word-from-another-thread-refused": {
@@ -598,6 +633,19 @@
   "code": 0,
   "err": "",
   "out": "{\n  \"threadId\": \"mcp:thread:home:DEADBEEF0B\",\n  \"action\": \"snooze\",\n  \"settled\": false,\n  \"snoozed\": true\n}"
+ },
+ "tw-threads-snooze-short-ref": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "action": "snooze",
+    "snoozedUntil": "9999-12-31T23:59:59.000Z",
+    "threadId": "mcp:thread:home:AAA11111"
+   },
+   "machine": "homelab"
+  },
+  "out": "snoozed homelab/AAA11111"
  },
  "tw-threads-start": {
   "code": 0,

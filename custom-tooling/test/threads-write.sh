@@ -191,7 +191,7 @@ tw_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 # whose parsed value must also match the frozen entry's.
 tw_golden() {
   local slug="$1" name="$2" code="$3" err="$4" extra="${5:-}"
-  local vary=(-e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" -e "s|$TW_TOKEN|__TW_TOKEN__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g')
+  local vary=(-e "s|$TW_TMP|__TW_TMP__|g" -e "s|$TW_PORT|__TW_PORT__|g" -e "s|$TW_TOKEN|__TW_TOKEN__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g' -e 's/^[0-9][0-9]*[mhd] /N /')
   sed "${vary[@]}" "$TW_TMP/g.out.raw" >"$TW_TMP/g.out"
   sed "${vary[@]}" "$TW_TMP/g.err.raw" >"$TW_TMP/g.err"
   local mode=check
@@ -265,6 +265,12 @@ tw_check "threads projects --json" projects --json
 tw_check "threads projects json before the verb" --json projects
 tw_check "threads projects abbreviated json" projects --js list
 tw_check "threads projects json with a value" projects --json=1 list
+
+# Read: plain output carries item lines only, and the short homelab/xxxx
+# ref the ps output prints resolves here as elsewhere. Full ids stay in
+# the JSON payload.
+tw_check "threads read short ref" read homelab/AAA11111
+tw_check "threads read short ref json" read homelab/AAA11111 --json
 
 # Projects: add checks the path on this machine, remove deletes the
 # registration and leaves the folder, and another machine needs absolute.
@@ -401,6 +407,8 @@ tw_check "threads settle --json" settle AAA11111 --json
 TW_TOOL=t3_thread_organize
 tw_check "threads snooze" snooze DEADBEEF0B
 tw_check "threads snooze --json" snooze DEADBEEF0B --json
+TW_TOOL=t3_thread_organize
+tw_check "threads snooze short ref" snooze homelab/AAA11111
 tw_check "threads inbox a snoozed thread" inbox AAA11111
 tw_check "threads inbox a settled thread reopens first" inbox SET00001
 tw_check "threads inbox --json" inbox AAA11111 --json
@@ -436,7 +444,9 @@ tw_check "threads schedule ambiguous thread" schedule DEADBEEF brief.md 09:00
 tw_check "threads schedule foreign binding" schedule AAA11111 other.md 09:00
 tw_check "threads schedule bad machine" schedule foo/AAA11111 brief.md 09:00
 tw_check "threads schedule --list" schedule --list
+tw_check "threads schedule --list --all" schedule --list --all
 tw_check "threads schedule --list --json" schedule --list --json
+tw_check "threads schedule --all without list" schedule --all
 tw_check "threads schedule --list --project" schedule --list --project "Test Project"
 tw_check "threads schedule --list bad project" schedule --list --project Nope
 tw_check "threads schedule --cancel by title" schedule --cancel morning
@@ -491,6 +501,8 @@ tw_check "threads schedule direct --json" schedule AAA11111 brief.md 09:00 --jso
 tw_check "threads schedule direct --wait" schedule AAA11111 brief.md 09:00 --wait
 TW_TOOL=schedule_task
 tw_check "threads schedule direct --word" schedule AAA11111 brief.md 09:00 --word
+tw_check "threads schedule --list current thread" schedule --list
+tw_check "threads schedule --list current thread all" schedule --list --all
 
 # Rebinding to a new word: the title is always the file stem, and a task is
 # found by its title, so a new word is a new task. The old task keeps the old
@@ -519,6 +531,12 @@ else
 fi
 TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
 tw_service_restart
+
+# Plain ps carries a pending count on the state when background tasks are
+# still pending, and no change when the count is zero.
+printf 'happy pending\n' >"$TW_MODE"
+tw_check "threads ps pending background" ps
+printf 'happy\n' >"$TW_MODE"
 
 # The read verbs still answer after all of that, and a bad request cannot
 # kill the service that answered them.
