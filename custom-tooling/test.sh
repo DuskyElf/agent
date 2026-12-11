@@ -196,6 +196,27 @@ export SEARCH_KEYS="$TMP/keys.env"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
+# search limit: each stub route below sends five hits and the cases ask
+# for three, so the goldens pin exactly three results per provider. Gitbot
+# saw --limit 3 answer ten on tinyfish, which has no count parameter and
+# must truncate after fetch. The service reads provider URLs from its own
+# environment, so restart it pointed at the many-hit routes, then restore.
+printf 'TINYFISH_API_KEY=test-key\n' >> "$SEARCH_KEYS"
+export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:$PORT/tavily-many"
+export CUSTOM_TOOLING_EXA_URL="http://127.0.0.1:$PORT/exa-many"
+export CUSTOM_TOOLING_TINYFISH_URL="http://127.0.0.1:$PORT/tinyfish-many"
+restart_service
+wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
+ct_expect "search limit tavily" search --provider tavily "stub probe words" --limit 3
+ct_expect "search limit exa" search --provider exa "stub probe words" --limit 3
+ct_expect "search limit tinyfish" search --provider tinyfish "stub probe words" --limit 3
+printf 'TAVILY_API_KEY=test-key\nEXA_API_KEY=test-key\n' > "$SEARCH_KEYS"
+export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:$PORT/tavily-ok"
+export CUSTOM_TOOLING_EXA_URL="http://127.0.0.1:$PORT/exa-ok"
+export CUSTOM_TOOLING_TINYFISH_URL="http://127.0.0.1:$PORT/tinyfish-many"
+restart_service
+wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
+
 # whoami maps an unknown thread to no bot, and needs an id.
 call whoami does-not-exist
 [ $CODE -eq 0 ] && [[ "$OUT" == *'"bot": null'* ]] && pass "whoami unknown thread" || fail "whoami" "code=$CODE out=$OUT"
