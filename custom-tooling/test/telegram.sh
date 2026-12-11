@@ -7,7 +7,8 @@
 # prahlad so bot-cli mirrors land there and are recorded in TG_DLOG.
 # Nothing here touches a real token, a real keys file, the real state
 # dir or the live network: TELEGRAM_KEYS, CUSTOM_TOOLING_TELEGRAM_API,
-# DISCORD_STATE and CUSTOM_TOOLING_STATE_DIR are throwaway paths, and
+# DISCORD_STATE and CUSTOM_TOOLING_STATE_DIR are throwaway paths,
+# DISCORD_KEYS is unset for the same reason, and
 # the token the stub sees is one this file makes up. The listener phase
 # also points HOME at a seeded home holding a t3mcp config for the
 # threads stub, and names a seeded THREADS_NOTIFY_STATE_DIR, because
@@ -20,6 +21,9 @@ TPID=""
 TG_DPID=""
 TG_THREAD_PID=""
 TG_OLD_DISCORD_STATE="${DISCORD_STATE:-}"
+TG_OLD_DISCORD_KEYS="${DISCORD_KEYS:-}"
+TG_OLD_DISCORD_GATE="${CUSTOM_TOOLING_DISCORD:-}"
+TG_OLD_DISCORD_API="${CUSTOM_TOOLING_DISCORD_API:-}"
 TG_OLD_T3_URL="${T3_MCP_URL:-}"
 TG_OLD_T3_TOKEN="${T3_MCP_BEARER_TOKEN:-}"
 TG_OLD_TELEGRAM_GATE="${CUSTOM_TOOLING_TELEGRAM:-}"
@@ -73,6 +77,12 @@ export CUSTOM_TOOLING_TELEGRAM_API="http://127.0.0.1:$TG_TPORT"
 export DISCORD_STATE="$TG_DISC"
 export CUSTOM_TOOLING_STATE_DIR="$TMP/state"
 unset CUSTOM_TOOLING_TELEGRAM
+# The discord suite exports the Discord gate, its API endpoint and
+# DISCORD_KEYS, then deletes its keys file. A full run reaches this suite
+# after it, and the service restarted below would inherit all three: its
+# real Discord component would start beside the stub and refuse mirrors
+# on the dead keys path. Unset them here, restore them at teardown.
+unset DISCORD_KEYS CUSTOM_TOOLING_DISCORD CUSTOM_TOOLING_DISCORD_API
 restart_service
 wait_for_sock || { fail "telegram-service-restart" "no socket after restart"; exit 1; }
 
@@ -518,6 +528,9 @@ fi
 if [ -n "$TG_OLD_T3_URL" ]; then export T3_MCP_URL="$TG_OLD_T3_URL"; fi
 if [ -n "$TG_OLD_T3_TOKEN" ]; then export T3_MCP_BEARER_TOKEN="$TG_OLD_T3_TOKEN"; fi
 if [ -n "$TG_OLD_TELEGRAM_GATE" ]; then export CUSTOM_TOOLING_TELEGRAM="$TG_OLD_TELEGRAM_GATE"; fi
+if [ -n "$TG_OLD_DISCORD_KEYS" ]; then export DISCORD_KEYS="$TG_OLD_DISCORD_KEYS"; fi
+if [ -n "$TG_OLD_DISCORD_GATE" ]; then export CUSTOM_TOOLING_DISCORD="$TG_OLD_DISCORD_GATE"; fi
+if [ -n "$TG_OLD_DISCORD_API" ]; then export CUSTOM_TOOLING_DISCORD_API="$TG_OLD_DISCORD_API"; fi
 if [ -n "$TG_OLD_DISCORD_STATE" ]; then
   export DISCORD_STATE="$TG_OLD_DISCORD_STATE"
 else
