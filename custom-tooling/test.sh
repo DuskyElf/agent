@@ -280,6 +280,19 @@ raw '{"command": "custom-tooling bot-cli bots bot-manager send -"}'
 ct_expect "bot-cli read defaults" bot-cli bots bot-manager read
 ct_expect "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
 ct_expect "bot-cli read ids" bot-cli bots bot-manager read --ids
+# --since takes a snowflake boundary, inclusive, or an ISO timestamp.
+# --mention keeps lines whose text contains @NAME. Both apply after the
+# fetch, together with --limit, --before and --ids.
+ct_expect "bot-cli read since inclusive" bot-cli bots bot-manager read --since 1579808191552950314
+ct_expect "bot-cli read since after first" bot-cli bots bot-manager read --since 1579808191552950315
+ct_expect "bot-cli read since iso" bot-cli bots bot-manager read --since 2026-12-12T01:34:00+00:00
+ct_expect "bot-cli read mention" bot-cli bots bot-manager read --mention superbot
+ct_expect "bot-cli read since and mention ids" bot-cli bots bot-manager read --limit 5 --before 77 --since 1579808191552950314 --mention superbot --ids
+ct_expect "bot-cli read mention empty" bot-cli bots bot-manager read --mention nobody
+ct_expect "bot-cli bot help" bot-cli bots --help
+ct_expect "bot-cli channel help" bot-cli bots bot-manager --help
+ct_expect "bot-cli read help" bot-cli bots bot-manager read --help
+ct_expect "bot-cli read bad since" bot-cli bots bot-manager read --since yesterday
 
 # Refusals: unknown bot, unknown channel, ambiguous name, over-long message.
 ct_expect "bot-cli unknown bot" bot-cli nope bot-manager send hi

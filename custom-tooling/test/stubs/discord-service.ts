@@ -217,7 +217,7 @@ function handle(request: unknown): JsonRecord {
       ok: true,
       lines: [
         `[1579808191552950314] taskie 2026-12-12T01:33:00.123456+00:00 (reply to none): limit=${pyStr(limit)} before=${pyStr(before)}`,
-        `[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 the answer`,
+        `[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 @superbot the answer`,
       ],
       warnings: ["discord: stub warning"],
     };
