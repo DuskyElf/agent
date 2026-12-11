@@ -69,6 +69,16 @@
   "err": "",
   "out": "m-200-c22b5f91-2"
  },
+ "main-bot-cli-bot-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]"
+ },
+ "main-bot-cli-channel-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]"
+ },
  "main-bot-cli-dead-service": {
   "code": 1,
   "err": "discord: service is down, start it with `systemctl --user start custom-tooling.service`",
@@ -95,9 +105,9 @@
   "out": "m-100-da39a3ee-0"
  },
  "main-bot-cli-help-alone": {
-  "code": 2,
-  "err": "bot-cli: --help needs list-channels, or a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
-  "out": ""
+  "code": 0,
+  "err": "",
+  "out": "usage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]"
  },
  "main-bot-cli-list": {
   "code": 0,
@@ -116,7 +126,7 @@
  },
  "main-bot-cli-no-args": {
   "code": 2,
-  "err": "bot-cli: needs a bot name, then a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
+  "err": "bot-cli: needs a bot name, then a channel and a verb\nusage: bot-cli BOT list-channels\n       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]\n       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]",
   "out": ""
  },
  "main-bot-cli-over-long-message": {
@@ -124,20 +134,60 @@
   "err": "discord: message is 2001 characters, Discord takes 2000",
   "out": ""
  },
+ "main-bot-cli-read-bad-since": {
+  "code": 2,
+  "err": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\n                                     [--since SINCE] [--mention NAME] [--ids]\nbot-cli bots bot-manager read: error: argument --since: must be a message id or an ISO timestamp",
+  "out": ""
+ },
  "main-bot-cli-read-defaults": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": "Dec 12 07:03 taskie: limit=10 before=\nDec 12 07:04 bots: the answer"
+  "out": "Dec 12 07:03 taskie: limit=10 before=\nDec 12 07:04 bots: @superbot the answer"
+ },
+ "main-bot-cli-read-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: bot-cli bots bot-manager read [-h] [--limit LIMIT] [--before BEFORE]\n                                     [--since SINCE] [--mention NAME] [--ids]\n\nprint recent messages in #bot-manager\n\noptions:\n  -h, --help       show this help message and exit\n  --limit LIMIT    messages wanted, 1 or more (default 10)\n  --before BEFORE  a message id to read before\n  --since SINCE    only messages at or after this point. A message id works\n                   because snowflakes are time ordered, and the boundary\n                   message is included. An ISO timestamp works too\n  --mention NAME   only messages whose text contains @NAME\n  --ids            show the full message id, timestamp and reply chain on\n                   every line"
  },
  "main-bot-cli-read-ids": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": "[1579808191552950314] taskie 2026-12-12T01:33:00.123456+00:00 (reply to none): limit=10 before=\n[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 the answer"
+  "out": "[1579808191552950314] taskie 2026-12-12T01:33:00.123456+00:00 (reply to none): limit=10 before=\n[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 @superbot the answer"
  },
  "main-bot-cli-read-limit-and-before": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": "Dec 12 07:03 taskie: limit=5 before=77\nDec 12 07:04 bots: the answer"
+  "out": "Dec 12 07:03 taskie: limit=5 before=77\nDec 12 07:04 bots: @superbot the answer"
+ },
+ "main-bot-cli-read-mention": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "Dec 12 07:04 bots: @superbot the answer"
+ },
+ "main-bot-cli-read-mention-empty": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": ""
+ },
+ "main-bot-cli-read-since-after-first": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "Dec 12 07:04 bots: @superbot the answer"
+ },
+ "main-bot-cli-read-since-and-mention-ids": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 @superbot the answer"
+ },
+ "main-bot-cli-read-since-inclusive": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "Dec 12 07:03 taskie: limit=10 before=\nDec 12 07:04 bots: @superbot the answer"
+ },
+ "main-bot-cli-read-since-iso": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "Dec 12 07:04 bots: @superbot the answer"
  },
  "main-bot-cli-send-bad-reply-id": {
   "code": 1,

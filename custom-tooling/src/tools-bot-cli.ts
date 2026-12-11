@@ -11,7 +11,7 @@ import { oneLine, pyRepr } from "./py-text.ts";
  *
  * Reached as `custom-tooling bot-cli BOT list-channels`,
  * `custom-tooling bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]`,
- * `custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]`.
+ * `custom-tooling bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]`.
  * Argv, stdout, stderr and status are fixed for callers. Speaks the
  * discord service socket directly over $DISCORD_STATE/ipc.sock.
  */
@@ -23,7 +23,7 @@ const MAX_SEND_FILES = 10;
 const USAGE_BLOCK = [
   "usage: bot-cli BOT list-channels",
   "       bot-cli BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH]",
-  "       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--ids]",
+  "       bot-cli BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]",
 ].join("\n");
 
 class ReplyUnsupported extends Error {}
@@ -386,7 +386,7 @@ function formatAction(
 
 const SEND_OPT_PARTS = ["[-h]", "[--reply-to REPLY_TO]", "[--file PATH]"];
 const SEND_POS_PARTS = ["[msg]"];
-const READ_OPT_PARTS = ["[-h]", "[--limit LIMIT]", "[--before BEFORE]", "[--ids]"];
+const READ_OPT_PARTS = ["[-h]", "[--limit LIMIT]", "[--before BEFORE]", "[--since SINCE]", "[--mention NAME]", "[--ids]"];
 const READ_POS_PARTS: string[] = [];
 
 export function helpScreen(
@@ -456,6 +456,8 @@ function readHelp(actor: string, channel: string, wide: number): string {
       ["-h, --help", "show this help message and exit"],
       ["--limit LIMIT", "messages wanted, 1 or more (default 10)"],
       ["--before BEFORE", "a message id to read before"],
+      ["--since SINCE", "only messages at or after this point. A message id works because snowflakes are time ordered, and the boundary message is included. An ISO timestamp works too"],
+      ["--mention NAME", "only messages whose text contains @NAME"],
       ["--ids", "show the full message id, timestamp and reply chain on every line"],
     ],
     wide,
@@ -470,16 +472,36 @@ interface ParsedSend {
   files?: string[];
 }
 
+type SinceBoundary = { kind: "id"; id: bigint } | { kind: "time"; at: number };
+
+/* A --since boundary is a Discord snowflake, compared as a BigInt because
+   snowflakes pass 2^53 and are time ordered, or an ISO timestamp. A
+   timestamp with no zone is read as UTC, the zone the backend stamps use. */
+function parseSinceBoundary(value: string): SinceBoundary {
+  const trimmed = value.trim();
+  if (/^[0-9]+$/.test(trimmed) && BigInt(trimmed) > 0n) return { kind: "id", id: BigInt(trimmed) };
+  if (/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(trimmed)) {
+    let text = trimmed.replace(" ", "T");
+    if (!text.includes("T")) text += "T00:00:00Z";
+    else if (!/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)) text += "Z";
+    const at = Date.parse(text);
+    if (Number.isFinite(at)) return { kind: "time", at };
+  }
+  throw new Error("must be a message id or an ISO timestamp");
+}
+
 interface ParsedRead {
   help?: boolean;
   error?: string;
   limit?: number;
   before?: string;
+  since?: SinceBoundary;
+  mention?: string;
   ids?: boolean;
 }
 
 const SEND_OPTIONS = ["reply-to", "file", "help"] as const;
-const READ_OPTIONS = ["limit", "before", "help", "ids"] as const;
+const READ_OPTIONS = ["limit", "before", "since", "mention", "help", "ids"] as const;
 
 function matchOption(token: string, options: readonly string[]): string | null {
   const body = token.slice(2);
@@ -552,6 +574,8 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
   });
   let limit = 10;
   let before: string | undefined;
+  let since: SinceBoundary | undefined;
+  let mention: string | undefined;
   let ids = false;
   const positionals: string[] = [];
   const extras: string[] = [];
@@ -596,6 +620,16 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
         } catch (error) {
           return fail(`argument --limit: ${error instanceof Error ? error.message : String(error)}`);
         }
+      } else if (matched === "since") {
+        try {
+          since = parseSinceBoundary(taken);
+        } catch (error) {
+          return fail(`argument --since: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      } else if (matched === "mention") {
+        const name = taken.trim().replace(/^@/, "");
+        if (!name || /\s/.test(name)) return fail(`argument --mention: must be a bot name`);
+        mention = name;
       } else {
         before = taken;
       }
@@ -612,7 +646,7 @@ function parseReadArgs(actor: string, channel: string, tail: string[], wide: num
   }
   if (positionals.length > 0) extras.push(...positionals);
   if (extras.length > 0) return fail(`unrecognized arguments: ${extras.join(" ")}`);
-  return { limit, before, ids };
+  return { limit, before, since, mention, ids };
 }
 
 /* Commands. */
@@ -808,6 +842,56 @@ function compactReadLine(line: string): string {
   return line;
 }
 
+/* Read filters, applied to the backend lines after the fetch. A message
+   line carries its id and stamp and the text after the colon. The indented
+   image lines the backend adds after a message stay or drop with the
+   message they follow. --mention matches the text as plain read shows it,
+   with any quoted fallback block already dropped, so plain and --ids keep
+   the same lines. */
+
+interface ReadLineParts {
+  id: bigint;
+  stamp: string | null;
+  text: string;
+}
+
+const READ_LINE_ID_WITH_STAMP = /^\[(\d+)\] (.+?) (\d{4}-\d{2}-\d{2}T\S+) \(reply to [^)]*\): (.*)$/;
+const READ_LINE_ID_WITHOUT_STAMP = /^\[(\d+)\] (.+?) \(reply to [^)]*\): (.*)$/;
+
+function readLineParts(line: string): ReadLineParts | null {
+  const stamped = line.match(READ_LINE_ID_WITH_STAMP);
+  if (stamped) return { id: BigInt(stamped[1]!), stamp: stamped[3]!, text: dropQuotedFallback(stamped[4]!) };
+  const unstamped = line.match(READ_LINE_ID_WITHOUT_STAMP);
+  if (unstamped) return { id: BigInt(unstamped[1]!), stamp: null, text: dropQuotedFallback(unstamped[3]!) };
+  return null;
+}
+
+function snowflakeTime(id: bigint): number {
+  return Number((id >> 22n) + 1420070400000n);
+}
+
+function passesSince(parts: ReadLineParts, since: SinceBoundary): boolean {
+  if (since.kind === "id") return parts.id >= since.id;
+  const at = parts.stamp !== null ? Date.parse(parts.stamp) : snowflakeTime(parts.id);
+  return Number.isFinite(at) && at >= since.at;
+}
+
+function filterReadLines(lines: string[], parsed: ParsedRead): string[] {
+  if (parsed.since === undefined && parsed.mention === undefined) return lines;
+  const kept: string[] = [];
+  let currentKept = false;
+  for (const line of lines) {
+    const parts = readLineParts(line);
+    if (parts !== null) {
+      currentKept =
+        (parsed.since === undefined || passesSince(parts, parsed.since)) &&
+        (parsed.mention === undefined || parts.text.includes(`@${parsed.mention}`));
+    }
+    if (currentKept) kept.push(line);
+  }
+  return kept;
+}
+
 async function commandRead(handle: string, parsed: ParsedRead): Promise<Reply> {
   let answer: Record<string, unknown>;
   try {
@@ -823,7 +907,8 @@ async function commandRead(handle: string, parsed: ParsedRead): Promise<Reply> {
     return refusal(`${PROG}: the backend answer was malformed`);
   }
   const backendLines = Array.isArray(answer.lines) ? answer.lines.map((line) => String(line)) : [];
-  const lines = parsed.ids ? backendLines : backendLines.map(compactReadLine);
+  const filtered = filterReadLines(backendLines, parsed);
+  const lines = parsed.ids ? filtered : filtered.map(compactReadLine);
   const warnings = Array.isArray(answer.warnings)
     ? answer.warnings.map((line) => String(line))
     : [];
@@ -844,6 +929,10 @@ function usageNote(actor?: string, channel?: string): Reply {
 async function botCli(argv: string[], stdin: string | undefined, width: number | undefined): Promise<Reply> {
   const wide = formatWidth(width);
   const rest = [...argv];
+  const isHelp = (token: string | undefined): boolean => token === "--help" || token === "-h";
+  if (isHelp(rest[0]) || isHelp(rest[1]) || isHelp(rest[2])) {
+    return { ok: true, text: USAGE_BLOCK, exitCode: 0 };
+  }
   if (rest.length === 2 && rest[1] === "list-channels") {
     return commandListChannels(rest[0]!);
   }
@@ -898,7 +987,7 @@ export const botCliTool: ToolDef = {
   name: "bot-cli",
   description: "One bot's Discord, addressed by readable channel names.",
   usage:
-    "bot-cli BOT list-channels | BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH] | BOT CHANNEL read [--limit N] [--before ID] [--ids]",
+    "bot-cli BOT list-channels | BOT CHANNEL send [MSG|-] [--reply-to ID] [--file PATH] | BOT CHANNEL read [--limit N] [--before ID] [--since ID] [--mention NAME] [--ids]",
   helpThroughRun: true,
   help: async () => USAGE_BLOCK,
   run: async (args: string[], ctx?: { stdin?: string; width?: number }) =>
