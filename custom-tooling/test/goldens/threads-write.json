@@ -234,7 +234,7 @@
    "arguments": {
     "bindToCurrentThread": true,
     "enabled": true,
-    "freshSession": true,
+    "freshSession": false,
     "projectId": "proj-home",
     "prompt": "Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\"threads\", \"snooze\", \"thread:home:AAA11111\"] unless you need the user; if you do, call it with args [\"threads\", \"inbox\", \"thread:home:AAA11111\"] instead.",
     "schedule": {
@@ -251,7 +251,7 @@
  "tw-threads-schedule-direct-json": {
   "code": 0,
   "err": "",
-  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": false,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
  },
  "tw-threads-schedule-direct-wait": {
   "code": 0,
@@ -265,7 +265,7 @@
    "arguments": {
     "bindToCurrentThread": true,
     "enabled": true,
-    "freshSession": true,
+    "freshSession": false,
     "projectId": "proj-home",
     "prompt": "brief",
     "schedule": {
@@ -320,12 +320,12 @@
  "tw-threads-schedule-json": {
   "code": 0,
   "err": "",
-  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": false,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
  },
  "tw-threads-schedule-json-wait": {
   "code": 0,
   "err": "",
-  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}\n{\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"title\": \"brief\",\n    \"prompt\": \"run the brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\",\n      \"weekdays\": [\n        1,\n        2,\n        3,\n        4,\n        5\n      ]\n    },\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"enabled\": true,\n    \"projectId\": \"proj-home\",\n    \"lastRunStatus\": \"failed\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\"\n  }\n}"
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": false,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}\n{\n  \"task\": {\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\",\n    \"title\": \"brief\",\n    \"prompt\": \"run the brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\",\n      \"weekdays\": [\n        1,\n        2,\n        3,\n        4,\n        5\n      ]\n    },\n    \"boundThreadId\": \"thread:home:AAA11111\",\n    \"enabled\": true,\n    \"projectId\": \"proj-home\",\n    \"lastRunStatus\": \"failed\",\n    \"nextRunAt\": \"2026-12-11T03:30:00.000Z\"\n  }\n}"
  },
  "tw-threads-schedule-list": {
   "code": 0,
@@ -357,7 +357,7 @@
   "err": "",
   "extra": {
    "arguments": {
-    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": false, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
     "mode": "auto",
     "threadId": "mcp:thread:home:AAA11111"
    },
@@ -395,7 +395,7 @@
   "err": "",
   "extra": {
    "arguments": {
-    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": false, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
     "mode": "auto",
     "threadId": "mcp:thread:home:AAA11111"
    },
@@ -421,14 +421,14 @@
  "tw-threads-schedule-word-json": {
   "code": 0,
   "err": "",
-  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": true,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"brief\",\n    \"schedule\": {\n      \"type\": \"fixed_time\",\n      \"timeOfDay\": \"09:00\"\n    },\n    \"freshSession\": false,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
  },
  "tw-threads-schedule-word-re-times-the-one-task": {
   "code": 0,
   "err": "",
   "extra": {
    "arguments": {
-    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"18:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief\", \"prompt\": \"brief\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"18:00\"}, \"freshSession\": false, \"bindToCurrentThread\": true, \"enabled\": true, \"scheduledTaskId\": \"scheduled-task:dddd4444\"}",
     "mode": "auto",
     "threadId": "mcp:thread:home:AAA11111"
    },
@@ -441,7 +441,7 @@
   "err": "",
   "extra": {
    "arguments": {
-    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief.md\", \"prompt\": \"brief.md\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": true, \"bindToCurrentThread\": true, \"enabled\": true}",
+    "message": "Call schedule_task with exactly these arguments and report back the scheduledTaskId and nextRunAt:\n{\"projectId\": \"proj-home\", \"title\": \"brief.md\", \"prompt\": \"brief.md\", \"schedule\": {\"type\": \"fixed_time\", \"timeOfDay\": \"09:00\"}, \"freshSession\": false, \"bindToCurrentThread\": true, \"enabled\": true}",
     "mode": "auto",
     "threadId": "mcp:thread:home:AAA11111"
    },

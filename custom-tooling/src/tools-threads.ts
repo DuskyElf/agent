@@ -3256,7 +3256,7 @@ async function commandSchedule(
       title,
       prompt: pointer,
       schedule,
-      freshSession: true,
+      freshSession: false,
       bindToCurrentThread: true,
       enabled: true,
     };

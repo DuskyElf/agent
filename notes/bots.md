@@ -10,12 +10,12 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 2. Read `notes/state/bots/<NAME>.md`.
 3. Anything that takes more than ten seconds goes to a background subagent or a thread, with a brief that carries the problem in the words of whoever hit it, what is already checked, what changes in behaviour, how to prove it, and what not to touch.
 4. Wait for it with `--notify-me`. Never poll or sleep on a thread. When it reports, settle it and trust it: check that the proof is about the artifact you are settling, and that its scope matches what it claims (`git diff --stat`, or the ids it touched, against the files or records the report named). A code proof is a command and its pasted output; a state proof is an id and its read-back. Rerun only when the tree moved after the proof ran: a merge, a rebase, a restart. A negative claim, "no other caller", "nothing to migrate", gets one second look. Leave a receipt in the state file: what you settled, on what evidence, when.
-5. Update the state file for the next run, which has no chat history.
+5. Update the state file, so a later run that starts fresh can pick up where this one left off.
 6. Snooze your own thread. Inbox instead only when a decision waits for him in T3Code or `bot-cli` is broken.
 
 ## Fresh context
 
-A gap of thirty minutes or more wakes you with no chat history: this file and the new message, nothing else. So never disappear into research; say where you are. The substance goes in the message after the instant one.
+A schedule wake, a thread notification, and a Discord wake keep your chat history, whatever the gap. Read your state file at the start of every run anyway. Only a manual refresh starts you fresh, with this file and the new message and nothing else. So never disappear into research; say where you are. The substance goes in the message after the instant one.
 
 ## Style
 

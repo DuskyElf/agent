@@ -451,8 +451,8 @@ tw_check "threads schedule --enable --json" schedule --enable evening --json
 tw_check "threads schedule --disable missing" schedule --disable nope
 
 # A bot's own schedule wakes it with one word: the task prompt is the file
-# stem alone, the title is the stem, and freshSession stays true so every wake
-# re-injects notes/bots.md. A word is one task per project: binding the same
+# stem alone, the title is the stem, and freshSession stays false so every wake
+# keeps the bot's context. A word is one task per project: binding the same
 # word from the same thread re-times that task, and from another thread in the
 # same project it is refused, because the title is how a task is found.
 TW_TOOL=t3_thread_send
@@ -469,12 +469,12 @@ tw_check "threads schedule --word trailing dot stem" schedule AAA11111 "brief.md
 TW_TOOL=t3_thread_send
 tw_check "threads schedule --word re-times the one task" schedule AAA11111 brief.md 18:00 --word
 
-# The word is the whole prompt: no pointer text, the stem as the title, and a
-# fresh session on every wake.
+# The word is the whole prompt: no pointer text, the stem as the title, and
+# no fresh session on any wake.
 tw_reset
 tw_call schedule AAA11111 brief.md 09:00 --word
 WAKE_BODY=$(tw_last_calls | python3 -c 'import json,sys; calls=json.load(sys.stdin); msg=calls["t3_thread_send"]["arguments"]["message"]; print(json.dumps(json.loads(msg.split("\n",1)[1]), sort_keys=True))')
-WAKE_WANT='{"bindToCurrentThread": true, "enabled": true, "freshSession": true, "projectId": "proj-home", "prompt": "brief", "schedule": {"timeOfDay": "09:00", "type": "fixed_time"}, "scheduledTaskId": "scheduled-task:dddd4444", "title": "brief"}'
+WAKE_WANT='{"bindToCurrentThread": true, "enabled": true, "freshSession": false, "projectId": "proj-home", "prompt": "brief", "schedule": {"timeOfDay": "09:00", "type": "fixed_time"}, "scheduledTaskId": "scheduled-task:dddd4444", "title": "brief"}'
 if [ "$WAKE_BODY" = "$WAKE_WANT" ] && [ $CODE -eq 0 ]; then
   pass "threads schedule --word prompt is the word alone"
 else
