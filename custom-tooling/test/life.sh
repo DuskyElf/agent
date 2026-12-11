@@ -105,6 +105,10 @@ life_case() {
 
 CALS='{"calendars": [{"id": "primary", "summary": "duskyelf@gmail.com"}, {"id": "work@group.calendar.google.com", "summary": "Work"}]}'
 TIMED='{"id": "e1", "summary": "Standup", "start": {"dateTime": "2026-12-10T10:00:00+05:30"}, "end": {"dateTime": "2026-12-10T10:30:00+05:30"}}'
+T_ONLY='{"id": "t-only", "summary": "T", "start": {"dateTime": "2026-12-10T10:00:00+05:30"}, "end": {"dateTime": "2026-12-10T10:30:00+05:30"}}'
+T_SUB='{"id": "t-sub", "summary": "Team lunch", "start": {"dateTime": "2026-12-10T11:00:00+05:30"}, "end": {"dateTime": "2026-12-10T11:30:00+05:30"}}'
+DUP_A='{"id": "dup", "summary": "Alpha", "start": {"dateTime": "2026-12-10T10:00:00+05:30"}, "end": {"dateTime": "2026-12-10T10:30:00+05:30"}}'
+DUP_B='{"id": "dup", "summary": "Beta", "start": {"dateTime": "2026-12-10T12:00:00+05:30"}, "end": {"dateTime": "2026-12-10T12:30:00+05:30"}}'
 ALLDAY='{"id": "e2", "summary": "Holiday", "start": {"date": "2026-12-10"}, "end": {"date": "2026-12-11"}}'
 REPEAT='{"id": "e3", "summary": "Gym", "start": {"dateTime": "2026-12-10T18:00:00+05:30"}, "end": {"dateTime": "2026-12-10T19:00:00+05:30"}, "recurrence": ["RRULE:FREQ=DAILY"], "recurringEventId": "series-1"}'
 DECLINED='{"id": "e4", "summary": "Optional", "start": {"dateTime": "2026-12-10T11:00:00+05:30"}, "end": {"dateTime": "2026-12-10T11:30:00+05:30"}, "attendees": [{"self": true, "responseStatus": "declined"}]}'
@@ -119,6 +123,7 @@ NO_EVENTS='{}'
 life_spec "life --help" --help
 life_spec "life bad command" calendar
 life_spec "life unknown flag" today --bogus
+life_spec "life delete --help" delete --help
 
 # ---- events ---------------------------------------------------------------
 
@@ -165,6 +170,18 @@ life_case "life delete match" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "$E
 life_case "life delete json" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "$EMPTY" "")" delete stand --json
 life_case "life delete miss" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}" "$EMPTY")" delete zzz
 life_case "life delete empty title" "[]" delete ""
+life_case "life delete no title" "[]" delete
+life_case "life delete substring T still matches both" "$(mk_answers "$CALS" "{\"events\": [$T_ONLY, $T_SUB]}" "$EMPTY" '{"id": "t-only"}' '{"id": "t-sub"}')" delete T
+life_case "life delete exact T" "$(mk_answers "$CALS" "{\"events\": [$T_ONLY, $T_SUB]}" "$EMPTY" '{"id": "t-only"}')" delete --exact " t "
+life_case "life delete exact miss on substring only" "$(mk_answers "$CALS" "{\"events\": [$T_SUB]}" "$EMPTY")" delete --exact T
+life_case "life delete exact empty title" "[]" delete --exact ""
+life_case "life delete by id" "$(mk_answers "$CALS" "{\"events\": [$T_ONLY, $T_SUB]}" "$EMPTY" '{"id": "t-sub"}')" delete --id t-sub
+life_case "life delete by id json" "$(mk_answers "$CALS" "{\"events\": [$T_ONLY, $T_SUB]}" "$EMPTY" "")" delete --id t-only --json
+life_case "life delete by id unknown" "$(mk_answers "$CALS" "{\"events\": [$T_ONLY]}" "$EMPTY")" delete --id nope-id
+life_case "life delete by id duplicate" "$(mk_answers "$CALS" "{\"events\": [$DUP_A]}" "{\"events\": [$DUP_B]}")" delete --id dup
+life_case "life delete id with title" "[]" delete sometitle --id t-only
+life_case "life delete id with exact" "[]" delete --exact --id t-only
+life_case "life delete id empty" "[]" delete --id ""
 life_case "life add absolute" "$(mk_answers '{"id": "new1"}')" add Dentist --when "2026-12-11 15:00" --dur 45
 life_case "life add json" "$(mk_answers '{"id": "new1"}')" add Dentist --when "2026-12-11 15:00" --dur 45 --json
 life_case "life add tomorrow" "$(mk_answers '{"id": "new2"}')" add Lunch --when "tomorrow 12:00" --dur 60

@@ -1643,6 +1643,7 @@ interface PosSpec {
   dest: string;
   metavar: string;
   help?: string;
+  optional?: boolean;
 }
 
 interface SubSpec {
@@ -1847,7 +1848,7 @@ class Parser {
     const sub = this.sub();
     const posParts = sub
       ? [`${sub.metavar} ...`]
-      : this.positions().map((spec) => spec.metavar);
+      : this.positions().map((spec) => (spec.optional ? `[${spec.metavar}]` : spec.metavar));
     return formatUsage(this.prog, optParts, posParts, wide);
   }
 
@@ -2054,7 +2055,7 @@ function parseLevel(parser: Parser, argv: string[], wide: number, values: Values
   const missing: string[] = [];
   for (const action of parser.actions) {
     if (action.kind === "pos") {
-      if (!(action.spec.dest in values)) missing.push(action.spec.metavar);
+      if (!action.spec.optional && !(action.spec.dest in values)) missing.push(action.spec.metavar);
     } else if (action.kind === "opt") {
       const spec = action.spec;
       if (spec.required && !(spec.dest in values)) missing.push(spec.names[0]!);
@@ -2083,7 +2084,7 @@ const TOP_ROWS: Array<[string, string]> = [
   ["add", "add a detailed event, once or repeating"],
   ["quick", "add an event from a short guess, once or repeating"],
   ["search", "search events"],
-  ["delete", "delete events whose title contains the text"],
+  ["delete", "delete events by title substring, exact title, or event id"],
   ["free", "free slots of 30m or more today"],
   ["reschedule", "move one event, or a whole series with --series"],
   ["tasks", "to-dos on Google Tasks"],
@@ -2246,15 +2247,28 @@ function buildLifeParser(): Parser {
   );
   const remove = makeParser(
     "life delete",
-    "Delete every event whose title contains TEXT, across the selected calendars " +
-      "within a year either side of today, without asking. The match is a case-" +
-      "insensitive substring, so prefer a long exact title. Exits 1 when nothing " +
-      "matches. gwscli can ask for approval on stdin for deletes; this tool keeps " +
-      "stdin closed, so an approval-gated delete fails with the command to run " +
-      "instead.",
+    "Delete events across the selected calendars within a year either side of " +
+      "today, without asking. By default TEXT is a case-insensitive substring and " +
+      "every match is deleted. --exact matches the whole title, trimmed on both " +
+      "sides, case-insensitively, and deletes every exact match. --id ID deletes " +
+      "only the one event with that id in the searched calendars and window, takes " +
+      "no title, and deletes nothing and exits 1 when the id is absent or matches " +
+      "more than one event. Exits 1 when nothing matches. gwscli can ask for " +
+      "approval on stdin for deletes; this tool keeps stdin closed, so an " +
+      "approval-gated delete fails with the command to run instead.",
     [
       helpOpt(),
-      { kind: "pos", spec: { dest: "title", metavar: "title", help: "substring of the event titles to delete" } },
+      {
+        kind: "pos",
+        spec: {
+          dest: "title",
+          metavar: "title",
+          optional: true,
+          help: "substring of the event titles to delete; the whole title with --exact; omit with --id",
+        },
+      },
+      { kind: "opt", spec: { names: ["--exact"], dest: "exact", action: "store_true", help: "match the whole title, trimmed, case-insensitively" } },
+      { kind: "opt", spec: { names: ["--id"], dest: "eventId", metavar: "ID", action: "store", help: "delete only the event with this id; takes no title" } },
       jsonOpt(),
       calOpt("cal", HELP_CAL),
     ],
@@ -2434,23 +2448,51 @@ function commandSearch(values: Values, cal: string[]): void {
 
 function commandDelete(values: Values, cal: string[]): void {
   const query = String(values.title ?? "").trim();
-  // An empty substring would match every event in the window.
-  if (!query) usageMistake("delete needs a non-empty title");
+  const hasId = values.eventId !== undefined;
+  const eventId = hasId ? String(values.eventId).trim() : "";
+  const exact = Boolean(values.exact);
+  // --id names one event, so a title or --exact next to it is ambiguous.
+  // Check that before any backend call, so a refused delete cannot delete.
+  if (hasId) {
+    if (exact) usageMistake("delete --id cannot be combined with --exact");
+    if (query) usageMistake("delete --id takes no title");
+    if (!eventId) usageMistake("delete --id needs a non-empty id");
+  } else if (!query) {
+    // An empty substring would match every event in the window.
+    usageMistake("delete needs a non-empty title");
+  }
   const current = now();
   // A year either side of today; the help says so.
   const triples = events(iso(addDays(current, -YEAR_DAYS)), iso(addDays(current, YEAR_DAYS)), cal);
-  const found = matches(triples, query.toLowerCase());
+  const found = hasId
+    ? triples.filter((triple) => triple[2].id && triple[2].id === eventId)
+    : exact
+      ? triples.filter(
+          (triple) => triple[2].id && triple[2].title.trim().toLowerCase() === query.toLowerCase(),
+        )
+      : matches(triples, query.toLowerCase());
   if (found.length === 0) {
     // Fail closed: deleting nothing on a typo should be loud, and a no-match
     // is not a usage mistake, so this stays exit 1.
+    if (hasId) {
+      throw new LifeFailure(`no event with id ${pyRepr(eventId)} in the searched calendars and window`);
+    }
     throw new LifeFailure(`no events matching ${pyRepr(query)}`);
+  }
+  if (hasId && found.length > 1) {
+    // One id on more than one calendar row is not one event to delete.
+    throw new LifeFailure(`event id ${pyRepr(eventId)} matches ${found.length} events; refusing to delete`);
   }
   for (const [cid, , event] of found) {
     const argv = [CALENDAR, DELETE_EVENT, F_EVENT_ID, event.id];
     if (cid) argv.push(F_CALENDAR_ID, cid);
     acceptDelete(...argv);
   }
-  const output = `deleted ${found.length} event(s) matching ${query}`;
+  const output = hasId
+    ? `deleted ${found.length} event(s) with id ${eventId}`
+    : exact
+      ? `deleted ${found.length} event(s) titled ${query}`
+      : `deleted ${found.length} event(s) matching ${query}`;
   report(Boolean(values.json), { ok: true, deleted: found.length, output }, output);
 }
 
@@ -2828,7 +2870,7 @@ export const lifeTool: ToolDef = {
   name: "life",
   description: "Calendar events and Google to-dos through Google's GWSCLI.",
   usage:
-    "life today | week | next | calendars | free | add TITLE --when WHEN --dur MINUTES | quick TEXT | search QUERY | delete TITLE | reschedule TITLE --when WHEN | tasks list|add|complete|delete|reschedule",
+    "life today | week | next | calendars | free | add TITLE --when WHEN --dur MINUTES | quick TEXT | search QUERY | delete TITLE [--exact] | delete --id ID | reschedule TITLE --when WHEN | tasks list|add|complete|delete|reschedule",
   helpThroughRun: true,
   help: () => buildLifeParser().help(formatWidth(undefined)),
   run: async (args: string[], ctx?: ToolContext): Promise<ToolReply> => {

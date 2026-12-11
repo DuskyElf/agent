@@ -215,9 +215,97 @@
   },
   "out": ""
  },
+ "life-life-delete-by-id": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"t-sub\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "deleted 1 event(s) with id t-sub"
+ },
+ "life-life-delete-by-id-duplicate": {
+  "code": 1,
+  "err": "life: event id 'dup' matches 2 events; refusing to delete",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-delete-by-id-json": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"t-only\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "{\"ok\": true, \"deleted\": 1, \"output\": \"deleted 1 event(s) with id t-only\"}"
+ },
+ "life-life-delete-by-id-unknown": {
+  "code": 1,
+  "err": "life: no event with id 'nope-id' in the searched calendars and window",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
  "life-life-delete-empty-title": {
   "code": 2,
   "err": "life: delete needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-exact-T": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"t-only\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "deleted 1 event(s) titled t"
+ },
+ "life-life-delete-exact-empty-title": {
+  "code": 2,
+  "err": "life: delete needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-exact-miss-on-substring-only": {
+  "code": 1,
+  "err": "life: no events matching 'T'",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": ""
+ },
+ "life-life-delete-help": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": ""
+  },
+  "out": "usage: life delete [-h] [--exact] [--id ID] [--json] [--cal NAME] [title]\n\nDelete events across the selected calendars within a year either side of\ntoday, without asking. By default TEXT is a case-insensitive substring and\nevery match is deleted. --exact matches the whole title, trimmed on both\nsides, case-insensitively, and deletes every exact match. --id ID deletes only\nthe one event with that id in the searched calendars and window, takes no\ntitle, and deletes nothing and exits 1 when the id is absent or matches more\nthan one event. Exits 1 when nothing matches. gwscli can ask for approval on\nstdin for deletes; this tool keeps stdin closed, so an approval-gated delete\nfails with the command to run instead.\n\npositional arguments:\n  title       substring of the event titles to delete; the whole title with\n              --exact; omit with --id\n\noptions:\n  -h, --help  show this help message and exit\n  --exact     match the whole title, trimmed, case-insensitively\n  --id ID     delete only the event with this id; takes no title\n  --json      print machine-readable output\n  --cal NAME  only this calendar; repeat for several"
+ },
+ "life-life-delete-id-empty": {
+  "code": 2,
+  "err": "life: delete --id needs a non-empty id",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-id-with-exact": {
+  "code": 2,
+  "err": "life: delete --id cannot be combined with --exact",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-id-with-title": {
+  "code": 2,
+  "err": "life: delete --id takes no title",
   "extra": {
    "argv": ""
   },
@@ -246,6 +334,22 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
   },
   "out": ""
+ },
+ "life-life-delete-no-title": {
+  "code": 2,
+  "err": "life: delete needs a non-empty title",
+  "extra": {
+   "argv": ""
+  },
+  "out": ""
+ },
+ "life-life-delete-substring-T-still-matches-both": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2025-12-10T09:15:00\", \"--endTime\", \"2027-12-10T09:15:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"t-only\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"delete_event\", \"--eventId\", \"t-sub\", \"--calendarId\", \"primary\"]\n"
+  },
+  "out": "deleted 2 event(s) matching T"
  },
  "life-life-double-dash-then-verb": {
   "code": 0,
@@ -349,7 +453,7 @@
   "extra": {
    "argv": ""
   },
-  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events whose title contains the text\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
+  "out": "usage: life [-h] [--json] [--cal NAME]\n            {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks} ...\n\nCalendar events and to-dos through gwscli.\n\npositional arguments:\n  {today,week,next,calendars,add,quick,search,delete,free,reschedule,tasks}\n    today               today's agenda\n    week                the next seven days\n    next                the next upcoming event\n    calendars           list the available calendars\n    add                 add a detailed event, once or repeating\n    quick               add an event from a short guess, once or repeating\n    search              search events\n    delete              delete events by title substring, exact title, or\n                        event id\n    free                free slots of 30m or more today\n    reschedule          move one event, or a whole series with --series\n    tasks               to-dos on Google Tasks\n\noptions:\n  -h, --help            show this help message and exit\n  --json                print machine-readable output\n  --cal NAME            only this calendar; repeat to name several"
  },
  "life-life-json-array-body": {
   "code": 1,
