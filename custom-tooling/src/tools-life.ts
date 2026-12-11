@@ -1362,6 +1362,10 @@ function showEvents(rows: EventRow[], asJson: boolean): void {
     out(pyJson({ events: rows }, 1));
     return;
   }
+  if (rows.length === 0) {
+    out("no events");
+    return;
+  }
   const calendars = new Set(rows.map((event) => event.calendar).filter(Boolean));
   for (const event of rows) {
     let when = event.start;
