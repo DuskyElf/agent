@@ -10,13 +10,15 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import net from "node:net";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SOCK_NAME = "custom-tooling.sock";
 const SERVICE_FILE = "src/service.ts";
+const UNIT_NAME = "custom-tooling.service";
 
 function stateDir(): string {
   return (
@@ -75,28 +77,117 @@ function sendOnce(requestJson: string, timeoutMs: number): Promise<{ ok: boolean
   });
 }
 
+function wrapperPath(): string {
+  return path.join(os.homedir(), ".local", "state", "nix", "gcroots", "pi-tools", "custom-tooling-service");
+}
+
+function unitFilePath(): string {
+  return path.join(os.homedir(), ".config", "systemd", "user", UNIT_NAME);
+}
+
+function canExecute(file: string): boolean {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function exists(file: string): boolean {
+  try {
+    fs.accessSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The live unit's state word, or empty when systemctl cannot answer. */
+function unitState(): Promise<string> {
+  return new Promise((resolve) => {
+    execFile("systemctl", ["--user", "is-active", UNIT_NAME], { timeout: 3000 }, (_error, stdout) => {
+      resolve((stdout || "").trim());
+    });
+  });
+}
+
+function unitOwnsService(state: string): boolean {
+  return state === "active" || state === "activating" || state === "deactivating";
+}
+
+function spawnDetached(file: string, args: string[]): void {
+  const child = spawn(file, args, {
+    detached: true,
+    stdio: "ignore",
+    env: process.env,
+  });
+  child.on("error", () => undefined);
+  child.unref();
+}
+
+async function waitForSocket(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await sendOnce(JSON.stringify({ args: [] }), 400);
+      return true;
+    } catch {
+      if (Date.now() >= deadline) return false;
+      await new Promise((rest) => setTimeout(rest, 200));
+    }
+  }
+}
+
+/**
+ * Start a fallback service, without ever putting a plain-PATH service.ts on
+ * the live socket while the systemd wrapper service is installed. A plain
+ * spawn unlinks the socket path and binds its own socket, so it takes the
+ * live socket from the wrapper service and then answers zk and life calls
+ * with ENOENT, because plain pi PATH has neither binary. So on the live
+ * socket: while the unit owns the service, wait for its socket instead of
+ * spawning (the unit restarts itself 10s after a crash); when the unit is
+ * down, spawn the gcroot wrapper the unit itself runs, which carries the
+ * wrapper PATH. A temp state dir and an explicit CUSTOM_TOOLING_SERVICE
+ * override own a different socket or a caller-chosen service file, so they
+ * keep the plain spawn. A machine with neither wrapper nor unit file has no
+ * systemd service to steal from, so it keeps the plain spawn too.
+ */
+async function startFallback(): Promise<boolean> {
+  if ((process.env.CUSTOM_TOOLING_STATE_DIR || "").trim() || (process.env.CUSTOM_TOOLING_SERVICE || "").trim()) {
+    spawnDetached(process.execPath, [servicePath()]);
+    return waitForSocket(4000);
+  }
+  let state = await unitState();
+  if (unitOwnsService(state)) {
+    if (await waitForSocket(15000)) return true;
+    state = await unitState();
+    if (unitOwnsService(state)) return false;
+  }
+  const wrapper = wrapperPath();
+  if (canExecute(wrapper)) {
+    spawnDetached(wrapper, []);
+    return waitForSocket(4000);
+  }
+  if (exists(unitFilePath())) {
+    // The unit is installed but its wrapper is gone. Wait for the socket
+    // rather than plain-spawn over the live path.
+    return waitForSocket(4000);
+  }
+  spawnDetached(process.execPath, [servicePath()]);
+  return waitForSocket(4000);
+}
+
 let startAttempt: Promise<void> | null = null;
 
-/** Start the service once per session, then let the caller retry. */
+/** Start the service once per session, then let the caller retry. A failed
+ * attempt clears the cache, so the next call re-checks the unit instead of
+ * trusting an answer from an earlier state. */
 function startServiceOnce(): Promise<void> {
   if (!startAttempt) {
     startAttempt = (async () => {
-      const child = spawn(process.execPath, [servicePath()], {
-        detached: true,
-        stdio: "ignore",
-        env: process.env,
-      });
-      child.unref();
-      const deadline = Date.now() + 4000;
-      for (;;) {
-        try {
-          await sendOnce(JSON.stringify({ args: [] }), 400);
-          return;
-        } catch {
-          if (Date.now() >= deadline) return;
-          await new Promise((rest) => setTimeout(rest, 200));
-        }
-      }
+      const answered = await startFallback();
+      if (!answered) startAttempt = null;
     })();
   }
   return startAttempt;
