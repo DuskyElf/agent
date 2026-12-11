@@ -144,6 +144,11 @@
   "err": "discord: stub warning",
   "out": "Dec 12 07:03 taskie: limit=10 before=\nDec 12 07:04 bots: @superbot the answer"
  },
+ "main-bot-cli-read-empty-channel": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "no messages"
+ },
  "main-bot-cli-read-help": {
   "code": 0,
   "err": "",
@@ -167,7 +172,7 @@
  "main-bot-cli-read-mention-empty": {
   "code": 0,
   "err": "discord: stub warning",
-  "out": ""
+  "out": "no messages"
  },
  "main-bot-cli-read-since-after-first": {
   "code": 0,
@@ -178,6 +183,16 @@
   "code": 0,
   "err": "discord: stub warning",
   "out": "[1579808191552950315] bots 2026-12-12T01:34:00.123456+00:00 (reply to 1579808191552950314): > quoted ask text ^ https://discord.com/channels/1/100/999 @superbot the answer"
+ },
+ "main-bot-cli-read-since-empty": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "no messages"
+ },
+ "main-bot-cli-read-since-empty-ids": {
+  "code": 0,
+  "err": "discord: stub warning",
+  "out": "no messages"
  },
  "main-bot-cli-read-since-inclusive": {
   "code": 0,

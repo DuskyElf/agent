@@ -912,7 +912,15 @@ async function commandRead(handle: string, parsed: ParsedRead): Promise<Reply> {
   const warnings = Array.isArray(answer.warnings)
     ? answer.warnings.map((line) => String(line))
     : [];
-  const reply: Reply = { ok: true, text: lines.join("\n"), exitCode: 0 };
+  // A final result with zero lines (an empty backend answer, or --since
+  // and --mention filtering everything out) prints no messages, the same
+  // shape as life's no tasks and no events. Empty output would read as a
+  // refused call in the Pi client.
+  const reply: Reply = {
+    ok: true,
+    text: lines.length > 0 ? lines.join("\n") : "no messages",
+    exitCode: 0,
+  };
   if (warnings.length > 0) reply.error = warnings.join("\n");
   return reply;
 }
