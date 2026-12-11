@@ -138,6 +138,7 @@ life_case "life today empty" "$(mk_answers "$CALS" "$NO_EVENTS" "$NO_EVENTS")" t
 life_case "life today empty json" "$(mk_answers "$CALS" "$NO_EVENTS" "$NO_EVENTS")" today --json
 case_week="$(mk_answers "$CALS" "{\"events\": [$REPEAT, $TIMED]}" "{\"events\": [$ALLDAY]}")"
 life_case "life week" "$case_week" week
+life_case "life week empty" "$(mk_answers "$CALS" "$NO_EVENTS" "$NO_EVENTS")" week
 life_case "life week one cal" "$(mk_answers "$CALS" "{\"events\": [$TIMED]}")" week --cal Work
 life_case "life week cal by id" "$(mk_answers "$CALS" "{\"events\": [$REPEAT]}")" --cal primary week
 life_case "life week unknown cal" "$(mk_answers "$CALS" "{\"events\": [$REPEAT]}")" week --cal Nope

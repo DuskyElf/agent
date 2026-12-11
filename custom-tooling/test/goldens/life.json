@@ -213,7 +213,7 @@
   "extra": {
    "argv": "[\"calendar\", \"search_events\", \"--query\", \"x\"]\n"
   },
-  "out": ""
+  "out": "no events"
  },
  "life-life-delete-by-id": {
   "code": 0,
@@ -813,7 +813,7 @@
   "extra": {
    "argv": "[\"calendar\", \"search_events\", \"--query\", \"zzz\"]\n"
   },
-  "out": ""
+  "out": "no events"
  },
  "life-life-search-omitted-events-key": {
   "code": 0,
@@ -821,7 +821,7 @@
   "extra": {
    "argv": "[\"calendar\", \"search_events\", \"--query\", \"zzz\"]\n"
   },
-  "out": ""
+  "out": "no events"
  },
  "life-life-search-omitted-events-key-json": {
   "code": 0,
@@ -1198,6 +1198,14 @@
    "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n"
   },
   "out": "2026-12-10 18:00-2026-12-10 19:00  Gym  [repeats]"
+ },
+ "life-life-week-empty": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "argv": "[\"calendar\", \"list_calendars\", \"--pageSize\", \"250\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"primary\"]\n[\"calendar\", \"list_events\", \"--startTime\", \"2026-12-10T00:00:00\", \"--endTime\", \"2026-12-17T00:00:00\", \"--orderBy\", \"startTime\", \"--pageSize\", \"250\", \"--calendarId\", \"work@group.calendar.google.com\"]\n"
+  },
+  "out": "nothing scheduled"
  },
  "life-life-week-one-cal": {
   "code": 0,
