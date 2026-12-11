@@ -684,7 +684,7 @@ function excerpt(text: unknown, limit = EXCERPT_CHARS): string | null {
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** `%d %b %H:%M` in local time, the stamp a forward line carries. */
-function stampAt(when: Date): string {
+export function stampAt(when: Date): string {
   const day = String(when.getDate()).padStart(2, "0");
   const month = MONTHS[when.getMonth()]!;
   const hour = String(when.getHours()).padStart(2, "0");
@@ -1239,6 +1239,15 @@ async function commandGroup(args: Args): Promise<Answer> {
     writeBotRecord(name, botChannelName(routes, name));
   }
   return ok();
+}
+
+/** Send one line to a bot's thread, with the fresh flag commandNotify computes. */
+export async function sendToBotThread(name: string, line: string): Promise<unknown> {
+  const routes = loadRoutes();
+  const threadId = routes.bots.get(name)?.thread_id;
+  if (!threadId) throw new Error(`bots: cannot send to ${pyRepr(name)}: missing thread`);
+  const fresh = needsFreshContext(loadReplies(), name);
+  return await sendText(threadId, line, fresh, {});
 }
 
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {
