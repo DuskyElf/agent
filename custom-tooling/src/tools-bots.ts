@@ -2,7 +2,7 @@
  * bots - provision bot and group channels, and wake bot threads.
  *
  * Reached as `custom-tooling bots ...`: list, create, rename, retire,
- * refresh, group and notify, the argv in bin/bots --help. Argv, defaults,
+ * refresh, group and notify. Argv, defaults,
  * stdout, stderr, exit status and refusal text are fixed, because bots
  * quote those refusals back. A bot thread gets no `Read notes/bots.md ...`
  * pre-text in the sent message, because the prompt is injected separately
@@ -13,12 +13,12 @@
  * notes/state/bots/<name>.md with its `bots-handles` comment, and
  * replies.json (read only). The discord side is the socket the service
  * serves, the threads side is the same MCP entry `threads` uses, and a new
- * bot's picture is drawn by bin/avatar.
+ * bot's picture is drawn by the `avatar` tool on PATH.
  */
 
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { envValue } from "./env-scope.ts";
+import { envValue, runWithEnv } from "./env-scope.ts";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -357,8 +357,9 @@ function moveBotFile(old: string, next: string): void {
   fs.renameSync(oldPath, newPath);
 }
 
-/* Avatars: the bytes the backend stores, drawn by bin/avatar when the caller
- * gives no file, so a new bot never keeps Discord's placeholder. */
+/* Avatars: the bytes the backend stores, drawn by the `avatar` tool on PATH
+ * when the caller gives no file, so a new bot never keeps Discord's
+ * placeholder. */
 
 class BotsFailed extends Error {}
 
@@ -390,7 +391,7 @@ function avatarError(detail: unknown): BotsFailed {
 
 /** Run the avatar tool once, leaving a 128px PNG at `out`. */
 function writeAvatarFile(name: string, variant: string, out: string): void {
-  const tool = path.join(os.homedir(), ".pi", "agent", "bin", "avatar");
+  const tool = "avatar";
   const argv = [name, "--variant", variant, "--out", out];
   const done = spawnAvatar(tool, argv);
   if (done.status !== 0) {
@@ -601,11 +602,54 @@ async function botAvatarB64(routes: Routes, name: string): Promise<string | null
  * days later. */
 
 function notifyChannelCommand(channel: string): string {
-  return `${path.join(os.homedir(), ".pi", "agent", "bin", "bots")} notify --channel ${channel.trim()}`;
+  return `custom-tooling bots notify --channel ${channel.trim()}`;
 }
 
 function notifyMentionCommand(name: string): string {
-  return `${path.join(os.homedir(), ".pi", "agent", "bin", "bots")} notify --mention ${name.trim()}`;
+  return `custom-tooling bots notify --mention ${name.trim()}`;
+}
+
+export interface RegisteredNotifyReply {
+  ok: boolean;
+  error?: string;
+}
+
+/**
+ * Run one registered bots-notify command in-process, or say it is not one.
+ *
+ * The discord registry stores the notify command as one string. The form
+ * written now is the front-door line (`custom-tooling bots notify ...`).
+ * Registrations written before the per-tool clients went away name
+ * `bin/bots` instead; both forms run here, so a channel registered under
+ * the old form keeps waking its bots with no rewrite of the registry file.
+ * Anything else returns null, and the caller runs it through `sh -c` the
+ * way it always has. The route's DISCORD_* values travel in `env`, scoped
+ * to this one run.
+ */
+export async function runRegisteredBotsNotify(
+  command: string,
+  text: string,
+  env: Record<string, string>,
+): Promise<RegisteredNotifyReply | null> {
+  const words = command.trim().split(/\s+/).filter(Boolean);
+  let tail: string[] | null = null;
+  if (words[0] === "custom-tooling" && words[1] === "bots" && words[2] === "notify" && words.length === 5) {
+    tail = words.slice(3);
+  } else if ((words[0] === "bin/bots" || (words[0] ?? "").endsWith("/bin/bots")) && words[1] === "notify" && words.length === 4) {
+    tail = words.slice(2);
+  }
+  if (tail === null) return null;
+  const args: Args = { command: "notify" };
+  if (tail[0] === "--channel") args.channel = tail[1];
+  else if (tail[0] === "--mention") args.mention = tail[1];
+  else return null;
+  try {
+    const answer = await runWithEnv(env, () => commandNotify(args, text));
+    if (answer.code === 0) return { ok: true };
+    return { ok: false, error: answer.err.join("\n") || "bots: notify failed" };
+  } catch (error) {
+    return { ok: false, error: backendError(error) };
+  }
 }
 
 function backendError(error: unknown): string {

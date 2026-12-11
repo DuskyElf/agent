@@ -331,7 +331,7 @@ async function handleLine(line: string): Promise<ToolReply> {
 
   /* The array comes first: a caller that hands over its arguments needs no
      quoting rule, and every word arrives as sent. A string is still accepted
-     for bin/custom-tooling and anything that already speaks that shape. */
+     for the client CLI and anything that already speaks that shape. */
   const args = (request as Record<string, unknown>).args;
   if (Array.isArray(args)) {
     if (!args.every((word) => typeof word === "string")) {

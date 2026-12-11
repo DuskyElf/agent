@@ -2,7 +2,7 @@
 # Bots against the service, in a fake world: routes.json, replies.json and
 # the bot state files in a throwaway tree, the discord socket from
 # test/stubs/discord-service.ts, the T3 endpoint from test/stubs/threads-server.ts, and a
-# fake bin/avatar that records its argv. Both stubs restart with each case,
+# fake `avatar` on PATH that records its argv. Both stubs restart with each case,
 # so its in-memory guild, registries and call logs start clean. Each case
 # asserts the frozen code, stdout and stderr (goldens/bots.json) and its
 # witness where one is given. Only marked create, rename and retire cases
@@ -26,6 +26,7 @@ BHOME="$BD/home"
 BLOG_D="$BD/discord.log"
 BLOG_T="$BD/threads.log"
 BLOG_A="$BD/avatar.argv"
+BFAKE="$BD/fakebin"
 # Snapshots live beside the world, not in it: the world is rebuilt per case.
 BSNAP="$TMP/bots-snap"
 BERR="$BD/stderr"
@@ -47,7 +48,7 @@ bots_normalize() {
 }
 
 bots_fake_avatar() {
-  cat >"$BHOME/.pi/agent/bin/avatar" <<'AVATAR'
+  cat >"$BFAKE/avatar" <<'AVATAR'
 #!/bin/sh
 # A stand-in for the avatar tool: records its argv, then writes fixed bytes
 # so two runs land on the same stored avatar whatever style was picked.
@@ -58,7 +59,7 @@ case "$(cat "$BOTS_TEST_AVATAR_MODE" 2>/dev/null)" in
 esac
 printf 'fake-png:%s\n' "$1" >"$5"
 AVATAR
-  chmod 755 "$BHOME/.pi/agent/bin/avatar"
+  chmod 755 "$BFAKE/avatar"
 }
 
 # The one world both sides see. Every file here is a shape the Python
@@ -66,7 +67,7 @@ AVATAR
 bots_world() {
   local avatar_mode="${1:-ok}"
   rm -rf "$BD"
-  mkdir -p "$BDISC" "$BBOTS" "$BHOME/.pi/user/t3mcp" "$BHOME/.pi/user/threads" "$BHOME/.pi/agent/bin" "$BSNAP"
+  mkdir -p "$BDISC" "$BBOTS" "$BHOME/.pi/user/t3mcp" "$BHOME/.pi/user/threads" "$BFAKE" "$BSNAP"
   printf 'ok\n' >"$BD/avatar.mode"
   [ "$avatar_mode" = "ok" ] || printf '%s\n' "$avatar_mode" >"$BD/avatar.mode"
   : >"$BLOG_D"
@@ -196,6 +197,9 @@ export T3_MCP_URL="http://127.0.0.1:$BPORT"
 export T3_MCP_BEARER_TOKEN="stub-fake-bearer-$$"
 export BOTS_TEST_AVATAR_LOG="$BLOG_A"
 export BOTS_TEST_AVATAR_MODE="$BD/avatar.mode"
+# The fake avatar rides the service's PATH, the way the real one rides the
+# wrapper's. The path is rebuilt with each case's world, at the same address.
+export PATH="$BFAKE:$PATH"
 bots_world ok
 printf 'happy\n' >"$BD/tmode"
 bots_stubs_start || { fail "bots-stub-start" "stub did not answer: $(cat "$BD/tstub.log" "$BD/dstub.log" 2>/dev/null)"; }

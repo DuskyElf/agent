@@ -24,15 +24,18 @@ import {
   type DiscordMessage,
   type RestFile,
 } from "./discord-api.ts";
+import { runRegisteredBotsNotify } from "./tools-bots.ts";
 
 /**
  * The Discord service: the gateway connection, the webhook posting, channel and
  * group provisioning, the mention fan-out, and the ipc.sock the thin clients
  * talk to.
  *
- * `bin/bot-cli` and `bin/discord` are thin clients on this socket, so the
+ * The `bot-cli` and `discord` routes are thin clients on this socket, so the
  * ops on ipc.sock, their refusals, the fan-out line and the state files are
- * the protocol. Their shape stays fixed for those callers.
+ * the protocol. Their shape stays fixed for those callers. A registered
+ * bots-notify command runs in this process, through the bots route this
+ * service hosts; every other registered command runs through `sh -c`.
  *
  * One forwarder per state dir holds watch.lock, taken with flock(1), so
  * only one forwarder runs per state dir. A held lock is one line and no
@@ -1178,27 +1181,63 @@ function channelMembers(channelId: string): string[] {
   return channelBots(loadRoutes(), String(channelId));
 }
 
-/** Run one registry command through `sh -c`, the message text on stdin.
- * Never raises; a failure logs one line. */
-function runOne(
+/** Settle one piece of work within a bound, or say the bound won. The
+ * work itself is not cancelled; the bound only stops the caller waiting. */
+async function settleWithin<T>(
+  work: Promise<T>,
+  ms: number,
+): Promise<{ done: true; value: T } | { done: false }> {
+  let timer: NodeJS.Timeout | undefined;
+  const bound: Promise<{ done: false }> = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ done: false }), ms);
+  });
+  try {
+    return await Promise.race([work.then((value) => ({ done: true as const, value })), bound]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Run one registry command, the message text on stdin. A registered
+ * bots-notify command runs in-process through the bots route; anything else
+ * runs through `sh -c`. Never raises; a failure logs one line. */
+async function runOne(
   command: string,
   message: MessageSnapshot,
   channelId: string,
   mention: string,
 ): Promise<boolean> {
   const text = textOf(message);
-  const repliedTo = String(message.referenceId || "none");
-  const author = (message.author.name || "").trim();
+  const routeEnv = {
+    DISCORD_CHANNEL: String(channelId),
+    DISCORD_MSG_ID: String(message.id),
+    DISCORD_AUTHOR: (message.author.name || "").trim(),
+    DISCORD_REPLY_TO: String(message.referenceId || "none"),
+    DISCORD_REPLY_TEXT: message.replyText || "",
+    DISCORD_MENTION: mention || "",
+  };
+  try {
+    const settled = await settleWithin(
+      runRegisteredBotsNotify(command, text, routeEnv),
+      COMMAND_TIMEOUT_MS,
+    );
+    if (!settled.done) {
+      log(`${LOG_PREFIX}: command failed for ${channelId}: bots notify timed out after 120 seconds`);
+      return false;
+    }
+    if (settled.value !== null) {
+      if (settled.value.ok) return true;
+      log(
+        `${LOG_PREFIX}: command failed for ${channelId}: ${oneLine(settled.value.error || "bots notify failed")}`,
+      );
+      return false;
+    }
+  } catch (error) {
+    log(`${LOG_PREFIX}: command failed for ${channelId}: ${oneLine(detailOf(error))}`);
+    return false;
+  }
+  const env = { ...process.env, ...routeEnv };
   return new Promise((resolve) => {
-    const env = {
-      ...process.env,
-      DISCORD_CHANNEL: String(channelId),
-      DISCORD_MSG_ID: String(message.id),
-      DISCORD_AUTHOR: author,
-      DISCORD_REPLY_TO: repliedTo,
-      DISCORD_REPLY_TEXT: message.replyText || "",
-      DISCORD_MENTION: mention || "",
-    };
     let child: ChildProcess;
     try {
       child = spawn("sh", ["-c", command], {

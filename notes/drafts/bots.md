@@ -64,7 +64,7 @@ Every tool is one tool call, `custom-tooling`, and its parameter is the argument
     args: ["zk", "list", "-n", "5"]       # run it
     args: ["bot-cli", "superbot", "superbot", "send", "text as written"]
 
-No parser stands between the words and the tool, so a backtick, a `$`, a newline or an unbalanced quote arrives exactly as written and needs no escaping. `zk`, `search`, `fetch`, `life`, `threads`, `bots`, `discord`, `bot-cli` and `atproto` are routes of that tool. The `bin/` commands still exist as the fallback, and reach for one only when the tool refuses a route it used to have.
+No parser stands between the words and the tool, so a backtick, a `$`, a newline or an unbalanced quote arrives exactly as written and needs no escaping. `zk`, `search`, `fetch`, `life`, `threads`, `bots`, `discord`, `bot-cli` and `atproto` are routes of that tool.
 
 ## Threads
 
@@ -97,7 +97,7 @@ CMD runs through `sh -c` with the final message on stdin and THREAD_* in the env
     args: ["bot-cli", "BOT", "CHANNEL", "send", "MSG", "--reply-to", "ID"]
     args: ["bot-cli", "BOT", "CHANNEL", "read", "--limit", "N", "--before", "ID"]
 
-Through the tool the message is one element and needs no quoting at all. Only the `bin/bot-cli` fallback through bash eats a backtick, a `$` or a lone quote inside double quotes, and then the fix is `send -` from a heredoc.
+Through the tool the message is one element and needs no quoting at all.
 
 A message from Discord arrives as `<from:discord> #channel@duskyelf at 09 Dec 11:40 (reply to "..."): text`. The time is the only clock in a run, and there are no message ids, so read the channel when you need one.
 
