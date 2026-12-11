@@ -10,6 +10,10 @@
  *                    refused chat 999 whose text must never be printed
  *                    or mirrored
  *   GET sendMessage  records the call and answers message_id 42
+ *   POST sendPhoto   records chat_id, caption, filename, content type and
+ *                    whether the file bytes marker arrived, answers 43
+ *   GET getFile      maps a stub file_id to a stub file_path
+ *   GET /file/...    serves stub photo bytes for that file_path
  *
  * Every request lands in LOG.jsonl without the token, so a test can
  * assert on the calls, not on what the tool meant. No network, no real
@@ -19,8 +23,10 @@
  * A getUpdates with timeout>0 and nothing pending is held at most 2s
  * before it answers empty, so a long poll loop sees appends. The mode
  * file, when named, holds tokens read on each getUpdates: append103,
- * append104 and append105 add that update once, and 429once answers one
- * 429 with retry_after 1 before ordinary answers resume.
+ * append104 and append105 add that update once, append106 adds an allowed
+ * photo with a caption, append107 an allowed photo with no caption, and
+ * append108 a refused photo. 429once answers one 429 with retry_after 1
+ * before ordinary answers resume.
  */
 
 import fs from "node:fs";
@@ -87,6 +93,51 @@ function applyMode(): void {
     } else if (token === "append105") {
       appended.add(token);
       updatesList.push({ update_id: 105, message: { message_id: 15, from: EXTRA_FROM, chat: EXTRA_CHAT, date: 1765065840, text: "hello mirror fails" } });
+    } else if (token === "append106") {
+      appended.add(token);
+      updatesList.push({
+        update_id: 106,
+        message: {
+          message_id: 16,
+          from: EXTRA_FROM,
+          chat: EXTRA_CHAT,
+          date: 1765065900,
+          caption: "explain this diagram please",
+          photo: [
+            { file_id: "stub-photo-small", file_unique_id: "u-small", width: 90, height: 90, file_size: 100 },
+            { file_id: "stub-photo-caption", file_unique_id: "u-caption", width: 800, height: 600, file_size: 2000 },
+          ],
+        },
+      });
+    } else if (token === "append107") {
+      appended.add(token);
+      updatesList.push({
+        update_id: 107,
+        message: {
+          message_id: 17,
+          from: EXTRA_FROM,
+          chat: EXTRA_CHAT,
+          date: 1765065960,
+          photo: [
+            { file_id: "stub-photo-plain", file_unique_id: "u-plain", width: 800, height: 600, file_size: 1500 },
+          ],
+        },
+      });
+    } else if (token === "append108") {
+      appended.add(token);
+      updatesList.push({
+        update_id: 108,
+        message: {
+          message_id: 18,
+          from: { id: 999, is_bot: false, first_name: "Stranger", username: "stranger" },
+          chat: { id: 999, type: "private", first_name: "Stranger", username: "stranger" },
+          date: 1765066020,
+          caption: "refused photo caption xyzzy",
+          photo: [
+            { file_id: "stub-photo-refused", file_unique_id: "u-refused", width: 800, height: 600, file_size: 1500 },
+          ],
+        },
+      });
     }
   }
 }
@@ -109,9 +160,25 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
   res.end(body);
 }
 
+const FILE_PATHS: Record<string, string> = {
+  "stub-photo-small": "photos/stub-small.jpg",
+  "stub-photo-caption": "photos/stub-caption.jpg",
+  "stub-photo-plain": "photos/stub-plain.jpg",
+  "stub-photo-refused": "photos/stub-refused.jpg",
+};
+
+const FILE_MARKERS: Record<string, string> = {
+  "photos/stub-small.jpg": "stub-photo-small-bytes",
+  "photos/stub-caption.jpg": "stub-photo-caption-bytes",
+  "photos/stub-plain.jpg": "stub-photo-plain-bytes",
+  "photos/stub-refused.jpg": "stub-photo-refused-bytes",
+};
+
 const server = http.createServer((req, res) => {
-  req.resume();
+  const chunks: Buffer[] = [];
+  req.on("data", (chunk: Buffer) => chunks.push(chunk));
   req.on("end", () => {
+    const body = Buffer.concat(chunks);
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
     const parts = url.pathname.split("/").filter((part) => part.length > 0);
     const method = parts[parts.length - 1] ?? "";
@@ -187,6 +254,65 @@ const server = http.createServer((req, res) => {
       } else {
         respond();
       }
+      return;
+    }
+    if (url.pathname.startsWith("/file/")) {
+      const remote = parts.slice(2).join("/");
+      const marker = FILE_MARKERS[remote] ?? "";
+      const bytes = Buffer.concat([
+        Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+        Buffer.from(marker, "utf-8"),
+      ]);
+      log({ ev: "file", file_path: remote, size: bytes.length });
+      res.writeHead(200, {
+        "Content-Type": "image/jpeg",
+        "Content-Length": String(bytes.length),
+      });
+      res.end(bytes);
+      return;
+    }
+    if (method === "getFile") {
+      const fileId = params.get("file_id") ?? "";
+      log({ ev: "getFile", file_id: fileId });
+      const filePath = FILE_PATHS[fileId] ?? "";
+      if (!filePath) {
+        sendJson(res, 400, { ok: false, error_code: 400, description: "Bad Request: file not found" });
+        return;
+      }
+      sendJson(res, 200, {
+        ok: true,
+        result: { file_id: fileId, file_size: 2000, file_path: filePath },
+      });
+      return;
+    }
+    if (method === "sendPhoto") {
+      const text = body.toString("latin1");
+      const field = (name: string): string => {
+        const match = new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r\\n]+)`).exec(text);
+        return match === null ? "" : match[1]!;
+      };
+      const fileMatch = /name="photo"; filename="([^"]+)"/.exec(text);
+      const typeMatch = /name="photo"; filename="[^"]+"\r\nContent-Type: ([^\r\n]+)/.exec(text);
+      log({
+        ev: "sendPhoto",
+        chat_id: field("chat_id"),
+        caption: field("caption"),
+        filename: fileMatch === null ? "" : fileMatch[1]!,
+        content_type: typeMatch === null ? "" : typeMatch[1]!,
+        has_marker: text.includes("photo-send-marker-xyz"),
+        body_bytes: body.length,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        result: {
+          message_id: 43,
+          from: { id: 777, is_bot: true, first_name: "Prahlad", username: "prahlad_ak_bot" },
+          chat: { id: Number(field("chat_id")) || 0, type: "private" },
+          date: 1765066080,
+          caption: field("caption"),
+          photo: [{ file_id: "sent-photo-1", file_unique_id: "u-sent", width: 800, height: 600, file_size: body.length }],
+        },
+      });
       return;
     }
     if (method === "sendMessage") {

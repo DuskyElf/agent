@@ -209,6 +209,87 @@ else
   fail "telegram send oversize" "code=$CODE out=$OUT err=$ERR sends=$(tg_sends) before=$TG_BEFORE"
 fi
 
+# --- send-photo: multipart file and caption, mirrored to Discord ----------
+tg_photos() { grep -c '"sendPhoto"' "$TELEGRAM_DIR/telegram.jsonl" 2>/dev/null || true; }
+python3 -c 'import sys; open(sys.argv[1], "wb").write(bytes([255, 216, 255, 224]) + b"photo-send-marker-xyz" + b"\0" * 64)' "$TELEGRAM_DIR/outgoing.jpg"
+
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/outgoing.jpg" --caption "here is a diagram"
+if [ $CODE -eq 0 ] && [[ "$OUT" == *"telegram_message_id=43"* && "$OUT" == *"discord_message_id=m-105-"* \
+  && "$OUT" == *"mirror=prahlad"* ]] && [ "$(tg_photos)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendPhoto".*"chat_id": "111".*"caption": "here is a diagram".*"filename": "outgoing.jpg".*"content_type": "image/jpeg".*"has_marker": true' "$TELEGRAM_DIR/telegram.jsonl" \
+  && grep -qF 'Telegram to chat @duskyelf: [photo: outgoing.jpg] here is a diagram' "$TELEGRAM_DIR/discord.jsonl" \
+  && grep -qF '"files": ["'"$TELEGRAM_DIR"'/outgoing.jpg"]' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram send-photo sends multipart with caption and mirrors the file"
+else
+  fail "telegram send-photo" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl") discord=$(cat "$TELEGRAM_DIR/discord.jsonl")"
+fi
+
+TG_BEFORE=$(tg_photos)
+tg_call send-photo @duskyelf "$TELEGRAM_DIR/outgoing.jpg"
+if [ $CODE -eq 0 ] && [[ "$OUT" == *"telegram_message_id=43"* ]] \
+  && [ "$(tg_photos)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendPhoto".*"chat_id": "111".*"caption": ""' "$TELEGRAM_DIR/telegram.jsonl" \
+  && grep -qF 'Telegram to chat @duskyelf: [photo: outgoing.jpg]' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram send-photo by @username resolves, caption optional"
+else
+  fail "telegram send-photo by username" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl") discord=$(cat "$TELEGRAM_DIR/discord.jsonl")"
+fi
+
+TG_BEFORE=$(tg_photos)
+tg_call send-photo duskyelf "$TELEGRAM_DIR/outgoing.jpg" --caption=bare
+if [ $CODE -eq 0 ] && [ "$(tg_photos)" = "$((TG_BEFORE + 1))" ] \
+  && grep -q '"sendPhoto".*"chat_id": "111".*"caption": "bare"' "$TELEGRAM_DIR/telegram.jsonl"; then
+  pass "telegram send-photo by bare username resolves to the numeric chat id"
+else
+  fail "telegram send-photo by bare username" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl")"
+fi
+
+# --- send-photo refusals: before the network, every one --------------------
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 999 "$TELEGRAM_DIR/outgoing.jpg" --caption "nope"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"not in TELEGRAM_ALLOWED_CHAT_IDS"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a non-allowlisted chat before the network"
+else
+  fail "telegram send-photo refusal" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_photos)
+tg_call send-photo @nosuchuser "$TELEGRAM_DIR/outgoing.jpg"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"nosuchuser"* && "$ERR" == *"not known yet"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses an unknown username before the network"
+else
+  fail "telegram send-photo unknown username" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_photos)
+tg_call send-photo @stranger "$TELEGRAM_DIR/outgoing.jpg"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"999"* && "$ERR" == *"not in TELEGRAM_ALLOWED_CHAT_IDS"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a known non-allowlisted username before the network"
+else
+  fail "telegram send-photo non-allowlisted username" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/no-such-photo.jpg"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"cannot read photo"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a missing file before the network"
+else
+  fail "telegram send-photo missing file" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+printf 'plain text, not a photo' >"$TELEGRAM_DIR/not-a-photo.txt"
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/not-a-photo.txt"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"not a recognised photo"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a file that is not a photo"
+else
+  fail "telegram send-photo not a photo" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+TG_BEFORE=$(tg_photos)
+tg_call send-photo 111 "$TELEGRAM_DIR/outgoing.jpg" --caption "$(python3 -c 'print("x"*1025)')"
+if [ $CODE -ne 0 ] && [[ "$ERR" == *"1024"* ]] && [ "$(tg_photos)" = "$TG_BEFORE" ]; then
+  pass "telegram send-photo refuses a caption over 1024 characters"
+else
+  fail "telegram send-photo oversize caption" "code=$CODE out=$OUT err=$ERR photos=$(tg_photos) before=$TG_BEFORE"
+fi
+
 # --- listener: gated long poll delivers to prahlad, mirrors, persists --
 tg_cursor_is() {
   python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if d.get("offset") == int(sys.argv[2]) else 1)' "$TG_DISC/telegram-offset.json" "$1" 2>/dev/null
@@ -342,6 +423,64 @@ DISCORD_STATE="$TG_DISC" DISCORD_STUB_FAIL="" node "$AGENT/custom-tooling/test/s
 TG_DPID=$!
 for _ in $(seq 1 60); do [ -S "$TG_DISC/ipc.sock" ] && break; sleep 0.1; done
 sleep 0.4
+
+# Photos through the listener: caption, no caption, and a refused photo.
+# append106 is allowed with a caption, append107 allowed with none, and
+# append108 refused. The saved files land in telegram-media beside the
+# cursor in the state dir, never in the repo.
+printf 'append106 append107 append108\n' >"$TELEGRAM_DIR/tgmode"
+if tg_wait_cursor 109 \
+  && [ -f "$TG_DISC/telegram-media/106-16-stub-caption.jpg" ] \
+  && grep -a -qF 'stub-photo-caption-bytes' "$TG_DISC/telegram-media/106-16-stub-caption.jpg" \
+  && grep -qF "$TG_DISC/telegram-media/106-16-stub-caption.jpg" "$TELEGRAM_DIR/threads.jsonl" \
+  && grep -qF 'explain this diagram please' "$TELEGRAM_DIR/threads.jsonl" \
+  && grep -qF '<from:telegram> @duskyelf' "$TELEGRAM_DIR/threads.jsonl"; then
+  pass "telegram listener downloads an allowed photo with caption and delivers its path"
+else
+  fail "telegram listener photo with caption" "threads=$(cat "$TELEGRAM_DIR/threads.jsonl" 2>/dev/null) discord=$(cat "$TELEGRAM_DIR/discord.jsonl" 2>/dev/null) telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl" 2>/dev/null) media=$(ls -l "$TG_DISC/telegram-media" 2>/dev/null) cursor=$(cat "$TG_DISC/telegram-offset.json" 2>/dev/null)"
+fi
+if [ -f "$TG_DISC/telegram-media/107-17-stub-plain.jpg" ] \
+  && grep -a -qF 'stub-photo-plain-bytes' "$TG_DISC/telegram-media/107-17-stub-plain.jpg" \
+  && grep -qF "$TG_DISC/telegram-media/107-17-stub-plain.jpg" "$TELEGRAM_DIR/threads.jsonl"; then
+  pass "telegram listener delivers an allowed photo with no caption"
+else
+  fail "telegram listener photo without caption" "threads=$(cat "$TELEGRAM_DIR/threads.jsonl" 2>/dev/null) media=$(ls -l "$TG_DISC/telegram-media" 2>/dev/null)"
+fi
+if grep -qF 'telegram: @duskyelf: [photo: 106-16-stub-caption.jpg] explain this diagram please' "$TELEGRAM_DIR/discord.jsonl" \
+  && grep -qF '106-16-stub-caption.jpg' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram listener mirrors an allowed photo with sender, caption and file"
+else
+  fail "telegram listener photo mirror" "discord=$(cat "$TELEGRAM_DIR/discord.jsonl" 2>/dev/null)"
+fi
+if ! grep -q '"ev": "getFile".*stub-photo-refused' "$TELEGRAM_DIR/telegram.jsonl" \
+  && ! ls "$TG_DISC"/telegram-media/*108* >/dev/null 2>&1 \
+  && ! grep -qF 'refused photo caption xyzzy' "$TELEGRAM_DIR/threads.jsonl" \
+  && ! grep -qF 'refused photo caption xyzzy' "$TELEGRAM_DIR/discord.jsonl" \
+  && grep -qF 'telegram: refused chat_id=999 username=@stranger (not in TELEGRAM_ALLOWED_CHAT_IDS)' "$TELEGRAM_DIR/discord.jsonl"; then
+  pass "telegram listener refuses a photo with no download and no content"
+else
+  fail "telegram listener refused photo" "telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl" 2>/dev/null) discord=$(cat "$TELEGRAM_DIR/discord.jsonl" 2>/dev/null) threads=$(cat "$TELEGRAM_DIR/threads.jsonl" 2>/dev/null) media=$(ls "$TG_DISC/telegram-media" 2>/dev/null)"
+fi
+if tg_cursor_is 109; then
+  pass "telegram listener cursor advances exactly once past the photos"
+else
+  fail "telegram listener photo cursor" "cursor=$(cat "$TG_DISC/telegram-offset.json" 2>/dev/null)"
+fi
+
+# Manual peek after the listener: the same photos download again onto the
+# same deterministic paths, and the refused photo stays refused.
+tg_call updates
+if [ $CODE -eq 0 ] && [[ "$OUT" == *"photo_file=106-16-stub-caption.jpg"* \
+  && "$OUT" == *"photo_path=$TG_DISC/telegram-media/106-16-stub-caption.jpg"* \
+  && "$OUT" == *"caption=explain this diagram please"* \
+  && "$OUT" == *"photo_file=107-17-stub-plain.jpg"* \
+  && "$OUT" == *"refused update_id=108"* && "$OUT" == *"next_offset=109"* ]] \
+  && [[ "$OUT" != *"refused photo caption xyzzy"* ]] \
+  && ! grep -q '"ev": "getFile".*stub-photo-refused' "$TELEGRAM_DIR/telegram.jsonl"; then
+  pass "telegram updates peek downloads allowed photos and refuses the refused photo"
+else
+  fail "telegram updates photo peek" "code=$CODE out=$OUT err=$ERR telegram=$(cat "$TELEGRAM_DIR/telegram.jsonl" 2>/dev/null)"
+fi
 
 # Manual --offset with the listener cursor present carries the ownership warning.
 tg_call updates --offset 101

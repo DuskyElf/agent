@@ -1,17 +1,25 @@
 /**
- * telegram - text DMs with one bot, through the Telegram Bot API.
+ * telegram - text and photo DMs with one bot, through the Telegram Bot API.
  *
  * Reached as `custom-tooling telegram validate`,
- * `custom-tooling telegram updates [--limit N] [--offset N]`, and
- * `custom-tooling telegram send <chat_id|@username> <text>`. The optional
+ * `custom-tooling telegram updates [--limit N] [--offset N]`,
+ * `custom-tooling telegram send <chat_id|@username> <text>`, and
+ * `custom-tooling telegram send-photo <chat_id|@username> <file>
+ * [--caption TEXT]`. The optional
  * listener, started by the service when CUSTOM_TOOLING_TELEGRAM=1, long
  * polls getUpdates, delivers allowed messages to bot prahlad's thread,
  * mirrors them to Discord, and persists its offset in telegram-offset.json
  * beside routes.json. `updates` peeks at pending messages, and
  * mirrors them to Discord only when the caller passes --offset and so
  * owns the advance. Chats outside TELEGRAM_ALLOWED_CHAT_IDS are refused
- * before their text is printed or mirrored, and `send` refuses them
- * before any network call.
+ * before their text is printed or mirrored, and `send` and `send-photo`
+ * refuse them before any network call.
+ *
+ * An incoming photo from an allowed chat is downloaded through getFile
+ * and saved under telegram-media in the state dir, beside the cursor.
+ * The delivery line names that saved path, so the bot can read the image.
+ * A photo from a refused chat is never downloaded and its caption is
+ * never printed, delivered or mirrored.
  *
  * The token, allowlist and mirror channel come from TELEGRAM_KEYS or
  * ~/.pi/user/telegram/keys.env, read on every call and never cached,
@@ -32,6 +40,9 @@ import { oneLine } from "./py-text.ts";
 const PROG = "telegram";
 const DEFAULT_API = "https://api.telegram.org";
 const MAX_SEND_CHARS = 2000;
+const MAX_CAPTION_CHARS = 1024;
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
 const MIRROR_BOT = "prahlad";
 const DEFAULT_MIRROR_CHANNEL = "prahlad";
 const CALL_TIMEOUT_MS = 30_000;
@@ -39,15 +50,16 @@ const CALL_TIMEOUT_MS = 30_000;
 const REPLY_EXCERPT_CHARS = 60;
 
 const HELP = [
-  "usage: telegram [-h] {validate,updates,send} ...",
+  "usage: telegram [-h] {validate,updates,send,send-photo} ...",
   "",
-  "Text DMs with one Telegram bot. Optional listener gated by CUSTOM_TOOLING_TELEGRAM=1.",
+  "Text and photo DMs with one Telegram bot. Optional listener gated by CUSTOM_TOOLING_TELEGRAM=1.",
   "",
   "positional arguments:",
-  "  {validate,updates,send}",
+  "  {validate,updates,send,send-photo}",
   "    validate      call getMe and print the bot, allowlist count and mirror channel",
   "    updates       print pending messages; with --offset, mirror allowed ones to Discord",
   "    send          send a text message to an allowlisted chat and mirror it to Discord",
+  "    send-photo    send a photo file to an allowlisted chat, caption optional, and mirror it to Discord",
   "",
   "options:",
   "  -h, --help      show this help message and exit",
@@ -91,6 +103,26 @@ const SEND_HELP = [
   "",
   "options:",
   "  -h, --help  show this help message and exit",
+].join("\n");
+
+const SEND_PHOTO_HELP = [
+  "usage: telegram send-photo [-h] TARGET FILE [--caption TEXT]",
+  "",
+  "Send a photo file to an allowlisted chat, then mirror it to Discord",
+  "with the file attached. TARGET is a numeric chat id or a known",
+  "@username learned from an incoming message, resolved here to its",
+  "numeric chat id. The caption is optional and takes at most 1024",
+  "characters. The file takes at most 10 MB and must be a jpeg, png,",
+  "gif or webp photo, judged by its bytes first and its extension second.",
+  "Refuses a chat outside the allowlist before any network call.",
+  "",
+  "positional arguments:",
+  "  TARGET  a numeric chat id in TELEGRAM_ALLOWED_CHAT_IDS, or a known @username from an incoming message",
+  "  FILE    the photo file to send",
+  "",
+  "options:",
+  "  --caption TEXT  a caption for the photo",
+  "  -h, --help      show this help message and exit",
 ].join("\n");
 
 class TelegramFailed extends Error {
@@ -178,16 +210,14 @@ function scrub(text: string, token: string): string {
   return token ? text.split(token).join("[redacted]") : text;
 }
 
-/** One Bot API call, answered as the parsed result. The token travels in
+/** One Bot API request, answered as the parsed result. The token travels in
  * the path on the wire and never into a refusal, a log or the output. */
-async function callApi(
-  keys: Keys,
-  method: string,
-  params: Record<string, string>,
+async function fetchApi(
+  url: string,
+  init: RequestInit,
+  token: string,
   options?: CallOptions,
 ): Promise<unknown> {
-  const query = new URLSearchParams(params);
-  const url = `${apiBase()}/bot${keys.token}/${method}?${query.toString()}`;
   const timeoutMs = options?.timeoutMs ?? CALL_TIMEOUT_MS;
   const controller = new AbortController();
   const onAbort = () => controller.abort();
@@ -198,14 +228,14 @@ async function callApi(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
-    response = await fetch(url, { signal: controller.signal });
+    response = await fetch(url, { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
       throw new TelegramFailed("telegram: Telegram timed out");
     }
     const detail = error instanceof Error ? error.message : String(error ?? "");
     throw new TelegramFailed(
-      oneLine(scrub(`telegram: the request failed: ${detail}`, keys.token)).slice(0, 300),
+      oneLine(scrub(`telegram: the request failed: ${detail}`, token)).slice(0, 300),
     );
   } finally {
     clearTimeout(timer);
@@ -236,16 +266,43 @@ async function callApi(
       retryAfterMs = Math.min(60_000, Math.max(0, Number.parseFloat(retryRaw) * 1000));
     }
     throw new TelegramFailed(
-      oneLine(scrub(`telegram: HTTP ${status} ${detail}`.trim(), keys.token)).slice(0, 300),
+      oneLine(scrub(`telegram: HTTP ${status} ${detail}`.trim(), token)).slice(0, 300),
       { status, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
     );
   }
   return parsed.result;
 }
 
-/** Post one mirror text through bot-cli. Returns the Discord message id. */
-async function mirrorToDiscord(channel: string, text: string): Promise<string> {
-  const reply = await botCliTool.run([MIRROR_BOT, channel, "send", text]);
+async function callApi(
+  keys: Keys,
+  method: string,
+  params: Record<string, string>,
+  options?: CallOptions,
+): Promise<unknown> {
+  const query = new URLSearchParams(params);
+  const url = `${apiBase()}/bot${keys.token}/${method}?${query.toString()}`;
+  return fetchApi(url, { method: "GET" }, keys.token, options);
+}
+
+/** One multipart Bot API call, for sendPhoto. */
+async function callApiMultipart(
+  keys: Keys,
+  method: string,
+  form: FormData,
+  options?: CallOptions,
+): Promise<unknown> {
+  const url = `${apiBase()}/bot${keys.token}/${method}`;
+  return fetchApi(url, { method: "POST", body: form }, keys.token, options);
+}
+
+/** Post one mirror text through bot-cli, with a file attached when given.
+ * Returns the Discord message id. */
+async function mirrorToDiscord(channel: string, text: string, file?: string): Promise<string> {
+  const reply = await botCliTool.run(
+    file === undefined
+      ? [MIRROR_BOT, channel, "send", text]
+      : [MIRROR_BOT, channel, "send", "--file", file, text],
+  );
   if (!reply.ok) {
     throw new TelegramFailed(
       oneLine(reply.error || reply.text || "discord mirror refused"),
@@ -288,13 +345,45 @@ function intOption(name: string, value: string, min: number): number {
 
 interface TelegramMessage {
   updateId: string;
+  messageId: string;
   chatId: string;
   fromId: string;
   username: string;
   name: string;
   text: string;
+  caption: string;
+  photoFileId: string;
   replyExcerpt: string | null;
   date: number;
+}
+
+/** The file_id of the largest photo in a message, or "" when it has none.
+ * Telegram sends several sizes. Area decides, then file size, then the
+ * later entry, which is the last size Telegram lists. */
+function largestPhotoFileId(message: Record<string, unknown>): string {
+  const raw = message.photo;
+  if (!Array.isArray(raw)) return "";
+  let bestId = "";
+  let bestArea = -1;
+  let bestSize = -1;
+  for (const entry of raw) {
+    const photo = asRecord(entry);
+    if (photo === null) continue;
+    const fileId = strOf(photo.file_id);
+    if (!fileId) continue;
+    const width = typeof photo.width === "number" && Number.isFinite(photo.width) ? photo.width : 0;
+    const height =
+      typeof photo.height === "number" && Number.isFinite(photo.height) ? photo.height : 0;
+    const size =
+      typeof photo.file_size === "number" && Number.isFinite(photo.file_size) ? photo.file_size : 0;
+    const area = width * height;
+    if (area > bestArea || (area === bestArea && size >= bestSize)) {
+      bestId = fileId;
+      bestArea = area;
+      bestSize = size;
+    }
+  }
+  return bestId;
 }
 
 /** Discord-style reply excerpt: one line, cut at 60 chars on a word boundary, quotes escaped. */
@@ -313,17 +402,22 @@ function messageOf(update: Record<string, unknown>): TelegramMessage | null {
   const message = asRecord(update.message);
   if (message === null) return null;
   const text = typeof message.text === "string" ? message.text : "";
-  if (!text) return null;
+  const caption = typeof message.caption === "string" ? message.caption : "";
+  const photoFileId = largestPhotoFileId(message);
+  if (!text && !photoFileId) return null;
   const chat = asRecord(message.chat);
   const from = asRecord(message.from);
   const repliedTo = asRecord(message.reply_to_message);
   return {
     updateId: strOf(update.update_id),
+    messageId: strOf(message.message_id),
     chatId: chat === null ? "" : strOf(chat.id),
     fromId: from === null ? "" : strOf(from.id),
     username: from === null ? "" : strOf(from.username),
     name: nameOf(from),
     text,
+    caption,
+    photoFileId,
     replyExcerpt: repliedTo === null ? null : replyExcerpt(repliedTo.text),
     date: typeof message.date === "number" && Number.isFinite(message.date) ? message.date : 0,
   };
@@ -422,6 +516,153 @@ function usernameForChat(chatId: string): string {
   return loadUsers()[chatId] ?? "";
 }
 
+/** The incoming photo type, judged by magic bytes first, then extension. */
+function photoType(bytes: Buffer, filename: string): { mime: string; ext: string } | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mime: "image/jpeg", ext: ".jpg" };
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return { mime: "image/png", ext: ".png" };
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return { mime: "image/gif", ext: ".gif" };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return { mime: "image/webp", ext: ".webp" };
+  }
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === ".jpg" || ext === ".jpeg") return { mime: "image/jpeg", ext: ".jpg" };
+  if (ext === ".png") return { mime: "image/png", ext: ".png" };
+  if (ext === ".gif") return { mime: "image/gif", ext: ".gif" };
+  if (ext === ".webp") return { mime: "image/webp", ext: ".webp" };
+  return null;
+}
+
+function mediaDir(): string {
+  return path.join(stateDir(), "telegram-media");
+}
+
+function safeNamePart(value: string, fallback: string): string {
+  const clean = value.replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "");
+  return clean && clean !== "." && clean !== ".." ? clean : fallback;
+}
+
+/** A deterministic saved name for one incoming photo. The same update
+ * saved twice lands on the same file, so a retry overwrites, not copies. */
+function savedPhotoName(updateId: string, messageId: string, filePath: string, bytes: Buffer): string {
+  let base = safeNamePart(path.basename(filePath), "photo.jpg");
+  if (!path.extname(base)) {
+    const type = photoType(bytes, base);
+    base += type === null ? ".jpg" : type.ext;
+  }
+  if (base === "." || base === "..") base = "photo.jpg";
+  return `${safeNamePart(updateId, "update")}-${safeNamePart(messageId, "message")}-${base}`;
+}
+
+function writeBytesAtomic(target: string, bytes: Buffer): void {
+  fs.mkdirSync(path.dirname(target) || ".", { recursive: true, mode: 0o700 });
+  const tmp = `${target}.tmp`;
+  try {
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, target);
+  } catch (error) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // Nothing was written, or the rename already moved it.
+    }
+    throw error;
+  }
+  try {
+    fs.chmodSync(target, 0o600);
+  } catch {
+    // A mode that cannot be set is not worth failing a write for.
+  }
+}
+
+/** Download one incoming photo through getFile and save it under the
+ * telegram-media dir in the state dir. Returns the saved path and name.
+ * The token stays in the download url only, and errors are scrubbed. */
+async function downloadPhoto(
+  keys: Keys,
+  updateId: string,
+  messageId: string,
+  fileId: string,
+): Promise<{ filePath: string; filename: string }> {
+  const result = asRecord(await callApi(keys, "getFile", { file_id: fileId }));
+  const remote = result === null ? "" : strOf(result.file_path);
+  if (!remote) throw new TelegramFailed("telegram: getFile answered with a bad body");
+  const encoded = remote.split("/").map((part) => encodeURIComponent(part)).join("/");
+  const url = `${apiBase()}/file/bot${keys.token}/${encoded}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetch(url, { signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+      throw new TelegramFailed("telegram: photo download timed out");
+    }
+    const detail = error instanceof Error ? error.message : String(error ?? "");
+    throw new TelegramFailed(
+      oneLine(scrub(`telegram: photo download failed: ${detail}`, keys.token)).slice(0, 300),
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) {
+    throw new TelegramFailed(`telegram: photo download failed: HTTP ${response.status}`);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length === 0) throw new TelegramFailed("telegram: photo download was empty");
+  if (bytes.length > MAX_DOWNLOAD_BYTES) {
+    throw new TelegramFailed(
+      `telegram: photo download is ${bytes.length} bytes, this tool takes ${MAX_DOWNLOAD_BYTES} here`,
+    );
+  }
+  const filename = savedPhotoName(updateId, messageId, remote, bytes);
+  const dir = path.resolve(mediaDir());
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const target = path.resolve(dir, filename);
+  if (path.dirname(target) !== dir) {
+    throw new TelegramFailed("telegram: photo download had an unsafe file name");
+  }
+  writeBytesAtomic(target, bytes);
+  return { filePath: target, filename };
+}
+
+/** Resolve a send target to its numeric chat id, or throw the refusal the
+ * text verb has always given for an unknown username. */
+function resolveChatTarget(target: string): { chatId: string; displayUsername: string } {
+  if (/^-?[0-9]+$/.test(target)) {
+    return { chatId: target, displayUsername: usernameForChat(target) };
+  }
+  const username = target.startsWith("@") ? target.slice(1) : target;
+  const resolved = chatIdForUsername(username);
+  if (resolved === null) {
+    throw new TelegramFailed(
+      `telegram: username @${username} is not known yet; use the numeric chat id, or have that user message the bot first`,
+    );
+  }
+  return { chatId: resolved, displayUsername: username.trim().toLowerCase() };
+}
+
 async function commandValidate(): Promise<ToolReply> {
   const keys = readToken();
   const result = asRecord(await callApi(keys, "getMe", {}));
@@ -492,15 +733,44 @@ async function commandUpdates(rest: string[]): Promise<ToolReply> {
       );
       continue;
     }
-    lines.push(
-      `update_id=${message.updateId} chat_id=${message.chatId} from_id=${message.fromId} ${who} text=${message.text}`,
-    );
+    let photoPath = "";
+    let photoFilename = "";
+    if (message.photoFileId) {
+      try {
+        const saved = await downloadPhoto(keys, message.updateId, message.messageId, message.photoFileId);
+        photoPath = saved.filePath;
+        photoFilename = saved.filename;
+      } catch (error) {
+        warnings.push(
+          `telegram: photo download failed for update ${message.updateId}: ${
+            error instanceof Error ? error.message : String(error ?? "")
+          }`,
+        );
+        if (offset !== undefined && mirrorStoppedAt === null) {
+          mirrorStoppedAt = message.updateId;
+          nextOffset = updateId;
+        }
+        lines.push(
+          `update_id=${message.updateId} chat_id=${message.chatId} from_id=${message.fromId} ${who} photo_download=failed caption=${message.caption}`,
+        );
+        continue;
+      }
+    }
+    const parts = [
+      `update_id=${message.updateId} chat_id=${message.chatId} from_id=${message.fromId} ${who}`,
+    ];
+    if (message.text) parts.push(`text=${message.text}`);
+    if (photoPath) {
+      parts.push(`photo_file=${photoFilename} photo_path=${photoPath} caption=${message.caption}`);
+    }
+    lines.push(parts.join(" "));
     if (offset === undefined || mirrorStoppedAt !== null) continue;
     try {
-      await mirrorToDiscord(
-        keys.mirrorChannel,
-        `telegram: ${message.username ? `@${message.username}` : message.name || message.fromId}: ${message.text}`,
-      );
+      const sender = message.username ? `@${message.username}` : message.name || message.fromId;
+      const mirrorText = photoPath
+        ? `telegram: ${sender}: [photo: ${photoFilename}]${message.caption ? ` ${message.caption}` : ""}`
+        : `telegram: ${sender}: ${message.text}`;
+      await mirrorToDiscord(keys.mirrorChannel, mirrorText, photoPath || undefined);
     } catch (error) {
       mirrorStoppedAt = message.updateId;
       nextOffset = updateId;
@@ -529,22 +799,7 @@ async function commandSend(rest: string[]): Promise<ToolReply> {
   }
   const target = rest[0]!;
   const text = rest.slice(1).join(" ");
-  let chatId: string;
-  let displayUsername = "";
-  if (/^-?[0-9]+$/.test(target)) {
-    chatId = target;
-    displayUsername = usernameForChat(chatId);
-  } else {
-    const username = target.startsWith("@") ? target.slice(1) : target;
-    const resolved = chatIdForUsername(username);
-    if (resolved === null) {
-      return refusal(
-        `telegram: username @${username} is not known yet; use the numeric chat id, or have that user message the bot first`,
-      );
-    }
-    chatId = resolved;
-    displayUsername = username.trim().toLowerCase();
-  }
+  const { chatId, displayUsername } = resolveChatTarget(target);
   if (!text) return refusal("telegram: send needs text");
   const keys = readKeys();
   if (!keys.allowedChats.includes(chatId)) {
@@ -578,6 +833,116 @@ async function commandSend(rest: string[]): Promise<ToolReply> {
   } catch (error) {
     warning =
       `telegram: sent to chat ${chatId} as message ${messageId}, but the discord ` +
+      `mirror to ${keys.mirrorChannel} failed: ${
+        error instanceof Error ? error.message : String(error ?? "")
+      }`;
+  }
+  lines.push(`mirror=${keys.mirrorChannel}`);
+  return {
+    ok: true,
+    text: lines.join("\n"),
+    ...(warning === undefined ? {} : { error: warning }),
+  };
+}
+
+async function commandSendPhoto(rest: string[]): Promise<ToolReply> {
+  const positionals: string[] = [];
+  let captionText = "";
+  for (let at = 0; at < rest.length; at += 1) {
+    const token = rest[at]!;
+    if (token === "--caption") {
+      const value = rest[at + 1];
+      if (value === undefined) {
+        return refusal(
+          "usage: telegram send-photo TARGET FILE [--caption TEXT]\ntelegram send-photo: error: argument --caption: expected one argument",
+          2,
+        );
+      }
+      captionText = value;
+      at += 1;
+    } else if (token.startsWith("--caption=")) {
+      captionText = token.slice("--caption=".length);
+    } else if (token.startsWith("--")) {
+      return refusal(
+        `usage: telegram send-photo TARGET FILE [--caption TEXT]\ntelegram send-photo: error: unrecognized arguments: ${token}`,
+        2,
+      );
+    } else {
+      positionals.push(token);
+    }
+  }
+  if (positionals.length < 2) {
+    return refusal(
+      "usage: telegram send-photo TARGET FILE [--caption TEXT]\ntelegram send-photo: error: the following arguments are required: TARGET, FILE",
+      2,
+    );
+  }
+  if (positionals.length > 2) {
+    return refusal(
+      `usage: telegram send-photo TARGET FILE [--caption TEXT]\ntelegram send-photo: error: unrecognized arguments: ${positionals.slice(2).join(" ")}`,
+      2,
+    );
+  }
+  const target = positionals[0]!;
+  const fileArg = positionals[1]!;
+  const { chatId, displayUsername } = resolveChatTarget(target);
+  const keys = readKeys();
+  if (!keys.allowedChats.includes(chatId)) {
+    return refusal(
+      `telegram: chat ${chatId} is not in TELEGRAM_ALLOWED_CHAT_IDS in ${keys.file}`,
+    );
+  }
+  const captionChars = [...captionText].length;
+  if (captionChars > MAX_CAPTION_CHARS) {
+    return refusal(
+      `telegram: caption is ${captionChars} characters, Telegram takes ${MAX_CAPTION_CHARS} here`,
+    );
+  }
+  const filePath = path.resolve(expandHome(fileArg));
+  let bytes: Buffer;
+  try {
+    bytes = fs.readFileSync(filePath);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error ?? "");
+    return refusal(
+      oneLine(`telegram: cannot read photo ${fileArg}: ${detail}`).slice(0, 300),
+    );
+  }
+  if (bytes.length === 0) return refusal(`telegram: photo ${fileArg} is empty`);
+  if (bytes.length > MAX_PHOTO_BYTES) {
+    return refusal(
+      `telegram: photo ${fileArg} is ${bytes.length} bytes, Telegram takes ${MAX_PHOTO_BYTES} here`,
+    );
+  }
+  const type = photoType(bytes, filePath);
+  if (type === null) {
+    return refusal(
+      `telegram: photo ${fileArg} is not a recognised photo (jpeg, png, gif or webp)`,
+    );
+  }
+  if (!keys.token) {
+    throw new TelegramFailed(`telegram: TELEGRAM_BOT_TOKEN missing in ${keys.file}`);
+  }
+  const filename = path.basename(filePath);
+  const form = new FormData();
+  form.append("chat_id", chatId);
+  if (captionText) form.append("caption", captionText);
+  form.append("photo", new Blob([bytes], { type: type.mime }), filename);
+  const result = asRecord(await callApiMultipart(keys, "sendPhoto", form));
+  const messageId = result === null ? "" : strOf(result.message_id);
+  if (!messageId) throw new TelegramFailed("telegram: sendPhoto answered with a bad body");
+  const lines = [`telegram_message_id=${messageId}`];
+  let warning: string | undefined;
+  try {
+    const label = displayUsername ? `@${displayUsername}` : chatId;
+    const mirrorText =
+      `Telegram to chat ${label}: [photo: ${filename}]` +
+      (captionText ? ` ${captionText}` : "");
+    const discordId = await mirrorToDiscord(keys.mirrorChannel, mirrorText, filePath);
+    if (discordId) lines.push(`discord_message_id=${discordId}`);
+  } catch (error) {
+    warning =
+      `telegram: sent photo to chat ${chatId} as message ${messageId}, but the discord ` +
       `mirror to ${keys.mirrorChannel} failed: ${
         error instanceof Error ? error.message : String(error ?? "")
       }`;
@@ -717,9 +1082,32 @@ export async function startTelegramListener(): Promise<{ close: () => Promise<vo
           // message.date is the stamp; a message without one falls back to receive now.
           const when = message.date ? new Date(message.date * 1000) : new Date();
           const replySegment = message.replyExcerpt ? ` (reply to "${message.replyExcerpt}")` : "";
-          const line = `<from:telegram> ${who} at ${stampAt(when)}${replySegment}: ${message.text}`;
+          let photoPath = "";
+          let photoFilename = "";
           let delivered = false;
           while (!delivered && !stopped) {
+            if (message.photoFileId && !photoPath) {
+              try {
+                const saved = await downloadPhoto(
+                  keys,
+                  message.updateId,
+                  message.messageId,
+                  message.photoFileId,
+                );
+                photoPath = saved.filePath;
+                photoFilename = saved.filename;
+              } catch (error) {
+                tgLog(
+                  `telegram: photo download failed for update ${updateId}: ${oneLine(error instanceof Error ? error.message : String(error ?? "")).slice(0, 200)}; retrying in 5s`,
+                );
+                await sleep(5_000);
+                continue;
+              }
+            }
+            const body = photoPath
+              ? `[photo file=${photoPath}]${message.caption ? ` ${message.caption}` : ""}`
+              : message.text;
+            const line = `<from:telegram> ${who} at ${stampAt(when)}${replySegment}: ${body}`;
             try {
               await sendToBotThread("prahlad", line);
               delivered = true;
@@ -732,10 +1120,11 @@ export async function startTelegramListener(): Promise<{ close: () => Promise<vo
           }
           if (!delivered) break;
           try {
-            await mirrorToDiscord(
-              keys.mirrorChannel,
-              `telegram: ${message.username ? `@${message.username}` : message.name || message.fromId}: ${message.text}`,
-            );
+            const sender = message.username ? `@${message.username}` : message.name || message.fromId;
+            const mirrorText = photoPath
+              ? `telegram: ${sender}: [photo: ${photoFilename}]${message.caption ? ` ${message.caption}` : ""}`
+              : `telegram: ${sender}: ${message.text}`;
+            await mirrorToDiscord(keys.mirrorChannel, mirrorText, photoPath || undefined);
           } catch {
             tgLog(`telegram: mirror failed for update ${updateId}`);
           }
@@ -802,12 +1191,13 @@ const HELP_BY_VERB: Record<string, string> = {
   validate: VALIDATE_HELP,
   updates: UPDATES_HELP,
   send: SEND_HELP,
+  "send-photo": SEND_PHOTO_HELP,
 };
 
 export const telegramTool: ToolDef = {
   name: PROG,
-  description: "Text DMs with one Telegram bot, mirrored to Discord.",
-  usage: "telegram {validate,updates,send} ...",
+  description: "Telegram DMs with one bot, text and photos, mirrored to Discord.",
+  usage: "telegram {validate,updates,send,send-photo} ...",
   help: () => HELP,
   run: async (args: string[]) => {
     if (args.includes("-h") || args.includes("--help")) {
@@ -817,13 +1207,13 @@ export const telegramTool: ToolDef = {
     const verb = args[0];
     if (verb === undefined) {
       return refusal(
-        "usage: telegram {validate,updates,send} ...\ntelegram: error: the following arguments are required: command",
+        "usage: telegram {validate,updates,send,send-photo} ...\ntelegram: error: the following arguments are required: command",
         2,
       );
     }
-    if (verb !== "validate" && verb !== "updates" && verb !== "send") {
+    if (verb !== "validate" && verb !== "updates" && verb !== "send" && verb !== "send-photo") {
       return refusal(
-        `usage: telegram {validate,updates,send} ...\ntelegram: error: argument command: invalid choice: '${verb}' (choose from 'validate', 'updates', 'send')`,
+        `usage: telegram {validate,updates,send,send-photo} ...\ntelegram: error: argument command: invalid choice: '${verb}' (choose from 'validate', 'updates', 'send', 'send-photo')`,
         2,
       );
     }
@@ -838,7 +1228,8 @@ export const telegramTool: ToolDef = {
         return await commandValidate();
       }
       if (verb === "updates") return await commandUpdates(args.slice(1));
-      return await commandSend(args.slice(1));
+      if (verb === "send") return await commandSend(args.slice(1));
+      return await commandSendPhoto(args.slice(1));
     } catch (error) {
       if (error instanceof TelegramFailed) return refusal(error.message);
       return refusal(
