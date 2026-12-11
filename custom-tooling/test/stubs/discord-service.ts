@@ -207,6 +207,10 @@ function handle(request: unknown): JsonRecord {
     return { ok: true, id: sendId(recordRequest["channel"], recordRequest["text"] || "") };
   }
   if (op === "read") {
+    // Channel 104 (zz) holds no messages, so its read answers zero lines.
+    if (pyStr(recordRequest["channel"]) === "104") {
+      return { ok: true, lines: [], warnings: ["discord: stub warning"] };
+    }
     const limit = Object.hasOwn(recordRequest, "limit") ? recordRequest["limit"] : 10;
     const before = recordRequest["before"] || "";
     // Backend-shaped lines, as the real service composes them. The first

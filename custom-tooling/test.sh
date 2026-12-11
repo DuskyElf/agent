@@ -289,6 +289,12 @@ ct_expect "bot-cli read since iso" bot-cli bots bot-manager read --since 2026-12
 ct_expect "bot-cli read mention" bot-cli bots bot-manager read --mention superbot
 ct_expect "bot-cli read since and mention ids" bot-cli bots bot-manager read --limit 5 --before 77 --since 1579808191552950314 --mention superbot --ids
 ct_expect "bot-cli read mention empty" bot-cli bots bot-manager read --mention nobody
+# A read whose final result has zero lines prints no messages at exit 0,
+# in plain and --ids modes, whether the backend answered zero lines or a
+# filter dropped them all. The stub's zz channel (104) answers zero lines.
+ct_expect "bot-cli read since empty" bot-cli bots bot-manager read --since 1579808191552950316
+ct_expect "bot-cli read since empty ids" bot-cli bots bot-manager read --since 1579808191552950316 --ids
+ct_expect "bot-cli read empty channel" bot-cli bots zz read
 ct_expect "bot-cli bot help" bot-cli bots --help
 ct_expect "bot-cli channel help" bot-cli bots bot-manager --help
 ct_expect "bot-cli read help" bot-cli bots bot-manager read --help
