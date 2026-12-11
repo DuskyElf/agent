@@ -34,6 +34,21 @@
   "err": "discord: channel needs an id",
   "out": ""
  },
+ "discord-discord-read-quoted-fallback-all": {
+  "code": 0,
+  "err": "",
+  "out": "[41] bots 2026-12-07T00:02:00+00:00 (reply to none): @superbot the answer without link\n[42] bots 2026-12-07T00:03:00+00:00 (reply to none): @superbot the answer with link\n[43] duskyelf 2026-12-07T00:04:00+00:00 (reply to none): first line > quoted looking later still the message\n[44] duskyelf 2026-12-07T00:05:00+00:00 (reply to none): > quote only, no blank or answer"
+ },
+ "discord-discord-read-quoted-fallback-no-link": {
+  "code": 0,
+  "err": "",
+  "out": "[41] bots 2026-12-07T00:02:00+00:00 (reply to none): @superbot the answer without link"
+ },
+ "discord-discord-read-quoted-fallback-with-link": {
+  "code": 0,
+  "err": "",
+  "out": "[41] bots 2026-12-07T00:02:00+00:00 (reply to none): @superbot the answer without link\n[42] bots 2026-12-07T00:03:00+00:00 (reply to none): @superbot the answer with link"
+ },
  "discord-discord-read-repeated-limit-takes-the-last": {
   "code": 0,
   "err": "",

@@ -1022,11 +1022,35 @@ function replyIdOf(item: HistoryPage): string | null {
   return null;
 }
 
+/* A webhook reply fallback embeds the quoted message in the text itself,
+   ahead of the answer: `> ` lines for the quote, an optional
+   `^ https://discord.com/channels/...` jump link line, a blank line, then
+   the answer. That is the shape replyQuote in tools-bot-cli.ts composes,
+   and the shape whose flattened form dropQuotedFallback there matches when
+   the jump link token is present. Drop the block here, on the raw lines,
+   before oneLine flattening loses the blank line that ends it. Only a
+   block at the very start with a following answer drops. A quote block
+   with no answer, and a quoted-looking line later in the message, stay
+   intact. */
+function dropQuotedFallback(content: string): string {
+  const lines = content.split("\n");
+  if (!lines[0]?.startsWith("> ")) return content;
+  let at = 0;
+  while (at < lines.length && lines[at]!.startsWith("> ")) at += 1;
+  if (at < lines.length && /^\^ https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(lines[at]!)) {
+    at += 1;
+  }
+  if (at >= lines.length || lines[at]!.trim() !== "") return content;
+  const answer = lines.slice(at + 1);
+  if (!answer.some((line) => line.trim().length > 0)) return content;
+  return answer.join("\n");
+}
+
 function formatMessage(message: DiscordMessage): string {
   const name = message.author.name || "?";
   const reply = message.referenceId ?? "none";
   const stamp = isoStamp(message.timestamp);
-  const text = oneLine(message.content);
+  const text = oneLine(dropQuotedFallback(message.content));
   return `[${message.id}] ${name} ${stamp} (reply to ${reply}): ${text}`;
 }
 

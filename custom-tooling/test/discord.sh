@@ -394,6 +394,26 @@ world = {
              "attachments": [{"filename": "pic.png", "content_type": "image/png",
                               "url": f"{stub}/cdn/pic.png"}], "guild_id": "9"},
         ],
+        # Channel 102 holds the quoted-fallback read cases. No other case
+        # reads it, so the channel 100 goldens stay as they are.
+        "102": [
+            {"id": "41", "content": "> quoted ask without link\n> second quoted line\n\n@superbot the answer without link",
+             "timestamp": "2026-12-07T00:02:00+00:00",
+             "author": {"username": "bots", "bot": True}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+            {"id": "42", "content": "> quoted ask with link\n^ https://discord.com/channels/9/102/40\n\n@superbot the answer with link",
+             "timestamp": "2026-12-07T00:03:00+00:00",
+             "author": {"username": "bots", "bot": True}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+            {"id": "43", "content": "first line\n> quoted looking later\n\nstill the message",
+             "timestamp": "2026-12-07T00:04:00+00:00",
+             "author": {"username": "duskyelf"}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+            {"id": "44", "content": "> quote only, no blank or answer",
+             "timestamp": "2026-12-07T00:05:00+00:00",
+             "author": {"username": "duskyelf"}, "reference": None,
+             "referenced_message": None, "attachments": [], "guild_id": "9"},
+        ],
     },
     "files": {"pic.png": {"text": "img", "type": "image/png"}},
     "seed": {"routes": routes, "webhooks": webhooks, "commands": commands},
@@ -661,6 +681,9 @@ dcli_check "discord registrations" registrations
 dcli_check "discord send happy" send "port check message" --channel 100 --as bots
 dcli_check "discord send file" send --channel 100 --as bots --file "$UPLOAD" "with a file"
 dcli_check "discord read happy" read --channel 100
+dcli_check "discord read quoted fallback no link" read --channel 102 --limit 1 --before 42
+dcli_check "discord read quoted fallback with link" read --channel 102 --limit 2 --before 43
+dcli_check "discord read quoted fallback all" read --channel 102
 dcli_check "discord read before" read --channel 100 --limit 1 --before 6
 dcli_check "discord read unknown channel" read --channel 999
 dcli_check "discord register-channel happy" register-channel 55 "echo registered"
@@ -700,6 +723,21 @@ if [ $BOTCODE -eq 0 ] && printf '%s' "$BOTREAD" | grep -q 'hello there'; then
   dok "bot-cli reads through the service"
 else
   dfail "bot-cli read" "code=$BOTCODE out=$BOTREAD err=$(cat "$DS/bot-err")"
+fi
+# Plain bot-cli read through the real backend: the quoted fallback blocks
+# on channel 102 drop before flattening, so only the answers show. The
+# non-matching message and the quote-only message stay intact.
+BOTREAD2=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots taskie-bots read 2>"$DS/bot-err")
+BOTCODE=$?
+if [ $BOTCODE -eq 0 ] &&
+  printf '%s' "$BOTREAD2" | grep -q '@superbot the answer without link' &&
+  printf '%s' "$BOTREAD2" | grep -q '@superbot the answer with link' &&
+  printf '%s' "$BOTREAD2" | grep -q 'first line > quoted looking later still the message' &&
+  printf '%s' "$BOTREAD2" | grep -q '> quote only, no blank or answer' &&
+  ! printf '%s' "$BOTREAD2" | grep -q 'quoted ask'; then
+  dok "bot-cli plain read drops quoted fallback through the service"
+else
+  dfail "bot-cli plain quoted fallback read" "code=$BOTCODE out=$BOTREAD2 err=$(cat "$DS/bot-err")"
 fi
 
 # --- one forwarder per state dir -------------------------------------------
