@@ -86,7 +86,7 @@ let
       lib.makeBinPath [
         pkgs.nodejs
         gwscliBin
-        avatar
+        avatarCli
         pkgs.zk
         pkgs.librsvg
         pkgs.coreutils
