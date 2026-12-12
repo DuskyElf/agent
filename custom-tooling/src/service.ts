@@ -21,6 +21,7 @@ import { runWithEnv } from "./env-scope.ts";
 import { startDiscordService } from "./discord-service.ts";
 import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 import { fetchTool } from "./tools-fetch.ts";
+import { webhookTool } from "./tools-webhook.ts";
 import { startTelegramListener, telegramTool } from "./tools-telegram.ts";
 
 export interface ToolReply {
@@ -147,7 +148,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool];
+const TOOLS: ToolDef[] = [zkTool, searchTool, botCliTool, atprotoTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);

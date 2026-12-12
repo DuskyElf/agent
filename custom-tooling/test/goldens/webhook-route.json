@@ -1,0 +1,112 @@
+{
+ "webhook-bad-verb": {
+  "code": 2,
+  "err": "usage: webhook [-h] {create,list,delete} ...\nwebhook: error: argument command: invalid choice: 'frobnicate' (choose from {create, list, delete})",
+  "out": ""
+ },
+ "webhook-create-bot-missing-value": {
+  "code": 2,
+  "err": "usage: webhook create [--bot BOT] NAME\nwebhook create: error: argument --bot: expected one argument",
+  "out": ""
+ },
+ "webhook-create-extra-arg": {
+  "code": 2,
+  "err": "usage: webhook create [--bot BOT] NAME\nwebhook create: error: unrecognized arguments: extra",
+  "out": ""
+ },
+ "webhook-create-for-another-bot-refused": {
+  "code": 2,
+  "err": "webhook: bots cannot create a webhook for taskie; only taskie itself or superbot may",
+  "out": ""
+ },
+ "webhook-create-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: webhook create [--bot BOT] NAME\n\ncreate a webhook endpoint for a bot and print its url once, for DuskyElf only\n\npositional arguments:\n  NAME        the short endpoint name; the channel is evt-<bot>-<name>\n\noptions:\n  -h, --help  show this help message and exit\n  --bot BOT   the bot to bind the endpoint to, default the calling bot"
+ },
+ "webhook-create-missing-name": {
+  "code": 2,
+  "err": "usage: webhook create [--bot BOT] NAME\nwebhook create: error: the following arguments are required: NAME",
+  "out": ""
+ },
+ "webhook-create-no-caller-no-bot": {
+  "code": 2,
+  "err": "webhook: cannot tell which bot is calling; pass --bot BOT",
+  "out": ""
+ },
+ "webhook-create-prints-url-once": {
+  "code": 0,
+  "err": "webhook: warning: no wake file at notes/personal/schedules/bots/evt-bots-repo.md",
+  "out": "created evt-bots-repo for bots in #evt-bots-repo\nurl: https://discord.com/api/webhooks/701/tok-701\nhand this url to DuskyElf only. store it nowhere."
+ },
+ "webhook-create-with-wake-file": {
+  "code": 0,
+  "err": "",
+  "out": "created evt-bots-brief for bots in #evt-bots-brief\nurl: https://discord.com/api/webhooks/702/tok-702\nhand this url to DuskyElf only. store it nowhere."
+ },
+ "webhook-delete-brief": {
+  "code": 0,
+  "err": "",
+  "out": "deleted evt-bots-brief for bots"
+ },
+ "webhook-delete-by-owner-bot": {
+  "code": 0,
+  "err": "",
+  "out": "deleted evt-taskie-alerts for taskie"
+ },
+ "webhook-delete-for-another-bot-refused": {
+  "code": 2,
+  "err": "webhook: bots cannot delete a webhook for taskie; only taskie itself or superbot may",
+  "out": ""
+ },
+ "webhook-delete-repo": {
+  "code": 0,
+  "err": "",
+  "out": "deleted evt-bots-repo for bots"
+ },
+ "webhook-delete-unknown": {
+  "code": 1,
+  "err": "discord: unknown webhook endpoint 'evt-bots-nope'",
+  "out": ""
+ },
+ "webhook-help": {
+  "code": 0,
+  "err": "",
+  "out": "usage: webhook [-h] {create,list,delete} ...\n\nInbound webhook endpoints that wake a bot from an outside event.\n\npositional arguments:\n  create NAME [--bot BOT]     create an endpoint and print the url once\n  list [--json]               list endpoints with channel refs and times\n  delete NAME [--bot BOT]     delete an endpoint and its channel\n\noptions:\n  -h, --help            show this help message and exit"
+ },
+ "webhook-list-bad-flag": {
+  "code": 2,
+  "err": "usage: webhook list [--json]\nwebhook list: error: unrecognized arguments: --bogus",
+  "out": ""
+ },
+ "webhook-list-empty": {
+  "code": 0,
+  "err": "",
+  "out": "no webhooks"
+ },
+ "webhook-list-empty-again": {
+  "code": 0,
+  "err": "",
+  "out": "no webhooks"
+ },
+ "webhook-list-json": {
+  "code": 0,
+  "err": "",
+  "out": "[\n {\n  \"name\": \"evt-bots-brief\",\n  \"bot\": \"bots\",\n  \"channel_id\": \"901\",\n  \"webhook_id\": \"702\",\n  \"channel_name\": \"evt-bots-brief\",\n  \"wake_file\": \"notes/personal/schedules/bots/evt-bots-brief.md\",\n  \"created_at\": \"2026-12-12T09:09:00.000Z\",\n  \"last_wake_at\": null\n },\n {\n  \"name\": \"evt-bots-repo\",\n  \"bot\": \"bots\",\n  \"channel_id\": \"900\",\n  \"webhook_id\": \"701\",\n  \"channel_name\": \"evt-bots-repo\",\n  \"wake_file\": \"notes/personal/schedules/bots/evt-bots-repo.md\",\n  \"created_at\": \"2026-12-12T09:09:00.000Z\",\n  \"last_wake_at\": null\n }\n]"
+ },
+ "webhook-list-plain": {
+  "code": 0,
+  "err": "",
+  "out": "evt-bots-brief bots #evt-bots-brief created 2026-12-12 09:09Z last never\nevt-bots-repo bots #evt-bots-repo created 2026-12-12 09:09Z last never"
+ },
+ "webhook-no-args": {
+  "code": 2,
+  "err": "usage: webhook [-h] {create,list,delete} ...\nwebhook: error: the following arguments are required: command",
+  "out": ""
+ },
+ "webhook-superbot-creates-for-taskie": {
+  "code": 0,
+  "err": "webhook: warning: no wake file at notes/personal/schedules/taskie/evt-taskie-alerts.md",
+  "out": "created evt-taskie-alerts for taskie in #evt-taskie-alerts\nurl: https://discord.com/api/webhooks/703/tok-703\nhand this url to DuskyElf only. store it nowhere."
+ }
+}
