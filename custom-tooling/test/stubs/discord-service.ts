@@ -120,6 +120,73 @@ function nextChannelId(): string {
   return String(highest + 1);
 }
 
+const INBOUND = new Map<string, JsonRecord>();
+let inboundNextId = 701;
+
+function slug(text: unknown): string {
+  return pyStr(text)
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+function inboundProvision(request: JsonRecord): JsonRecord {
+  const op = request["op"];
+  if (op === "provision.create_inbound_webhook") {
+    const name = slug(request["name"]);
+    const bot = pyStr(request["bot"]).trim();
+    if (!name) return { ok: false, error: "discord: webhook endpoint name is empty" };
+    if (!bot) return { ok: false, error: "discord: webhook endpoint needs a bot name" };
+    for (const entry of INBOUND.values()) {
+      if (entry["name"] === name) {
+        return { ok: false, error: `discord: webhook endpoint '${name}' already exists` };
+      }
+    }
+    const cid = nextChannelId();
+    CHANNELS.set(cid, { name, kind: "bot", bots: [bot] });
+    const id = String(inboundNextId++);
+    const entry: JsonRecord = {
+      webhook_id: id,
+      channel_id: cid,
+      name,
+      bot,
+      channel_name: name,
+      wake_file: `notes/personal/schedules/${bot}/${name}.md`,
+      created_at: "2026-12-12T09:09:00.000Z",
+      last_wake_at: null,
+    };
+    INBOUND.set(id, entry);
+    return {
+      ok: true,
+      id,
+      channel_id: cid,
+      name,
+      bot,
+      wake_file: entry["wake_file"],
+      url: `https://discord.com/api/webhooks/${id}/tok-${id}`,
+    };
+  }
+  if (op === "provision.list_inbound_webhooks") {
+    const webhooks = [...INBOUND.values()]
+      .sort((a, b) => pyStr(a["name"]).localeCompare(pyStr(b["name"])))
+      .map((entry) => ({ ...entry }));
+    return { ok: true, webhooks };
+  }
+  if (op === "provision.delete_inbound_webhook") {
+    const name = slug(request["name"]);
+    for (const [id, entry] of INBOUND.entries()) {
+      if (entry["name"] === name) {
+        INBOUND.delete(id);
+        CHANNELS.delete(pyStr(entry["channel_id"]));
+        return { ok: true, id, channel_id: entry["channel_id"], name };
+      }
+    }
+    return { ok: false, error: `discord: unknown webhook endpoint '${name}'` };
+  }
+  return unknownOp(op);
+}
+
 function provision(request: JsonRecord): JsonRecord {
   const op = request["op"];
   if (op === "provision.create_channel") {
@@ -150,6 +217,13 @@ function provision(request: JsonRecord): JsonRecord {
   if (op === "provision.rename_webhook") return { ok: true };
   if (op === "provision.webhook_avatar") return { ok: true, avatar_b64: "c3R1Yi1hdmF0YXI=" };
   if (op === "provision.delete_webhook") return { ok: true };
+  if (
+    op === "provision.create_inbound_webhook" ||
+    op === "provision.list_inbound_webhooks" ||
+    op === "provision.delete_inbound_webhook"
+  ) {
+    return inboundProvision(request);
+  }
   return unknownOp(op);
 }
 

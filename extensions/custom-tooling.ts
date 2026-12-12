@@ -218,14 +218,18 @@ export default function customTooling(pi: ExtensionAPI) {
       const legacy = typeof params.command === "string" && params.command.trim() ? params.command.trim() : "";
       // The calling thread's own identity and MCP session, by name, scoped
       // to this one call. `threads schedule` on this thread binds through
-      // that session, which the long-running service does not have. Only a
-      // threads call carries them.
+      // that session, which the long-running service does not have. A
+      // webhook call proves its caller bot from the thread id alone.
       const env: Record<string, string> = {};
-      if (words[0] === "threads" || /^threads(?:\s|$)/.test(legacy)) {
-        for (const name of ["T3CODE_THREAD_ID", "T3_MCP_URL", "T3_MCP_BEARER_TOKEN"]) {
-          const value = process.env[name];
-          if (value !== undefined) env[name] = value;
-        }
+      const carryNames =
+        words[0] === "threads" || /^threads(?:\s|$)/.test(legacy)
+          ? ["T3CODE_THREAD_ID", "T3_MCP_URL", "T3_MCP_BEARER_TOKEN"]
+          : words[0] === "webhook" || /^webhook(?:\s|$)/.test(legacy)
+            ? ["T3CODE_THREAD_ID"]
+            : [];
+      for (const name of carryNames) {
+        const value = process.env[name];
+        if (value !== undefined) env[name] = value;
       }
       const request: { args?: string[]; command?: string; env?: Record<string, string> } =
         words.length > 0

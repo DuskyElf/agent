@@ -1813,6 +1813,8 @@ async function answerOp(request: Record<string, unknown>): Promise<Answer> {
       return answerDeleteWebhook(request);
     case "provision.create_inbound_webhook":
       return answerCreateInboundWebhook(request);
+    case "provision.list_inbound_webhooks":
+      return answerListInboundWebhooks();
     case "provision.delete_inbound_webhook":
       return answerDeleteInboundWebhook(request);
     default:
@@ -2050,6 +2052,24 @@ async function answerCreateInboundWebhook(request: Record<string, unknown>): Pro
     wake_file: entry.wake_file,
     url: entry.url,
   };
+}
+
+/* The list answer carries names, ids and times only. It never carries a
+ * URL or a token part, so no later call can hand a credential back. */
+async function answerListInboundWebhooks(): Promise<Answer> {
+  const webhooks = Object.values(loadInboundWebhooks())
+    .sort((a, b) => (a.name === b.name ? a.bot.localeCompare(b.bot) : a.name.localeCompare(b.name)))
+    .map((entry) => ({
+      webhook_id: entry.webhook_id,
+      channel_id: entry.channel_id,
+      name: entry.name,
+      bot: entry.bot,
+      channel_name: entry.channel_name,
+      wake_file: entry.wake_file,
+      created_at: entry.created_at,
+      last_wake_at: entry.last_wake_at,
+    }));
+  return { ok: true, webhooks };
 }
 
 async function answerDeleteInboundWebhook(request: Record<string, unknown>): Promise<Answer> {

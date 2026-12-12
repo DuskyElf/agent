@@ -51,9 +51,17 @@ const ROUTE_ENV = [
 // call carries them.
 const THREAD_ENV = ["T3CODE_THREAD_ID", "T3_MCP_URL", "T3_MCP_BEARER_TOKEN"];
 
+// A webhook call proves its caller bot from the calling thread id alone,
+// mapped through routes.json in the service. No MCP session travels.
+const WEBHOOK_ENV = ["T3CODE_THREAD_ID"];
+
 function routeEnv(command: string): Record<string, string> {
   const env: Record<string, string> = {};
-  const names = /^custom-tooling\s+threads(?:\s|$)/.test(command) ? [...ROUTE_ENV, ...THREAD_ENV] : ROUTE_ENV;
+  const names = /^custom-tooling\s+threads(?:\s|$)/.test(command)
+    ? [...ROUTE_ENV, ...THREAD_ENV]
+    : /^custom-tooling\s+webhook(?:\s|$)/.test(command)
+      ? [...ROUTE_ENV, ...WEBHOOK_ENV]
+      : ROUTE_ENV;
   for (const name of names) {
     const value = process.env[name];
     if (value !== undefined) env[name] = value;
