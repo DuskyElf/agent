@@ -33,9 +33,10 @@ DSVC=""
 DSVC2=""
 DSVC3=""
 DSVC4=""
+WPID=""
 
 dkill() {
-  for _pid in "$DPID" "$SPID" "$DSVC" "$DSVC2" "$DSVC3" "$DSVC4"; do
+  for _pid in "$DPID" "$SPID" "$DSVC" "$DSVC2" "$DSVC3" "$DSVC4" "$WPID"; do
     if [ -n "$_pid" ] && kill -0 "$_pid" 2>/dev/null; then kill "$_pid" 2>/dev/null; fi
   done
   sleep 0.2
@@ -739,6 +740,162 @@ if [ $BOTCODE -eq 0 ] &&
 else
   dfail "bot-cli plain quoted fallback read" "code=$BOTCODE out=$BOTREAD2 err=$(cat "$DS/bot-err")"
 fi
+
+# --- inbound webhook endpoints: create, intercept, dedupe, burst, scan ----
+# A threads stub stands in for the bot threads. The service restarts on the
+# same discord state with the stub endpoint and short wake windows
+# (coalesce 1500 ms, at most 3 wakes a minute), so the cases below pin
+# those limits without waiting out the production defaults.
+WPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+WMODE="$DS/wmode"
+printf 'happy\n' >"$WMODE"
+WLOG="$DS/threads.jsonl"
+: >"$WLOG"
+node "$AGENT/custom-tooling/test/stubs/threads-server.ts" "$WPORT" "$WMODE" "$WLOG" >"$DS/wstub.out" 2>&1 &
+WPID=$!
+sleep 0.6
+kill -0 "$WPID" 2>/dev/null && dok "webhook threads stub starts" || dfail "webhook threads stub" "$(head -3 "$DS/wstub.out")"
+WHOME="$DS/whome"
+mkdir -p "$WHOME/.pi/user/t3mcp"
+printf '{"url": "http://127.0.0.1:%s", "token": "stub-wake"}' "$WPORT" >"$WHOME/.pi/user/t3mcp/config.json"
+python3 - "$STATE/routes.json" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+routes_data = json.load(open(path, encoding="utf-8"))
+routes_data["bots"]["bots"]["thread_id"] = "mcp:thread:home:BOT00001"
+json.dump(routes_data, open(path, "w", encoding="utf-8"))
+PYEOF
+
+cat >"$DS/wgold.py" <<'PYEOF'
+import json
+import sys
+
+mode = sys.argv[1]
+if mode == "answers":
+    actual = json.load(open(sys.argv[2], encoding="utf-8"))["answers"]
+    want = json.load(open(sys.argv[3], encoding="utf-8"))[sys.argv[4]]
+    print(f"got={actual!r} want={want!r}")
+    sys.exit(0 if actual == want else 1)
+if mode == "scananswer":
+    actual = json.load(open(sys.argv[2], encoding="utf-8"))["answers"][0]
+    want = json.load(open(sys.argv[3], encoding="utf-8"))["scanCreateAnswer"]
+    print(f"got={actual!r} want={want!r}")
+    sys.exit(0 if actual == want else 1)
+if mode == "registry":
+    data = json.load(open(sys.argv[2], encoding="utf-8"))
+    entry = data.get(sys.argv[3]) or {}
+    checks = [
+        entry.get("bot") == "bots",
+        entry.get("url", "").endswith("/tok-" + sys.argv[3]),
+        entry.get("channel_id", "").isdigit(),
+        entry.get("wake_file") == f"notes/personal/schedules/bots/{entry.get('name')}.md",
+        bool(entry.get("created_at")),
+    ]
+    if len(sys.argv) > 4:
+        checks.append(entry.get("last_cursor") == sys.argv[4])
+        checks.append(sys.argv[5] in (entry.get("recent_ids") or []))
+    print(entry)
+    sys.exit(0 if all(checks) else 1)
+if mode == "absent":
+    data = json.load(open(sys.argv[2], encoding="utf-8"))
+    print(sorted(data))
+    sys.exit(0 if sys.argv[3] not in data else 1)
+print(f"unknown wgold mode {mode}")
+sys.exit(1)
+PYEOF
+WGOLDEN="$AGENT/custom-tooling/test/goldens/webhook.json"
+w_wakes() { grep -c '"tool": "t3_thread_send"' "$WLOG" 2>/dev/null || true; }
+w_wait() {
+  local pattern="$1" file="$2"
+  for _ in $(seq 1 120); do grep -qF "$pattern" "$file" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+w_restart() {
+  kill "$DSVC" 2>/dev/null
+  for _ in $(seq 1 50); do flock -n "$STATE/watch.lock" true 2>/dev/null && break; sleep 0.1; done
+  DSVC=""
+  HOME="$WHOME" T3_MCP_URL="http://127.0.0.1:$WPORT" T3_MCP_BEARER_TOKEN="stub-wake" DISCORD_WEBHOOK_COALESCE_MS=1500 DISCORD_WEBHOOK_RATE_PER_MINUTE=3 node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc-webhook.log" 2>&1 &
+  DSVC=$!
+  for _ in $(seq 1 120); do grep -q "listens to guilds" "$DS/svc-webhook.log" 2>/dev/null && break; sleep 0.1; done
+  sleep 0.3
+}
+w_restart
+grep -q "listens to guilds" "$DS/svc-webhook.log" && dok "webhook service restarts with the threads stub" || dfail "webhook service restart" "$(head -5 "$DS/svc-webhook.log")"
+
+OUTBOUND_BEFORE=$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)
+cat >"$DS/wcreate.json" <<'JSONEOF'
+[{"op": "provision.create_inbound_webhook", "name": "evt-test", "bot": "bots"}, {"op": "provision.create_inbound_webhook", "name": "evt-test", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wcreate.json" >"$DS/wcreate.out" 2>"$DS/wcreate.err"
+dcheck "webhook endpoint create answers pin the golden" "create golden" "$DS/wgold.py" answers "$DS/wcreate.out" "$WGOLDEN" createAnswers
+dcheck "inbound registry holds the endpoint beside webhooks.json" "registry" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" 701
+[ "$(stat -c %a "$STATE/inbound-webhooks.json")" = "600" ] && dok "inbound registry is 0600" || dfail "inbound registry mode" "got $(stat -c %a "$STATE/inbound-webhooks.json" 2>/dev/null)"
+[ "$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)" = "$OUTBOUND_BEFORE" ] && dok "inbound create leaves the outbound webhooks file alone" || dfail "outbound webhooks untouched" "webhooks.json changed on inbound create"
+grep -q '"ev": "create_channel", "id": "402", "name": "evt-test"' "$STUBLOG" && grep -q '"ev": "create_webhook", "id": "701", "channel": "402", "name": "evt-test"' "$STUBLOG" && dok "endpoint create makes the channel and webhook in the stub" || dfail "endpoint create stub" "$(grep -E 'create_channel|create_webhook' "$STUBLOG" | tail -3)"
+
+: >"$MARKER"
+W_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "301", "channel_id": "402", "content": "event_id: evt-1 deploy failed @taskie\nsecond line", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+w_wait '"tool": "t3_thread_send"' "$WLOG" && [ "$(w_wakes)" -gt "$W_BEFORE" ] && dok "an inbound event wakes the bound bot thread" || dfail "inbound wake" "wakes=$(w_wakes) before=$W_BEFORE log=$(tail -2 "$WLOG")"
+FIRST_WAKE=$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments']['message'] if lines else '')" "$WLOG")
+WANT_WAKE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['firstWake'])" "$WGOLDEN")
+[ "$FIRST_WAKE" = "$WANT_WAKE" ] && dok "the wake is the frozen pointer text" || dfail "wake text" "got=[$FIRST_WAKE] want=[$WANT_WAKE]"
+! grep -q '"freshContext"' "$WLOG" && dok "the wake sends no fresh context" || dfail "wake fresh context" "freshContext reached the thread send"
+[ ! -s "$MARKER" ] && dok "payload mentions fire no registry commands" || dfail "payload mentions" "marker=$(cat "$MARKER")"
+
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "302", "channel_id": "402", "content": "event_id: evt-1 deploy failed @taskie\nsecond line", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+w_wait "webhook evt-test deduped" "$DS/svc-webhook.log" && dok "a repeat sender event id is deduped by the service log" || dfail "dedupe log" "$(tail -3 "$DS/svc-webhook.log")"
+sleep 0.4
+[ "$(w_wakes)" -eq "$((W_BEFORE + 1))" ] && dok "the deduped repeat sends no second wake" || dfail "dedupe wake count" "wakes=$(w_wakes) want=$((W_BEFORE + 1))"
+
+sleep 2
+W_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "303", "channel_id": "402", "content": "event_id: evt-2 first of burst", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "304", "channel_id": "402", "content": "event_id: evt-3 second of burst", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+w_wait "webhook evt-test coalesced" "$DS/svc-webhook.log" && dok "the second burst event is coalesced in the log" || dfail "burst coalesce log" "$(tail -3 "$DS/svc-webhook.log")"
+sleep 0.5
+[ "$(w_wakes)" -eq "$((W_BEFORE + 1))" ] && dok "a burst coalesces to one wake" || dfail "burst wake count" "wakes=$(w_wakes) want=$((W_BEFORE + 1))"
+
+sleep 2
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "305", "channel_id": "402", "content": "event_id: evt-4 third wake", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+for _ in $(seq 1 120); do [ "$(w_wakes)" -eq "$((W_BEFORE + 2))" ] && break; sleep 0.1; done
+[ "$(w_wakes)" -eq "$((W_BEFORE + 2))" ] && dok "a third spaced event still wakes" || dfail "third wake" "wakes=$(w_wakes) want=$((W_BEFORE + 2))"
+sleep 2
+W_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "306", "channel_id": "402", "content": "event_id: evt-5 over the rate", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+w_wait "webhook evt-test rate limited" "$DS/svc-webhook.log" && dok "the fourth wake inside a minute is rate limited" || dfail "rate limit log" "$(tail -3 "$DS/svc-webhook.log")"
+sleep 0.4
+[ "$(w_wakes)" -eq "$W_BEFORE" ] && dok "the rate limited event sends no wake" || dfail "rate limit wake count" "wakes=$(w_wakes) before=$W_BEFORE"
+
+cat >"$DS/wscan.json" <<'JSONEOF'
+[{"op": "provision.create_inbound_webhook", "name": "evt-scan", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wscan.json" >"$DS/wscan.out" 2>"$DS/wscan.err"
+dcheck "scan endpoint create answers pin the golden" "scan create golden" "$DS/wgold.py" scananswer "$DS/wscan.out" "$WGOLDEN"
+SCAN_CH=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['answers'][0]['channel_id'])" "$DS/wscan.out")
+SCAN_WID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['answers'][0]['id'])" "$DS/wscan.out")
+kill "$DSVC" 2>/dev/null
+for _ in $(seq 1 50); do flock -n "$STATE/watch.lock" true 2>/dev/null && break; sleep 0.1; done
+DSVC=""
+python3 -c 'import json,sys,urllib.request; d={"t":"MESSAGE_CREATE","record":True,"d":{"id":"9001","channel_id":sys.argv[2],"content":"event_id: scan-1 missed while down @taskie","author":{"id":"222","username":"evt-scan","bot":True},"webhook_id":sys.argv[3],"attachments":[],"timestamp":"2026-12-07T00:00:00+00:00"}}; req=urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/stub/dispatch",data=json.dumps(d).encode(),headers={"Content-Type":"application/json"}); urllib.request.urlopen(req,timeout=5).read()' "$DPORT" "$SCAN_CH" "$SCAN_WID"
+W_BEFORE=$(w_wakes)
+w_restart
+w_wait "Event scan-1" "$WLOG" && dok "startup scan wakes a message missed while down" || dfail "startup scan wake" "wakes=$(w_wakes) before=$W_BEFORE log=$(tail -2 "$WLOG") svc=$(tail -3 "$DS/svc-webhook.log")"
+dcheck "startup scan advances the cursor past the missed message" "scan cursor" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" "$SCAN_WID" 9001 scan-1
+
+cat >"$DS/wdelete.json" <<'JSONEOF'
+[{"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-scan"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wdelete.json" >"$DS/wdelete.out" 2>"$DS/wdelete.err"
+dcheck "webhook endpoint delete answers pin the golden" "delete golden" "$DS/wgold.py" answers "$DS/wdelete.out" "$WGOLDEN" deleteAnswers
+dcheck "delete removes the test endpoint from the registry" "delete registry" "$DS/wgold.py" absent "$STATE/inbound-webhooks.json" 701
+dcheck "delete removes the scan endpoint from the registry" "delete registry scan" "$DS/wgold.py" absent "$STATE/inbound-webhooks.json" "$SCAN_WID"
+grep -q '"ev": "delete_webhook", "id": "701"' "$STUBLOG" && grep -q '"ev": "delete_channel", "id": "402"' "$STUBLOG" && dok "delete removes the webhook and its channel in the stub" || dfail "delete stub" "$(grep -E 'delete_webhook|delete_channel' "$STUBLOG" | tail -4)"
+python3 -c 'import json,sys,urllib.request; ch=json.load(urllib.request.urlopen("http://127.0.0.1:"+sys.argv[1]+"/api/v10/guilds/9/channels",timeout=5)); sys.exit(0 if any(c.get("name")=="Events" and c.get("type")==4 for c in ch) else 1)' "$DPORT" && dok "the Events category stays after endpoint delete" || dfail "Events category" "category gone after delete"
+[ "$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)" = "$OUTBOUND_BEFORE" ] && dok "inbound delete leaves the outbound webhooks file alone" || dfail "outbound after delete" "webhooks.json changed on inbound delete"
+[ ! -s "$MARKER" ] && dok "no payload mention ever fired a registry command" || dfail "marker stays empty" "marker=$(cat "$MARKER")"
 
 # --- one forwarder per state dir -------------------------------------------
 CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc2.log" 2>&1 &
