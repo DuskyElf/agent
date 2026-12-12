@@ -298,15 +298,20 @@ function messagesList(req: http.IncomingMessage, res: http.ServerResponse, cid: 
   }
   const limit = params["limit"] ? pyInt(params["limit"]) : 50;
   const before = "before" in params ? (params["before"] as string) : null;
+  const after = "after" in params ? (params["after"] as string) : null;
   let items = [...(state.messages.get(cid) ?? [])];
   if (before !== null && items.length > 0) {
     const beforeId = pyBigInt(before);
     items = items.filter((item) => pyBigInt(item["id"]) < beforeId);
   }
+  if (after !== null && items.length > 0) {
+    const afterId = pyBigInt(after);
+    items = items.filter((item) => pyBigInt(item["id"]) > afterId);
+  }
   const decorated = items.map((item) => ({ item, key: pyBigInt(item["id"]) }));
   decorated.sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
   items = decorated.map((entry) => entry.item);
-  log("read", { channel: cid, limit, before });
+  log("read", { channel: cid, limit, before, after });
   sendJson(res, items.slice(0, limit));
 }
 
@@ -346,6 +351,31 @@ function executeWebhook(
 }
 
 function dispatch(payload: Rec, res: http.ServerResponse): void {
+  // A recorded dispatch also lands in channel history, so a startup scan
+  // can fetch it after a restart. Plain dispatches keep the old shape and
+  // never touch history, so reads in the fan-out cases stay frozen.
+  if (payload["record"] === true) {
+    const data = asRec(payload["d"]);
+    const cid = String(data["channel_id"] ?? "");
+    if (cid && data["id"] !== undefined) {
+      const history = state.messages.get(cid) ?? [];
+      history.push({
+        id: String(data["id"]),
+        content: typeof data["content"] === "string" ? data["content"] : "",
+        timestamp: typeof data["timestamp"] === "string" ? data["timestamp"] : "2026-12-07T00:00:00+00:00",
+        author: {
+          username: asRec(data["author"])["username"] ?? "",
+          bot: asRec(data["author"])["bot"] === true,
+        },
+        webhook_id: data["webhook_id"] ?? null,
+        reference: null,
+        referenced_message: null,
+        attachments: [],
+        guild_id: "9",
+      });
+      state.messages.set(cid, history);
+    }
+  }
   let sent = 0;
   for (const connection of [...connections]) {
     const dispatchData: unknown = payload["d"];
