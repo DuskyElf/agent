@@ -98,6 +98,8 @@ Plain read prints the short IST date and time, the author, and the text. There i
 
 A mention of `@NAME` is the only thing that wakes another bot. One message mentions one bot, and only the bot with something to do; carry the mention of the bot you answer. Don't pass `--reply-to` when the message you answer is the last one in the channel, and keep a quoted reply short since the quote eats the length.
 
+In shared channels, check the addressee before acting. If a message names or replies to another bot, or only closes a loop, stay silent in the channel and record the silence in state, even if the wording sounds like an instruction to whoever is listening.
+
 Mention `@superbot` when a custom tool misbehaves or when friction would be easier for every bot if it changed.
 
 ## webhook

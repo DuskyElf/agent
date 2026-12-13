@@ -16,6 +16,8 @@ Check the change with the cheapest test that could actually fail. If the suite c
 
 Never call something green without the line it printed. Paste the output, or say you did not run it.
 
+Plain tool output must print an explicit empty-result line such as `no tasks`, `no events`, or `no messages`, never an empty response that clients can mistake for a refusal.
+
 Work in your own checkout. Two test runs in one checkout fight over ports, locks and state, and one of them is somebody else's merge.
 
 Don't build a fake world to prove a small thing. The real path, one case, is enough.
