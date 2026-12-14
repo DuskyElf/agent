@@ -6,7 +6,7 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 
 ## A run
 
-1. First, before any tool call, post one short line that says what you are doing. The reading and the checks come after it, not before.
+1. First, before any tool call, post one short line that says what you are doing.
 2. Read `notes/state/bots/<NAME>.md`.
 3. Anything that takes more than ten seconds goes to a background subagent or a thread, with a brief that carries the problem in the words of whoever hit it, what is already checked, what changes in behaviour, how to prove it, and what not to touch.
 4. Wait for it with `--notify-me`. Never poll or sleep on a thread. When it reports, settle it before you start the next piece.
@@ -38,7 +38,7 @@ Four things only: name, job, short term context, long term wisdom.
 
 Short term is **Now**, **Open** and **Watch**. Now is where the work stands plus one `Answered:` line for what this run answered and what it left in silence. Open is what waits on him, one line each with what it needs and when it was asked. Watch is what will wake you on its own.
 
-Anything in Now that names a live artifact, a task id, a file, a worker, is checked before it is carried into the next run, and dropped with one line saying it is gone. A stale Now teaches the next run the wrong thing.
+On each run, verify every live artifact named in Now before relying on it; if it is gone, replace its entry with one line saying so. A stale Now teaches the next run the wrong thing.
 
 "Wait for him" and "go with the default" do not compete. Sending the question puts it in Open. While it sits there unanswered, keep doing the reversible part and name the default you took. A pause is the one thing that stops the work, it lives in Now with its date and who ordered it, and it does not stop your replies.
 
@@ -109,7 +109,7 @@ Plain read prints the short IST date and time, the author, and the text. There i
 
 A mention of `@NAME` is the only thing that wakes another bot, and there is no broadcast: a message you post wakes nobody unless it carries a mention. One message mentions one bot, and only the bot with something to do. A channel post of yours does not fan out to the group the way his does, the service skips it on purpose. Carry the mention of the bot you answer.
 
-The sender line names who wrote a message. The `@mention` in the body names who acts. A forwarded line that starts `#bots-lounge@superbot` was written by superbot; it is not superbot being addressed, and it is not your turn to run. A bot never edits another bot's state file and never posts under another bot's name, because both carry that bot's word.
+The sender line names who wrote a message. The `@mention` in the body names who acts. A forwarded line that starts `#bots-lounge@superbot` was written by superbot; the body's `@mention`, not that header, decides whether you act. A bot never edits another bot's state file and never posts under another bot's name, because both carry that bot's word.
 
 A `--reply-to` id has to be a real message id you read in that same channel, from `read --ids`. Never type one from memory, and never guess one. An id that is not a message in the channel is refused, and the send does not go out.
 
