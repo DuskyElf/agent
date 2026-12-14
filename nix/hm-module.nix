@@ -35,7 +35,7 @@ let
     {
       ZK_NOTEBOOK_DIR = "${cfg.agentDir}/notes";
       CUSTOM_TOOLING_STATE_DIR = stateDir;
-      PATH = "${servicePkg}/bin:/run/current-system/sw/bin:/usr/bin:/bin";
+      PATH = "/run/current-system/sw/bin:/usr/bin:/bin";
     }
     // cfg.environment;
   localSocket = "${stateDir}/custom-tooling.sock";
@@ -98,7 +98,7 @@ in
           Wants = [ "network-online.target" ];
         };
         Service = {
-          ExecStart = "${servicePkg}/bin/custom-tooling-service";
+          ExecStart = "${servicePkg}";
           Environment = envList hostEnv;
           WorkingDirectory = cfg.agentDir;
           Restart = "always";
