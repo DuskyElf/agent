@@ -24,7 +24,7 @@ cat /proc/loadavg; free -m | sed -n 2p; df -h /mnt/agent-worktrees
 
 Stop and say so when any of these is true, and check again next turn instead of pushing through:
 
-- load1 above 4. This is a brake for a heavy wave and nothing else, so do not read it as a build detector. It is a quarter of 16 cores, the point where a laptop stops feeling like itself under your hands. Idle asus sits near 0.5 and the voxtype wave on 2026-12-09 hit 27. A clean hello rerun on 2026-12-10 peaked at 1.42, so a quiet load reading is not evidence that nothing is building.
+- load1 above 12. This is a brake for a heavy wave and nothing else, so do not read it as a build detector. DuskyElf raised this gate from 4 to 12 on 2026-12-14 and accepts load up to 12 while he uses the laptop. Idle asus sits near 0.5 and the voxtype wave on 2026-12-09 hit 27. A clean hello rerun on 2026-12-10 peaked at 1.42, so a quiet load reading is not evidence that nothing is building.
 - available memory below 4 GB. 32 GB total, and the tmpfs is memory, so this and the disk number are the same number seen twice.
 - `/mnt/agent-worktrees` with less than 12 GB free. One `target/` is 10 GB, so below 12 the next build has nowhere to put second one.
 
