@@ -171,6 +171,20 @@ async function channelRead(
   return answer;
 }
 
+/* The newest message before id + 1 is that message, when the id belongs to
+   this channel; the reply context route finds its target the same way. Only
+   the id is read: a message with no content renders with empty text. */
+const READ_LINE_ID = /^\[([0-9]+)\]/;
+
+async function replyTargetInChannel(handle: string, replyTo: string): Promise<boolean> {
+  const target = BigInt(replyTo);
+  const answer = await channelRead(handle, 1, (target + 1n).toString());
+  const lines = Array.isArray(answer.lines) ? answer.lines : [];
+  const first = lines.length > 0 ? String(lines[0]) : "";
+  const match = READ_LINE_ID.exec(first);
+  return match !== null && BigInt(match[1]!) === target;
+}
+
 async function channelReplyContext(handle: string, replyTo: string): Promise<[string, string]> {
   if (typeof handle !== "string" || !handle.trim()) {
     throw new Error("discord: channel needs an id");
@@ -178,12 +192,21 @@ async function channelReplyContext(handle: string, replyTo: string): Promise<[st
   const problem = replyProblem(replyTo);
   if (problem) throw new Error(problem);
   const [cid] = splitHandle(handle);
-  const answer = await exchange({ op: "reply.context", channel: cid, reply_to: replyTo.trim() });
+  const target = replyTo.trim();
+  const answer = await exchange({ op: "reply.context", channel: cid, reply_to: target });
   if (!answer.ok) throw new Error(refused(answer, "reply context"));
   if (typeof answer.text !== "string" || typeof answer.url !== "string") {
     throw new Error("discord: the reply context answer was malformed");
   }
-  return [answer.text, (answer.url as string).trim()];
+  const text = answer.text;
+  const url = (answer.url as string).trim();
+  /* Empty text means either a message with no content or one from another
+     channel, which this route answers alike: a dead jump link. Ask the
+     channel which of the two it is before quoting anything. */
+  if (text.trim() === "" && !(await replyTargetInChannel(handle, target))) {
+    throw new Error(`discord: reply_to ${target} is not a message in this channel`);
+  }
+  return [text, url];
 }
 
 /* Local checks, in the same words as the discord CLI. */
@@ -729,9 +752,10 @@ async function sendQuotedReply(
   let url = "";
   try {
     [source, url] = await channelReplyContext(handle, replyTo);
-  } catch {
-    source = "";
-    url = "";
+  } catch (error) {
+    // A refused context is a refusal: posting without the quote would send
+    // the answer with a dead link, or with no quote at all.
+    return refusal(backendError(error));
   }
   const [quoted, trimmed] = replyQuote(source, url, text);
   const warnings: string[] = [];

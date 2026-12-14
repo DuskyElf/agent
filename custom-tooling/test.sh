@@ -268,7 +268,8 @@ ct_expect "bot-cli send happy" bot-cli bots bot-manager send hello
 # send with --reply-to: webhooks cannot reply, so both fall back to a quote plus link.
 ct_expect "bot-cli send reply fallback" bot-cli bots bot-manager send hello --reply-to 999
 
-# Unreadable reply target: the link alone. Empty context: the reply unchanged.
+# Unreadable reply target: the link alone. An id that is no message in the
+# channel: refused, with nothing posted.
 ct_expect "bot-cli unreadable reply target" bot-cli bots bot-manager send hello --reply-to 111
 ct_expect "bot-cli empty reply context" bot-cli bots bot-manager send hello --reply-to 222
 

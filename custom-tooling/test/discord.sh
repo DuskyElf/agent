@@ -741,6 +741,36 @@ else
   dfail "bot-cli plain quoted fallback read" "code=$BOTCODE out=$BOTREAD2 err=$(cat "$DS/bot-err")"
 fi
 
+# A reply-to that names a message of another channel is refused: id 41 sits
+# in channel 102, and channel 100 answers the reply context with empty text
+# and a dead jump link. bot-cli must say so and post nothing.
+FOREIGN_POSTS=$(grep -c '"ev": "post"' "$STUBLOG" || true)
+BOTFOREIGN=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots bot-manager send \
+  "foreign reply target" --reply-to 41 2>"$DS/bot-err")
+BOTCODE=$?
+FOREIGN_AFTER=$(grep -c '"ev": "post"' "$STUBLOG" || true)
+if [ $BOTCODE -ne 0 ] &&
+  grep -q 'reply_to 41 is not a message in this channel' "$DS/bot-err" &&
+  [ -z "$BOTFOREIGN" ] && [ "$FOREIGN_POSTS" = "$FOREIGN_AFTER" ]; then
+  dok "bot-cli refuses a reply-to from another channel and posts nothing"
+else
+  dfail "bot-cli foreign reply-to" \
+    "code=$BOTCODE out=$BOTFOREIGN err=$(cat "$DS/bot-err") posts=$FOREIGN_POSTS then $FOREIGN_AFTER"
+fi
+
+# A reply-to that does resolve quotes as before: the target text, then its
+# jump link, then the answer.
+BOTQUOTE=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots bot-manager send \
+  "quoted reply answer" --reply-to 5 2>"$DS/bot-err")
+BOTCODE=$?
+if [ $BOTCODE -eq 0 ] &&
+  printf '%s' "$BOTQUOTE" | grep -Eq '^[0-9]+$' &&
+  grep -q '"content": "> hello there\\n^ https://discord.com/channels/9/100/5\\n\\nquoted reply answer"' "$STUBLOG"; then
+  dok "bot-cli quotes a reply-to inside the channel, link included"
+else
+  dfail "bot-cli reply quote" "code=$BOTCODE out=$BOTQUOTE err=$(cat "$DS/bot-err")"
+fi
+
 # --- inbound webhook endpoints: create, intercept, dedupe, burst, scan ----
 # A threads stub stands in for the bot threads. The service restarts on the
 # same discord state with the stub endpoint and short wake windows

@@ -287,6 +287,19 @@ function handle(request: unknown): JsonRecord {
     }
     const limit = Object.hasOwn(recordRequest, "limit") ? recordRequest["limit"] : 10;
     const before = recordRequest["before"] || "";
+    // bot-cli asks for the newest message before a reply target plus one to
+    // learn whether that target is in the channel. Channel 100 holds 111, a
+    // message with no text, and holds no 222.
+    if (pyStr(recordRequest["channel"]) === "100" && before === "112") {
+      return {
+        ok: true,
+        lines: ["[111] bots 2026-12-12T01:35:00.123456+00:00 (reply to none): "],
+        warnings: [],
+      };
+    }
+    if (pyStr(recordRequest["channel"]) === "100" && before === "223") {
+      return { ok: true, lines: [], warnings: [] };
+    }
     // Backend-shaped lines, as the real service composes them. The first
     // text carries the limit and cursor, so the goldens still prove both
     // reached the service. The second is a webhook reply fallback, quote

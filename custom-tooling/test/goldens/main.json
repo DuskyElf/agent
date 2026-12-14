@@ -90,9 +90,9 @@
   "out": ""
  },
  "main-bot-cli-empty-reply-context": {
-  "code": 0,
-  "err": "",
-  "out": "m-100-aaf4c61d-5"
+  "code": 1,
+  "err": "discord: reply_to 222 is not a message in this channel",
+  "out": ""
  },
  "main-bot-cli-empty-stdin-refused": {
   "code": 1,
