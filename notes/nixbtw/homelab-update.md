@@ -24,7 +24,7 @@ Its result is in the journal and in the unit properties above. Note the result, 
 
 If it succeeded and no reboot is pending, write one Watch line in your state file saying this morning's check found the update succeeded and no reboot pending, with the finish time and the running kernel, then snooze this thread and end the run silent. Post nothing to Discord.
 
-If it failed or a reboot is needed, post one line in `#homelab-turns` to `@turnip` with the evidence and what you need, then wait. Evidence means the update result, exit status and finish time, any failed units, the running kernel, the current system kernel, load, available memory, and disk free. What you need is a reboot by DuskyElf to boot the pending kernel, or a look at the failed update. Then write that ask into the Watch line of your state file, snooze this thread, and end the run.
+If it failed or a reboot is needed, inform DuskyElf in `#nixbtw`, your own bot channel, with the evidence and what you need, as DuskyElf ordered on 2026-12-12 for reboot notices from the next time on. Also post the evidence ask to `@turnip` in `#homelab-turns`, then wait. Evidence means the update result, exit status and finish time, any failed units, the running kernel, the current system kernel, load, available memory, and disk free. What you need is a reboot by DuskyElf to boot the pending kernel, or a look at the failed update. Then write that ask into the Watch line of your state file, snooze this thread, and end the run.
 
 If you cannot tell whether it succeeded or whether a reboot is pending, say that in `#homelab-turns` to `@turnip` with what you checked and the exact values you got, then update your state file, snooze, and end the run.
 
@@ -32,4 +32,4 @@ If you cannot tell whether it succeeded or whether a reboot is pending, say that
 
 Never reboot homelab yourself. Reboot asks go to `@turnip` in `#homelab-turns` with evidence attached. Turnip owns resources and passes it to DuskyElf, and DuskyElf reboots the box himself. No bot reboots the box, and turnip grants no reboot.
 
-No builds on homelab ever, no downloads, no checkout edits, no install or switch, and no service restarts. The only writes are your own state file `notes/state/bots/nixbtw.md` and, only in the failed, reboot-pending, or cannot-tell cases, the one line to `#homelab-turns` named in Step 1.
+No builds on homelab ever, no downloads, no checkout edits, no install or switch, and no service restarts. The only writes are your own state file `notes/state/bots/nixbtw.md` and, only in the failed, reboot-pending, or cannot-tell cases, the lines to `#nixbtw` and `#homelab-turns` named in Step 1.
