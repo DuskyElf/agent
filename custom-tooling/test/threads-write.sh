@@ -438,6 +438,7 @@ tw_check "threads schedule --json --wait" schedule AAA11111 brief.md 09:00 --jso
 tw_check "threads schedule absolute prompt" schedule AAA11111 "$TW_TMP/brief.md" 30m
 tw_check "threads schedule weekdays" schedule AAA11111 brief.md mon-fri@09:00
 tw_check "threads schedule once in the future" schedule AAA11111 brief.md 2027-01-01T09:00:00Z
+tw_check "threads schedule once with an offset" schedule AAA11111 brief.md 2027-01-01T16:50:00+05:30 --json
 tw_check "threads schedule settled thread" schedule SET00001 brief.md 09:00
 tw_check "threads schedule --project" schedule AAA11111 brief.md 09:00 --project "Test Project"
 tw_check "threads schedule bad project" schedule AAA11111 brief.md 09:00 --project Nope
