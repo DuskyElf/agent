@@ -1,5 +1,5 @@
-# Home-manager module for custom-tooling. The interface is four options:
-# enable, role, agentDir and environment.
+# Home-manager module for custom-tooling. The interface is five options:
+# enable, role, agentDir, environment and remoteHost.
 #
 # role host runs the one service. role compute runs no service. It installs
 # the client and an ssh tunnel unit that forwards the local socket to the
@@ -74,6 +74,12 @@ in
         socket dir on compute.
       '';
     };
+
+    remoteHost = lib.mkOption {
+      type = lib.types.str;
+      default = "homelab";
+      description = "SSH target for the compute tunnel unit. The default keeps the homelab alias.";
+    };
   };
 
   config = lib.mkMerge [
@@ -118,7 +124,7 @@ in
             "${pkgs.coreutils}/bin/mkdir -p ${stateDir}"
             "${pkgs.coreutils}/bin/rm -f ${localSocket}"
           ];
-          ExecStart = "${pkgs.openssh}/bin/ssh -N -o ExitOnForwardFailure=yes -L ${localSocket}:${remoteSocket} homelab";
+          ExecStart = "${pkgs.openssh}/bin/ssh -N -o ExitOnForwardFailure=yes -L ${localSocket}:${remoteSocket} ${cfg.remoteHost}";
           Environment = envList cfg.environment;
           Restart = "always";
           RestartSec = 5;
