@@ -1,4 +1,4 @@
-#!/home/duskyelf/.nix-profile/bin/node
+#!/usr/bin/env node
 // Human route to the custom-tooling service. Bots never use this; they call
 // the custom-tooling Pi tool instead. Same socket, same command shape.
 import fs from "node:fs";

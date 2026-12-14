@@ -44,6 +44,10 @@ keys.env
 id_rsa*
 id_ed25519*
 
+# tack lock, rewritten locally by tack update. pins.toml is tracked,
+# the lock it produces is not.
+.tack/pins.lock.json
+
 # Dev-only npm installs for custom-tooling. shell.nix provides node and npm,
 # npm ci fills this from the committed lockfile, and the nix service wrapper
 # copies the sources without it.
