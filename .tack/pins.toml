@@ -1,0 +1,10 @@
+# Dependency pins for this repo. pins.toml states intent and is tracked.
+# .tack/pins.lock.json names exact commits, stays out of git, and is
+# rewritten locally by `tack update`. `tack undo` rolls a local rewrite
+# back. nix/entry.nix reads the pin through `import ../.tack`.
+
+[shorturls]
+gh = "github:{path}"
+
+[inputs.nixpkgs]
+url = "gh:NixOS/nixpkgs/nixos-26.11"
