@@ -19,6 +19,7 @@
   runCommand,
   buildGoModule,
   writeShellScript,
+  writeShellScriptBin,
   nodejs_24,
   zk,
   playwright-driver,
@@ -104,7 +105,7 @@ in
   # The human client. It runs custom-tooling/bin/custom-tooling with the
   # pinned node, so the store copy never relies on the shebang in the tree
   # or on whichever node happens to be on PATH.
-  custom-tooling = writeShellScript "custom-tooling" ''
+  custom-tooling = writeShellScriptBin "custom-tooling" ''
     exec ${nodejs_24}/bin/node ${serviceSrc}/bin/custom-tooling "$@"
   '';
 }
