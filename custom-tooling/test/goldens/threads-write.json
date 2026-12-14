@@ -392,6 +392,11 @@
   "err": "",
   "out": "sent homelab/AAA11111\nt3-thread://homelab/thread:home:AAA11111"
  },
+ "tw-threads-schedule-once-with-an-offset": {
+  "code": 0,
+  "err": "",
+  "out": "{\n  \"threadId\": \"mcp:thread:home:AAA11111\",\n  \"projectId\": \"proj-home\",\n  \"taskArguments\": {\n    \"projectId\": \"proj-home\",\n    \"title\": \"brief\",\n    \"prompt\": \"Read `/tmp/threads-test/brief.md` and carry out what it says. It is the source of truth; read it before acting. The project root is `/tmp/threads-test`; T3 runs an unbound task in a worktree, which is the working directory. This is scheduled thread thread:home:AAA11111. After the prompt's work, call the custom-tooling tool with args [\\\"threads\\\", \\\"snooze\\\", \\\"thread:home:AAA11111\\\"] unless you need the user; if you do, call it with args [\\\"threads\\\", \\\"inbox\\\", \\\"thread:home:AAA11111\\\"] instead.\",\n    \"schedule\": {\n      \"type\": \"once\",\n      \"runAt\": \"2027-01-01T11:20:00Z\"\n    },\n    \"freshSession\": false,\n    \"bindToCurrentThread\": true,\n    \"enabled\": true,\n    \"scheduledTaskId\": \"scheduled-task:dddd4444\"\n  },\n  \"send\": {\n    \"threadId\": \"mcp:thread:home:AAA11111\",\n    \"runId\": \"run-2\",\n    \"link\": \"t3-thread://homelab/thread:home:AAA11111\"\n  }\n}"
+ },
  "tw-threads-schedule-prints-the-send": {
   "code": 0,
   "err": "",

@@ -2121,14 +2121,13 @@ function parseRunAt(text: string): string | null {
   const when = new Date(millis);
   if (Number.isNaN(when.getTime())) return null;
   const pad = (value: number): string => String(value).padStart(2, "0");
-  let zone = "Z";
-  const found = /(Z|[+-]\d{2}:\d{2})$/.exec(raw);
-  if (found && found[1] === "Z") zone = "+00:00";
-  else if (found) zone = found[1]!;
-  else zone = "+00:00";
+  // The components above are UTC, so the zone has to say UTC. Keeping the
+  // caller's offset here reads the UTC clock as local twice: a 16:50+05:30
+  // input came back as 11:20+05:30, five and a half hours early, and the
+  // guard below then called a future time past.
   return (
     `${when.getUTCFullYear()}-${pad(when.getUTCMonth() + 1)}-${pad(when.getUTCDate())}` +
-    `T${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())}:${pad(when.getUTCSeconds())}${zone}`
+    `T${pad(when.getUTCHours())}:${pad(when.getUTCMinutes())}:${pad(when.getUTCSeconds())}Z`
   );
 }
 
