@@ -89,6 +89,9 @@ class State {
   createdText = 0;
   createdHooks = 0;
   messageIds: unknown[];
+  appCommands: Rec[] = [];
+  createdAppCommands = 0;
+  interactionRateLimited = false;
   avatarBytes: Map<string, Buffer> = new Map();
   messages: Map<string, Rec[]> = new Map();
   files: Rec;
@@ -428,6 +431,10 @@ async function handleGet(req: http.IncomingMessage, res: http.ServerResponse): P
     sendJson(res, { ok: true, dropped });
     return;
   }
+  if (parts.length === 3 && parts[0] === "applications" && parts[2] === "commands") {
+    sendJson(res, state.appCommands);
+    return;
+  }
   if (parts.length === 3 && parts[0] === "guilds" && parts[2] === "channels") {
     sendJson(res, [...state.channels.values()]);
     return;
@@ -522,6 +529,61 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
     httpError(res, 404, "Unknown Stub Op");
     return;
   }
+  if (parts[0] === "applications" && parts.length === 3 && parts[2] === "commands") {
+    const payload = parseBodyJson(raw);
+    const command: Rec = {
+      id: String(5000 + state.createdAppCommands),
+      application_id: parts[1] as string,
+      name: payload["name"] ?? null,
+      description: payload["description"] ?? null,
+      type: payload["type"] ?? null,
+    };
+    state.createdAppCommands += 1;
+    state.appCommands.push(command);
+    log("create_app_command", {
+      id: command["id"],
+      name: command["name"],
+      description: command["description"],
+      type: command["type"],
+    });
+    sendJson(res, command, 201);
+    return;
+  }
+  if (parts[0] === "interactions" && parts.length === 4 && parts[3] === "callback") {
+    const payload = parseBodyJson(raw);
+    const data = asRec(payload["data"]);
+    if (state.world["interaction_429_once"] === true && !state.interactionRateLimited) {
+      state.interactionRateLimited = true;
+      log("interaction_callback", {
+        interaction: parts[1] as string,
+        type: payload["type"] ?? null,
+        content: data["content"] ?? null,
+        flags: data["flags"] ?? null,
+        status: 429,
+      });
+      const body = Buffer.from(
+        pyJsonDumps({ message: "You are being rate limited.", retry_after: 0.01, global: false }),
+        "utf-8",
+      );
+      res.writeHead(429, {
+        "Content-Type": "application/json",
+        "Content-Length": String(body.length),
+        "Retry-After": "0.25",
+        "X-RateLimit-Reset-After": "0.25",
+      });
+      res.end(body);
+      return;
+    }
+    log("interaction_callback", {
+      interaction: parts[1] as string,
+      type: payload["type"] ?? null,
+      content: data["content"] ?? null,
+      flags: data["flags"] ?? null,
+      status: 204,
+    });
+    httpEmpty(res, 204);
+    return;
+  }
   if (parts[0] === "guilds" && parts.length === 3 && parts[2] === "channels") {
     const payload = parseBodyJson(raw);
     // The same ids tooling/tests/test-discord-service.py hands out:
@@ -607,6 +669,17 @@ async function handlePatch(req: http.IncomingMessage, res: http.ServerResponse):
   log("req", { method: "PATCH", path });
   const raw = await readBody(req);
   const payload = parseBodyJson(raw);
+  if (parts[0] === "applications" && parts.length === 4 && parts[2] === "commands") {
+    const command = state.appCommands.find((item) => item["id"] === parts[3]);
+    if (command === undefined) {
+      httpError(res, 404, "Unknown Application Command", 10002);
+      return;
+    }
+    if ("description" in payload) command["description"] = payload["description"];
+    log("update_app_command", { id: command["id"], description: command["description"] ?? null });
+    sendJson(res, command);
+    return;
+  }
   if (parts[0] === "channels" && parts.length === 2) {
     const channel = state.channels.get(parts[1] as string);
     if (channel === undefined) {

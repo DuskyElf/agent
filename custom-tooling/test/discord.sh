@@ -195,6 +195,18 @@ def main():
         got = [line.rstrip("\n") for line in open(sys.argv[2], encoding="utf-8")]
         print(f"want={expected!r}\ngot={got!r}"[:900])
         return 0 if expected == got else 1
+    if what == "interaction":
+        matches = [record for record in records(sys.argv[2])
+                   if record.get("ev") == "interaction_callback"
+                   and record.get("interaction") == sys.argv[3]
+                   and record.get("status") == 204]
+        got = matches[-1].get("content") if matches else None
+        print(f"got={got!r} want={sys.argv[4]!r} type={matches[-1].get('type') if matches else None} flags={matches[-1].get('flags') if matches else None}")
+        tries = [record for record in records(sys.argv[2])
+                 if record.get("ev") == "interaction_callback"
+                 and record.get("interaction") == sys.argv[3]]
+        return 0 if got == sys.argv[4] and matches and matches[-1].get("type") == 4 \
+            and matches[-1].get("flags") == 64 else 1
     if what == "post":
         posts = [record for record in records(sys.argv[2]) if record.get("ev") == "post"]
         print(posts[:6])
@@ -436,6 +448,52 @@ PYEOF
 
 dseed
 
+# /context fixtures: a fake T3 store, a Pi session file and a models store,
+# all under the run dir. The active provider thread for thread-context-1
+# names the session file, whose last assistant message is the one counted.
+python3 - "$DS/t3.sqlite" "$DS/session.jsonl" "$DS/models-store.json" <<'PYEOF'
+import json
+import sqlite3
+import sys
+
+db_path, session_path, models_path = sys.argv[1:4]
+session_lines = [
+    {"type": "session", "version": 3, "id": "ctx-session-1",
+     "timestamp": "2026-12-07T00:00:00+00:00", "cwd": "/home/duskyelf/.pi/agent"},
+    {"type": "message", "id": "m1", "timestamp": "2026-12-07T00:00:00+00:00",
+     "message": {"role": "assistant", "provider": "opencode-go",
+                 "model": "muse-ember-1.1-free",
+                 "usage": {"input": 10, "output": 5, "totalTokens": 9000}}},
+    {"type": "message", "id": "m2", "timestamp": "2026-12-07T00:01:00+00:00",
+     "message": {"role": "assistant", "provider": "opencode-go",
+                 "model": "muse-ember-1.1-free",
+                 "usage": {"input": 100, "output": 20, "cacheRead": 40894,
+                           "totalTokens": 41014}}},
+]
+with open(session_path, "w", encoding="utf-8") as handle:
+    for line in session_lines:
+        handle.write(json.dumps(line) + "\n")
+provider_thread = "provider-thread:provider:pi:native-thread:ctx-1"
+payload = {"id": provider_thread, "driver": "pi", "appThreadId": "thread-context-1",
+           "nativeThreadRef": {"driver": "pi", "nativeId": session_path,
+                               "strength": "strong"}}
+db = sqlite3.connect(db_path)
+db.execute("CREATE TABLE orchestration_v2_projection_threads "
+           "(thread_id TEXT, active_provider_thread_id TEXT)")
+db.execute("CREATE TABLE orchestration_v2_projection_provider_threads "
+           "(provider_thread_id TEXT, payload_json TEXT)")
+db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)",
+           ("thread-context-1", provider_thread))
+db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)",
+           (provider_thread, json.dumps(payload)))
+db.commit()
+db.close()
+models = {"opencode-go": {"models": [
+    {"id": "muse-ember-1.1-free", "provider": "opencode-go",
+     "contextWindow": 1048576}]}}
+json.dump(models, open(models_path, "w", encoding="utf-8"))
+PYEOF
+
 node "$DSTUB" "$DPORT" "$WORLD" "$STUBLOG" >"$DS/stub.out" 2>&1 &
 DPID=$!
 sleep 0.6
@@ -451,6 +509,8 @@ export DISCORD_GUILD_ID="9"
 export CUSTOM_TOOLING_DISCORD=1
 export CUSTOM_TOOLING_DISCORD_API="http://127.0.0.1:$DPORT/api/v10"
 export CUSTOM_TOOLING_STATE_DIR="$DS/ct"
+export CUSTOM_TOOLING_T3_STATE="$DS/t3.sqlite"
+export CUSTOM_TOOLING_MODELS_STORE="$DS/models-store.json"
 
 node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc.log" 2>&1 &
 DSVC=$!
@@ -623,6 +683,81 @@ if awk -F'\t' '$1 == "100" && $2 == "42" && $4 == "987654" && $6 == "" && $7 == 
   dok "an unreadable wire reply keeps its id and carries no text"
 else
   dfail "unreadable wire reply env" "$(tail -3 "$MARKER")"
+fi
+
+# --- /context: registration, ephemeral answers, and no wake -----------------
+python3 - "$STATE/routes.json" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+routes_data = json.load(open(path, encoding="utf-8"))
+routes_data["bots"]["bots"]["thread_id"] = "thread-context-1"
+json.dump(routes_data, open(path, "w", encoding="utf-8"))
+PYEOF
+CTX_MARKER_BEFORE=$(wc -l <"$MARKER")
+for _ in $(seq 1 120); do
+  grep -q '"ev": "create_app_command"' "$STUBLOG" 2>/dev/null && break
+  sleep 0.1
+done
+if [ "$(grep -c '"ev": "create_app_command"' "$STUBLOG")" -eq 1 ] &&
+  grep -q '"name": "context"' "$STUBLOG"; then
+  dok "startup registers the global /context command once in the stub"
+else
+  dfail "context registration" "creates=$(grep -c 'create_app_command' "$STUBLOG" 2>/dev/null) log=$(grep 'app_command' "$STUBLOG" 2>/dev/null | head -3)"
+fi
+ctx_fire() {
+  python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"INTERACTION_CREATE\", \"d\": {\"id\": \"$1\", \"application_id\": \"900\", \"type\": 2, \"token\": \"stub-interaction-token\", \"channel_id\": \"$2\", \"guild_id\": \"9\", \"data\": {\"id\": \"5000\", \"name\": \"$3\", \"type\": 1}, \"member\": {\"user\": {\"id\": \"111\", \"username\": \"duskyelf\"}}}}"
+}
+ctx_wait() {
+  for _ in $(seq 1 120); do
+    grep -q "\"interaction\": \"$1\"" "$STUBLOG" 2>/dev/null &&
+      grep "\"interaction\": \"$1\"" "$STUBLOG" | grep -q '"status": 204' && return 0
+    sleep 0.1
+  done
+  return 1
+}
+ctx_fire ctx-100-1 100 context
+ctx_wait ctx-100-1 &&
+  dcheck "/context answers the bound bot usage ephemerally" "usage answer" \
+    "$CHECK" interaction "$STUBLOG" ctx-100-1 "bots: 41,014 tokens, 3.9% of 1,048,576 (muse-ember-1.1-free)" ||
+  dfail "/context bound bot answer" "no callback in stub log for ctx-100-1: $(grep 'interaction_callback' "$STUBLOG" 2>/dev/null | tail -2)"
+ctx_fire ctx-999-1 999 context
+ctx_wait ctx-999-1 &&
+  dcheck "/context with no bot bound says so ephemerally" "unbound answer" \
+    "$CHECK" interaction "$STUBLOG" ctx-999-1 "No bot is bound to this channel." ||
+  dfail "/context unbound answer" "no callback for ctx-999-1"
+ctx_fire ctx-55-1 55 context
+ctx_wait ctx-55-1 &&
+  dcheck "/context with no usage says so ephemerally" "no usage answer" \
+    "$CHECK" interaction "$STUBLOG" ctx-55-1 "Cannot find context usage for helper." ||
+  dfail "/context no usage answer" "no callback for ctx-55-1"
+ctx_fire ctx-102-1 102 context
+ctx_wait ctx-102-1 &&
+  dcheck "/context in a group channel says no single bot" "group answer" \
+    "$CHECK" interaction "$STUBLOG" ctx-102-1 "No single bot is bound to this channel." ||
+  dfail "/context group answer" "no callback for ctx-102-1"
+CTX_OTHER_BEFORE=$(grep -c 'interaction_callback' "$STUBLOG" || true)
+ctx_fire ctx-other-1 100 othercmd
+sleep 1
+if [ "$(grep -c 'interaction_callback' "$STUBLOG" || true)" -eq "$CTX_OTHER_BEFORE" ]; then
+  dok "an unknown slash command name draws no callback"
+else
+  dfail "unknown slash command" "a callback followed ctx-other-1"
+fi
+python3 "$DS/post.py" "$DPORT" /stub/world '{"interaction_429_once": true}'
+ctx_fire ctx-100-2 100 context
+ctx_wait ctx-100-2 &&
+  dcheck "/context retries a 429 callback on the header wait" "429 retry answer" \
+    "$CHECK" interaction "$STUBLOG" ctx-100-2 "bots: 41,014 tokens, 3.9% of 1,048,576 (muse-ember-1.1-free)" ||
+  dfail "/context 429 retry" "no successful callback for ctx-100-2: $(grep 'ctx-100-2' "$STUBLOG" 2>/dev/null | head -3)"
+grep '"interaction": "ctx-100-2"' "$STUBLOG" | grep -q '"status": 429' &&
+  dok "the rate limited callback attempt is visible in the stub" ||
+  dfail "context 429 attempt" "no 429 attempt logged for ctx-100-2"
+if [ "$(wc -l <"$MARKER")" -eq "$CTX_MARKER_BEFORE" ]; then
+  dok "/context runs no registry command and wakes no bot"
+else
+  dfail "/context wake" "marker grew from $CTX_MARKER_BEFORE to $(wc -l <"$MARKER")"
 fi
 
 dseed

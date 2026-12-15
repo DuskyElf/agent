@@ -224,11 +224,23 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** How long a 429 asks us to wait, in ms. The rate limit headers Discord
+ * sends on every response carry the wait: Retry-After is the seconds to
+ * wait before retrying, and X-RateLimit-Reset-After says the same for the
+ * bucket. Either header wins over the retry_after in the body, which says
+ * the same thing a third time. The wait is capped at a minute so a bogus
+ * header cannot park a request forever. */
 async function retryAfterMs(response: Response): Promise<number> {
+  const header =
+    response.headers.get("Retry-After") ?? response.headers.get("X-RateLimit-Reset-After");
+  const headerSeconds = header === null ? Number.NaN : Number(header);
+  if (Number.isFinite(headerSeconds) && headerSeconds > 0) {
+    return Math.min(headerSeconds * 1000, 60_000);
+  }
   try {
     const body = (await response.clone().json()) as Record<string, unknown>;
     const seconds = Number(body.retry_after);
-    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 5000);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 60_000);
   } catch {
     // No usable body; fall through to the default wait.
   }
@@ -354,6 +366,37 @@ export async function postWebhook(post: WebhookPost): Promise<string> {
   })) as Record<string, unknown> | null;
   const id = answer && answer.id;
   return id === undefined || id === null ? "" : String(id);
+}
+
+/* Interaction callbacks. A slash command arrives as an INTERACTION_CREATE
+ * gateway event; the answer is one callback POST. Type 4 is
+ * CHANNEL_MESSAGE_WITH_SOURCE, and flag 64 makes the answer ephemeral:
+ * only the user who ran the command sees it. The token in the path is the
+ * interaction's own, never the bot token, so the call is unauthenticated
+ * the way a webhook execute is. */
+
+export interface DiscordInteraction {
+  id: string;
+  token: string;
+  channelId: string;
+  guildId: string | null;
+  name: string;
+  type: number;
+  userId: string;
+}
+
+export async function respondInteraction(
+  interaction: DiscordInteraction,
+  content: string,
+): Promise<void> {
+  await rest(
+    "POST",
+    `/interactions/${encodeURIComponent(interaction.id)}/${encodeURIComponent(interaction.token)}/callback`,
+    {
+      body: { type: 4, data: { content, flags: 64 } },
+      unauthenticated: true,
+    },
+  );
 }
 
 /* Webhook avatars: a PNG, checked before any call and read back as base64. */
@@ -485,6 +528,8 @@ export interface GatewayHooks {
   /** READY landed: the connection is identified and listening. */
   onReady: () => void;
   onMessage: (message: DiscordMessage) => void;
+  /** INTERACTION_CREATE landed: a slash command was run somewhere. */
+  onInteraction?: (interaction: DiscordInteraction) => void;
   /** One stderr line, already prefixed by the caller. */
   log: (line: string) => void;
 }
@@ -529,6 +574,29 @@ function messageOf(payload: Record<string, unknown>): DiscordMessage | null {
     referencedText: referenced && typeof referenced.content === "string" ? referenced.content : null,
     attachments,
     timestamp: typeof payload.timestamp === "string" ? payload.timestamp : "",
+  };
+}
+
+/** One interaction as the service needs it, or null when the event lacks
+ * the id, token or channel a callback answer needs. */
+function interactionOf(payload: Record<string, unknown>): DiscordInteraction | null {
+  const id = payload.id === undefined || payload.id === null ? "" : String(payload.id);
+  const token = typeof payload.token === "string" ? payload.token : "";
+  const channelId =
+    payload.channel_id === undefined || payload.channel_id === null ? "" : String(payload.channel_id);
+  if (!id || !token || !channelId) return null;
+  const data = (payload.data ?? {}) as Record<string, unknown>;
+  const member = (payload.member ?? {}) as Record<string, unknown>;
+  const user = (payload.user ?? member.user ?? {}) as Record<string, unknown>;
+  return {
+    id,
+    token,
+    channelId,
+    guildId:
+      payload.guild_id === undefined || payload.guild_id === null ? null : String(payload.guild_id),
+    name: typeof data.name === "string" ? data.name : "",
+    type: typeof data.type === "number" ? data.type : 0,
+    userId: user.id === undefined || user.id === null ? "" : String(user.id),
   };
 }
 
@@ -864,6 +932,17 @@ export class Gateway {
       // Drop our own posts before the watcher sees them.
       if (ownUserId && message.author.id === ownUserId) return;
       this.hooks.onMessage(message);
+    }
+    if (name === "INTERACTION_CREATE" && data) {
+      const interaction = interactionOf(data);
+      if (!interaction) {
+        this.hooks.log(`discord: event without ids`);
+        return;
+      }
+      this.hooks.log(
+        `discord: event interaction=${interaction.id} name=${interaction.name} channel=${interaction.channelId}`,
+      );
+      this.hooks.onInteraction?.(interaction);
     }
   }
 
