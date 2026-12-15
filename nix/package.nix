@@ -1,9 +1,8 @@
-# The one definition of the custom-tooling packages. Both entries call this
+# The one definition of the custom-tooling packages. The entries call this
 # with their own pkgs: nix/entry.nix through the tack pin, flake.nix through
-# its plain nixpkgs input, tooling/build/default.nix through <nixpkgs>, and
-# nix/hm-module.nix through the consumer's home-manager pkgs. Call it with
-# pkgs.callPackage and read .custom-tooling-service and .custom-tooling off
-# the attrset.
+# its plain nixpkgs input, and nix/hm-module.nix through the consumer's
+# home-manager pkgs. Call it with pkgs.callPackage and read
+# .custom-tooling-service and .custom-tooling off the attrset.
 #
 # The service in custom-tooling/src/service.ts answers every route, and
 # agents reach it through the custom-tooling Pi tool, so there are no
