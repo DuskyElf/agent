@@ -88,7 +88,7 @@ Settle on evidence about the artifact, a merge commit that is in HEAD plus a cle
 
 A start that times out may still have made the thread. Run `threads ps` before you retry, and stop the duplicate rather than letting two workers do one job.
 
-A bot may schedule its own thread to wake itself, and it is underused: the wake is a word, not a brief, and the prompt file `notes/personal/schedules/<bot>/<word>.md` is self-contained and time-agnostic. Scheduling your own thread binds directly in a fresh session, and scheduling another thread still goes through the send path. `threads schedule --list` defaults to the current thread, shows next runs in IST with an IST label, and takes `--all` to widen to every thread. When no current thread reaches the call, it shows all rows under an `all scheduled tasks (current thread unknown)` header.
+A bot may schedule its own thread to wake itself, and it is underused: the wake is a word, not a brief, and the prompt file `notes/personal/schedules/<bot>/<word>.md` is self-contained and time-agnostic. Scheduling your own thread binds directly in a fresh session, and scheduling another thread still goes through the send path. `threads schedule --list` defaults to the current thread, shows next runs in IST with an IST label, and takes `--all` to widen to every thread. When no current thread reaches the call, it shows all rows under an `all scheduled tasks (current thread unknown)` header. After a threads schedule fix or a service rebuild, list schedules and verify each next run against local time before relying on it.
 
 A merge is its own thread and runs on the machine's heavy model (`--heavy`).
 
@@ -131,11 +131,11 @@ A webhook endpoint wakes your thread the way a schedule does, freshSession false
 
 ## asus
 
-Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, asked to `@turnip` in `asus-turns`, a read-only look does not. Read `notes/asus.md` first. It reboots under you without asking, so after any boot replay the file changes of whoever held a checkout.
+Asus is not yours to use: a build, a worktree, a kill or a reboot there needs a turn, asked to `@turnip` in `asus-turns`, a read-only look does not. Name the executor by bot or thread name in that ask. Read `notes/asus.md` first. It reboots under you without asking, so after any boot replay the file changes of whoever held a checkout.
 
 ## homelab
 
-Homelab heavy work needs a turn too, in `homelab-turns`: a build, a full suite, a wrapper rebuild, a service restart, a worktree or a kill there asks `@turnip` first, naming the project, the command and the caps, and waits for a go, a hold, or a go with a cap. One job per turn, one done or gave-up line back when it ends. A read-only look does not need a turn. Read `notes/homelab.md` first, and link it in any brief that hands homelab work to a thread.
+Homelab heavy work needs a turn too, in `homelab-turns`: a build, a full suite, a wrapper rebuild, a service restart, a worktree or a kill there asks `@turnip` first, naming the executor by bot or thread name, the project, the command, and the caps, and waits for a go, a hold, or a go with a cap. Where a grant or job sets a load gate, state it as binding on a fresh reading at executor start, not only at grant time. The executor gives up in one line without starting if that reading is over the gate. One job per turn, one done or gave-up line back when it ends. A read-only look does not need a turn. Read `notes/homelab.md` first, and link it in any brief that hands homelab work to a thread.
 
 ## Research
 
