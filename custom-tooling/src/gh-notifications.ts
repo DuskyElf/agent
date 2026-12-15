@@ -4,10 +4,14 @@
  * Every 15 minutes it reads GET /notifications, posts any new batch into
  * the evt-gitbot-github channel through the discord service backend the
  * way bot-cli posts, then wakes the gitbot thread with one pointer line.
- * Notification ids seen so far live in github-notifications.json in the
- * discord state dir, so a restart resumes dedupe instead of rewaking.
- * The first successful poll against a fresh state file only primes that
- * file and wakes nobody: the backlog is DuskyElf's to read on GitHub.
+ * Notification ids and their updated_at stamps seen so far live in
+ * github-notifications.json in the discord state dir, so a restart
+ * resumes dedupe instead of rewaking, and a new stamp on a seen id
+ * posts again. The first successful poll against a fresh state file
+ * only primes that file and wakes nobody: the backlog is DuskyElf's
+ * to read on GitHub. A carried-over id from the old bare-id format
+ * carries no stamp, so its first sight under this format baselines
+ * that stamp quietly instead of posting the backlog on deploy.
  *
  * Auth stays in gh's own store. Production spawns `gh api /notifications`
  * as a subprocess found on the service PATH; no token is read, stored,
@@ -66,8 +70,25 @@ function errText(error: unknown): string {
   return oneLine(error instanceof Error ? error.message : String(error)).slice(0, 200);
 }
 
-function trimSeen(ids: string[]): string[] {
-  return [...new Set(ids)].slice(-MAX_SEEN);
+interface SeenEntry {
+  id: string;
+  /** The updated_at stamp last posted or baselined for this id, or
+   * null for a carried-over bare id whose stamp is unknown yet. */
+  updatedAt: string | null;
+}
+
+function trimSeen(entries: SeenEntry[]): SeenEntry[] {
+  const byId = new Map<string, SeenEntry>();
+  for (const entry of entries) {
+    if (!entry.id) continue;
+    byId.delete(entry.id);
+    byId.set(entry.id, entry);
+  }
+  return [...byId.values()].slice(-MAX_SEEN);
+}
+
+function seenFromById(byId: Map<string, string | null>): SeenEntry[] {
+  return trimSeen([...byId.entries()].map(([id, updatedAt]) => ({ id, updatedAt })));
 }
 
 function stateFile(): string {
@@ -204,7 +225,7 @@ async function fetchNotifications(): Promise<NotificationItem[]> {
 
 interface SeenState {
   primed: boolean;
-  seen: string[];
+  seen: SeenEntry[];
 }
 
 function loadSeen(): SeenState {
@@ -219,15 +240,31 @@ function loadSeen(): SeenState {
   const entry = asRecord(raw);
   const list = entry?.seen;
   if (!Array.isArray(list)) return { primed: false, seen: [] };
-  const seen = list.filter((id): id is string => typeof id === "string" && id.trim().length > 0).map((id) => id.trim());
+  const seen: SeenEntry[] = [];
+  for (const item of list) {
+    if (typeof item === "string") {
+      // Old bare-id format. The stamp is unknown, so the first sight
+      // under the new format baselines it instead of posting.
+      const id = item.trim();
+      if (id) seen.push({ id, updatedAt: null });
+      continue;
+    }
+    const record = asRecord(item);
+    if (record === null) continue;
+    const id = strOf(record.id);
+    if (!id) continue;
+    const stamp = record.updated_at;
+    seen.push({ id, updatedAt: typeof stamp === "string" ? stamp.trim() : null });
+  }
   return { primed: true, seen: trimSeen(seen) };
 }
 
-function saveSeen(seen: string[]): void {
+function saveSeen(seen: SeenEntry[]): void {
   const file = stateFile();
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ seen: seen.slice(-MAX_SEEN) }, null, 1) + "\n", { mode: 0o600 });
+  const stored = seen.slice(-MAX_SEEN).map((entry) => ({ id: entry.id, updated_at: entry.updatedAt }));
+  fs.writeFileSync(tmp, JSON.stringify({ seen: stored }, null, 1) + "\n", { mode: 0o600 });
   fs.renameSync(tmp, file);
   try {
     fs.chmodSync(file, 0o600);
@@ -340,26 +377,41 @@ export function startGhNotificationsPoller(): { close: () => Promise<void> } | n
 
   const pollOnce = async (): Promise<void> => {
     const items = await fetchNotifications();
-    const seenSet = new Set(state.seen);
     if (!state.primed) {
-      state = { primed: true, seen: trimSeen(items.map((item) => item.id)) };
+      state = { primed: true, seen: trimSeen(items.map((item) => ({ id: item.id, updatedAt: item.updatedAt }))) };
       saveSeen(state.seen);
       log(`primed ${state.seen.length} notification(s) without waking`);
       noteSuccess();
       return;
     }
+    // Work on a copy keyed by id. Nothing below touches state until a
+    // batch is posted or a carried-over id baselines, so a failed post
+    // leaves the next poll facing the same fresh items.
+    const seenById = new Map<string, string | null>(state.seen.map((entry) => [entry.id, entry.updatedAt]));
+    let baselined = false;
     const fresh: NotificationItem[] = [];
     const freshIds = new Set<string>();
     for (const item of items) {
-      if (seenSet.has(item.id) || freshIds.has(item.id)) continue;
+      if (freshIds.has(item.id)) continue;
+      if (seenById.has(item.id)) {
+        const seenStamp = seenById.get(item.id) ?? null;
+        if (seenStamp === null) {
+          // Carried-over bare id: record this stamp as the baseline
+          // quietly. Posting here would wake gitbot for the whole
+          // backlog the old format already triaged.
+          seenById.set(item.id, item.updatedAt);
+          baselined = true;
+          continue;
+        }
+        if (seenStamp === item.updatedAt) continue;
+      }
+      // Unseen id, or a seen id whose stamp moved. Post it.
       freshIds.add(item.id);
       fresh.push(item);
     }
     if (fresh.length === 0) {
-      const union = [...state.seen, ...items.map((item) => item.id).filter((id) => !seenSet.has(id))];
-      const trimmed = trimSeen(union);
-      if (trimmed.length !== state.seen.length || trimmed.some((id, index) => id !== state.seen[index])) {
-        state = { primed: true, seen: trimmed };
+      if (baselined) {
+        state = { primed: true, seen: seenFromById(seenById) };
         saveSeen(state.seen);
       }
       noteSuccess();
@@ -368,10 +420,16 @@ export function startGhNotificationsPoller(): { close: () => Promise<void> } | n
     const channelId = await eventChannelId();
     const batch = batchText(fresh);
     const messageId = await postBatch(channelId, batch.text);
-    // The shown batch is in the channel now. Mark only those ids seen
-    // before waking, so a failed wake never reposts the same batch on
-    // the next poll, and items past the message cap still post later.
-    state = { primed: true, seen: trimSeen([...state.seen, ...batch.shown.map((item) => item.id)]) };
+    // The shown batch is in the channel now. Mark only those items
+    // seen, with their stamps, before waking, so a failed wake never
+    // reposts the same batch on the next poll, and items past the
+    // message cap still post later with their stamps. Baselined
+    // carried-over stamps ride along in the same save.
+    for (const item of batch.shown) {
+      seenById.delete(item.id);
+      seenById.set(item.id, item.updatedAt);
+    }
+    state = { primed: true, seen: seenFromById(seenById) };
     saveSeen(state.seen);
     await sendToBotThread(BOT, wakeLine(channelId, messageId, batch.shown));
     log(`posted ${batch.shown.length} new notification(s) to #${ENDPOINT_NAME}${messageId ? ` message ${messageId}` : ""} and woke ${BOT}`);

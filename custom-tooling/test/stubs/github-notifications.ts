@@ -6,9 +6,12 @@
  * GET /notifications answers in the GitHub API shape. The mode file
  * (rewritten by the suite before each phase) holds one token:
  *
- *   one    one item, id 1001
- *   two    two items, newest first: id 1002, then id 1001
- *   fail   HTTP 500, the poller failure path
+ *   one          one item, id 1001
+ *   two          two items, newest first: id 1002, then id 1001
+ *   two-updated  id 1002 again with a later updated_at, then id 1001
+ *   many         five fresh ids 2001 to 2005, then id 1002 again with
+ *                a later updated_at, all with long titles
+ *   fail         HTTP 500, the poller failure path
  *
  * Anything else answers 404. Prints the chosen port as its first line,
  * then serves until killed. The poller reaches it through
@@ -43,6 +46,40 @@ const FRESH = {
   },
 };
 
+const UPDATED = {
+  ...FRESH,
+  updated_at: "2026-12-15T12:00:00Z",
+  subject: { ...FRESH.subject, title: "Stub updated mention title" },
+};
+
+const MANY = [
+  ...Array.from({ length: 5 }, (_, index) => {
+    const n = 2001 + index;
+    return {
+      id: String(n),
+      unread: true,
+      reason: "mention",
+      updated_at: "2026-12-15T13:00:00Z",
+      repository: { full_name: "pingdotgg/t3code" },
+      subject: {
+        title: `Stub many ${n} ${"x".repeat(220)}`,
+        url: `https://api.github.com/repos/pingdotgg/t3code/issues/${n}`,
+      },
+    };
+  }),
+  {
+    id: "1002",
+    unread: true,
+    reason: "mention",
+    updated_at: "2026-12-15T13:00:00Z",
+    repository: { full_name: "pingdotgg/t3code" },
+    subject: {
+      title: `Stub many 1002 ${"x".repeat(220)}`,
+      url: "https://api.github.com/repos/pingdotgg/t3code/issues/42",
+    },
+  },
+];
+
 const MODE_FILE = process.argv[3] ?? "";
 
 function mode(): string {
@@ -73,6 +110,8 @@ const server = http.createServer((req, res) => {
     const current = mode();
     if (current === "fail") sendJson(res, 500, { message: "stub notifications are down" });
     else if (current === "two") sendJson(res, 200, [FRESH, PRIMED]);
+    else if (current === "two-updated") sendJson(res, 200, [UPDATED, PRIMED]);
+    else if (current === "many") sendJson(res, 200, MANY);
     else sendJson(res, 200, [PRIMED]);
   });
 });

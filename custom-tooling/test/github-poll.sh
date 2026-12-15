@@ -7,7 +7,10 @@
 # recording the gitbot wake. The sequence is one poll story: the first
 # poll primes dedupe quietly, a new item posts one batch and wakes
 # gitbot once, repeat polls stay quiet, dedupe survives a service
-# restart, and a failing endpoint logs once per streak without waking.
+# restart, a failing endpoint logs once per streak without waking, the
+# same id with a new updated_at posts again while the same stamp stays
+# quiet, items past the message cap post on the next poll, and an
+# old-format bare-id seen file migrates its stamps with no wake.
 # No network, no gh, no credentials: the stub endpoint replaces gh and
 # the threads bearer is fake.
 #
@@ -146,6 +149,76 @@ else
   fi
   sleep 1
   [ "$(ghp_wakes)" = "1" ] && [ "$(ghp_posts)" = "1" ] && pass "github-poll recovery wakes nobody" || fail "github-poll recovery wakes nobody" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+
+  # Same id with a new updated_at posts and wakes again, carrying the
+  # new stamp. The primed id in the same payload stays silent.
+  printf 'two-updated\n' >"$GHP_DIR/nmode"
+  if ghp_wait_for 100 '[ "$(ghp_wakes)" = "2" ]'; then
+    pass "github-poll same id with new updated_at wakes once"
+  else
+    fail "github-poll same id with new updated_at wakes once" "wakes=$(ghp_wakes) log: $(cat "$TMP/service.log" 2>/dev/null)"
+  fi
+  sleep 1
+  [ "$(ghp_wakes)" = "2" ] && [ "$(ghp_posts)" = "2" ] && pass "github-poll updated batch posts once" || fail "github-poll updated batch posts once" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+  POST_LINE=$(grep '"op": "send"' "$GHP_DLOG" | tail -1)
+  if [[ "$POST_LINE" == *"1002"* && "$POST_LINE" == *"2026-12-15T12:00:00Z"* && "$POST_LINE" == *"Stub updated mention title"* ]]; then
+    pass "github-poll updated batch carries the new stamp"
+  else
+    fail "github-poll updated batch carries the new stamp" "post=[$POST_LINE]"
+  fi
+
+  # Same id and same updated_at stays silent on repeat polls.
+  sleep 2
+  [ "$(ghp_wakes)" = "2" ] && [ "$(ghp_posts)" = "2" ] && pass "github-poll same id and same updated_at wakes nobody" || fail "github-poll same id and same updated_at wakes nobody" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+
+  # Items past the message cap stay unseen and post on the next poll:
+  # the first many batch holds 2001 and not the stamp-updated 1002,
+  # the next holds 1002 with its new stamp, so an updated seen id past
+  # the cap keeps its old stamp until its batch actually posts.
+  printf 'many\n' >"$GHP_DIR/nmode"
+  if ghp_wait_for 100 '[ "$(ghp_wakes)" = "4" ]'; then
+    pass "github-poll items past cap post on next poll"
+  else
+    fail "github-poll items past cap post on next poll" "posts=$(ghp_posts) wakes=$(ghp_wakes) log: $(cat "$TMP/service.log" 2>/dev/null)"
+  fi
+  sleep 1
+  [ "$(ghp_wakes)" = "4" ] && [ "$(ghp_posts)" = "4" ] && pass "github-poll cap batches post once each" || fail "github-poll cap batches post once each" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+  FIRST_MANY=$(grep '"op": "send"' "$GHP_DLOG" | sed -n '3p')
+  SECOND_MANY=$(grep '"op": "send"' "$GHP_DLOG" | sed -n '4p')
+  if [[ "$FIRST_MANY" == *"2001"* && "$FIRST_MANY" != *"1002"* && "$SECOND_MANY" == *"1002"* && "$SECOND_MANY" == *"2026-12-15T13:00:00Z"* ]]; then
+    pass "github-poll cap keeps later items unseen for the next poll"
+  else
+    fail "github-poll cap keeps later items unseen for the next poll" "first=[$FIRST_MANY] second=[$SECOND_MANY]"
+  fi
+  sleep 2
+  [ "$(ghp_wakes)" = "4" ] && [ "$(ghp_posts)" = "4" ] && pass "github-poll cap items stay seen with their stamp" || fail "github-poll cap items stay seen with their stamp" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+
+  # Old-format migration: a bare-id seen file baselines its stamps
+  # silently on first sight under the new format, persists them, and
+  # a later updated_at on a migrated id posts again. The failing mode
+  # parks the old service so it cannot overwrite the seeded file
+  # between the write and the restart.
+  printf 'fail\n' >"$GHP_DIR/nmode"
+  sleep 2
+  printf '{"seen": ["1001", "1002"]}\n' >"$GHP_DISC/github-notifications.json"
+  restart_service
+  wait_for_sock || fail "github-poll migration restart" "no socket after restart"
+  printf 'two\n' >"$GHP_DIR/nmode"
+  if ghp_wait_for 100 'grep -qF "\"updated_at\": \"2026-12-15T11:30:00Z\"" "$GHP_DISC/github-notifications.json"'; then
+    pass "github-poll old-format seen migrates stamps to disk"
+  else
+    fail "github-poll old-format seen migrates stamps to disk" "state: $(cat "$GHP_DISC/github-notifications.json" 2>/dev/null) log: $(cat "$TMP/service.log" 2>/dev/null)"
+  fi
+  sleep 2
+  [ "$(ghp_wakes)" = "4" ] && [ "$(ghp_posts)" = "4" ] && pass "github-poll old-format seen migrates with no wake" || fail "github-poll old-format seen migrates with no wake" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
+  printf 'two-updated\n' >"$GHP_DIR/nmode"
+  if ghp_wait_for 100 '[ "$(ghp_wakes)" = "5" ]'; then
+    pass "github-poll migrated id with later updated_at posts"
+  else
+    fail "github-poll migrated id with later updated_at posts" "posts=$(ghp_posts) wakes=$(ghp_wakes) log: $(cat "$TMP/service.log" 2>/dev/null)"
+  fi
+  sleep 1
+  [ "$(ghp_wakes)" = "5" ] && [ "$(ghp_posts)" = "5" ] && pass "github-poll migrated update posts once" || fail "github-poll migrated update posts once" "posts=$(ghp_posts) wakes=$(ghp_wakes)"
 fi
 
 for pid in "$GHP_PID_D" "$GHP_PID_T" "$GHP_PID_N"; do
