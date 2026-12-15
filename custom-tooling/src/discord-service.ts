@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -21,6 +22,8 @@ import {
   readWebhookAvatar,
   rest,
   stateDir,
+  respondInteraction,
+  type DiscordInteraction,
   type DiscordMessage,
   type RestFile,
 } from "./discord-api.ts";
@@ -199,6 +202,7 @@ interface BotConfig {
   project: string;
   title: string;
   idle_seconds: number;
+  thread_id?: string;
 }
 
 interface Routes {
@@ -253,7 +257,7 @@ function loadRoutes(file = routesPath()): Routes {
       if (typeof entry.title !== "string" || !entry.title.trim()) continue;
       let idle = pyInt(entry.idle_seconds === undefined ? IDLE_DEFAULT_SECONDS : entry.idle_seconds);
       if (idle === null || idle <= 0) idle = IDLE_DEFAULT_SECONDS;
-      bots[name.trim()] = {
+      const bot: BotConfig = {
         display_name:
           typeof entry.display_name === "string" && entry.display_name.trim()
             ? entry.display_name
@@ -262,6 +266,10 @@ function loadRoutes(file = routesPath()): Routes {
         title: entry.title.trim(),
         idle_seconds: idle,
       };
+      if (typeof entry.thread_id === "string" && entry.thread_id.trim()) {
+        bot.thread_id = entry.thread_id.trim();
+      }
+      bots[name.trim()] = bot;
     }
   }
   return { channels, bots };
@@ -1754,6 +1762,244 @@ function logFanout(
   log(`${LOG_PREFIX}: message ${oneLine(parts.join(" "))}`);
 }
 
+/* The /context slash command. It answers in the service process alone:
+ * no message is posted, no registry command runs, and no bot thread is
+ * woken, so asking costs no context. The bound bot for the channel comes
+ * from routes.json, its thread id leads to the T3 store, and the store's
+ * active provider thread names the bot's Pi session file. The last
+ * assistant message in that file carries the token total, and
+ * models-store.json carries the model's context window. Every step that
+ * cannot be found is answered as such, in one ephemeral line. */
+
+function t3StatePath(): string {
+  return (process.env.CUSTOM_TOOLING_T3_STATE || "").trim() ||
+    path.join(os.homedir(), ".t3", "userdata", "statev2.sqlite");
+}
+
+function modelsStorePath(): string {
+  return (process.env.CUSTOM_TOOLING_MODELS_STORE || "").trim() ||
+    path.join(os.homedir(), ".pi", "agent", "models-store.json");
+}
+
+/** The Pi session file for one T3 thread, or null. The mapping is two
+ * rows: orchestration_v2_projection_threads carries the active provider
+ * thread id for the thread, and that provider thread's payload names the
+ * session file at nativeThreadRef.nativeId. The active row matters, one
+ * thread holds many provider threads over its life. The store is opened
+ * read-only; a missing store or row is null, never a refusal. */
+function sessionFileForThread(threadId: string): string | null {
+  let db: DatabaseSync | null = null;
+  try {
+    db = new DatabaseSync(t3StatePath(), { readOnly: true });
+    const row = db
+      .prepare(
+        `SELECT pt.payload_json AS payload_json
+         FROM orchestration_v2_projection_threads AS t
+         JOIN orchestration_v2_projection_provider_threads AS pt
+           ON pt.provider_thread_id = t.active_provider_thread_id
+         WHERE t.thread_id = ?`,
+      )
+      .get(threadId) as Record<string, unknown> | undefined;
+    if (!row || typeof row.payload_json !== "string") return null;
+    const payload = JSON.parse(row.payload_json) as Record<string, unknown>;
+    const ref = payload.nativeThreadRef as Record<string, unknown> | null;
+    const nativeId = ref && typeof ref.nativeId === "string" ? ref.nativeId.trim() : "";
+    if (!nativeId || !path.isAbsolute(nativeId)) return null;
+    return nativeId;
+  } catch {
+    return null;
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+interface SessionUsage {
+  totalTokens: number;
+  model: string;
+  provider: string;
+}
+
+/** The last assistant usage in one Pi session file, or null. Reads grow
+ * from the tail: the last assistant message sits at the end of a settled
+ * session, and growing backwards keeps a long session a small read. */
+function lastUsageInSession(file: string): SessionUsage | null {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    let chunk = 256 * 1024;
+    for (;;) {
+      const start = Math.max(0, size - chunk);
+      const buffer = Buffer.alloc(size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      const lines = buffer.toString("utf-8").split("\n");
+      for (let at = lines.length - 1; at >= 0; at -= 1) {
+        const line = lines[at]!;
+        if (!line.trim()) continue;
+        let entry: Record<string, unknown>;
+        try {
+          entry = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        if (entry.type !== "message") continue;
+        const message = entry.message as Record<string, unknown> | null;
+        if (!message || message.role !== "assistant") continue;
+        const usage = message.usage as Record<string, unknown> | null;
+        const total = usage ? usage.totalTokens : undefined;
+        if (typeof total !== "number" || !Number.isFinite(total) || total < 0) continue;
+        return {
+          totalTokens: total,
+          model: typeof message.model === "string" ? message.model : "",
+          provider: typeof message.provider === "string" ? message.provider : "",
+        };
+      }
+      if (start === 0 || chunk >= size) return null;
+      chunk = Math.min(size, chunk * 4);
+    }
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // Already closed.
+    }
+  }
+}
+
+/** The context window for one model from models-store.json, or null. The
+ * store groups models by provider; an entry without a provider field
+ * matches on the model id alone. */
+function contextWindowFor(provider: string, model: string): number | null {
+  if (!model) return null;
+  const raw = readJsonFile(modelsStorePath());
+  if (raw === null || typeof raw !== "object") return null;
+  const groups: unknown[] = [];
+  const queue: unknown[] = [raw];
+  while (queue.length > 0) {
+    const node = queue.shift();
+    if (Array.isArray(node)) {
+      if (node.some((item) => item !== null && typeof item === "object" && "contextWindow" in item)) {
+        groups.push(...node);
+      } else {
+        queue.push(...node);
+      }
+    } else if (node !== null && typeof node === "object") {
+      queue.push(...Object.values(node as Record<string, unknown>));
+    }
+  }
+  for (const item of groups) {
+    const entry = item as Record<string, unknown>;
+    if (entry.id !== model) continue;
+    if (typeof entry.provider === "string" && provider && entry.provider !== provider) continue;
+    const window = entry.contextWindow;
+    if (typeof window === "number" && Number.isFinite(window) && window > 0) return window;
+  }
+  return null;
+}
+
+function grouped(value: number): string {
+  return Math.round(value).toLocaleString("en-US");
+}
+
+/** The one-line /context answer for one channel. */
+function contextAnswer(channelId: string): string {
+  const routes = loadRoutes();
+  const entry = routes.channels[String(channelId)];
+  const bots = entry ? channelBots(routes, String(channelId)) : [];
+  if (bots.length === 0) return "No bot is bound to this channel.";
+  if (entry.kind !== "bot" || bots.length !== 1) return "No single bot is bound to this channel.";
+  const bot = bots[0]!;
+  const threadId = routes.bots[bot]?.thread_id;
+  const usage =
+    threadId !== undefined
+      ? (() => {
+          const file = sessionFileForThread(threadId);
+          return file ? lastUsageInSession(file) : null;
+        })()
+      : null;
+  if (usage === null) return `Cannot find context usage for ${bot}.`;
+  const window = contextWindowFor(usage.provider, usage.model);
+  const total = grouped(usage.totalTokens);
+  if (window === null) {
+    return usage.model
+      ? `${bot}: ${total} tokens, context window unknown for ${usage.model}.`
+      : `${bot}: ${total} tokens, context window unknown.`;
+  }
+  const percent = ((usage.totalTokens / window) * 100).toFixed(1);
+  const model = usage.model ? ` (${usage.model})` : "";
+  return `${bot}: ${total} tokens, ${percent}% of ${grouped(window)}${model}`;
+}
+
+/** Answer one /context interaction ephemerally. Anything else is ignored:
+ * no reply at all, so an unknown command name never draws an error. The
+ * reply goes through one callback POST; a failure there logs one line. */
+async function handleInteraction(interaction: DiscordInteraction): Promise<void> {
+  if (interaction.name !== "context") return;
+  let content: string;
+  try {
+    content = contextAnswer(interaction.channelId);
+  } catch {
+    content = "Cannot find context usage for this channel.";
+  }
+  try {
+    await respondInteraction(interaction, content);
+  } catch (error) {
+    log(`${LOG_PREFIX}: /context answer failed: ${oneLine(detailOf(error))}`.slice(0, 300));
+  }
+}
+
+let contextRegistrationRunning = false;
+
+/** Register the global /context command, once. Lists the application's
+ * commands first: the same command with the same description is left
+ * alone, a drifted description is patched, and a missing command is
+ * created. A restart therefore costs one list call and no create. Any
+ * failure logs one line; the gateway keeps running without the command. */
+async function registerContextCommand(): Promise<void> {
+  if (contextRegistrationRunning) return;
+  contextRegistrationRunning = true;
+  try {
+    const me = (await rest("GET", "/users/@me")) as Record<string, unknown> | null;
+    const appId = me && me.id !== undefined && me.id !== null ? String(me.id) : "";
+    if (!isDigits(appId)) {
+      log(`${LOG_PREFIX}: /context registration skipped, no application id`);
+      return;
+    }
+    const body = {
+      name: "context",
+      description: "Show the bound bot's current context usage",
+      type: 1,
+    };
+    const listed = await rest("GET", `/applications/${encodeURIComponent(appId)}/commands`);
+    const commands = Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [];
+    const found = commands.find((item) => item.name === "context" && item.type === 1);
+    if (!found) {
+      await rest("POST", `/applications/${encodeURIComponent(appId)}/commands`, { body });
+      log(`${LOG_PREFIX}: registered the /context command`);
+    } else if (found.description !== body.description) {
+      const commandId = found.id === undefined || found.id === null ? "" : String(found.id);
+      await rest("PATCH", `/applications/${encodeURIComponent(appId)}/commands/${encodeURIComponent(commandId)}`, {
+        body: { description: body.description },
+      });
+      log(`${LOG_PREFIX}: updated the /context command description`);
+    }
+  } catch (error) {
+    log(`${LOG_PREFIX}: /context registration failed: ${oneLine(detailOf(error))}`.slice(0, 300));
+  } finally {
+    contextRegistrationRunning = false;
+  }
+}
+
 /* The ipc ops: one JSON object in, one JSON object out, exactly the ops the
  * thin clients send. */
 
@@ -2298,6 +2544,7 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
       const current = new Gateway({
         onReady: () => {
           log(`${LOG_PREFIX}: listens to guilds`);
+          void registerContextCommand();
           void scanInboundOnStartup().catch((error) => {
             log(`${LOG_PREFIX}: webhook startup scan failed: ${oneLine(detailOf(error))}`.slice(0, 300));
           });
@@ -2319,6 +2566,11 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
             };
             await runFor(snapshot, message.channelId, userInt);
           })().catch((error) => {
+            log(`${LOG_PREFIX}: ${oneLine(detailOf(error))}`.slice(0, 200));
+          });
+        },
+        onInteraction: (interaction: DiscordInteraction) => {
+          void handleInteraction(interaction).catch((error) => {
             log(`${LOG_PREFIX}: ${oneLine(detailOf(error))}`.slice(0, 200));
           });
         },
