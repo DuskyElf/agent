@@ -1121,6 +1121,16 @@ function webhookUrl(botName: string, channel?: string): string {
   if (channel !== undefined) {
     const url = state.channels[String(channel)]?.[botName];
     if (url) return url;
+    // An inbound webhook evt channel has no entry in webhooks.json, since
+    // creating the endpoint leaves that file alone. The endpoint webhook
+    // is the webhook in that channel, so its url is the channel-specific
+    // one for posting there through the bound bot. This sits ahead of the
+    // env and legacy name fallbacks below, which carry no channel and
+    // could name a webhook that posts into a different channel.
+    const inbound = Object.values(loadInboundWebhooks()).find(
+      (entry) => entry.channel_id === String(channel) && entry.bot === botName,
+    );
+    if (inbound?.url) return inbound.url;
   }
   const env = process.env[webhookEnvKey(botName)] || "";
   if (env) return env;
@@ -1142,7 +1152,19 @@ async function routeSend(
   files: string[],
 ): Promise<SendAnswer> {
   const routes = loadRoutes();
-  const names = channelBots(routes, String(channel));
+  let names = channelBots(routes, String(channel));
+  if (names.length === 0) {
+    // Inbound webhook evt channels live only in the inbound registry,
+    // never in routes.json. When routes give no names, fall back to the
+    // endpoint bot bound to this channel, the same read-only union
+    // channelsAnswer makes for reads. routes.json stays untouched, and
+    // deleting the endpoint drops the registry entry, so a deleted
+    // endpoint refuses here again.
+    const bound = Object.values(loadInboundWebhooks())
+      .filter((entry) => entry.channel_id === String(channel))
+      .map((entry) => entry.bot);
+    names = [...new Set(bound)];
+  }
   if (names.length === 0) return { ok: false, error: `discord: channel ${channel} not configured` };
   let chosen: string;
   if (bot) {

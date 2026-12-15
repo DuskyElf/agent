@@ -1105,6 +1105,41 @@ else
   dfail "evt channel in routes.json" "routes.json gained an evt-scan entry"
 fi
 
+# A backend send op to an inbound-only evt channel posts through the
+# bound bot, with no bot argument or with the bound bot named. The evt
+# channel is in no routes.json entry, so this pins the send-side union
+# with the read-side one above: the post goes out on the endpoint
+# webhook in that channel, under the bound bot display name.
+cat >"$DS/wevtsend.json" <<'JSONEOF'
+[{"op": "send", "text": "backend post to the evt channel", "files": [], "channel": "402"}, {"op": "send", "text": "backend post as the bound bot", "files": [], "channel": "402", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wevtsend.json" >"$DS/wevtsend.out" 2>"$DS/wevtsend.err"
+if python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["answers"]; sys.exit(0 if len(a)==2 and all(x.get("ok") is True for x in a) else 1)' "$DS/wevtsend.out" &&
+  grep -qF '"ev": "post", "hook": "701", "channel": "402", "content": "backend post to the evt channel", "username": "bots"' "$STUBLOG" &&
+  grep -qF '"ev": "post", "hook": "701", "channel": "402", "content": "backend post as the bound bot", "username": "bots"' "$STUBLOG"; then
+  dok "backend send posts to an inbound-only evt channel as the bound bot"
+else
+  dfail "backend send to evt channel" "out=$(cat "$DS/wevtsend.out" 2>/dev/null) err=$(cat "$DS/wevtsend.err" 2>/dev/null) posts=$(grep '"ev": "post"' "$STUBLOG" | tail -3)"
+fi
+cat >"$DS/wevtwrong.json" <<'JSONEOF'
+[{"op": "send", "text": "backend post as a wrong bot", "files": [], "channel": "402", "bot": "taskie"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wevtwrong.json" >"$DS/wevtwrong.out" 2>"$DS/wevtwrong.err"
+if python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["answers"]; w=json.loads(sys.argv[2]); sys.exit(0 if a==w else 1)' "$DS/wevtwrong.out" '[{"ok": false, "error": "discord: channel 402 not configured"}]'; then
+  dok "backend send to an evt channel with a wrong bot still refuses"
+else
+  dfail "backend send to evt channel with wrong bot" "out=$(cat "$DS/wevtwrong.out" 2>/dev/null)"
+fi
+cat >"$DS/wevtunknown.json" <<'JSONEOF'
+[{"op": "send", "text": "backend post to nowhere", "files": [], "channel": "999", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wevtunknown.json" >"$DS/wevtunknown.out" 2>"$DS/wevtunknown.err"
+if python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["answers"]; w=json.loads(sys.argv[2]); sys.exit(0 if a==w else 1)' "$DS/wevtunknown.out" '[{"ok": false, "error": "discord: channel 999 not configured"}]'; then
+  dok "backend send to an unknown channel still refuses"
+else
+  dfail "backend send to unknown channel" "out=$(cat "$DS/wevtunknown.out" 2>/dev/null)"
+fi
+
 cat >"$DS/wdelete.json" <<'JSONEOF'
 [{"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-scan"}]
 JSONEOF
@@ -1117,6 +1152,18 @@ grep -q '"ev": "delete_webhook", "id": "701"' "$STUBLOG" && grep -q '"ev": "dele
 python3 -c 'import json,sys,urllib.request; ch=json.load(urllib.request.urlopen("http://127.0.0.1:"+sys.argv[1]+"/api/v10/guilds/9/channels",timeout=5)); sys.exit(0 if any(c.get("name")=="Events" and c.get("type")==4 for c in ch) else 1)' "$DPORT" && dok "the Events category stays after endpoint delete" || dfail "Events category" "category gone after delete"
 [ "$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)" = "$OUTBOUND_BEFORE" ] && dok "inbound delete leaves the outbound webhooks file alone" || dfail "outbound after delete" "webhooks.json changed on inbound delete"
 [ ! -s "$MARKER" ] && dok "no payload mention ever fired a registry command" || dfail "marker stays empty" "marker=$(cat "$MARKER")"
+
+# Deleting the endpoint dropped its registry entry, so the send-side
+# union has nothing left to bind and the same send refuses again.
+cat >"$DS/wevtgone.json" <<'JSONEOF'
+[{"op": "send", "text": "backend post after delete", "files": [], "channel": "402", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wevtgone.json" >"$DS/wevtgone.out" 2>"$DS/wevtgone.err"
+if python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["answers"]; w=json.loads(sys.argv[2]); sys.exit(0 if a==w else 1)' "$DS/wevtgone.out" '[{"ok": false, "error": "discord: channel 402 not configured"}]'; then
+  dok "backend send to a deleted evt endpoint refuses again"
+else
+  dfail "backend send to deleted evt endpoint" "out=$(cat "$DS/wevtgone.out" 2>/dev/null)"
+fi
 
 # --- one forwarder per state dir -------------------------------------------
 CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc2.log" 2>&1 &
