@@ -367,6 +367,27 @@ fanout = [
     {"id": "44", "channel": "100", "content": "@bots done just chatting",
      "author_id": 222, "author_name": "bots", "author_bot": True,
      "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # A stored registration shape: done and title with the short ref
+    # instead of the mcp: id and the t3-thread link. This one must wake
+    # the bot too, until registrations holding it have fired once.
+    {"id": "45", "channel": "100", "content": "@bots done notify wake live probe homelab/3e101394 completed probe done",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # Near miss: a ref shaped token on a machine that does not exist is
+    # not a completion post either.
+    {"id": "46", "channel": "100", "content": "@bots done notify wake live probe foo/3e101394 completed probe done",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # The current --notify-bot shape: the bot name, then the short ref
+    # straight away, then the status and the snippet.
+    {"id": "47", "channel": "100", "content": "@bots homelab/3e101394 completed probe done",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # Near miss for the current shape: a ref shaped token as the second
+    # token on a machine that does not exist is not a completion post.
+    {"id": "48", "channel": "100", "content": "@bots foo/3e101394 completed probe done",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
 ]
 
 world = {

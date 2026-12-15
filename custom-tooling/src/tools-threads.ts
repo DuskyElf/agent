@@ -2306,7 +2306,13 @@ function botNotifyChannel(botRaw: string): string {
 function botNotifyCommand(botRaw: string, target: string, channel: string): string {
   const bot = botRaw.trim();
   const client = shlexQuote(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "custom-tooling"));
-  const text = `"@${bot} done $THREAD_TITLE $THREAD_ID $THREAD_STATUS $THREAD_LINK $(head -c 160 | tr '\\n' ' ')"`;
+  // The post carries the short ref, machine/short id, from the target when
+  // it names a machine. A bare target takes the machine from THREAD_MACHINE,
+  // which the notify daemon sets from the thread's own machine at run time.
+  // The short part comes from short(), the same rule label() uses.
+  const [machine, rest] = splitThreadRef(target);
+  const ref = `${machine ?? "$THREAD_MACHINE"}/${short(rest)}`;
+  const text = `"@${bot} ${ref} $THREAD_STATUS $(head -c 160 | tr '\\n' ' ')"`;
   const post = `${client} bot-cli ${bot} ${channel} send ${text}`;
   const fail = `${client} threads send ${shlexQuote(target)} ${shlexQuote(`notify post failed for ${bot}, see the service log`)}`;
   return `${post} || ${fail}`;

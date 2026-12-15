@@ -28,6 +28,7 @@ import {
   type RestFile,
 } from "./discord-api.ts";
 import { runRegisteredBotsNotify, sendToBotThread } from "./tools-bots.ts";
+import { THREAD_MACHINES } from "./thread-refs.ts";
 
 /**
  * The Discord service: the gateway connection, the webhook posting, channel and
@@ -646,23 +647,42 @@ function mentionCommand(
   return [null, null];
 }
 
+/** True for the short ref token botNotifyCommand now builds, machine
+ * plus the 8 character short id. A tail under 8 characters can carry one
+ * colon segment, from short() on an id with a run ordinal tail. */
+function isShortThreadRef(token: string): boolean {
+  const at = token.indexOf("/");
+  if (at <= 0) return false;
+  if (!(THREAD_MACHINES as readonly string[]).includes(token.slice(0, at))) return false;
+  const refTail = token.slice(at + 1);
+  return refTail.length >= 4 && refTail.length <= 8 && /^[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+)?$/.test(refTail);
+}
+
 /** True when text is the post botNotifyCommand in tools-threads.ts builds
- * for a finished thread. The shape is "@<bot> done <title> <thread id>
- * <status> <link> <snippet>". The post is authored by the bot it names,
- * so the self mention skip in runFor would eat the wake it exists to
- * deliver. The title is free text, so the recognisable part is the
- * anchor at the start plus an mcp: thread id token. When a t3-thread://
- * link sits in the two tokens after the id, it must name the same thread
- * by carrying the id tail. Status and link can both be empty in the
- * generated text, so their absence does not disqualify an id. Keep this
- * in step with botNotifyCommand. */
+ * for a finished thread. The shape is "@<bot> <short ref> <status>
+ * <snippet>". Stored registrations still run the two earlier shapes,
+ * "@<bot> done <title> <short ref> <status> <snippet>" and "@<bot> done
+ * <title> <mcp: id> <status> <t3-thread link> <snippet>", until they
+ * fire once, so both still count here. The post is authored by the bot
+ * it names, so the self mention skip in runFor would eat the wake it
+ * exists to deliver. The bound stays the same. The first token must
+ * name the author bot, and a thread ref token must follow at once in
+ * the new shape or after the title in the earlier shapes. An ordinary
+ * self mention, and a done post with no ref, still skip. When a
+ * t3-thread:// link sits in the two tokens after an old mcp: id, it
+ * must name the same thread by carrying the id tail. Status, and the
+ * old link, can both be empty in the generated text, so their absence
+ * does not disqualify an id. Keep this in step with botNotifyCommand. */
 function isBotNotifyPost(text: string, own: string): boolean {
   const tokens = (text || "").split(/\s+/).filter(Boolean);
-  if (tokens.length < 3) return false;
+  if (tokens.length < 2) return false;
   if (casefold(tokens[0]!) !== `@${casefold(own.trim())}`) return false;
+  if (isShortThreadRef(tokens[1]!)) return true;
   if (tokens[1] !== "done") return false;
+  if (tokens.length < 3) return false;
   for (let index = 2; index < tokens.length; index++) {
     const id = tokens[index]!;
+    if (isShortThreadRef(id)) return true;
     if (!/^mcp:[^\s:]+(?::[^\s:]+)+$/.test(id)) continue;
     const tail = id.slice(id.lastIndexOf(":") + 1);
     if (tail.length < 4) continue;

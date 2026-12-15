@@ -450,7 +450,7 @@ nstart_ts
 : >"$NT/disc-stub.log"
 nts threads notify-me RUN00001 --notify-bot bots >/dev/null 2>&1
 nworld botnotify
-if nwait_until "grep -q '@bots done' '$NT/disc-stub.log'"; then
+if nwait_until "grep -q '@bots homelab/RUN00001' '$NT/disc-stub.log'"; then
   pass "bot notify posts a mention in the bot channel"
 else
   fail "bot notify posts a mention in the bot channel" "stub log: $(cat "$NT/disc-stub.log" 2>/dev/null) daemon: $(tail -15 "$NT/ts-run.log")"
@@ -463,11 +463,11 @@ for line in open(sys.argv[1]):
         req = json.loads(line)
     except Exception:
         continue
-    if req.get("op") == "send" and "@bots done" in str(req.get("text", "")):
+    if req.get("op") == "send" and "@bots homelab/RUN00001" in str(req.get("text", "")):
         texts.append(req["text"])
 text = texts[-1] if texts else ""
 print(text[:200])
-sys.exit(0 if text and "RUN00001" in text and "x" * 200 not in text and len(text) < 320 else 1)
+sys.exit(0 if text and text.startswith("@bots homelab/RUN00001 completed") and "t3-thread://" not in text and "mcp:" not in text and "x" * 200 not in text and len(text) < 320 else 1)
 PYEOF
 nwait_until "[ \"\$(nregs '$NTSDIR')\" = 0 ]"
 [ "$(nregs "$NTSDIR")" = "0" ] && pass "bot notify registration is gone after firing" || fail "bot notify registration is gone after firing" "registry $(nregs "$NTSDIR")"

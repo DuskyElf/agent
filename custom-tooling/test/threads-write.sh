@@ -405,7 +405,7 @@ import json, sys
 lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
 cmd = lines[-1].get("command", "") if lines else ""
 print(cmd[:240])
-sys.exit(0 if "bot-cli superbot superbot send" in cmd and "@superbot done $THREAD_TITLE" in cmd and "notify post failed for superbot" in cmd else 1)
+sys.exit(0 if "bot-cli superbot superbot send" in cmd and "@superbot homelab/AAA11111 $THREAD_STATUS" in cmd and "$THREAD_TITLE" not in cmd and "$THREAD_ID" not in cmd and "$THREAD_LINK" not in cmd and "notify post failed for superbot" in cmd else 1)
 PYEOF
 tw_check "threads notify-me --notify-bot register" notify-me homelab/AAA11111 --notify-bot superbot
 tw_check "threads notify-me --notify-bot unknown bot" notify-me homelab/AAA11111 --notify-bot nosuchbot

@@ -8,7 +8,11 @@
   "discord: service: message channel=102 msg=36 ran=none skipped=channel command (user group post)",
   "discord: service: message channel=102 msg=37 ran=mention:taskie skipped=channel command (user group post)",
   "discord: service: message channel=100 msg=38 ran=mention:bots skipped=channel command (bot post)",
-  "discord: service: message channel=100 msg=44 ran=none skipped=channel command (bot post); self mention bots"
+  "discord: service: message channel=100 msg=44 ran=none skipped=channel command (bot post); self mention bots",
+  "discord: service: message channel=100 msg=45 ran=mention:bots skipped=channel command (bot post)",
+  "discord: service: message channel=100 msg=46 ran=none skipped=channel command (bot post); self mention bots",
+  "discord: service: message channel=100 msg=47 ran=mention:bots skipped=channel command (bot post)",
+  "discord: service: message channel=100 msg=48 ran=none skipped=channel command (bot post); self mention bots"
  ],
  "fanoutRuns": [
   [
@@ -46,6 +50,24 @@
    "bots",
    "",
    "@bots done voxtype remove uwuify mcp:launch:390caf30e4e5b08502a9b63fbe8b57eb553e463c451f7847172f8f25b57091d1 completed t3-thread://asus/launch:390caf30e4e5b08502a9b63fbe8b57eb553e463c451f7847172f8f25b57091d1 final snippet here"
+  ],
+  [
+   "100",
+   "45",
+   "bots",
+   "none",
+   "bots",
+   "",
+   "@bots done notify wake live probe homelab/3e101394 completed probe done"
+  ],
+  [
+   "100",
+   "47",
+   "bots",
+   "none",
+   "bots",
+   "",
+   "@bots homelab/3e101394 completed probe done"
   ]
  ],
  "opsAnswers": [
