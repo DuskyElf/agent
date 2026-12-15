@@ -20,6 +20,7 @@
   writeShellScript,
   writeShellScriptBin,
   nodejs_24,
+  gh,
   zk,
   playwright-driver,
   librsvg,
@@ -77,7 +78,7 @@ let
 in
 {
   # The service itself: node, the sources, and every dependency the routes
-  # need. `zk`, `gwscli` and `avatar` live on PATH here, so a route that
+  # need. `zk`, `gwscli`, `gh` and `avatar` live on PATH here, so a route that
   # shells out to one finds it without the unit naming a store path. The
   # fetch browser path loads playwright-core from the driver store path
   # named below.
@@ -87,6 +88,7 @@ in
         nodejs_24
         gwscliBin
         avatarCli
+        gh
         zk
         librsvg
         coreutils

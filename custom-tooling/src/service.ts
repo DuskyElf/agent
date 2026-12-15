@@ -23,6 +23,7 @@ import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 import { fetchTool } from "./tools-fetch.ts";
 import { webhookTool } from "./tools-webhook.ts";
 import { startTelegramListener, telegramTool } from "./tools-telegram.ts";
+import { startGhNotificationsPoller } from "./gh-notifications.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -428,6 +429,10 @@ export function serve(): net.Server {
       },
       (error: unknown) => log(`telegram: ${error instanceof Error ? error.message : String(error)}`),
     );
+    // The GitHub notifications poller posts new batches into the evt
+    // channel and wakes gitbot. CUSTOM_TOOLING_GH_POLL=0 turns it off.
+    const ghPoller = startGhNotificationsPoller();
+    if (ghPoller) shutdownHooks.push(ghPoller.close);
     // The completion daemon is the second half of this service: one process
     // owns the tool socket and the watcher's socket, so a bot's tools and its
     // pending notification share one lifetime. It declines to bind where

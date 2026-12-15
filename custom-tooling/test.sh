@@ -51,6 +51,11 @@ trap cleanup EXIT
 
 TMP=$(mktemp -d)
 export CUSTOM_TOOLING_STATE_DIR="$TMP/state"
+# The GitHub notifications poller defaults on in the live service. Suites
+# run it only where a case turns it on against a stub endpoint, so the
+# harness keeps it off and unpointed for every other suite.
+export CUSTOM_TOOLING_GH_POLL=0
+unset CUSTOM_TOOLING_GH_NOTIFICATIONS_URL CUSTOM_TOOLING_GH_POLL_INTERVAL_MS
 export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:PORT_PLACEHOLDER/tavily-ok"
 SOCK="$TMP/state/custom-tooling.sock"
 
