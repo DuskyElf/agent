@@ -378,6 +378,43 @@ function saveInboundWebhooks(data: InboundRegistry, file = inboundWebhooksPath()
   writeFileAtomic(file, pyJson(data), 0o600);
 }
 
+/* The inbound URL is a live credential. It lives in the registry for the
+ * service alone, and in this secrets file for DuskyElf to read himself.
+ * No answer, log line, or tool reply ever carries it. The override dir is
+ * the test seam, the way DISCORD_STATE relocates service state. */
+function inboundSecretFile(bot: string, endpoint: string): string {
+  const dir = (process.env.WEBHOOK_SECRETS_DIR || "").trim();
+  const base = dir
+    ? dir.startsWith("~/")
+      ? path.join(os.homedir(), dir.slice(2))
+      : dir
+    : path.join(os.homedir(), ".pi", "user", "webhooks");
+  return path.join(base, `${slugify(bot)}-${slugify(endpoint)}.url`);
+}
+
+function inboundSecretPath(bot: string, endpoint: string): string {
+  return `~/.pi/user/webhooks/${slugify(bot)}-${slugify(endpoint)}.url`;
+}
+
+function saveInboundSecret(entry: InboundWebhook): void {
+  const file = inboundSecretFile(entry.bot, entry.name);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(file, `${entry.url}\n`, { mode: 0o600 });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // The write mode stands.
+  }
+}
+
+function deleteInboundSecret(bot: string, endpoint: string): void {
+  try {
+    fs.rmSync(inboundSecretFile(bot, endpoint), { force: true });
+  } catch {
+    // A failed cleanup cannot undelete the endpoint.
+  }
+}
+
 function wakeFileFor(bot: string, name: string): string {
   return `notes/personal/schedules/${bot}/${name}.md`;
 }
@@ -908,6 +945,16 @@ async function provisionCreateInboundWebhook(
     wake_times: [],
     channel_name: endpoint,
   };
+  try {
+    saveInboundSecret(entry);
+  } catch {
+    try {
+      await provisionDeleteChannel(channelId);
+    } catch {
+      // The channel delete is cleanup for a failed create; the create error stands.
+    }
+    throw new DiscordFailed("discord: could not store the webhook secret");
+  }
   const registry = loadInboundWebhooks();
   registry[hook.id] = entry;
   saveInboundWebhooks(registry);
@@ -930,6 +977,7 @@ async function provisionDeleteInboundWebhook(name: unknown): Promise<InboundWebh
   const kept = loadInboundWebhooks();
   delete kept[entry.webhook_id];
   saveInboundWebhooks(kept);
+  deleteInboundSecret(entry.bot, entry.name);
   return entry;
 }
 
@@ -2279,8 +2327,8 @@ async function answerDeleteWebhook(request: Record<string, unknown>): Promise<An
   return { ok: true };
 }
 
-/* The create answer carries the URL once, for handoff to DuskyElf only.
- * It is never logged, and no later op returns it again. */
+/* The create answer carries the secret path, never the URL. The URL is
+ * stored by the provision step and reaches no caller, log, or chat. */
 async function answerCreateInboundWebhook(request: Record<string, unknown>): Promise<Answer> {
   const name = request.name;
   const bot = request.bot;
@@ -2300,7 +2348,7 @@ async function answerCreateInboundWebhook(request: Record<string, unknown>): Pro
     name: entry.name,
     bot: entry.bot,
     wake_file: entry.wake_file,
-    url: entry.url,
+    secret_path: inboundSecretPath(entry.bot, entry.name),
   };
 }
 

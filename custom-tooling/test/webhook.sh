@@ -7,7 +7,7 @@
 # caller thread ids to bots, and each case carries its caller thread id in
 # the client process only, the way the Pi extension forwards it. Every case
 # freezes code, stdout and stderr in goldens/webhook-route.json; the create
-# URL appears in exactly one golden and in no other case.
+# secret path appears there, and the URL itself in no case at all.
 #
 # Sourced from custom-tooling/test.sh, which owns pass/fail, TMP and
 # restart_service. This suite kills the stub it starts at its own end.
@@ -79,9 +79,9 @@ else
   wroute_call "create no caller no bot" "" create repo
   wroute_call "create for another bot refused" "$WROUTE_BOTS_THREAD" create repo --bot taskie
 
-  wroute_call "create prints url once" "$WROUTE_BOTS_THREAD" create repo
+  wroute_call "create stores secret no url" "$WROUTE_BOTS_THREAD" create repo
   URL_COUNT=$(printf '%s\n%s\n' "$OUT" "$ERR" | grep -o 'https://discord.com/api/webhooks/' | wc -l)
-  [ "$CODE" -eq 0 ] && [ "$URL_COUNT" = "1" ] && pass "create url appears exactly once" || fail "create url appears exactly once" "code=$CODE count=$URL_COUNT"
+  [ "$CODE" -eq 0 ] && [ "$URL_COUNT" = "0" ] && pass "create prints no url" || fail "create prints no url" "code=$CODE count=$URL_COUNT"
 
   mkdir -p "$WROUTE_CWD/notes/personal/schedules/bots"
   printf '# brief\n' >"$WROUTE_CWD/notes/personal/schedules/bots/evt-bots-brief.md"

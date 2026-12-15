@@ -7,9 +7,10 @@
  * endpoint under the Events category, named evt-<bot>-<name>, with a
  * thread per event handled inside the discord service.
  *
- * The webhook URL is a live credential. Create is the only verb that
- * prints it, exactly once, for handoff to DuskyElf only. There is no url
- * command, and list never carries a URL or a token part.
+ * The webhook URL is a live credential. The discord service stores it
+ * under ~/.pi/user/webhooks/ with mode 600 for DuskyElf to read himself.
+ * No verb ever prints it to a caller or a chat. There is no url command,
+ * and list never carries a URL or a token part.
  *
  * Speaks the discord service socket over $DISCORD_STATE/ipc.sock, the way
  * bot-cli and bots reach their provision ops.
@@ -67,7 +68,7 @@ function helpFor(verb: Verb, wide: number): string {
   if (verb === "create") {
     return helpScreen(
       `${PROG} create`,
-      "create a webhook endpoint for a bot and print its url once, for DuskyElf only",
+      "create a webhook endpoint for a bot and store its url as a secret, never printed",
       ["[--bot BOT]"],
       ["NAME"],
       [["NAME", "the short endpoint name; the channel is evt-<bot>-<name>"]],
@@ -108,7 +109,7 @@ function helpFor(verb: Verb, wide: number): string {
 
 function mainHelp(wide: number): string {
   const rows = [
-    ["create NAME [--bot BOT]", "create an endpoint and print the url once"],
+    ["create NAME [--bot BOT]", "create an endpoint and store its url as a secret"],
     ["list [--json]", "list endpoints with channel refs and times"],
     ["delete NAME [--bot BOT]", "delete an endpoint and its channel"],
   ] as const;
@@ -292,8 +293,8 @@ async function commandCreate(
   } catch (error) {
     return backendRefusal(error);
   }
-  const url = answer.url;
-  if (typeof url !== "string" || !url.trim()) {
+  const secretPath = answer.secret_path;
+  if (typeof secretPath !== "string" || !secretPath.trim()) {
     return refusal(`${PROG}: the backend answer was malformed`);
   }
   const storedName = typeof answer.name === "string" && answer.name.trim() ? answer.name.trim() : endpoint;
@@ -303,8 +304,8 @@ async function commandCreate(
       : wakeFileFor(bot, storedName);
   const lines = [
     `created ${storedName} for ${bot} in #${storedName}`,
-    `url: ${url.trim()}`,
-    "hand this url to DuskyElf only. store it nowhere.",
+    `secret stored at ${secretPath.trim()}`,
+    "the url is never printed here. DuskyElf retrieves it himself.",
   ];
   const reply: ToolReply = { ok: true, text: lines.join("\n"), exitCode: 0 };
   if (!wakeFileExists(wakeFile, cwd)) {

@@ -164,7 +164,7 @@ function inboundProvision(request: JsonRecord): JsonRecord {
       name,
       bot,
       wake_file: entry["wake_file"],
-      url: `https://discord.com/api/webhooks/${id}/tok-${id}`,
+      secret_path: `~/.pi/user/webhooks/${bot}-${name}.url`,
     };
   }
   if (op === "provision.list_inbound_webhooks") {

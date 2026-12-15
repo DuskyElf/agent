@@ -985,7 +985,7 @@ w_restart() {
   kill "$DSVC" 2>/dev/null
   for _ in $(seq 1 50); do flock -n "$STATE/watch.lock" true 2>/dev/null && break; sleep 0.1; done
   DSVC=""
-  HOME="$WHOME" T3_MCP_URL="http://127.0.0.1:$WPORT" T3_MCP_BEARER_TOKEN="stub-wake" DISCORD_WEBHOOK_COALESCE_MS=1500 DISCORD_WEBHOOK_RATE_PER_MINUTE=3 node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc-webhook.log" 2>&1 &
+  HOME="$WHOME" WEBHOOK_SECRETS_DIR="$DS/webhook-secrets" T3_MCP_URL="http://127.0.0.1:$WPORT" T3_MCP_BEARER_TOKEN="stub-wake" DISCORD_WEBHOOK_COALESCE_MS=1500 DISCORD_WEBHOOK_RATE_PER_MINUTE=3 node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc-webhook.log" 2>&1 &
   DSVC=$!
   for _ in $(seq 1 120); do grep -q "listens to guilds" "$DS/svc-webhook.log" 2>/dev/null && break; sleep 0.1; done
   sleep 0.3
@@ -1001,6 +1001,9 @@ node "$IPCC" "$STATE/ipc.sock" "$DS/wcreate.json" >"$DS/wcreate.out" 2>"$DS/wcre
 dcheck "webhook endpoint create answers pin the golden" "create golden" "$DS/wgold.py" answers "$DS/wcreate.out" "$WGOLDEN" createAnswers
 dcheck "inbound registry holds the endpoint beside webhooks.json" "registry" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" 701
 [ "$(stat -c %a "$STATE/inbound-webhooks.json")" = "600" ] && dok "inbound registry is 0600" || dfail "inbound registry mode" "got $(stat -c %a "$STATE/inbound-webhooks.json" 2>/dev/null)"
+[ "$(cat "$DS/webhook-secrets/bots-evt-test.url" 2>/dev/null)" = "https://discord.com/api/webhooks/701/tok-701" ] && dok "inbound secret file holds the endpoint url" || dfail "inbound secret file" "missing or wrong at $DS/webhook-secrets/bots-evt-test.url"
+[ "$(stat -c %a "$DS/webhook-secrets/bots-evt-test.url" 2>/dev/null)" = "600" ] && dok "inbound secret file is 0600" || dfail "inbound secret mode" "got $(stat -c %a "$DS/webhook-secrets/bots-evt-test.url" 2>/dev/null)"
+! grep -q "tok-701\|discord.com/api/webhooks" "$DS/wcreate.out" && dok "create answer carries no url" || dfail "create answer url" "url in create answer"
 [ "$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)" = "$OUTBOUND_BEFORE" ] && dok "inbound create leaves the outbound webhooks file alone" || dfail "outbound webhooks untouched" "webhooks.json changed on inbound create"
 grep -q '"ev": "create_channel", "id": "402", "name": "evt-test"' "$STUBLOG" && grep -q '"ev": "create_webhook", "id": "701", "channel": "402", "name": "evt-test"' "$STUBLOG" && dok "endpoint create makes the channel and webhook in the stub" || dfail "endpoint create stub" "$(grep -E 'create_channel|create_webhook' "$STUBLOG" | tail -3)"
 
@@ -1061,6 +1064,7 @@ node "$IPCC" "$STATE/ipc.sock" "$DS/wdelete.json" >"$DS/wdelete.out" 2>"$DS/wdel
 dcheck "webhook endpoint delete answers pin the golden" "delete golden" "$DS/wgold.py" answers "$DS/wdelete.out" "$WGOLDEN" deleteAnswers
 dcheck "delete removes the test endpoint from the registry" "delete registry" "$DS/wgold.py" absent "$STATE/inbound-webhooks.json" 701
 dcheck "delete removes the scan endpoint from the registry" "delete registry scan" "$DS/wgold.py" absent "$STATE/inbound-webhooks.json" "$SCAN_WID"
+[ ! -e "$DS/webhook-secrets/bots-evt-test.url" ] && [ ! -e "$DS/webhook-secrets/bots-evt-scan.url" ] && dok "delete removes the secret files" || dfail "secret delete" "secret file remains"
 grep -q '"ev": "delete_webhook", "id": "701"' "$STUBLOG" && grep -q '"ev": "delete_channel", "id": "402"' "$STUBLOG" && dok "delete removes the webhook and its channel in the stub" || dfail "delete stub" "$(grep -E 'delete_webhook|delete_channel' "$STUBLOG" | tail -4)"
 python3 -c 'import json,sys,urllib.request; ch=json.load(urllib.request.urlopen("http://127.0.0.1:"+sys.argv[1]+"/api/v10/guilds/9/channels",timeout=5)); sys.exit(0 if any(c.get("name")=="Events" and c.get("type")==4 for c in ch) else 1)' "$DPORT" && dok "the Events category stays after endpoint delete" || dfail "Events category" "category gone after delete"
 [ "$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)" = "$OUTBOUND_BEFORE" ] && dok "inbound delete leaves the outbound webhooks file alone" || dfail "outbound after delete" "webhooks.json changed on inbound delete"

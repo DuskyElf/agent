@@ -7,7 +7,7 @@
       "name": "evt-test",
       "bot": "bots",
       "wake_file": "notes/personal/schedules/bots/evt-test.md",
-      "url": "https://discord.com/api/webhooks/701/tok-701"
+      "secret_path": "~/.pi/user/webhooks/bots-evt-test.url"
     },
     {
       "ok": false,
@@ -21,7 +21,7 @@
     "name": "evt-scan",
     "bot": "bots",
     "wake_file": "notes/personal/schedules/bots/evt-scan.md",
-    "url": "https://discord.com/api/webhooks/702/tok-702"
+    "secret_path": "~/.pi/user/webhooks/bots-evt-scan.url"
   },
   "deleteAnswers": [
     {
