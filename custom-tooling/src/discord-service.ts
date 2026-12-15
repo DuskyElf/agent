@@ -1558,8 +1558,8 @@ async function runOne(
  * can never fire a registry command. The wake goes to the bound bot's
  * existing thread through sendToBotThread, which resolves the bot name
  * to its thread_id in routes.json the way notify fan-out does and sends
- * with freshContext off, through callOn to t3_thread_send. No new
- * session is started. */
+ * through callOn to t3_thread_send. The wake starts a new session only
+ * when that thread has been idle for over 30 minutes. */
 
 function senderEventId(text: string): string | null {
   const json = text.match(/"(?:event_id|eventId|delivery_id|deliveryId)"\s*:\s*"([^"]+)"/);

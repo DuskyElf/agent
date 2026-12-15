@@ -119,7 +119,7 @@ ct_normalize() {
   # The last expression squeezes table padding to two spaces. The service
   # pads the schedule column from the raw due text ("in 9h" versus "in 10h"),
   # so the padding alone changed with the hour and flaked the ps goldens.
-  local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g' -e 's/  +/  /g')
+  local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/"updatedAt": "[^"]*"/"updatedAt": "STUB_TIME"/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g' -e 's/  +/  /g')
   [ -n "${TPORT:-}" ] && exprs+=(-e "s|$TPORT|__TPORT__|g")
   [ -n "${PORT:-}" ] && exprs+=(-e "s|$PORT|__PORT__|g")
   sed "${exprs[@]}"

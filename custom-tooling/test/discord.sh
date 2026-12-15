@@ -1014,7 +1014,7 @@ w_wait '"tool": "t3_thread_send"' "$WLOG" && [ "$(w_wakes)" -gt "$W_BEFORE" ] &&
 FIRST_WAKE=$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments']['message'] if lines else '')" "$WLOG")
 WANT_WAKE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['firstWake'])" "$WGOLDEN")
 [ "$FIRST_WAKE" = "$WANT_WAKE" ] && dok "the wake is the frozen pointer text" || dfail "wake text" "got=[$FIRST_WAKE] want=[$WANT_WAKE]"
-! grep -q '"freshContext"' "$WLOG" && dok "the wake sends no fresh context" || dfail "wake fresh context" "freshContext reached the thread send"
+[ "$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments'].get('freshContext', False))" "$WLOG")" = "True" ] && dok "the wake to a long idle thread sends fresh context" || dfail "wake fresh context" "freshContext missing from the thread send"
 [ ! -s "$MARKER" ] && dok "payload mentions fire no registry commands" || dfail "payload mentions" "marker=$(cat "$MARKER")"
 
 python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "302", "channel_id": "402", "content": "event_id: evt-1 deploy failed @taskie\nsecond line", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'

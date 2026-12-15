@@ -563,11 +563,12 @@ async function botAvatarB64(routes: Routes, name: string): Promise<string | null
 
 /* No pre-text. Every message to a bot thread carries only what it says:
  * the launch is idle, a wake is the forward line, a refresh is the reason.
- * Automatic wakes keep the bot's context and never send fresh, whatever the
- * gap since its last reply. The bot reads its state file at the start of
- * every run, so a continuing session does not act on a stale copy. Only a
- * manual refresh sends fresh, and that new session re-injects notes/bots.md
- * plus the bot's state file through `custom-tooling-prompt`. */
+ * Automatic wakes keep the bot's context, unless the thread has been idle
+ * for over 30 minutes, in which case sendText sends fresh. The bot reads
+ * its state file at the start of every run, so a continuing session does
+ * not act on a stale copy. A manual refresh always sends fresh, and that
+ * new session re-injects notes/bots.md plus the bot's state file through
+ * `custom-tooling-prompt`. */
 
 function notifyChannelCommand(channel: string): string {
   return `custom-tooling bots notify --channel ${channel.trim()}`;
@@ -1211,8 +1212,9 @@ async function commandGroup(args: Args): Promise<Answer> {
   return ok();
 }
 
-/** Send one line to a bot's thread. Automatic wakes are never fresh, so a
- * thread notification cannot clear a message that arrived just before it. */
+/** Send one line to a bot's thread. Automatic wakes keep the session,
+ * unless the thread has been idle for over 30 minutes, so a thread
+ * notification cannot clear a message that arrived just before it. */
 export async function sendToBotThread(name: string, line: string): Promise<unknown> {
   const routes = loadRoutes();
   const threadId = routes.bots.get(name)?.thread_id;
@@ -1251,8 +1253,8 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const line = forwardLine(label, text, author, replyText);
   const err: string[] = [];
   // One lookup for the whole fan-out, not one per member: the first send
-  // resolves the link list and the rest reuse it. Discord wakes are never
-  // fresh, whatever the gap since a bot last replied.
+  // resolves the link list and the rest reuse it. Discord wakes go fresh
+  // only when the bot thread has been idle for over 30 minutes.
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);

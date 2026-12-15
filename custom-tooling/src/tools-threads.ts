@@ -3909,7 +3909,12 @@ export async function sendText(threadId: string, message: string, fresh: boolean
     "send",
     async (entry, env, _machine, thread) => {
       const args: Record<string, unknown> = { threadId: thread.threadId, message };
-      if (fresh) args.freshContext = true;
+      // Bot wakes pass fresh=false. A wake after a gap of over 30 minutes
+      // starts a new session instead, so the bot rereads notes/bots.md and
+      // its state file rather than continuing a long idle conversation.
+      const updatedAt = momentMs(thread.updatedAt);
+      const stale = updatedAt !== null && Date.now() - updatedAt > 30 * 60 * 1000;
+      if (fresh || stale) args.freshContext = true;
       const sent = await callOn(entry, "t3_thread_send", args, env);
       if (thread.snoozedUntil === SNOOZE_UNTIL) {
         try {

@@ -16,7 +16,7 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 
 ## Fresh context
 
-A wake keeps this thread's chat history, however long the gap. A schedule bound to a fresh session and a manual refresh start fresh, with only this file and the new message. Read your state file at the start of every run either way, and say where you are before digging in.
+A wake keeps this thread's chat history when the last message was under 30 minutes ago. A wake after a longer gap, a schedule bound to a fresh session, and a manual refresh start fresh, with only this file and the new message. Read your state file at the start of every run either way, and say where you are before digging in.
 
 ## Style
 

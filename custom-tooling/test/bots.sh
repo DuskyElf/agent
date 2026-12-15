@@ -373,16 +373,17 @@ unset DISCORD_REPLY_TEXT
 restart_service
 wait_for_sock || fail "bots-service-restart" "no socket after restart"
 
-# Discord wakes are never fresh: the stale alpha in replies.json and the
-# recent beta both keep their context, and so does a mention.
+# Discord wakes go fresh only after a gap of over 30 minutes: alpha's
+# stub thread is old, so its wake is fresh, and beta's is recent, so its
+# wake keeps the session. A wake to alpha alone is fresh too.
 bots_both "bots notify fan out" "hello from discord
 " happy ok \
-  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\"}' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -qF '\"freshContext\"' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
+  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\", \"freshContext\": true}' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -F '\"threadId\": \"mcp:thread:home:BOT00002\"' '$BLOG_T' | grep -qF '\"freshContext\"' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
   notify --channel team
 
 bots_both "bots notify a mention" "hello there
 " happy ok \
-  "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && ! grep -qF '\"freshContext\"' '$BLOG_T'" \
+  "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && grep -qF '\"freshContext\": true' '$BLOG_T'" \
   notify --mention alpha
 
 export DISCORD_REPLY_TO="999"

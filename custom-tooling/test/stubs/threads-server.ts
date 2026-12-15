@@ -82,9 +82,17 @@ const LAUNCH_THREAD: Rec = {
   model: "opencode-go/test-model",
 };
 // Two bot threads the tests seed routes.json with, so refresh wakes them.
+// Alpha keeps the old fixed date, so a wake to it is over the 30 minute
+// fresh-start gap. Beta is stamped at server start, 10 minutes old, so a
+// wake to it keeps its session.
 const BOT_THREADS: Rec[] = [
   { ...LAUNCH_THREAD, threadId: "mcp:thread:home:BOT00001", title: "Bots alpha" },
-  { ...LAUNCH_THREAD, threadId: "mcp:thread:home:BOT00002", title: "Bots beta" },
+  {
+    ...LAUNCH_THREAD,
+    threadId: "mcp:thread:home:BOT00002",
+    title: "Bots beta",
+    updatedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+  },
 ];
 const ASUSB_PROJECT: Rec = {
   id: "proj-asus",
