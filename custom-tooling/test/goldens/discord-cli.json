@@ -57,7 +57,7 @@
  "discord-discord-read-unknown-channel": {
   "code": 0,
   "err": "",
-  "out": ""
+  "out": "no messages"
  },
  "discord-discord-register-channel-happy": {
   "code": 0,

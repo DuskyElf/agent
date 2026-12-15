@@ -594,7 +594,11 @@ async function runDiscord(args: string[], width: number | undefined): Promise<To
       const { lines, warnings } = await commandRead(parsed);
       return {
         ok: true,
-        text: lines.join("\n"),
+        // An empty channel prints no messages, the same shape bot-cli
+        // read uses. Empty output would read as a refused call in the
+        // Pi client, which is how an empty webhook evt channel looked
+        // live: the read succeeded and returned zero lines.
+        text: lines.length > 0 ? lines.join("\n") : "no messages",
         ...(warnings.length > 0 ? { error: warnings.join("\n") } : {}),
       };
     }

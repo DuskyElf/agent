@@ -1057,6 +1057,43 @@ w_restart
 w_wait "Event scan-1" "$WLOG" && dok "startup scan wakes a message missed while down" || dfail "startup scan wake" "wakes=$(w_wakes) before=$W_BEFORE log=$(tail -2 "$WLOG") svc=$(tail -3 "$DS/svc-webhook.log")"
 dcheck "startup scan advances the cursor past the missed message" "scan cursor" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" "$SCAN_WID" 9001 scan-1
 
+# A bot woken by an inbound webhook reads its payload channel by id with
+# discord read. The scan channel was created by the inbound path and is in
+# no routes.json entry, so this pins the by-id path on its own. The evt-test
+# channel holds no recorded history, so its read is the empty case: it
+# prints no messages instead of an empty answer a client reads as a refusal.
+EVT_READ=$(dcli read --channel "$SCAN_CH" --limit 5 2>/dev/null)
+EVT_CODE=$?
+if [ "$EVT_CODE" -eq 0 ] && printf '%s' "$EVT_READ" | grep -q 'scan-1 missed while down'; then
+  dok "discord read by id reads an inbound webhook evt channel"
+else
+  dfail "discord read by id on evt channel" "code=$EVT_CODE out=$EVT_READ"
+fi
+EVT_EMPTY=$(dcli read --channel 402 --limit 5 2>/dev/null)
+EVT_CODE=$?
+if [ "$EVT_CODE" -eq 0 ] && [ "$EVT_EMPTY" = "no messages" ]; then
+  dok "discord read of an empty webhook evt channel prints no messages"
+else
+  dfail "discord read empty evt channel" "code=$EVT_CODE out=$EVT_EMPTY"
+fi
+# The same evt channel is in no routes.json entry. bot-cli resolves names
+# through routes.channels, so an inbound endpoint shows there bound to its
+# bot, and reads by name, without routes.json gaining an entry.
+BOTEVT_LIST=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots list-channels 2>/dev/null)
+BOTEVT_READ=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots evt-scan read 2>/dev/null)
+BOTEVT_CODE=$?
+if [ "$BOTEVT_CODE" -eq 0 ] && printf '%s' "$BOTEVT_LIST" | grep -q '#evt-scan' &&
+  printf '%s' "$BOTEVT_READ" | grep -q 'scan-1 missed while down'; then
+  dok "bot-cli lists and reads an inbound webhook evt channel"
+else
+  dfail "bot-cli evt channel" "code=$BOTEVT_CODE list=$BOTEVT_LIST read=$BOTEVT_READ"
+fi
+if ! grep -q '"evt-scan"' "$STATE/routes.json"; then
+  dok "inbound evt channel stays out of routes.json"
+else
+  dfail "evt channel in routes.json" "routes.json gained an evt-scan entry"
+fi
+
 cat >"$DS/wdelete.json" <<'JSONEOF'
 [{"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-test"}, {"op": "provision.delete_inbound_webhook", "name": "evt-scan"}]
 JSONEOF

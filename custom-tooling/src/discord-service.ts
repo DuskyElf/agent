@@ -546,6 +546,19 @@ function channelsAnswer(routes: Routes): Record<string, { name: string; kind: st
       bots: channelBots(routes, cid),
     };
   }
+  // Inbound webhook evt channels live in their own registry, never in
+  // routes.json, and bot-cli resolves channel names through this answer.
+  // Union them in read-only, bound to their endpoint bot, so list-channels
+  // and read by name see an evt channel, and delete drops it again with
+  // its registry entry. routes.json itself stays untouched.
+  for (const entry of Object.values(loadInboundWebhooks())) {
+    if (found[entry.channel_id] !== undefined) continue;
+    found[entry.channel_id] = {
+      name: entry.channel_name || entry.name,
+      kind: "bot",
+      bots: [entry.bot],
+    };
+  }
   return found;
 }
 
