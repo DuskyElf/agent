@@ -48,7 +48,7 @@ CUSTOM_TOOLING_STATE_DIR=$(mktemp -d) ...
 
 Without it a suite uses the live state dir, and a second service on the live socket is worse than a red suite. It stays invisible until a route answers with the wrong PATH.
 
-The service is long-running, so a merged route is not a live route. `tooling/build/build` rebuilds the wrapper and restarts `custom-tooling.service` when the wrapper moves. Restart it after a wrapper change and read the route back before you claim it works.
+The service is long-running, so a merged route is not a live route. The wrapper moves when a home-manager switch rebuilds it, points `~/.local/state/nix/gcroots/custom-tooling-service` at the new store path, and updates the home-manager `custom-tooling.service` unit. Restart `custom-tooling.service` after a wrapper change and read the route back before you claim it works.
 
 Never end a run with a suite or a build still going. A thread that says nothing is running can still own the box through a child command. To unstick a thread blocked on a long command, kill the command, never the thread.
 
@@ -60,6 +60,6 @@ A thread started into the project can land in the main worktree and switch its b
 
 ## Reboots
 
-A service restart is normal after a wrapper rebuild, and `@superbot` owns it. A machine reboot is never a turn a bot takes. The ask goes to `@turnip` in `#homelab-turns`, because DuskyElf reboots this box himself.
+A service restart is normal after a home-manager switch moves the wrapper, and `@superbot` owns it. A machine reboot is never a turn a bot takes. The ask goes to `@turnip` in `#homelab-turns`, because DuskyElf reboots this box himself.
 
 A reboot ask states which workers are running and what is checked out where, because a reboot stops every bot thread that lives here. Owners land or dump uncommitted work first.

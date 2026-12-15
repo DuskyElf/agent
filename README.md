@@ -8,7 +8,7 @@ It is a DIY setup built from Discord bots, a few Python scripts, and T3Code's MC
 
 ## Setup
 
-Run tooling/build/build to put the tools on PATH. Use bots create NAME to add a bot. Each bot lives in Discord and talks to its own snoozed T3Code thread.
+Enable `services.custom-tooling` with role `host` from `nix/hm-module.nix` in home-manager. Activation links the service wrapper at `~/.local/state/nix/gcroots/custom-tooling-service` as a gcroot, and the home-manager unit runs that wrapper. Use bots create NAME to add a bot. Each bot lives in Discord and talks to its own snoozed T3Code thread.
 
 Secrets stay in ~/.pi/user/<tool>/keys.env and are never stored in the repo.
 

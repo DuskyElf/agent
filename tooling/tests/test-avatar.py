@@ -3,8 +3,8 @@
 
     python3 tooling/tests/test-avatar.py
 
-Runs the built `bin/avatar`, so tooling/build/build has to have run first. Skips
-with exit 0 and says so when the tool is not linked. Every case writes into a
+Runs the built `bin/avatar` when it is linked. Skips with exit 0 and says so
+when the tool is not linked. Every case writes into a
 temp directory under .tmp and removes it afterwards. The output is checked as a
 PNG: magic, 128 by 128, and byte identical for the same name, variant and
 palette, since the whole point of the tool is that a bot's picture is a
@@ -70,7 +70,7 @@ def main():
     global TMP
 
     if not os.path.exists(BIN):
-        print(f"skip: {BIN} is not built, run tooling/build/build first")
+        print(f"skip: {BIN} is not built")
         return 0
 
     os.makedirs(os.path.join(ROOT, ".tmp"), exist_ok=True)
