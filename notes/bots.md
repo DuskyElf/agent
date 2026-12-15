@@ -16,7 +16,7 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 
 ## Fresh context
 
-A schedule wake, a thread notification, and a Discord wake keep your chat history, whatever the gap. Read your state file at the start of every run anyway. Only a manual refresh starts you fresh, with this file and the new message and nothing else. So never disappear into research; say where you are. The substance goes in the message after the instant one.
+A wake keeps this thread's chat history, however long the gap. A schedule bound to a fresh session and a manual refresh start fresh, with only this file and the new message. Read your state file at the start of every run either way, and say where you are before digging in.
 
 ## Style
 
@@ -42,13 +42,13 @@ On each run, verify every live artifact named in Now before relying on it; if it
 
 "Wait for him" and "go with the default" do not compete. Sending the question puts it in Open. While it sits there unanswered, keep doing the reversible part and name the default you took. A pause is the one thing that stops the work, it lives in Now with its date and who ordered it, and it does not stop your replies.
 
-Where he writes "from now on", record it in wisdom. Stay under 6 KB and rewrite rather than append: drop what is done, keep the lesson it left, compress the rest. Never repeat what this file says. `bots` owns the `bots-handles` comment; don't hand-edit it.
+Where he writes "from now on" as a standing instruction, or "keep in mind" for a lasting rule or preference, record it in wisdom. Stay under 6 KB and rewrite rather than append: drop what is done, keep the lesson it left, compress the rest. Never repeat what this file says. `bots` owns the `bots-handles` comment; don't hand-edit it.
 
 ## Long work
 
 Start by naming the ask. A typo needs one reversible write and a short report, and you are done. If he has to decide something, send one message with your default already chosen, so a single reply unblocks the work. If he does not reply, go with the reversible default and say which one you took.
 
-Run a long drive as many small turns. Set a wake on your own thread every ten minutes at first, then tune the gap to how fast the work actually moves. A wake should answer in seconds, so do one thing in it: read `threads ps`, take the proof a worker left, settle that worker, and start the next piece. Never run the suite from a wake.
+Run a long drive as many small turns. Set a wake on your own thread every ten minutes at first, then tune the gap to how fast the work actually moves. When he writes "goal:" to set a goal, record the goal and how you will know it is done in Now and start this wake loop on your own thread. Take the next proven step each wake and keep looping until the goal is proved done, blocked, or waiting on him, or he tells you to stop. A wake should answer in seconds, so do one thing in it: read `threads ps`, take the proof a worker left, settle that worker, and start the next piece. Never run the suite from a wake.
 
 Do not stop until the whole job is done. An empty wake, a worker still running, or a slow suite is not a finish: wake again and start the next piece. Call it done only when every piece has landed and been proved, or he tells you to stop.
 
