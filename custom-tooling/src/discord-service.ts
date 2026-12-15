@@ -646,6 +646,39 @@ function mentionCommand(
   return [null, null];
 }
 
+/** True when text is the post botNotifyCommand in tools-threads.ts builds
+ * for a finished thread. The shape is "@<bot> done <title> <thread id>
+ * <status> <link> <snippet>". The post is authored by the bot it names,
+ * so the self mention skip in runFor would eat the wake it exists to
+ * deliver. The title is free text, so the recognisable part is the
+ * anchor at the start plus an mcp: thread id token. When a t3-thread://
+ * link sits in the two tokens after the id, it must name the same thread
+ * by carrying the id tail. Status and link can both be empty in the
+ * generated text, so their absence does not disqualify an id. Keep this
+ * in step with botNotifyCommand. */
+function isBotNotifyPost(text: string, own: string): boolean {
+  const tokens = (text || "").split(/\s+/).filter(Boolean);
+  if (tokens.length < 3) return false;
+  if (casefold(tokens[0]!) !== `@${casefold(own.trim())}`) return false;
+  if (tokens[1] !== "done") return false;
+  for (let index = 2; index < tokens.length; index++) {
+    const id = tokens[index]!;
+    if (!/^mcp:[^\s:]+(?::[^\s:]+)+$/.test(id)) continue;
+    const tail = id.slice(id.lastIndexOf(":") + 1);
+    if (tail.length < 4) continue;
+    const link = [tokens[index + 1], tokens[index + 2]]
+      .filter((token): token is string => token !== undefined)
+      .find((token) => token.startsWith("t3-thread://"));
+    if (link !== undefined) {
+      if (link.includes(tail)) return true;
+      continue;
+    }
+    const next = tokens[index + 1];
+    if (next === undefined || /^[A-Za-z][A-Za-z-]*$/.test(next)) return true;
+  }
+  return false;
+}
+
 /* The gateway, one per service. */
 
 let gateway: Gateway | null = null;
@@ -1786,9 +1819,14 @@ async function runFor(
   const own = (author.name || "").trim();
   for (const token of mentionTokens(text)) {
     if (botPost && casefold(token) === casefold(own)) {
-      // The poster's own name, not the body, so it can be named.
-      skipped.push(`self mention ${oneLine(own)}`);
-      continue;
+      // A completion post from botNotifyCommand is authored by the bot it
+      // names. It falls through and wakes that bot like any mention. Every
+      // other self mention stays skipped, so bots cannot loop on themselves.
+      if (!isBotNotifyPost(text, own)) {
+        // The poster's own name, not the body, so it can be named.
+        skipped.push(`self mention ${oneLine(own)}`);
+        continue;
+      }
     }
     if (reached.has(casefold(token))) {
       skipped.push(`mention:${token} (in the channel fan-out)`);

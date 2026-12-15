@@ -356,6 +356,17 @@ fanout = [
     {"id": "37", "channel": "102", "content": "hi @taskie in the group",
      "author_id": 111, "author_name": "duskyelf", "author_bot": False,
      "webhook_id": None, "reference": None, "reply_text": ""},
+    # A --notify-bot completion post: authored by the bot it mentions, in
+    # the exact shape botNotifyCommand builds. This one must wake the bot
+    # even though the mention is a self mention.
+    {"id": "38", "channel": "100", "content": "@bots done voxtype remove uwuify mcp:launch:390caf30e4e5b08502a9b63fbe8b57eb553e463c451f7847172f8f25b57091d1 completed t3-thread://asus/launch:390caf30e4e5b08502a9b63fbe8b57eb553e463c451f7847172f8f25b57091d1 final snippet here",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
+    # Near miss: a bot saying "done" about itself with no thread id and
+    # no link is an ordinary self mention, not a completion post.
+    {"id": "44", "channel": "100", "content": "@bots done just chatting",
+     "author_id": 222, "author_name": "bots", "author_bot": True,
+     "webhook_id": "w1", "reference": None, "reply_text": ""},
 ]
 
 world = {
