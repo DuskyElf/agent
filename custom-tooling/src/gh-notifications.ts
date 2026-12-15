@@ -28,13 +28,24 @@ import { asRecord } from "./json-order.ts";
 import { oneLine } from "./py-text.ts";
 
 const BOT = "gitbot";
-const ENDPOINT_NAME = "evt-gitbot-github";
+export const ENDPOINT_NAME = "evt-gitbot-github";
 const DEFAULT_INTERVAL_MS = 15 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 10_000;
 const GH_TIMEOUT_MS = 30_000;
 const MAX_SEEN = 1000;
 const MAX_MESSAGE_CHARS = 1900;
 const MAX_TITLE_CHARS = 300;
+
+/** First line of every batch post, owned here so the discord service can
+ * tell a poller self-post from a real external delivery by content. */
+const GH_POLL_POST_PREFIX = "GitHub notifications (poll): ";
+
+/** True when text is a batch post this poller made. The poller posts
+ * through the bound inbound webhook, so the gateway hands its own post
+ * back on the inbound path. Content decides, never timing. */
+export function isGhPollPost(text: string): boolean {
+  return text.trimStart().startsWith(GH_POLL_POST_PREFIX);
+}
 
 function log(line: string): void {
   process.stderr.write(`custom-tooling: github-poll: ${line}\n`);
@@ -229,7 +240,7 @@ function saveSeen(seen: string[]): void {
  * data, capped to one Discord message. Items past the cap stay unseen
  * and post on the next poll. */
 function batchText(fresh: NotificationItem[]): { text: string; shown: NotificationItem[] } {
-  const lines = [`GitHub notifications (poll): ${fresh.length} new`];
+  const lines = [`${GH_POLL_POST_PREFIX}${fresh.length} new`];
   const shown: NotificationItem[] = [];
   for (const item of fresh) {
     const block = [

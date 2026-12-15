@@ -386,6 +386,43 @@ bots_both "bots notify a mention" "hello there
   "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && grep -qF '\"freshContext\": true' '$BLOG_T'" \
   notify --mention alpha
 
+# A wake to a thread already showing a working run keeps its session, even
+# when updatedAt is stale. AAA11111 lists as running with an old stamp in
+# every stub world, so point alpha at it for one wake and read the send.
+bots_reset happy ok
+python3 - "$BDISC/routes.json" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+routes_data = json.load(open(path, encoding="utf-8"))
+routes_data["bots"]["alpha"]["thread_id"] = "mcp:thread:home:AAA11111"
+json.dump(routes_data, open(path, "w", encoding="utf-8"))
+PYEOF
+STDIN="second wake while running
+"
+bots_ts notify --mention alpha
+SW_LINE=$(grep 'second wake while running' "$BLOG_T" | grep 'AAA11111' | head -1)
+[ "$CODE" -eq 0 ] && [ -n "$SW_LINE" ] && [[ "$SW_LINE" != *"freshContext"* ]] && pass "bots notify to a working stale thread sends no fresh context" || fail "bots notify to a working stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SW_LINE]"
+
+# The same holds for a queued run, the state a fresh-context wake queued
+# behind another one shows in the thread list.
+bots_reset "happy queued-stale" ok
+python3 - "$BDISC/routes.json" <<'PYEOF'
+import json
+import sys
+
+path = sys.argv[1]
+routes_data = json.load(open(path, encoding="utf-8"))
+routes_data["bots"]["alpha"]["thread_id"] = "mcp:thread:home:AAA11111"
+json.dump(routes_data, open(path, "w", encoding="utf-8"))
+PYEOF
+STDIN="second wake while queued
+"
+bots_ts notify --mention alpha
+SQ_LINE=$(grep 'second wake while queued' "$BLOG_T" | grep 'AAA11111' | head -1)
+[ "$CODE" -eq 0 ] && [ -n "$SQ_LINE" ] && [[ "$SQ_LINE" != *"freshContext"* ]] && pass "bots notify to a queued stale thread sends no fresh context" || fail "bots notify to a queued stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SQ_LINE]"
+
 export DISCORD_REPLY_TO="999"
 export DISCORD_REPLY_TEXT="the quoted line"
 restart_service

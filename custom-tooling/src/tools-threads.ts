@@ -1461,9 +1461,13 @@ function modelOf(thread: Record<string, unknown>): string {
   return (provider as string) || "-";
 }
 
+function isWorking(thread: Record<string, unknown>): boolean {
+  return typeof thread.status === "string" && WORKING_STATUSES.has(thread.status);
+}
+
 function stateOf(thread: Record<string, unknown>): string {
   if (thread.settled) return "settled";
-  if (typeof thread.status === "string" && WORKING_STATUSES.has(thread.status)) return "working";
+  if (isWorking(thread)) return "working";
   if (thread.snoozed) return "snoozed";
   return "inbox";
 }
@@ -3918,9 +3922,12 @@ export async function sendText(threadId: string, message: string, fresh: boolean
       // Bot wakes pass fresh=false. A wake after a gap of over 30 minutes
       // starts a new session instead, so the bot rereads notes/bots.md and
       // its state file rather than continuing a long idle conversation.
+      // A thread already showing a working or queued run keeps its
+      // session however old updatedAt reads, so a second wake queued
+      // behind the first fresh-context wake does not force another one.
       const updatedAt = momentMs(thread.updatedAt);
       const stale = updatedAt !== null && Date.now() - updatedAt > 30 * 60 * 1000;
-      if (fresh || stale) args.freshContext = true;
+      if (fresh || (stale && !isWorking(thread))) args.freshContext = true;
       const sent = await callOn(entry, "t3_thread_send", args, env);
       if (thread.snoozedUntil === SNOOZE_UNTIL) {
         try {

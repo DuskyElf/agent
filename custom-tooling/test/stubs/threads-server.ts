@@ -32,6 +32,7 @@
  *   send-fail    t3_thread_send answers a tool error, the failed-wake path
  *   wait-timeout t3_thread_wait reports a run that is still going
  *   pending      thread lists carry pendingBackgroundTasks on three threads
+ *   queued-stale AAA11111 lists as queued with its old updatedAt
  *
  * Every tools/call is appended to LOG_FILE, one JSON object per line, when a
  * third argument names one; the bots checks diff two runs of that log.
@@ -739,6 +740,11 @@ function routed(
         threads = threads.slice(0, pyInt(arguments_["limit"]));
       } catch {
         // Python left the list alone when int() refused the limit.
+      }
+    }
+    if (flags().has("queued-stale")) {
+      for (const thread of threads) {
+        if (thread["threadId"] === "mcp:thread:home:AAA11111") thread["status"] = "queued";
       }
     }
     if (flags().has("pending")) {

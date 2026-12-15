@@ -28,6 +28,7 @@ import {
   type RestFile,
 } from "./discord-api.ts";
 import { runRegisteredBotsNotify, sendToBotThread } from "./tools-bots.ts";
+import { ENDPOINT_NAME, isGhPollPost } from "./gh-notifications.ts";
 import { THREAD_MACHINES } from "./thread-refs.ts";
 
 /**
@@ -1705,6 +1706,16 @@ async function handleInboundEvent(
   if (!text) {
     record();
     logFanout(channelId, message.id, fired, [], [`webhook ${entry.name} empty payload`]);
+    return fired;
+  }
+  /* The GitHub poller posts its batch through this same webhook and then
+   * wakes the bot itself with its own pointer line. Its post coming back
+   * here is a self-post, never an external delivery, so it wakes nobody
+   * and spends no coalesce or rate budget. The startup scan runs through
+   * this same handler, so it skips poll posts the same way. */
+  if (entry.name === ENDPOINT_NAME && isGhPollPost(text)) {
+    record();
+    logFanout(channelId, message.id, fired, [], [`webhook ${entry.name} poll self-post`]);
     return fired;
   }
   if (entry.recent_ids.includes(dedupeKey)) {

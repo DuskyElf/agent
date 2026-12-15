@@ -1089,6 +1089,45 @@ w_restart
 w_wait "Event scan-1" "$WLOG" && dok "startup scan wakes a message missed while down" || dfail "startup scan wake" "wakes=$(w_wakes) before=$W_BEFORE log=$(tail -2 "$WLOG") svc=$(tail -3 "$DS/svc-webhook.log")"
 dcheck "startup scan advances the cursor past the missed message" "scan cursor" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" "$SCAN_WID" 9001 scan-1
 
+# A poller self-post arriving through the inbound webhook wakes nobody:
+# the poller posts its batch through its own endpoint webhook and wakes
+# the bot with its own pointer line, so the gateway copy must not wake it
+# a second time. A real delivery on that same endpoint still wakes once.
+cat >"$DS/wpollcreate.json" <<'JSONEOF'
+[{"op": "provision.create_inbound_webhook", "name": "evt-gitbot-github", "bot": "bots"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wpollcreate.json" >"$DS/wpollcreate.out" 2>"$DS/wpollcreate.err"
+POLL_CH=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['answers'][0]['channel_id'])" "$DS/wpollcreate.out")
+POLL_WID=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['answers'][0]['id'])" "$DS/wpollcreate.out")
+[ -n "$POLL_CH" ] && [ -n "$POLL_WID" ] && dok "poll endpoint create answers with channel and webhook ids" || dfail "poll endpoint create" "out=$(cat "$DS/wpollcreate.out" 2>/dev/null) err=$(cat "$DS/wpollcreate.err" 2>/dev/null)"
+W_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"MESSAGE_CREATE\", \"d\": {\"id\": \"307\", \"channel_id\": \"$POLL_CH\", \"content\": \"GitHub notifications (poll): 1 new\\n- id 28094046308\\n  repo: NixOS/nixpkgs\\n  title: poll payload @taskie\", \"author\": {\"id\": \"222\", \"username\": \"evt-gitbot-github\", \"bot\": true}, \"webhook_id\": \"$POLL_WID\", \"attachments\": [], \"timestamp\": \"2026-12-07T00:00:00+00:00\"}}"
+w_wait "webhook evt-gitbot-github poll self-post" "$DS/svc-webhook.log" && dok "a poll self-post is logged as a skipped self-post" || dfail "poll self-post log" "$(tail -3 "$DS/svc-webhook.log")"
+sleep 0.4
+[ "$(w_wakes)" -eq "$W_BEFORE" ] && dok "a poll self-post through the inbound webhook wakes nobody" || dfail "poll self-post wake count" "wakes=$(w_wakes) before=$W_BEFORE"
+python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"MESSAGE_CREATE\", \"d\": {\"id\": \"308\", \"channel_id\": \"$POLL_CH\", \"content\": \"event_id: poll-endpoint-real real delivery @taskie\", \"author\": {\"id\": \"222\", \"username\": \"evt-gitbot-github\", \"bot\": true}, \"webhook_id\": \"$POLL_WID\", \"attachments\": [], \"timestamp\": \"2026-12-07T00:00:00+00:00\"}}"
+for _ in $(seq 1 120); do [ "$(w_wakes)" -eq "$((W_BEFORE + 1))" ] && break; sleep 0.1; done
+[ "$(w_wakes)" -eq "$((W_BEFORE + 1))" ] && dok "a real delivery on the poll endpoint still wakes once" || dfail "poll endpoint real wake" "wakes=$(w_wakes) before=$W_BEFORE"
+
+# The startup scan skips a poll self-post the same way the live path does:
+# record one while the service is down, restart, and it advances the
+# cursor without waking the bound bot.
+kill "$DSVC" 2>/dev/null
+for _ in $(seq 1 50); do flock -n "$STATE/watch.lock" true 2>/dev/null && break; sleep 0.1; done
+DSVC=""
+python3 -c 'import json,sys,urllib.request; d={"t":"MESSAGE_CREATE","record":True,"d":{"id":"9002","channel_id":sys.argv[2],"content":"GitHub notifications (poll): 1 new\n- id 28094046308\n  repo: NixOS/nixpkgs","author":{"id":"222","username":"evt-gitbot-github","bot":True},"webhook_id":sys.argv[3],"attachments":[],"timestamp":"2026-12-07T00:00:00+00:00"}}; req=urllib.request.Request("http://127.0.0.1:"+sys.argv[1]+"/stub/dispatch",data=json.dumps(d).encode(),headers={"Content-Type":"application/json"}); urllib.request.urlopen(req,timeout=5).read()' "$DPORT" "$POLL_CH" "$POLL_WID"
+W_BEFORE=$(w_wakes)
+w_restart
+w_wait "webhook evt-gitbot-github poll self-post" "$DS/svc-webhook.log" && dok "startup scan skips a poll self-post in the log" || dfail "startup scan poll self-post log" "wakes=$(w_wakes) before=$W_BEFORE svc=$(tail -3 "$DS/svc-webhook.log")"
+sleep 0.4
+[ "$(w_wakes)" -eq "$W_BEFORE" ] && dok "startup scan poll self-post wakes nobody" || dfail "startup scan poll wake count" "wakes=$(w_wakes) before=$W_BEFORE"
+dcheck "startup scan advances past the poll self-post" "scan poll cursor" "$DS/wgold.py" registry "$STATE/inbound-webhooks.json" "$POLL_WID" 9002 "msg:9002"
+cat >"$DS/wpolldelete.json" <<'JSONEOF'
+[{"op": "provision.delete_inbound_webhook", "name": "evt-gitbot-github"}]
+JSONEOF
+node "$IPCC" "$STATE/ipc.sock" "$DS/wpolldelete.json" >"$DS/wpolldelete.out" 2>"$DS/wpolldelete.err"
+python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["answers"]; sys.exit(0 if len(a)==1 and a[0].get("ok") is True else 1)' "$DS/wpolldelete.out" && dok "poll endpoint delete answers ok" || dfail "poll endpoint delete" "out=$(cat "$DS/wpolldelete.out" 2>/dev/null) err=$(cat "$DS/wpolldelete.err" 2>/dev/null)"
+
 # A bot woken by an inbound webhook reads its payload channel by id with
 # discord read. The scan channel was created by the inbound path and is in
 # no routes.json entry, so this pins the by-id path on its own. The evt-test
