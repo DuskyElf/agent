@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ToolDef } from "./service.ts";
 import { bare, short, splitThreadRef, tail, THREAD_MACHINES } from "./thread-refs.ts";
 import {
@@ -14,6 +15,7 @@ import {
 } from "./argparse.ts";
 import { oneLine, pyRepr } from "./py-text.ts";
 import { envValue } from "./env-scope.ts";
+import { routesPath } from "./discord-ipc.ts";
 
 /**
  * threads - every `threads` verb, through homelab's one MCP session.
@@ -392,6 +394,11 @@ const NOTIFY_OPTION: [string, string] = [
   "run CMD once when the thread finishes, without waiting here",
 ];
 const NOTIFY_FLAG: OptSpec = { long: "notify-me", kind: "value", dest: "notifyMe" };
+const NOTIFY_BOT_OPTION: [string, string] = [
+  "--notify-bot BOT",
+  "on finish, post a mention in BOT's own channel through bot-cli",
+];
+const NOTIFY_BOT_FLAG: OptSpec = { long: "notify-bot", kind: "value", dest: "notifyBot" };
 
 const RUNTIME_MODES = [
   "read-only",
@@ -565,7 +572,8 @@ const FORMS: Record<string, VerbForm> = {
       "Start a thread and print its id. It asks T3 to snooze it, out of the user's " +
       "inbox, until `threads inbox` wakes it. T3 still surfaces a pending approval. " +
       "It uses the light model unless --heavy. --notify-me registers a command for " +
-      "the thread's completion and does not wait for the run.",
+      "the thread's completion and does not wait for the run. --notify-bot registers " +
+      "a channel post mentioning BOT instead.",
     positionals: [["title", ""]],
     options: [
       HELP_OPTION,
@@ -582,6 +590,7 @@ const FORMS: Record<string, VerbForm> = {
       ],
       ["--wait", "wait for the first run"],
       NOTIFY_OPTION,
+      NOTIFY_BOT_OPTION,
     ],
     specs: [
       VALUE("task", "task"),
@@ -592,6 +601,7 @@ const FORMS: Record<string, VerbForm> = {
       VALUE("mode", "mode", { choices: RUNTIME_MODES }),
       FLAG("wait", "wait"),
       NOTIFY_FLAG,
+      NOTIFY_BOT_FLAG,
       FLAG("json", "json"),
     ],
     required: ["title"],
@@ -730,11 +740,12 @@ const FORMS: Record<string, VerbForm> = {
   },
   send: {
     prog: "threads send",
-    usageOptions: ["[-h]", "[--json]", "[--fresh]", "[--wait]", "[--notify-me CMD]"],
+    usageOptions: ["[-h]", "[--json]", "[--fresh]", "[--wait]", "[--notify-me CMD]", "[--notify-bot BOT]"],
     usagePositionals: ["id", "[message]"],
     description:
       "Send a message and print the thread id. --notify-me CMD registers a one-shot " +
-      "completion command and does not wait for the run.",
+      "completion command and does not wait for the run. --notify-bot BOT registers " +
+      "a channel post mentioning BOT instead.",
     positionals: [["id", ""], ["message", "text, or - for stdin"]],
     options: [
       HELP_OPTION,
@@ -742,11 +753,13 @@ const FORMS: Record<string, VerbForm> = {
       ["--fresh", "drop the earlier context"],
       ["--wait", "wait for the run"],
       NOTIFY_OPTION,
+      NOTIFY_BOT_OPTION,
     ],
     specs: [
       FLAG("fresh", "fresh"),
       FLAG("wait", "wait"),
       NOTIFY_FLAG,
+      NOTIFY_BOT_FLAG,
       FLAG("json", "json"),
     ],
     required: ["id"],
@@ -755,12 +768,14 @@ const FORMS: Record<string, VerbForm> = {
   },
   "notify-me": {
     prog: "threads notify-me",
-    usageOptions: ["[-h]", "[--json]", "[--list]", "[--cancel ID]"],
+    usageOptions: ["[-h]", "[--json]", "[--list]", "[--cancel ID]", "[--notify-bot BOT]"],
     usagePositionals: ["[id]", "..."],
     description:
       "Register CMD to run once when ID's current run finishes. CMD is everything " +
       "after `--`, stored as one shell command string; quote shell syntax as one " +
-      "argument. The local watcher writes a 0600 registry under " +
+      "argument. --notify-bot BOT instead registers a channel post mentioning " +
+      "BOT in BOT's own channel when the run finishes, with the thread ref and " +
+      "a snippet, and takes no CMD. The local watcher writes a 0600 registry under " +
       "~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message " +
       "on stdin and THREAD_* variables in the environment. A thread already done " +
       "fires once on the next tick. --list shows registrations without their " +
@@ -774,9 +789,11 @@ const FORMS: Record<string, VerbForm> = {
       JSON_OPTION,
       ["--list", "list registrations"],
       ["--cancel ID", "cancel a registration by id prefix"],
+      NOTIFY_BOT_OPTION,
     ],
     specs: [
       FLAG("list", "list"),
+      NOTIFY_BOT_FLAG,
       VALUE("cancel", "cancel"),
       FLAG("json", "json"),
     ],
@@ -2236,6 +2253,65 @@ function notifyRequest(op: string, payload: Record<string, unknown> = {}): Promi
   });
 }
 
+/* Structured bot notify: the service builds the command, never the worker.
+ * On finish the watcher runs it through sh -c with THREAD_* in the
+ * environment and the final message on stdin. It posts through bot-cli
+ * to the bot's own channel mentioning the bot, with a short snippet of
+ * the final text, never the whole report. A failed post falls back to a
+ * note in the worker thread itself. */
+function loadDiscordRoutes(): Record<string, unknown> | null {
+  try {
+    const raw = JSON.parse(fs.readFileSync(routesPath(), "utf-8")) as Record<string, unknown>;
+    return typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function notifyCallerBot(): string | null {
+  const threadId = (envValue("T3CODE_THREAD_ID") || "").trim();
+  if (!threadId) return null;
+  const bots = loadDiscordRoutes()?.bots;
+  if (typeof bots !== "object" || bots === null || Array.isArray(bots)) return null;
+  for (const [name, entry] of Object.entries(bots as Record<string, unknown>)) {
+    if (!name.trim() || typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+    const bound = (entry as Record<string, unknown>).thread_id;
+    if (typeof bound === "string" && bound.trim() === threadId) return name.trim();
+  }
+  return null;
+}
+
+function botNotifyChannel(botRaw: string): string {
+  const bot = (botRaw || "").trim();
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(bot)) throw new Usage("notify-bot needs a bot name");
+  const caller = notifyCallerBot();
+  if (caller !== null && caller !== bot && caller !== "superbot") {
+    throw new Usage(`${caller} cannot notify ${bot}; only ${bot} itself or superbot may`);
+  }
+  const channels = loadDiscordRoutes()?.channels;
+  if (typeof channels === "object" && channels !== null && !Array.isArray(channels)) {
+    for (const entry of Object.values(channels as Record<string, unknown>)) {
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
+      const record = entry as Record<string, unknown>;
+      const members = Array.isArray(record.bots) ? record.bots : [];
+      if (record.kind === "bot" && members.includes(bot)) {
+        const name = typeof record.name === "string" && record.name.trim() ? record.name.trim() : bot;
+        return name;
+      }
+    }
+  }
+  throw new Usage(`notify-bot: bot ${bot} has no channel of its own`);
+}
+
+function botNotifyCommand(botRaw: string, target: string, channel: string): string {
+  const bot = botRaw.trim();
+  const client = shlexQuote(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "custom-tooling"));
+  const text = `"@${bot} done $THREAD_TITLE $THREAD_ID $THREAD_STATUS $THREAD_LINK $(head -c 160 | tr '\\n' ' ')"`;
+  const post = `${client} bot-cli ${bot} ${channel} send ${text}`;
+  const fail = `${client} threads send ${shlexQuote(target)} ${shlexQuote(`notify post failed for ${bot}, see the service log`)}`;
+  return `${post} || ${fail}`;
+}
+
 function notifyRegister(target: string, command: string, waitForWorking = false): Promise<string> {
   if (typeof target !== "string" || !target.trim()) throw new Usage("notify-me needs a thread id");
   if (typeof command !== "string" || !command.trim()) throw new Usage("notify-me needs a command");
@@ -2265,9 +2341,19 @@ async function commandNotify(
   sink: Sink,
 ): Promise<number> {
   const id = positionals[0];
+  let notifyBot = values.notifyBot as string | undefined;
+  if (notifyBot === undefined && command[0] === "--notify-bot") {
+    if (command.length !== 2) throw new Usage("notify-me --notify-bot BOT takes no command");
+    notifyBot = command[1];
+    command = [];
+  } else if (notifyBot === undefined && typeof command[0] === "string" && command[0].startsWith("--notify-bot=")) {
+    if (command.length !== 1) throw new Usage("notify-me --notify-bot BOT takes no command");
+    notifyBot = command[0].slice("--notify-bot=".length);
+    command = [];
+  }
   if (values.list) {
-    if (id !== undefined || command.length > 0 || values.cancel !== undefined) {
-      throw new Usage("notify-me --list takes no id, command, or --cancel");
+    if (id !== undefined || command.length > 0 || values.cancel !== undefined || notifyBot !== undefined) {
+      throw new Usage("notify-me --list takes no id, command, --cancel, or --notify-bot");
     }
     const answer = await notifyRequest("list");
     const rows = ((answer.registrations as Array<Record<string, unknown>>) || []).map((item) => [
@@ -2281,7 +2367,7 @@ async function commandNotify(
     return EXIT_OK;
   }
   if (values.cancel !== undefined) {
-    if (id !== undefined || command.length > 0) {
+    if (id !== undefined || command.length > 0 || notifyBot !== undefined) {
       throw new Usage("notify-me --cancel ID takes no command");
     }
     const answer = await notifyRequest("cancel", { id: String(values.cancel) });
@@ -2289,7 +2375,14 @@ async function commandNotify(
     return EXIT_OK;
   }
   if (id === undefined) {
-    throw new Usage("notify-me needs ID -- CMD, --list, or --cancel ID");
+    throw new Usage("notify-me needs ID -- CMD, ID --notify-bot BOT, --list, or --cancel ID");
+  }
+  if (notifyBot !== undefined) {
+    if (command.length > 0) throw new Usage("notify-me --notify-bot takes no command");
+    const channel = botNotifyChannel(notifyBot);
+    const registration = await notifyRegister(id, botNotifyCommand(notifyBot, id, channel));
+    sink.out.push(`registered completion notification ${registration.slice(0, SHORT)} for ${id}`);
+    return EXIT_OK;
   }
   if (!argv.includes("--") && command.length > 0 && (command[0] === "--list" || command[0] === "--cancel")) {
     throw new Usage("notify-me options go before ID; --list and --cancel are reserved");
@@ -2941,12 +3034,16 @@ async function commandStart(
     stdin,
   );
   const notifyCommand = values.notifyMe as string | undefined;
+  const notifyBot = values.notifyBot as string | undefined;
+  if (notifyCommand && notifyBot) throw new Usage("start takes only one of --notify-me and --notify-bot");
+  const notifyChannel = notifyBot !== undefined ? botNotifyChannel(notifyBot) : null;
   let notifyError: Failure | null = null;
   const announce = async (started: Record<string, unknown>): Promise<void> => {
     if (!values.json) sink.out.push(startedLine(machineRoute.name, started));
-    if (notifyCommand) {
+    if (notifyCommand || notifyBot) {
       const target = `${machineRoute.name}/${String(started.threadId)}`;
-      notifyError = await registerRequested(notifyCommand, target);
+      const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!);
+      notifyError = await registerRequested(command, target);
     }
   };
   const launched = await launchSnoozed(
@@ -3038,6 +3135,9 @@ async function commandSend(
   const message = given === undefined || given === "-" ? stdin ?? "" : given;
   if (!message.trim()) throw new Usage("send needs a message; it read nothing");
   const notifyCommand = values.notifyMe as string | undefined;
+  const notifyBot = values.notifyBot as string | undefined;
+  if (notifyCommand && notifyBot) throw new Usage("send takes only one of --notify-me and --notify-bot");
+  const notifyChannel = notifyBot !== undefined ? botNotifyChannel(notifyBot) : null;
   let notifyError: Failure | null = null;
   const answer = await onAgent(
     positionals[0]!,
@@ -3047,8 +3147,10 @@ async function commandSend(
       const mine = thread.snoozedUntil === SNOOZE_UNTIL;
       const sent = (await callOn(entry, "t3_thread_send", args, env)) as Record<string, unknown>;
       if (!values.json) sink.out.push(`sent ${label(machine, String(thread.threadId))}`);
-      if (notifyCommand) {
-        notifyError = await registerRequested(notifyCommand, `${machine}/${String(thread.threadId)}`);
+      if (notifyCommand || notifyBot) {
+        const target = `${machine}/${String(thread.threadId)}`;
+        const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!);
+        notifyError = await registerRequested(command, target);
       }
       let warning: Failure | null = null;
       if (mine) {

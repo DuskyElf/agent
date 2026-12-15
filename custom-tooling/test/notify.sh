@@ -108,6 +108,9 @@ elif mode == "idle-same":
 elif mode == "idle-new":
     world["threads"]["homelab"] = [thread("IDLE0001", "the idle run", "idle", "run-3")]
     world["items"] = items("IDLE0001", "run three answer", "run-3")
+elif mode == "botnotify":
+    world["threads"]["homelab"] = [thread("RUN00001", "the watched run", "completed", "run-1")]
+    world["items"] = items("RUN00001", "verdict ready " + "x" * 300, "run-1")
 elif mode == "idle-new-silent":
     world["threads"]["homelab"] = [thread("IDLE0002", "the silent run", "idle", "run-5")]
     world["items"] = items("IDLE0002", "", "run-5", assistant=False)
@@ -244,6 +247,19 @@ nstart_ts() {
   NTS_PID=$!
   nwait_socket "$NTS_STATE/custom-tooling.sock" && nwait_socket "$NTSDIR/notify.sock"
 }
+
+# A stub discord socket for structured bot notify posts. The service
+# starts below inherit DISCORD_STATE, so bot-cli sends land here.
+NDISC="$NT/disc"
+NDSTUB=""
+mkdir -p "$NDISC"
+printf '%s' '{"channels":{"55":{"bots":["bots"],"kind":"bot","name":"bots"}},"bots":{"bots":{"display_name":"bots","project":"proj","title":"bots","idle_seconds":600,"thread_id":"mcp:thread:home:BOT00001"},"superbot":{"display_name":"superbot","project":"proj","title":"superbot","idle_seconds":600,"thread_id":"mcp:thread:home:BOT00003"}}}' >"$NDISC/routes.json"
+printf '%s' '{"channels":{"55":{"bots":"https://discord.com/api/webhooks/901/tok-901"}},"names":{}}' >"$NDISC/webhooks.json"
+DISCORD_STATE="$NDISC" node "$AGENT/custom-tooling/test/stubs/discord-service.ts" "$NT/disc-stub.log" >"$NT/disc-stub.out" 2>&1 &
+NDSTUB=$!
+for _ in $(seq 1 60); do [ -S "$NDISC/ipc.sock" ] && break; sleep 0.1; done
+if [ -S "$NDISC/ipc.sock" ]; then pass "notify discord stub starts"; else fail "notify discord stub starts" "no socket: $(cat "$NT/disc-stub.out")"; fi
+export DISCORD_STATE="$NDISC"
 
 nreset "$NTSDIR"
 mkdir -p "$NTS_STATE"
@@ -425,6 +441,36 @@ grep -q "^THREAD_NOTIFY_ID=[0-9a-f]\{32\}$" "$NRUN/env" && pass "THREAD_NOTIFY_I
 sleep 1
 [ "$(cat "$NRUN/out")" = "the first answer" ] && [ "$(ls "$NTSDIR"/notify-*.claim 2>/dev/null | wc -l)" = "0" ] &&
   pass "fired once, claim removed" || fail "fired once, claim removed" "claim files: $(ls "$NTSDIR" 2>/dev/null | tr '\n' ' ')"
+
+# Structured bot notify: a channel post mentioning the bot, snippet only.
+nworld running
+nstop_ts
+nreset "$NTSDIR"
+nstart_ts
+: >"$NT/disc-stub.log"
+nts threads notify-me RUN00001 --notify-bot bots >/dev/null 2>&1
+nworld botnotify
+if nwait_until "grep -q '@bots done' '$NT/disc-stub.log'"; then
+  pass "bot notify posts a mention in the bot channel"
+else
+  fail "bot notify posts a mention in the bot channel" "stub log: $(cat "$NT/disc-stub.log" 2>/dev/null) daemon: $(tail -15 "$NT/ts-run.log")"
+fi
+python3 - "$NT/disc-stub.log" <<'PYEOF' && pass "bot notify snippet is short and carries the ref" || fail "bot notify snippet is short and carries the ref" "stub log mismatch"
+import json, sys
+texts = []
+for line in open(sys.argv[1]):
+    try:
+        req = json.loads(line)
+    except Exception:
+        continue
+    if req.get("op") == "send" and "@bots done" in str(req.get("text", "")):
+        texts.append(req["text"])
+text = texts[-1] if texts else ""
+print(text[:200])
+sys.exit(0 if text and "RUN00001" in text and "x" * 200 not in text and len(text) < 320 else 1)
+PYEOF
+nwait_until "[ \"\$(nregs '$NTSDIR')\" = 0 ]"
+[ "$(nregs "$NTSDIR")" = "0" ] && pass "bot notify registration is gone after firing" || fail "bot notify registration is gone after firing" "registry $(nregs "$NTSDIR")"
 
 # A command that fails is logged once with its status and never retried.
 nworld completed
@@ -671,6 +717,7 @@ nwait_until "[ \"\$(nregs '$NTSDIR')\" = 0 ]"
 
 # Leave nothing behind: the stub and the daemon stop here, no trap.
 nstop "$NTS_PID"
+nstop "$NDSTUB"
 nstop "$NSTUB"
 rm -rf "$NT"
 

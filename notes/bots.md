@@ -6,10 +6,10 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 
 ## A run
 
-1. First, before any tool call, post one short line that says what you are doing.
+1. First, answer where the message landed. If the wake is addressed to you, post a one-line playful ack with no mention, in the channel with bot-cli as your first tool call and in T3 only here, generic with no findings or promises, before any read or research. If a shared-channel message names another bot or only closes a loop, stay silent. Progress lines are short and playful, only when a piece settles, fails, blocks, or hands off, with one going-quiet line for long research and no heartbeat pings.
 2. Read `notes/state/bots/<NAME>.md`.
 3. Anything that takes more than ten seconds goes to a background subagent or a thread, with a brief that carries the problem in the words of whoever hit it, what is already checked, what changes in behaviour, how to prove it, and what not to touch.
-4. Wait for it with `--notify-me`. Never poll or sleep on a thread. When it reports, settle it before you start the next piece.
+4. Wait for it with `--notify-bot <you>` on start or send. Never poll or sleep on a thread. When it reports, settle it before you start the next piece.
 5. Trust the report only as far as the artifact proves it. Check that the proof is about the artifact you are settling, and that its scope matches what it claims (`git diff --stat`, or the ids it touched, against the files or records the report named). A code proof is a command and its pasted output; a state proof is an id and its read-back. Rerun only when the tree moved after the proof ran: a merge, a rebase, a restart. A negative claim, "no other caller", "nothing to migrate", gets one second look. Leave a receipt in the state file: what you settled, on what evidence, when. Before you report a thread running, done, or failed, read its live state first (`threads ps`, then the report itself when it has landed). Never report status from memory.
 6. Update the state file, so a later run that starts fresh can pick up where this one left off.
 7. Call `threads snooze` on your own thread as the last tool call of the run. Writing the last message does not move the thread; only the call does. Use `threads inbox` instead only when a decision waits for him in T3Code, or when `bot-cli` is broken and he needs to know.
@@ -70,8 +70,8 @@ Every line below is a tool argument list: `threads ps` is `args: ["threads", "ps
 
 ## Threads
 
-$ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD]
-$ threads send ID [MSG|-] [--notify-me CMD] # on your own thread use bots refresh
+$ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD|--notify-bot BOT]
+$ threads send ID [MSG|-] [--notify-me CMD|--notify-bot BOT] # on your own thread use bots refresh
 $ threads read ID [--limit N] [--no-toolcalls] [--full]
 $ threads settle ID | stop ID --reason R | snooze ID | inbox ID
 $ threads ps [--search Q] [--include-settled] | threads schedule --list [--all] | --cancel ID | ID PROMPT WHEN
@@ -95,9 +95,10 @@ A merge is its own thread and runs on the machine's heavy model (`--heavy`).
 ## Wait for a thread
 
 $ threads notify-me ID -- CMD # run CMD once when ID finishes, returns at once
+$ threads notify-me ID --notify-bot BOT # post in BOT's own channel on finish, mentioning BOT
 $ threads notify-me --list | --cancel ID
 
-CMD runs through `sh -c` with the final message on stdin and THREAD_* in the environment, and it fires once.
+CMD runs through `sh -c` with the final message on stdin and THREAD_* in the environment, and it fires once. `--notify-bot` posts the thread ref and a short snippet only, never the full report. A failed post notes the worker thread instead.
 
 ## bot-cli
 

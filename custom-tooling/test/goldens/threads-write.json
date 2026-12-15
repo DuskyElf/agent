@@ -69,6 +69,16 @@
   "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
   "out": ""
  },
+ "tw-threads-notify-me-notify-bot-register": {
+  "code": 0,
+  "err": "",
+  "out": "registered completion notification abcd1234 for homelab/AAA11111"
+ },
+ "tw-threads-notify-me-notify-bot-unknown-bot": {
+  "code": 2,
+  "err": "threads: notify-bot: bot nosuchbot has no channel of its own",
+  "out": ""
+ },
  "tw-threads-notify-me-register": {
   "code": 0,
   "err": "",
@@ -731,6 +741,11 @@
   "code": 0,
   "err": "",
   "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-notify-flags-refused": {
+  "code": 2,
+  "err": "threads: start takes only one of --notify-me and --notify-bot",
+  "out": ""
  },
  "tw-threads-start-notify-me": {
   "code": 0,

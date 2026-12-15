@@ -44,7 +44,8 @@ printf '{"url": "http://127.0.0.1:%s", "token": "%s"}' "$TW_PORT" "$TW_TOKEN" \
 printf 'HOMELAB_LIGHT=pi/test-light\nHOMELAB_HEAVY=pi/test-heavy\nASUS_LIGHT=pi/asus-light\n' \
   >"$TW_MODELS"
 printf 'happy\n' >"$TW_MODE"
-mkdir -p "$TW_TMP/proj-one" "$TW_TMP/proj-keep"
+mkdir -p "$TW_TMP/proj-one" "$TW_TMP/proj-keep" "$TW_TMP/disc"
+printf '%s' '{"channels":{"55":{"bots":["superbot"],"kind":"bot","name":"superbot"}},"bots":{"superbot":{"display_name":"superbot","project":"proj","title":"superbot","idle_seconds":600,"thread_id":"mcp:thread:home:BOT00003"}}}' >"$TW_TMP/disc/routes.json"
 
 node "$AGENT/custom-tooling/test/stubs/threads-server.ts" "$TW_PORT" "$TW_MODE" \
   >"$TW_TMP/stub.log" 2>&1 &
@@ -117,6 +118,7 @@ TW_ENV=(
   "THREADS_MODELS=$TW_MODELS"
   "THREADS_NOTIFY_STATE_DIR=$TW_NOTIFY"
   "CUSTOM_TOOLING_STATE_DIR=$TW_STATE"
+  "DISCORD_STATE=$TW_TMP/disc"
   "COLUMNS=80"
 )
 
@@ -310,6 +312,7 @@ tw_check "threads start --json" start "New thread" --json
 tw_check "threads start --wait" start "New thread" --wait
 tw_check "threads start --wait --json" start "New thread" --wait --json
 tw_check "threads start --notify-me" start "New thread" --notify-me 'bot-cli superbot superbot send "done"'
+tw_check "threads start notify flags refused" start "New thread" --notify-me 'echo done' --notify-bot superbot
 TW_TOOL=t3_thread_launch
 tw_check "threads start asus" start "New thread" --server asus
 
@@ -395,6 +398,17 @@ tw_check "threads notify-me --list" notify-me --list
 tw_check "threads notify-me --list --json" notify-me --list --json
 tw_check "threads notify-me --cancel" notify-me --cancel abcd1234
 tw_check "threads notify-me --cancel echoes the id" notify-me --cancel zzzz
+tw_reset
+tw_call notify-me homelab/AAA11111 --notify-bot superbot
+python3 - "$TW_NOTIFY/requests.log" <<'PYEOF' && pass "threads notify-me --notify-bot registers a channel post" || fail "threads notify-me --notify-bot registers a channel post" "got [$(tw_watcher_last)]"
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+cmd = lines[-1].get("command", "") if lines else ""
+print(cmd[:240])
+sys.exit(0 if "bot-cli superbot superbot send" in cmd and "@superbot done $THREAD_TITLE" in cmd and "notify post failed for superbot" in cmd else 1)
+PYEOF
+tw_check "threads notify-me --notify-bot register" notify-me homelab/AAA11111 --notify-bot superbot
+tw_check "threads notify-me --notify-bot unknown bot" notify-me homelab/AAA11111 --notify-bot nosuchbot
 
 # Stop, settle, snooze and inbox: the organize actions and their words.
 TW_TOOL=t3_thread_interrupt

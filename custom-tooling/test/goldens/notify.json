@@ -21,7 +21,7 @@
  },
  "notify-notify-me-cancel-needs-value": {
   "code": 2,
-  "err": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\nthreads notify-me: error: argument --cancel: expected one argument\n",
+  "err": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID]\n                         [--notify-bot BOT]\n                         [id] ...\nthreads notify-me: error: argument --cancel: expected one argument\n",
   "out": "\n"
  },
  "notify-notify-me-cancel-reserved-with-separator": {
@@ -42,7 +42,7 @@
  "notify-notify-me-help": {
   "code": 0,
   "err": "",
-  "out": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID] [id] ...\n\nRegister CMD to run once when ID's current run finishes. CMD is everything\nafter `--`, stored as one shell command string; quote shell syntax as one\nargument. The local watcher writes a 0600 registry under\n~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message on\nstdin and THREAD_* variables in the environment. A thread already done fires\nonce on the next tick. --list shows registrations without their commands, and\n--cancel ID removes one.\n\npositional arguments:\n  id           thread id prefix, with an optional machine\n  command      -- followed by the shell command to run once\n\noptions:\n  -h, --help   show this help message and exit\n  --json       print the tool payloads\n  --list       list registrations\n  --cancel ID  cancel a registration by id prefix"
+  "out": "usage: threads notify-me [-h] [--json] [--list] [--cancel ID]\n                         [--notify-bot BOT]\n                         [id] ...\n\nRegister CMD to run once when ID's current run finishes. CMD is everything\nafter `--`, stored as one shell command string; quote shell syntax as one\nargument. --notify-bot BOT instead registers a channel post mentioning BOT in\nBOT's own channel when the run finishes, with the thread ref and a snippet,\nand takes no CMD. The local watcher writes a 0600 registry under\n~/.pi/agent/.tmp/threads and runs CMD through sh -c with the final message on\nstdin and THREAD_* variables in the environment. A thread already done fires\nonce on the next tick. --list shows registrations without their commands, and\n--cancel ID removes one.\n\npositional arguments:\n  id                thread id prefix, with an optional machine\n  command           -- followed by the shell command to run once\n\noptions:\n  -h, --help        show this help message and exit\n  --json            print the tool payloads\n  --list            list registrations\n  --cancel ID       cancel a registration by id prefix\n  --notify-bot BOT  on finish, post a mention in BOT's own channel through\n                    bot-cli"
  },
  "notify-notify-me-id-from-stdin": {
   "code": 0,
@@ -56,12 +56,12 @@
  },
  "notify-notify-me-list-with-cancel": {
   "code": 2,
-  "err": "threads: notify-me --list takes no id, command, or --cancel\n",
+  "err": "threads: notify-me --list takes no id, command, --cancel, or --notify-bot\n",
   "out": "\n"
  },
  "notify-notify-me-list-with-id": {
   "code": 2,
-  "err": "threads: notify-me --list takes no id, command, or --cancel\n",
+  "err": "threads: notify-me --list takes no id, command, --cancel, or --notify-bot\n",
   "out": "\n"
  },
  "notify-notify-me-needs-a-command": {
@@ -71,7 +71,7 @@
  },
  "notify-notify-me-needs-id": {
   "code": 2,
-  "err": "threads: notify-me needs ID -- CMD, --list, or --cancel ID\n",
+  "err": "threads: notify-me needs ID -- CMD, ID --notify-bot BOT, --list, or --cancel ID\n",
   "out": "\n"
  },
  "notify-notify-me-register": {

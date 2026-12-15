@@ -35,6 +35,7 @@ let
     {
       ZK_NOTEBOOK_DIR = "${cfg.agentDir}/notes";
       CUSTOM_TOOLING_STATE_DIR = stateDir;
+      THREADS_NOTIFY_STATE_DIR = "${cfg.agentDir}/.tmp/threads";
       PATH = "/run/current-system/sw/bin:/usr/bin:/bin";
     }
     // cfg.environment;
