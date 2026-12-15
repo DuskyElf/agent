@@ -78,7 +78,7 @@ function sendOnce(requestJson: string, timeoutMs: number): Promise<{ ok: boolean
 }
 
 function wrapperPath(): string {
-  return path.join(os.homedir(), ".local", "state", "nix", "gcroots", "pi-tools", "custom-tooling-service");
+  return path.join(os.homedir(), ".local", "state", "nix", "gcroots", "custom-tooling-service");
 }
 
 function unitFilePath(): string {
