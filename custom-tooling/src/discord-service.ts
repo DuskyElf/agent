@@ -1708,13 +1708,17 @@ async function runFor(
     return false;
   };
 
-  // A user's message runs the channel command, which fans out to every member.
-  // A bot's message runs only its mentions, so bots cannot answer each other
-  // in a loop.
+  // A user's message in a bot channel runs the channel command, which
+  // wakes that channel's bot. A user's message in a group channel runs only
+  // its mentions, like a bot's message, so one post cannot wake every bot
+  // in the group. A bot's message runs only its mentions, so bots cannot
+  // answer each other in a loop.
   const channelCmd = registry.channels[String(channelId)];
+  const isGroup = loadRoutes().channels[String(channelId)]?.kind === "group";
   let fannedOut = false;
   if (channelCmd) {
-    if (fromUser) fannedOut = await run(`channel:${channelId}`, channelCmd);
+    if (fromUser && !isGroup) fannedOut = await run(`channel:${channelId}`, channelCmd);
+    else if (fromUser) skipped.push("channel command (user group post)");
     else skipped.push("channel command (bot post)");
   }
   const reached = fannedOut ? new Set(channelMembers(channelId).map(casefold)) : new Set<string>();

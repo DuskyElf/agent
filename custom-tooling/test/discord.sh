@@ -260,7 +260,7 @@ webhooks = {"channels": {
     "102": {"bots": "https://discord.com/api/webhooks/73/tok-73",
             "taskie": "https://discord.com/api/webhooks/72/tok-72"},
 }, "names": {}}
-commands = {"channels": {"100": marker_cmd},
+commands = {"channels": {"100": marker_cmd, "102": marker_cmd},
             "mentions": {"bots": marker_cmd, "taskie": marker_cmd}}
 
 ops = [
@@ -344,7 +344,7 @@ fanout = [
     {"id": "34", "channel": "100", "content": "@taskie hello",
      "author_id": 999, "author_name": "stranger", "author_bot": False,
      "webhook_id": None, "reference": None, "reply_text": ""},
-    # A reply carries the text it answers into the command's environment.
+    # A user's group reply with no mention reaches nobody.
     {"id": "35", "channel": "102", "content": "sorry, wrong channel",
      "author_id": 111, "author_name": "duskyelf", "author_bot": False,
      "webhook_id": None, "reference": "99", "reply_text": "you replied in the group"},
@@ -352,6 +352,10 @@ fanout = [
     {"id": "36", "channel": "102", "content": "", "author_id": 111,
      "author_name": "duskyelf", "author_bot": False, "webhook_id": None,
      "reference": None, "reply_text": "", "attachment_names": ["note.txt"]},
+    # A user's group post wakes only the bot it mentions.
+    {"id": "37", "channel": "102", "content": "hi @taskie in the group",
+     "author_id": 111, "author_name": "duskyelf", "author_bot": False,
+     "webhook_id": None, "reference": None, "reply_text": ""},
 ]
 
 world = {

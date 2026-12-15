@@ -2,10 +2,11 @@
  "fanoutLog": [
   "discord: service: message channel=100 msg=30 ran=channel:100 skipped=unknown mentions 1",
   "discord: service: message channel=100 msg=31 ran=mention:taskie skipped=channel command (bot post)",
-  "discord: service: message channel=102 msg=32 ran=none",
+  "discord: service: message channel=102 msg=32 ran=none skipped=channel command (bot post)",
   "discord: service: message channel=100 msg=33 ran=none skipped=channel command (bot post); self mention bots; unknown mentions 1",
-  "discord: service: message channel=102 msg=35 ran=none",
-  "discord: service: message channel=102 msg=36 ran=none"
+  "discord: service: message channel=102 msg=35 ran=none skipped=channel command (user group post)",
+  "discord: service: message channel=102 msg=36 ran=none skipped=channel command (user group post)",
+  "discord: service: message channel=102 msg=37 ran=mention:taskie skipped=channel command (user group post)"
  ],
  "fanoutRuns": [
   [
@@ -25,6 +26,15 @@
    "taskie",
    "",
    "zzbodyzz @taskie go"
+  ],
+  [
+   "102",
+   "37",
+   "duskyelf",
+   "none",
+   "taskie",
+   "",
+   "hi @taskie in the group"
   ]
  ],
  "opsAnswers": [
@@ -109,7 +119,8 @@
   },
   {
    "channels": {
-    "100": "echo chan"
+    "100": "echo chan",
+    "102": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
    },
    "mentions": {
     "bots": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
@@ -292,7 +303,8 @@
  "opsFiles": {
   "commands.json": {
    "channels": {
-    "100": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
+    "100": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
+    "102": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt"
    },
    "mentions": {
     "bots": "printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$DISCORD_CHANNEL\" \"$DISCORD_MSG_ID\" \"$DISCORD_AUTHOR\" \"$DISCORD_REPLY_TO\" \"$DISCORD_MENTION\" \"$DISCORD_REPLY_TEXT\" \"$(cat)\" >> __DS__/fanout.txt",
