@@ -151,7 +151,7 @@ try {
       const unitDir = path.join(homeDir, ".config", "systemd", "user");
       fs.mkdirSync(unitDir, { recursive: true });
       fs.writeFileSync(path.join(unitDir, "custom-tooling.service"), "[Unit]\n");
-      const wrapperDir = path.join(homeDir, ".local", "state", "nix", "gcroots", "pi-tools");
+      const wrapperDir = path.join(homeDir, ".local", "state", "nix", "gcroots");
       fs.mkdirSync(wrapperDir, { recursive: true });
       const wrapper = path.join(wrapperDir, "custom-tooling-service");
       fs.writeFileSync(wrapper, '#!/bin/sh\nprintf "spawned\\n" > "$HOME/wrapper-spawned"\nexit 0\n');
