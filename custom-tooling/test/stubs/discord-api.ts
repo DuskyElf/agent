@@ -92,7 +92,6 @@ class State {
   messageIds: unknown[];
   appCommands: Rec[] = [];
   createdAppCommands = 0;
-  interactionRateLimited = false;
   avatarBytes: Map<string, Buffer> = new Map();
   messages: Map<string, Rec[]> = new Map();
   files: Rec;
@@ -156,6 +155,10 @@ class State {
       );
     }
     this.files = asRec(world["files"] || {});
+    const seededCommands = world["app_commands"];
+    this.appCommands = Array.isArray(seededCommands)
+      ? seededCommands.map((item) => ({ ...asRec(item) }))
+      : [];
   }
 }
 
@@ -529,6 +532,8 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
     }
     if (parts[1] === "world") {
       Object.assign(state.world, payload);
+      const ids = payload["message_ids"];
+      if (Array.isArray(ids)) state.messageIds = [...ids];
       sendJson(res, { ok: true });
       return;
     }
@@ -553,41 +558,6 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
       type: command["type"],
     });
     sendJson(res, command, 201);
-    return;
-  }
-  if (parts[0] === "interactions" && parts.length === 4 && parts[3] === "callback") {
-    const payload = parseBodyJson(raw);
-    const data = asRec(payload["data"]);
-    if (state.world["interaction_429_once"] === true && !state.interactionRateLimited) {
-      state.interactionRateLimited = true;
-      log("interaction_callback", {
-        interaction: parts[1] as string,
-        type: payload["type"] ?? null,
-        content: data["content"] ?? null,
-        flags: data["flags"] ?? null,
-        status: 429,
-      });
-      const body = Buffer.from(
-        pyJsonDumps({ message: "You are being rate limited.", retry_after: 0.01, global: false }),
-        "utf-8",
-      );
-      res.writeHead(429, {
-        "Content-Type": "application/json",
-        "Content-Length": String(body.length),
-        "Retry-After": "0.25",
-        "X-RateLimit-Reset-After": "0.25",
-      });
-      res.end(body);
-      return;
-    }
-    log("interaction_callback", {
-      interaction: parts[1] as string,
-      type: payload["type"] ?? null,
-      content: data["content"] ?? null,
-      flags: data["flags"] ?? null,
-      status: 204,
-    });
-    httpEmpty(res, 204);
     return;
   }
   if (parts[0] === "guilds" && parts.length === 3 && parts[2] === "channels") {
@@ -690,6 +660,20 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
     httpEmpty(res);
     return;
   }
+  if (parts[0] === "channels" && parts.length === 3 && parts[2] === "messages") {
+    const payload = parseBodyJson(raw);
+    const messageId = state.messageIds.length > 0 ? state.messageIds.shift() : "800";
+    log("post", {
+      channel: parts[1] as string,
+      content: payload["content"] ?? null,
+      username: null,
+      files: [],
+      id: messageId ?? null,
+      has_username: false,
+    });
+    sendJson(res, { id: messageId ?? null, content: payload["content"] ?? null }, 201);
+    return;
+  }
   if (parts[0] === "webhooks" && parts.length === 3) {
     executeWebhook(req, res, parts[1] as string, parts[2] as string, raw);
     return;
@@ -759,6 +743,17 @@ function handleDelete(req: http.IncomingMessage, res: http.ServerResponse): void
   const path = (req.url ?? "").split("?")[0] ?? "";
   const parts = partsOf(path);
   log("req", { method: "DELETE", path });
+  if (parts[0] === "applications" && parts.length === 4 && parts[2] === "commands") {
+    const index = state.appCommands.findIndex((item) => item["id"] === parts[3]);
+    if (index < 0) {
+      httpError(res, 404, "Unknown Application Command", 10002);
+      return;
+    }
+    const [removed] = state.appCommands.splice(index, 1);
+    log("delete_app_command", { id: removed?.["id"] ?? parts[3], name: removed?.["name"] ?? null });
+    httpEmpty(res);
+    return;
+  }
   if (parts[0] === "channels" && parts.length === 2) {
     if (!state.channels.has(parts[1] as string)) {
       httpError(res, 404, "Unknown Channel", 10003);

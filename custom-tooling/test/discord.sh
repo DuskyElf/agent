@@ -237,18 +237,13 @@ def main():
         got = [line.rstrip("\n") for line in open(sys.argv[2], encoding="utf-8")]
         print(f"want={expected!r}\ngot={got!r}"[:900])
         return 0 if expected == got else 1
-    if what == "interaction":
-        matches = [record for record in records(sys.argv[2])
-                   if record.get("ev") == "interaction_callback"
-                   and record.get("interaction") == sys.argv[3]
-                   and record.get("status") == 204]
-        got = matches[-1].get("content") if matches else None
-        print(f"got={got!r} want={sys.argv[4]!r} type={matches[-1].get('type') if matches else None} flags={matches[-1].get('flags') if matches else None}")
-        tries = [record for record in records(sys.argv[2])
-                 if record.get("ev") == "interaction_callback"
-                 and record.get("interaction") == sys.argv[3]]
-        return 0 if got == sys.argv[4] and matches and matches[-1].get("type") == 4 \
-            and matches[-1].get("flags") == 64 else 1
+    if what == "post-content":
+        posts = [record for record in records(sys.argv[2])
+                 if record.get("ev") == "post" and record.get("channel") == sys.argv[3]
+                 and record.get("content") == sys.argv[4]
+                 and (len(sys.argv) < 6 or not sys.argv[5] or record.get("thread_id") == sys.argv[5])]
+        print(posts[:2] or "none")
+        return 0 if posts else 1
     if what == "post":
         posts = [record for record in records(sys.argv[2]) if record.get("ev") == "post"]
         print(posts[:6])
@@ -455,6 +450,8 @@ world = {
         "55": [{"id": "74", "name": "helper", "token": "tok-74"}],
     },
     "message_ids": ["800", "801", "802"],
+    "app_commands": [{"id": "5000", "application_id": "900", "name": "context",
+                     "description": "Show the bound bot's current context usage", "type": 1}],
     "messages": {
         "100": [
             {"id": "5", "content": "hello there", "timestamp": "2026-12-07T00:00:00+00:00",
@@ -765,7 +762,7 @@ else
   dfail "unreadable wire reply env" "$(tail -3 "$MARKER")"
 fi
 
-# --- /context: registration, ephemeral answers, and no wake -----------------
+# --- /context: startup deletion, text answers in channel, and no wake ------
 python3 - "$STATE/routes.json" <<'PYEOF'
 import json
 import sys
@@ -777,68 +774,66 @@ json.dump(routes_data, open(path, "w", encoding="utf-8"))
 PYEOF
 CTX_MARKER_BEFORE=$(wc -l <"$MARKER")
 for _ in $(seq 1 120); do
-  grep -q '"ev": "create_app_command"' "$STUBLOG" 2>/dev/null && break
+  grep -q '"ev": "delete_app_command"' "$STUBLOG" 2>/dev/null && break
   sleep 0.1
 done
-if [ "$(grep -c '"ev": "create_app_command"' "$STUBLOG")" -eq 1 ] &&
-  grep -q '"name": "context"' "$STUBLOG"; then
-  dok "startup registers the global /context command once in the stub"
+sleep 0.3
+if [ "$(grep -c '"ev": "delete_app_command"' "$STUBLOG")" -eq 1 ] &&
+  [ "$(grep -c 'create_app_command' "$STUBLOG")" -eq 0 ] &&
+  [ "$(grep -c 'update_app_command' "$STUBLOG")" -eq 0 ] &&
+  grep -q "deleted the /context command" "$DS/svc.log" &&
+  ! grep -q "/context deletion failed" "$DS/svc.log"; then
+  dok "startup deletes the global /context command and creates none"
 else
-  dfail "context registration" "creates=$(grep -c 'create_app_command' "$STUBLOG" 2>/dev/null) log=$(grep 'app_command' "$STUBLOG" 2>/dev/null | head -3)"
+  dfail "context startup deletion" "deletes=$(grep -c 'delete_app_command' "$STUBLOG" 2>/dev/null) creates=$(grep -c 'create_app_command' "$STUBLOG" 2>/dev/null) svc=$(grep '/context' "$DS/svc.log" 2>/dev/null | head -3)"
 fi
-ctx_fire() {
-  python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"INTERACTION_CREATE\", \"d\": {\"id\": \"$1\", \"application_id\": \"900\", \"type\": 2, \"token\": \"stub-interaction-token\", \"channel_id\": \"$2\", \"guild_id\": \"9\", \"data\": {\"id\": \"5000\", \"name\": \"$3\", \"type\": 1}, \"member\": {\"user\": {\"id\": \"111\", \"username\": \"duskyelf\"}}}}"
+ctx_user() {
+  python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"MESSAGE_CREATE\", \"d\": {\"id\": \"$1\", \"channel_id\": \"$2\", \"content\": \"/context\", \"author\": {\"id\": \"111\", \"username\": \"duskyelf\", \"bot\": false}, \"attachments\": [], \"timestamp\": \"2026-12-07T00:00:00+00:00\"}}"
 }
-ctx_wait() {
+ctx_wait_post() {
   for _ in $(seq 1 120); do
-    grep -q "\"interaction\": \"$1\"" "$STUBLOG" 2>/dev/null &&
-      grep "\"interaction\": \"$1\"" "$STUBLOG" | grep -q '"status": 204' && return 0
+    python3 "$CHECK" post-content "$STUBLOG" "$1" "$2" "$3" >/dev/null 2>&1 && return 0
     sleep 0.1
   done
   return 1
 }
-ctx_fire ctx-100-1 100 context
-ctx_wait ctx-100-1 &&
-  dcheck "/context answers the bound bot usage ephemerally" "usage answer" \
-    "$CHECK" interaction "$STUBLOG" ctx-100-1 "bots: 41,014 tokens, 3.9% of 1,048,576 (muse-ember-1.1-free)" ||
-  dfail "/context bound bot answer" "no callback in stub log for ctx-100-1: $(grep 'interaction_callback' "$STUBLOG" 2>/dev/null | tail -2)"
-ctx_fire ctx-999-1 999 context
-ctx_wait ctx-999-1 &&
-  dcheck "/context with no bot bound says so ephemerally" "unbound answer" \
-    "$CHECK" interaction "$STUBLOG" ctx-999-1 "No bot is bound to this channel." ||
-  dfail "/context unbound answer" "no callback for ctx-999-1"
-ctx_fire ctx-55-1 55 context
-ctx_wait ctx-55-1 &&
-  dcheck "/context with no usage says so ephemerally" "no usage answer" \
-    "$CHECK" interaction "$STUBLOG" ctx-55-1 "Cannot find context usage for helper." ||
-  dfail "/context no usage answer" "no callback for ctx-55-1"
-ctx_fire ctx-102-1 102 context
-ctx_wait ctx-102-1 &&
-  dcheck "/context in a group channel says no single bot" "group answer" \
-    "$CHECK" interaction "$STUBLOG" ctx-102-1 "No single bot is bound to this channel." ||
-  dfail "/context group answer" "no callback for ctx-102-1"
-CTX_OTHER_BEFORE=$(grep -c 'interaction_callback' "$STUBLOG" || true)
-ctx_fire ctx-other-1 100 othercmd
-sleep 1
-if [ "$(grep -c 'interaction_callback' "$STUBLOG" || true)" -eq "$CTX_OTHER_BEFORE" ]; then
-  dok "an unknown slash command name draws no callback"
+ctx_wait_log() {
+  for _ in $(seq 1 120); do grep -qF "$1" "$DS/svc.log" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+CTX_BOUND="bots: 41,014 tokens, 3.9% of 1,048,576 (muse-ember-1.1-free)"
+ctx_user 601 100
+ctx_wait_post 100 "$CTX_BOUND" "" && ctx_wait_log "msg=601 ran=context" &&
+  dok "a text /context posts the bound bot answer in its channel" ||
+  dfail "/context bound bot answer" "svc=$(grep 'msg=601' "$DS/svc.log" 2>/dev/null | tail -1) posts=$(grep -cF "$CTX_BOUND" "$STUBLOG" 2>/dev/null)"
+ctx_user 602 999
+ctx_wait_post 999 "No bot is bound to this channel." "" &&
+  dok "a text /context with no bot bound posts that answer in its channel" ||
+  dfail "/context unbound answer" "svc=$(grep 'msg=602' "$DS/svc.log" 2>/dev/null | tail -1)"
+ctx_user 603 55
+ctx_wait_post 55 "Cannot find context usage for helper." "" &&
+  dok "a text /context with no usage posts that answer in its channel" ||
+  dfail "/context no usage answer" "svc=$(grep 'msg=603' "$DS/svc.log" 2>/dev/null | tail -1)"
+ctx_user 604 102
+ctx_wait_post 102 "No single bot is bound to this channel." "" &&
+  dok "a text /context in a group channel posts the no single bot answer" ||
+  dfail "/context group answer" "svc=$(grep 'msg=604' "$DS/svc.log" 2>/dev/null | tail -1)"
+CTX_POSTS_BEFORE=$(grep -cF "$CTX_BOUND" "$STUBLOG")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "605", "channel_id": "100", "content": "/context", "author": {"id": "222", "username": "bots", "bot": true}, "webhook_id": "w1", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+ctx_wait_log "msg=605" && sleep 0.5
+if [ "$(grep -cF "$CTX_BOUND" "$STUBLOG")" -eq "$CTX_POSTS_BEFORE" ]; then
+  dok "a bot post starting with /context posts no context answer"
 else
-  dfail "unknown slash command" "a callback followed ctx-other-1"
+  dfail "bot /context" "the bound answer posted again for msg=605"
 fi
-python3 "$DS/post.py" "$DPORT" /stub/world '{"interaction_429_once": true}'
-ctx_fire ctx-100-2 100 context
-ctx_wait ctx-100-2 &&
-  dcheck "/context retries a 429 callback on the header wait" "429 retry answer" \
-    "$CHECK" interaction "$STUBLOG" ctx-100-2 "bots: 41,014 tokens, 3.9% of 1,048,576 (muse-ember-1.1-free)" ||
-  dfail "/context 429 retry" "no successful callback for ctx-100-2: $(grep 'ctx-100-2' "$STUBLOG" 2>/dev/null | head -3)"
-grep '"interaction": "ctx-100-2"' "$STUBLOG" | grep -q '"status": 429' &&
-  dok "the rate limited callback attempt is visible in the stub" ||
-  dfail "context 429 attempt" "no 429 attempt logged for ctx-100-2"
 if [ "$(wc -l <"$MARKER")" -eq "$CTX_MARKER_BEFORE" ]; then
-  dok "/context runs no registry command and wakes no bot"
+  dok "a text /context runs no registry command and wakes no bot"
 else
   dfail "/context wake" "marker grew from $CTX_MARKER_BEFORE to $(wc -l <"$MARKER")"
 fi
+# The context posts spent message ids from the stub pool. The frozen ipc
+# answers below pin the first three ids, so hand the pool back.
+python3 "$DS/post.py" "$DPORT" /stub/world '{"message_ids": ["800", "801", "802"]}'
 
 dseed
 node "$IPCC" "$STATE/ipc.sock" "$DS/ops.json" >"$DS/ops-ts.json" 2>"$DS/ops-ts.err"
@@ -1071,6 +1066,15 @@ w_restart() {
 }
 w_restart
 grep -q "listens to guilds" "$DS/svc-webhook.log" && dok "webhook service restarts with the threads stub" || dfail "webhook service restart" "$(head -5 "$DS/svc-webhook.log")"
+sleep 1
+if [ "$(grep -c 'delete_app_command' "$STUBLOG")" -eq 1 ] &&
+  [ "$(grep -c 'create_app_command' "$STUBLOG")" -eq 0 ] &&
+  ! grep -q "deleted the /context command" "$DS/svc-webhook.log" &&
+  ! grep -q "/context deletion failed" "$DS/svc-webhook.log"; then
+  dok "a restart with no global /context command deletes nothing and logs no error"
+else
+  dfail "context restart no-op" "deletes=$(grep -c 'delete_app_command' "$STUBLOG") creates=$(grep -c 'create_app_command' "$STUBLOG") svc=$(grep '/context' "$DS/svc-webhook.log" 2>/dev/null | head -3)"
+fi
 
 OUTBOUND_BEFORE=$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)
 cat >"$DS/wcreate.json" <<'JSONEOF'
@@ -1396,6 +1400,44 @@ then
 else
   dfail "post into a session thread" "code=$SES_POST_CODE out=$SES_POST_OUT err=$(cat "$DS/s-post.err") posts=$(grep 'reply inside the thread' "$STUBLOG" | tail -1)"
 fi
+# /context inside the open session thread answers for the session. A
+# store row for the session T3 thread names a session file with its own
+# total, so the answer cannot be the main thread's line.
+python3 - "$DS/t3.sqlite" "$DS/session2.jsonl" "$SES_T3" <<'PYEOF'
+import json
+import sqlite3
+import sys
+
+db_path, session_path, thread_id = sys.argv[1:4]
+session_lines = [
+    {"type": "message", "id": "s1", "timestamp": "2026-12-07T00:00:00+00:00",
+     "message": {"role": "assistant", "provider": "opencode-go",
+                 "model": "muse-ember-1.1-free",
+                 "usage": {"input": 10, "output": 5, "totalTokens": 2500}}},
+]
+with open(session_path, "w", encoding="utf-8") as handle:
+    for line in session_lines:
+        handle.write(json.dumps(line) + "\n")
+provider_thread = "provider-thread:session-ctx"
+payload = {"id": provider_thread, "driver": "pi", "appThreadId": thread_id,
+           "nativeThreadRef": {"driver": "pi", "nativeId": session_path,
+                               "strength": "strong"}}
+db = sqlite3.connect(db_path)
+db.execute("INSERT INTO orchestration_v2_projection_threads VALUES (?, ?)",
+           (thread_id, provider_thread))
+db.execute("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?, ?)",
+           (provider_thread, json.dumps(payload)))
+db.commit()
+db.close()
+PYEOF
+S_WAKE0=$(w_wakes)
+cp "$MARKER" "$DS/s-marker-before.txt" 2>/dev/null || true
+s_user 513 "$SES_CH" "/context"
+s_wait "msg=513 ran=context:bots" &&
+  python3 "$CHECK" post-content "$STUBLOG" 100 "bots: 2,500 tokens, 0.2% of 1,048,576 (muse-ember-1.1-free)" "$SES_CH" >/dev/null &&
+  [ "$(w_wakes)" = "$S_WAKE0" ] && cmp -s "$MARKER" "$DS/s-marker-before.txt" &&
+  dok "/context in a session thread posts the session answer in that thread and wakes nobody" ||
+  dfail "session /context" "wakes=$(w_wakes) before=$S_WAKE0 svc=$(grep 'msg=513' "$DS/svc-webhook.log" 2>/dev/null | tail -1) posts=$(grep '2,500 tokens' "$STUBLOG" 2>/dev/null | tail -1)"
 S_ARCH0=$(s_archived)
 s_user 510 "$SES_CH" "/end"
 s_wait "msg=510 ran=session-end:bots" &&

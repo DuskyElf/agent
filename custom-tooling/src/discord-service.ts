@@ -22,8 +22,6 @@ import {
   readWebhookAvatar,
   rest,
   stateDir,
-  respondInteraction,
-  type DiscordInteraction,
   type DiscordMessage,
   type RestFile,
 } from "./discord-api.ts";
@@ -1953,6 +1951,18 @@ async function runFor(
       skipped.push("session /new (nested sessions are out of scope)");
       return finishSession();
     }
+    if (firstWord === "/context") {
+      const answer = contextLine(String(channelId), {
+        bot: sessionRecord.bot,
+        threadId: sessionRecord.t3_thread_id,
+      });
+      if (await postContextLine(String(channelId), sessionRecord.bot, answer)) {
+        fired.push(`context:${sessionRecord.bot}`);
+      } else {
+        failed.push("context");
+      }
+      return finishSession();
+    }
     sessionBot = sessionRecord.bot;
     const parentEntry = loadRoutes().channels[sessionRecord.parent_channel_id];
     const label = channelName(sessionRecord.parent_channel_id, parentEntry);
@@ -1993,6 +2003,11 @@ async function runFor(
     return finishSession();
   } else if (fromUser && firstWord === "/end") {
     skipped.push("session /end outside a session thread");
+    return finishSession();
+  } else if (fromUser && firstWord === "/context") {
+    const answer = contextLine(String(channelId));
+    if (await postContextLine(String(channelId), null, answer)) fired.push("context");
+    else failed.push("context");
     return finishSession();
   }
 
@@ -2063,14 +2078,15 @@ function logFanout(
   log(`${LOG_PREFIX}: message ${oneLine(parts.join(" "))}`);
 }
 
-/* The /context slash command. It answers in the service process alone:
- * no message is posted, no registry command runs, and no bot thread is
- * woken, so asking costs no context. The bound bot for the channel comes
- * from routes.json, its thread id leads to the T3 store, and the store's
- * active provider thread names the bot's Pi session file. The last
- * assistant message in that file carries the token total, and
- * models-store.json carries the model's context window. Every step that
- * cannot be found is answered as such, in one ephemeral line. */
+/* The /context text command. It answers in the service process alone:
+ * no registry command runs and no bot thread is woken, so asking costs
+ * no context. The answer posts as a normal message in the same channel.
+ * The bound bot for the channel comes from routes.json, its thread id
+ * leads to the T3 store, and the store's active provider thread names
+ * the bot's Pi session file. The last assistant message in that file
+ * carries the token total, and models-store.json carries the model's
+ * context window. Every step that cannot be found is answered as such,
+ * in one line. */
 
 function t3StatePath(): string {
   return (process.env.CUSTOM_TOOLING_T3_STATE || "").trim() ||
@@ -2212,15 +2228,27 @@ function grouped(value: number): string {
   return Math.round(value).toLocaleString("en-US");
 }
 
-/** The one-line /context answer for one channel. */
-function contextAnswer(channelId: string): string {
-  const routes = loadRoutes();
-  const entry = routes.channels[String(channelId)];
-  const bots = entry ? channelBots(routes, String(channelId)) : [];
-  if (bots.length === 0) return "No bot is bound to this channel.";
-  if (entry.kind !== "bot" || bots.length !== 1) return "No single bot is bound to this channel.";
-  const bot = bots[0]!;
-  const threadId = routes.bots[bot]?.thread_id;
+/** The one-line /context answer for one channel. A session argument
+ * answers for that session's bot and T3 thread instead of the channel's
+ * bound bot, so /context inside a session thread names the session. */
+function contextAnswer(
+  channelId: string,
+  session?: { bot: string; threadId: string },
+): string {
+  let bot: string;
+  let threadId: string | undefined;
+  if (session !== undefined) {
+    bot = session.bot;
+    threadId = session.threadId;
+  } else {
+    const routes = loadRoutes();
+    const entry = routes.channels[String(channelId)];
+    const bots = entry ? channelBots(routes, String(channelId)) : [];
+    if (bots.length === 0) return "No bot is bound to this channel.";
+    if (entry.kind !== "bot" || bots.length !== 1) return "No single bot is bound to this channel.";
+    bot = bots[0]!;
+    threadId = routes.bots[bot]?.thread_id;
+  }
   const usage =
     threadId !== undefined
       ? (() => {
@@ -2241,63 +2269,73 @@ function contextAnswer(channelId: string): string {
   return `${bot}: ${total} tokens, ${percent}% of ${grouped(window)}${model}`;
 }
 
-/** Answer one /context interaction ephemerally. Anything else is ignored:
- * no reply at all, so an unknown command name never draws an error. The
- * reply goes through one callback POST; a failure there logs one line. */
-async function handleInteraction(interaction: DiscordInteraction): Promise<void> {
-  if (interaction.name !== "context") return;
-  let content: string;
+/** The /context answer line, with a refusal line when the lookup itself
+ * throws. The post path never throws for a lookup answer. */
+function contextLine(
+  channelId: string,
+  session?: { bot: string; threadId: string },
+): string {
   try {
-    content = contextAnswer(interaction.channelId);
+    return contextAnswer(channelId, session);
   } catch {
-    content = "Cannot find context usage for this channel.";
-  }
-  try {
-    await respondInteraction(interaction, content);
-  } catch (error) {
-    log(`${LOG_PREFIX}: /context answer failed: ${oneLine(detailOf(error))}`.slice(0, 300));
+    return "Cannot find context usage for this channel.";
   }
 }
 
-let contextRegistrationRunning = false;
+/** Post one /context answer line in its channel. The bound bot webhook
+ * posts it where one exists, including an open session thread. A channel
+ * with no bot webhook takes the line through the channel itself, so the
+ * unbound and no-usage answers still land where they were asked. A
+ * failure logs one line and answers false. */
+async function postContextLine(
+  channelId: string,
+  bot: string | null,
+  content: string,
+): Promise<boolean> {
+  const sent = await routeSend(channelId, bot, content, []);
+  if (sent.ok) return true;
+  try {
+    await rest("POST", `/channels/${encodeURIComponent(channelId)}/messages`, {
+      body: { content },
+    });
+    return true;
+  } catch (error) {
+    log(`${LOG_PREFIX}: /context post failed channel=${channelId}: ${oneLine(detailOf(error))}`.slice(0, 300));
+    return false;
+  }
+}
 
-/** Register the global /context command, once. Lists the application's
- * commands first: the same command with the same description is left
- * alone, a drifted description is patched, and a missing command is
- * created. A restart therefore costs one list call and no create. Any
- * failure logs one line; the gateway keeps running without the command. */
-async function registerContextCommand(): Promise<void> {
-  if (contextRegistrationRunning) return;
-  contextRegistrationRunning = true;
+let contextDeletionRunning = false;
+
+/** Delete the global /context slash command when present, once. Lists
+ * the application's commands first. A restart with no such command does
+ * nothing and logs nothing. The text form needs no registration, so the
+ * command is never created or patched again. Any failure logs one line;
+ * the gateway keeps running. */
+async function deleteContextCommand(): Promise<void> {
+  if (contextDeletionRunning) return;
+  contextDeletionRunning = true;
   try {
     const me = (await rest("GET", "/users/@me")) as Record<string, unknown> | null;
     const appId = me && me.id !== undefined && me.id !== null ? String(me.id) : "";
     if (!isDigits(appId)) {
-      log(`${LOG_PREFIX}: /context registration skipped, no application id`);
+      log(`${LOG_PREFIX}: /context deletion skipped, no application id`);
       return;
     }
-    const body = {
-      name: "context",
-      description: "Show the bound bot's current context usage",
-      type: 1,
-    };
     const listed = await rest("GET", `/applications/${encodeURIComponent(appId)}/commands`);
     const commands = Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [];
     const found = commands.find((item) => item.name === "context" && item.type === 1);
-    if (!found) {
-      await rest("POST", `/applications/${encodeURIComponent(appId)}/commands`, { body });
-      log(`${LOG_PREFIX}: registered the /context command`);
-    } else if (found.description !== body.description) {
-      const commandId = found.id === undefined || found.id === null ? "" : String(found.id);
-      await rest("PATCH", `/applications/${encodeURIComponent(appId)}/commands/${encodeURIComponent(commandId)}`, {
-        body: { description: body.description },
-      });
-      log(`${LOG_PREFIX}: updated the /context command description`);
-    }
+    if (!found) return;
+    const commandId = found.id === undefined || found.id === null ? "" : String(found.id);
+    await rest(
+      "DELETE",
+      `/applications/${encodeURIComponent(appId)}/commands/${encodeURIComponent(commandId)}`,
+    );
+    log(`${LOG_PREFIX}: deleted the /context command`);
   } catch (error) {
-    log(`${LOG_PREFIX}: /context registration failed: ${oneLine(detailOf(error))}`.slice(0, 300));
+    log(`${LOG_PREFIX}: /context deletion failed: ${oneLine(detailOf(error))}`.slice(0, 300));
   } finally {
-    contextRegistrationRunning = false;
+    contextDeletionRunning = false;
   }
 }
 
@@ -2870,7 +2908,7 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
       const current = new Gateway({
         onReady: () => {
           log(`${LOG_PREFIX}: listens to guilds`);
-          void registerContextCommand();
+          void deleteContextCommand();
           void scanInboundOnStartup().catch((error) => {
             log(`${LOG_PREFIX}: webhook startup scan failed: ${oneLine(detailOf(error))}`.slice(0, 300));
           });
@@ -2892,11 +2930,6 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
             };
             await runFor(snapshot, message.channelId, userInt);
           })().catch((error) => {
-            log(`${LOG_PREFIX}: ${oneLine(detailOf(error))}`.slice(0, 200));
-          });
-        },
-        onInteraction: (interaction: DiscordInteraction) => {
-          void handleInteraction(interaction).catch((error) => {
             log(`${LOG_PREFIX}: ${oneLine(detailOf(error))}`.slice(0, 200));
           });
         },
