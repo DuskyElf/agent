@@ -811,7 +811,7 @@ async function commandCreate(args: Args): Promise<Answer> {
   }
   let threadId: string;
   try {
-    threadId = await startThread(project, title, null, true);
+    threadId = await startThread(project, title, null, "bot");
   } catch (error) {
     for (const undo of [
       () => backend.unregisterMention(name),

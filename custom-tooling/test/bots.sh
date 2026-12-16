@@ -87,7 +87,7 @@ ROUTES
   printf '# beta\nNext: fill in your next step.\n' >"$BBOTS/beta.md"
   printf '# alpha2\nNext: fill in your next step.\n' >"$BBOTS/alpha2.md"
 
-  printf 'HOMELAB_HEAVY=opencode-go/heavy-test\nHOMELAB_LIGHT=opencode-go/light-test\nASUS_HEAVY=opencode-go/heavy-asus\n' >"$BHOME/.pi/user/threads/models.env"
+  printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' >"$BHOME/.pi/user/threads/models.env"
   printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-%s"}' "$BPORT" "bots-$$" >"$BHOME/.pi/user/t3mcp/config.json"
   bots_fake_avatar
 }
@@ -194,6 +194,7 @@ bots_both() {
 # The service sees this environment: a throwaway HOME, the throwaway discord
 # state, and the stub endpoint the service reads.
 export HOME="$BHOME"
+export THREADS_PEAK_OVERRIDE=off-peak
 export DISCORD_STATE="$BDISC"
 export BOTS_DIR="$BBOTS"
 export T3_MCP_URL="http://127.0.0.1:$BPORT"
@@ -229,7 +230,7 @@ BIMAGE="$TMP/newbot.png"
 printf 'png-bytes-for-newbot\n' >"$BIMAGE"
 BOTS_SNAP_NEXT=1
 bots_both "bots create with a file avatar" "" happy ok \
-  "grep -qF '\"newbot\": {\"display_name\": \"newbot\", \"project\": \"homelab agent\", \"title\": \"newbot\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:LAUNCH01\"' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": \"newbot\", \"thread_id\": \"mcp:thread:home:LAUNCH01\"} -->' '$BBOTS/newbot.md' && grep -qF 't3_thread_launch' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"op\": \"provision.ensure_webhook\"' '$BLOG_D'" \
+  "grep -qF '\"newbot\": {\"display_name\": \"newbot\", \"project\": \"homelab agent\", \"title\": \"newbot\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:LAUNCH01\"' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": \"newbot\", \"thread_id\": \"mcp:thread:home:LAUNCH01\"} -->' '$BBOTS/newbot.md' && grep -qF 't3_thread_launch' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"op\": \"provision.ensure_webhook\"' '$BLOG_D'" \
   create newbot --avatar "$BIMAGE"
 
 BOTS_SNAP_NEXT=1
@@ -450,7 +451,7 @@ wait_for_sock || fail "bots-service-restart" "no socket after restart"
 # refresh: the model is reloaded, then the bot task and the reason go in
 # fresh, so the new session still starts from notes/bots.md.
 bots_both "bots refresh" "" happy ok \
-  "grep -qF 't3_thread_configure' '$BLOG_T' && grep -qF '\"message\": \"Manual refresh.\", \"freshContext\": true' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
+  "grep -qF 't3_thread_configure' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && grep -qF '\"message\": \"Manual refresh.\", \"freshContext\": true' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
   refresh alpha
 
 bots_both "bots refresh with a message" "" happy ok \

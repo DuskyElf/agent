@@ -548,7 +548,7 @@
  },
  "tw-threads-send-empty-stdin": {
   "code": 2,
-  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --mode: invalid choice: 'nope' (choose from 'read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access')",
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}]\n                     [--role {bot,fast_worker,deep_worker,reviewer,visual}]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --mode: invalid choice: 'nope' (choose from 'read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access')",
   "out": ""
  },
  "tw-threads-send-fresh": {
@@ -673,7 +673,7 @@
   "extra": {
    "arguments": {
     "modelSelection": {
-     "model": "test-light",
+     "model": "opencode-go/fast-worker",
      "provider": "pi"
     },
     "runtimeMode": "full-access",
@@ -691,7 +691,7 @@
    "arguments": {
     "environmentId": "env-asus-test",
     "modelSelection": {
-     "model": "asus-light",
+     "model": "opencode-go/fast-worker",
      "provider": "pi"
     },
     "runtimeMode": "full-access",
@@ -704,12 +704,17 @@
  },
  "tw-threads-start-bad-mode": {
   "code": 2,
-  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}] [--heavy]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --mode: invalid choice: 'nope' (choose from 'read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access')",
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}]\n                     [--role {bot,fast_worker,deep_worker,reviewer,visual}]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --mode: invalid choice: 'nope' (choose from 'read-only', 'approval-required', 'auto-accept-edits', 'auto', 'full-access')",
   "out": ""
  },
  "tw-threads-start-bad-project": {
   "code": 2,
   "err": "threads: no project on homelab matches 'Nope'; it has:\n  Test Project  /tmp/threads-test\n  homelab agent  /tmp/threads-bots",
+  "out": ""
+ },
+ "tw-threads-start-bad-role": {
+  "code": 2,
+  "err": "usage: threads start [-h] [--json] [--task TASK] [--project PROJECT |\n                     --scratch] [--server {homelab,asus}]\n                     [--role {bot,fast_worker,deep_worker,reviewer,visual}]\n                     [--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]\n                     [--wait] [--notify-me CMD]\n                     title\nthreads start: error: argument --role: invalid choice: 'nope' (choose from 'bot', 'fast_worker', 'deep_worker', 'reviewer', 'visual')",
   "out": ""
  },
  "tw-threads-start-empty-project": {
@@ -722,14 +727,9 @@
   "err": "threads: --task read nothing; leave it out to start an idle thread",
   "out": ""
  },
- "tw-threads-start-heavy": {
-  "code": 0,
-  "err": "",
-  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
- },
- "tw-threads-start-heavy-without-the-key": {
+ "tw-threads-start-invalid-peak-override": {
   "code": 1,
-  "err": "threads: no models file at __TW_TMP__/no-models.env; copy ~/.pi/agent/tooling/examples/models.example to __TW_TMP__/no-models.env",
+  "err": "threads: THREADS_PEAK_OVERRIDE in the environment is 'maybe'; use peak or off-peak",
   "out": ""
  },
  "tw-threads-start-json": {
@@ -762,9 +762,235 @@
   "err": "threads: threads-notify-service is not answering at __TW_TMP__/home/.pi/agent/.tmp/threads/notify.sock: [Errno 2] No such file or directory",
   "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
  },
+ "tw-threads-start-old-heavy-flag-refused": {
+  "code": 2,
+  "err": "usage: threads [-h] [--json]\n               {ps,activity,projects,start,schedule,wait,read,send,notify-me,stop,settle,snooze,inbox} ...\nthreads: error: unrecognized arguments: --heavy",
+  "out": ""
+ },
+ "tw-threads-start-peak-default": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/fast-worker",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-reviewer-without-a-peak-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/reviewer-only",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-bot": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/bot-peak",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-deep-worker": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/deep-worker",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-fast-worker": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/fast-worker",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-reviewer": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/reviewer-peak",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-visual": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/visual-always",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-peak-role-without-a-peak-key": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/bot-only",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
  "tw-threads-start-project": {
   "code": 0,
   "err": "",
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-role-bot": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/bot-offpeak",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-role-deep-worker": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/deep-worker",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-role-fast-worker": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/fast-worker",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-role-reviewer": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/reviewer-offpeak",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
+  "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-role-visual": {
+  "code": 0,
+  "err": "",
+  "extra": {
+   "arguments": {
+    "modelSelection": {
+     "model": "opencode-go/visual-always",
+     "provider": "pi"
+    },
+    "runtimeMode": "full-access",
+    "scratch": true,
+    "title": "New thread"
+   },
+   "machine": "homelab"
+  },
   "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
  },
  "tw-threads-start-scratch": {
@@ -796,6 +1022,11 @@
   "code": 0,
   "err": "threads: could not snooze homelab/NEW00001: t3_thread_organize: cannot_snooze: snooze is off for the test",
   "out": "started homelab/NEW00001  t3-thread://homelab/thread:home:NEW00001"
+ },
+ "tw-threads-start-with-a-role-key-missing": {
+  "code": 1,
+  "err": "threads: __TW_TMP__/missing-key.env has no DEEP_WORKER; ~/.pi/agent/tooling/examples/models.example lists the role keys",
+  "out": ""
  },
  "tw-threads-start-without-a-models-file": {
   "code": 1,

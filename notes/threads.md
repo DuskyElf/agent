@@ -10,6 +10,10 @@ Legwork that would pour screens into your context goes to a background subagent.
 
 Tell a subagent it is a subagent; we go one level deep.
 
+## Roles
+
+A usage role picks the model, never a model name. `fast_worker` is for subagents doing scoped edits, boilerplate and test runs; `deep_worker` for complex multi-step logic, heavy debugging and multi-file refactors on non-sensitive repos; `reviewer` for fresh-context architectural and edge-case audits across the broader codebase; `visual` for frontend and computer-use work; `bot` for bot threads. Every subagent call passes `role` as `fast_worker`, `deep_worker`, `reviewer` or `visual`.
+
 ## Check your work
 
 Check the change with the cheapest test that could actually fail. If the suite can run one part, run that part while you work and the whole suite once before you report. A full suite on every edit is how a half hour becomes a day, and it starves every other worker on the box.
@@ -34,13 +38,13 @@ Write the gate report into the commit body. A channel scrolls and nobody is watc
 
 ## Review
 
-When the code is done, read `notes/code-review.md` and run muse-ember-1.1-free review subagents. Fix what they find or explain the dismissal in the commit body. Every round after the first gets the previous round's findings so it does not re-check the same ground. The review stays inside the task; problems beyond it go in your report.
+When the code is done, read `notes/code-review.md` and run `reviewer` role subagents. Fix what they find or explain the dismissal in the commit body. Every round after the first gets the previous round's findings so it does not re-check the same ground. The review stays inside the task; problems beyond it go in your report.
 
 ## Report
 
 A report carries what changed, the line its proof printed, and what you did not do. If an hour has gone by without a result someone can see, stop and report what you have instead of growing quiet. If the work is bigger than the brief, report that.
 
-A merge is not yours: it runs in its own thread on the heavy model.
+A merge is not yours: it runs in its own thread with `--role deep_worker`.
 
 ## Cleanup
 

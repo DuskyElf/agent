@@ -1,13 +1,30 @@
-# Two keys per machine. `threads start` reads MACHINE_LIGHT, or MACHINE_HEAVY
-# with --heavy. Each value is provider/model, split at the first slash.
-# threads reads this file on every launch, so a new model only needs an edit
-# here.
+# Five usage roles: BOT, FAST_WORKER, DEEP_WORKER, REVIEWER and VISUAL.
+# `threads start --role`, `bots refresh` and the subagent extension read
+# these keys. Each value is provider/model, split at the first slash, in the
+# T3 pi provider shape: pi/opencode-go/<model id>.
+#
+# Off-peak IST uses the base key. During DeepSeek peak (Mon-Fri 06:30-09:30
+# and 11:30-15:30 IST) a role uses <ROLE>_PEAK when that key is present.
+# Both bot and reviewer switch on the IST peak window; fast_worker,
+# deep_worker and visual always use their base key.
+# THREADS_PEAK_OVERRIDE=peak or off-peak forces the branch, in this file or
+# in the environment (the environment wins).
 #
 # Copy this to ~/.pi/user/threads/models.env and keep it out of a repository.
 # Set THREADS_MODELS to read another file. A model id comes from
 # `t3mcp call orchestrator_capabilities '{"search":"NAME"}'` with
 # `--server homelab` or `--server asus`.
-HOMELAB_LIGHT=pi/opencode-go/deepseek-v4.1-flash
-HOMELAB_HEAVY=pi/opencode-go/deepseek-v4-pro
-ASUS_LIGHT=opencode/opencode-go/deepseek-v4.1-flash
-ASUS_HEAVY=opencode/opencode-go/deepseek-v4-pro
+#
+# deepseek-v4.1-flash is DeepSeek V4.1 Flash 1214, the off-peak and fixed model.
+# muse-ember-1.1 is the paid peak model for bots and reviewer, and the
+# deep_worker model.
+# muse-spark-1.3-contributor is the paid fast_worker model.
+BOT=pi/opencode-go/deepseek-v4.1-flash
+BOT_PEAK=pi/opencode-go/muse-ember-1.1
+FAST_WORKER=pi/opencode-go/muse-spark-1.3-contributor
+DEEP_WORKER=pi/opencode-go/muse-ember-1.1
+REVIEWER=pi/opencode-go/deepseek-v4.1-flash
+REVIEWER_PEAK=pi/opencode-go/muse-ember-1.1
+VISUAL=pi/opencode-go/deepseek-v4.1-flash
+# Optional: peak or off-peak, forcing the IST peak branch.
+# THREADS_PEAK_OVERRIDE=off-peak

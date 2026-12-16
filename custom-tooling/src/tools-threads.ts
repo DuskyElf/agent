@@ -16,6 +16,7 @@ import {
 import { oneLine, pyRepr } from "./py-text.ts";
 import { envValue } from "./env-scope.ts";
 import { routesPath } from "./discord-ipc.ts";
+import { ModelRolesError, resolveRole, ROLES, type Role } from "./model-roles.ts";
 
 /**
  * threads - every `threads` verb, through homelab's one MCP session.
@@ -53,8 +54,6 @@ const MIN_EVERY_MS = 60_000;
 // A run in one of these states has ended; a missing status counts too.
 const FINISHED_STATUSES = new Set<string | null>([null, "completed", "idle"]);
 const NOTIFY_STATE = path.join(os.homedir(), ".pi", "agent", ".tmp", "threads");
-const MODELS_FILE = path.join(os.homedir(), ".pi", "user", "threads", "models.env");
-const MODELS_EXAMPLE = "~/.pi/agent/tooling/examples/models.example";
 const SCHEDULE_HELP =
   "SCHEDULE is 30m or 1h30m for an interval, 09:00 for every day at " +
   "homelab's local time, mon-fri@09:00 or mon,wed,fri@18:00 for " +
@@ -400,6 +399,8 @@ const NOTIFY_BOT_OPTION: [string, string] = [
 ];
 const NOTIFY_BOT_FLAG: OptSpec = { long: "notify-bot", kind: "value", dest: "notifyBot" };
 
+const ROLE_CHOICES = `{${ROLES.join(",")}}`;
+
 const RUNTIME_MODES = [
   "read-only",
   "approval-required",
@@ -562,7 +563,7 @@ const FORMS: Record<string, VerbForm> = {
       "|",
       "--scratch]",
       "[--server {homelab,asus}]",
-      "[--heavy]",
+      `[--role ${ROLE_CHOICES}]`,
       "[--mode {read-only,approval-required,auto-accept-edits,auto,full-access}]",
       "[--wait]",
       "[--notify-me CMD]",
@@ -571,9 +572,11 @@ const FORMS: Record<string, VerbForm> = {
     description:
       "Start a thread and print its id. It asks T3 to snooze it, out of the user's " +
       "inbox, until `threads inbox` wakes it. T3 still surfaces a pending approval. " +
-      "It uses the light model unless --heavy. --notify-me registers a command for " +
-      "the thread's completion and does not wait for the run. --notify-bot registers " +
-      "a channel post mentioning BOT instead.",
+      "--role picks the model role: fast_worker by default, bot for a bot thread, " +
+      "deep_worker for heavy work, reviewer for a fresh-context audit, visual for " +
+      "frontend and computer-use work. --notify-me " +
+      "registers a command for the thread's completion and does not wait for the " +
+      "run. --notify-bot registers a channel post mentioning BOT instead.",
     positionals: [["title", ""]],
     options: [
       HELP_OPTION,
@@ -582,7 +585,7 @@ const FORMS: Record<string, VerbForm> = {
       ["--project PROJECT", "project to work in, by name or path"],
       ["--scratch", "no project; the default"],
       ["--server {homelab,asus}", "machine to start it on; homelab is the default"],
-      ["--heavy", "use this machine's heavy model"],
+      [`--role ${ROLE_CHOICES}`, "model role for the thread; fast_worker is the default"],
       [
         "--mode {read-only,approval-required,auto-accept-edits,auto,full-access}",
         "runtime mode; full access is the default, and approval-required is the " +
@@ -597,7 +600,7 @@ const FORMS: Record<string, VerbForm> = {
       VALUE("project", "project", { group: "where" }),
       FLAG("scratch", "scratch", "where"),
       VALUE("server", "server", { choices: MACHINE_CHOICES }),
-      FLAG("heavy", "heavy"),
+      VALUE("role", "role", { choices: [...ROLES] }),
       VALUE("mode", "mode", { choices: RUNTIME_MODES }),
       FLAG("wait", "wait"),
       NOTIFY_FLAG,
@@ -606,7 +609,7 @@ const FORMS: Record<string, VerbForm> = {
     ],
     required: ["title"],
     max: 1,
-    defaults: { json: false, scratch: false, server: HOME, heavy: false, wait: false },
+    defaults: { json: false, scratch: false, server: HOME, role: "fast_worker", wait: false },
   },
   schedule: {
     prog: "threads schedule",
@@ -2406,48 +2409,13 @@ async function commandNotify(
 
 /* The models file a launch asks for its provider and model from. */
 
-function readModels(modelsPath: string): Record<string, string> {
-  const models: Record<string, string> = {};
-  let text: string;
+function modelFor(role: Role): { provider: string; model: string } {
   try {
-    text = fs.readFileSync(modelsPath, "utf-8");
+    return resolveRole(role);
   } catch (error) {
-    const cause = error as NodeJS.ErrnoException;
-    if (cause.code === "ENOENT") {
-      const parent = path.dirname(modelsPath);
-      const create = fs.existsSync(parent) ? "" : `create ${parent} and `;
-      throw new Failure(`no models file at ${modelsPath}; ${create}copy ${MODELS_EXAMPLE} to ${modelsPath}`);
-    }
-    throw new Failure(`could not read ${modelsPath}: ${oneLine(cause.message)}`);
+    if (error instanceof ModelRolesError) throw new Failure(error.message);
+    throw error;
   }
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
-    const at = trimmed.indexOf("=");
-    const name = trimmed.slice(0, at).trim().replace(/^export /, "");
-    models[name] = trimmed.slice(at + 1).trim().replace(/^['"]|['"]$/g, "");
-  }
-  return models;
-}
-
-function modelFor(machine: string, heavy: boolean): { provider: string; model: string } {
-  const configured = process.env.THREADS_MODELS || MODELS_FILE;
-  const modelsPath = expandUser(configured);
-  const key = `${machine.toUpperCase()}_${heavy ? "HEAVY" : "LIGHT"}`;
-  const value = readModels(modelsPath)[key];
-  if (value === undefined) {
-    throw new Failure(`${modelsPath} has no ${key}; ${MODELS_EXAMPLE} lists the start keys`);
-  }
-  if (!value) {
-    throw new Failure(`${modelsPath}: ${key} is empty; ${MODELS_EXAMPLE} shows the shape`);
-  }
-  const at = value.indexOf("/");
-  const provider = at < 0 ? value : value.slice(0, at);
-  const model = at < 0 ? "" : value.slice(at + 1);
-  if (at < 0 || !provider || !model) {
-    throw new Failure(`${modelsPath}: ${key}=${pyRepr(value)} is not provider/model; ${MODELS_EXAMPLE} shows the shape`);
-  }
-  return { provider, model };
 }
 
 function accessMode(requested: string | undefined): string {
@@ -2969,17 +2937,16 @@ function startedLine(machine: string, started: Record<string, unknown>): string 
 }
 
 function startArguments(
-  machine: string,
   title: string,
   task: string | undefined,
   project: string | undefined,
-  heavy: boolean,
+  role: Role,
   mode: string,
   stdin: string | undefined,
 ): Record<string, unknown> {
   const args: Record<string, unknown> = {
     title,
-    modelSelection: modelFor(machine, heavy),
+    modelSelection: modelFor(role),
     clientRequestId: crypto.randomUUID(),
   };
   args.runtimeMode = mode;
@@ -3035,11 +3002,10 @@ async function commandStart(
   const machineRoute = await picked(values.server as string | undefined, cache);
   const mode = accessMode(values.mode as string | undefined);
   const args = startArguments(
-    machineRoute.name,
     positionals[0]!,
     values.task as string | undefined,
     values.project as string | undefined,
-    Boolean(values.heavy),
+    values.role as Role,
     mode,
     stdin,
   );
@@ -3885,16 +3851,15 @@ export async function startThread(
   project: string | null,
   title: string,
   task: string | null,
-  heavy: boolean,
+  role: Role,
 ): Promise<string> {
   const machine = HOME;
   const entry = homeEntry();
   const args = startArguments(
-    machine,
     title,
     task ?? undefined,
     project ?? undefined,
-    heavy,
+    role,
     "full-access",
     undefined,
   );
@@ -3959,16 +3924,16 @@ export async function retitleThread(threadId: string, title: string, cache: Rout
   return settled.value;
 }
 
-/** Point the thread at this machine's launch model before a fresh send. */
+/** Point the thread at the bot role's model before a fresh send. */
 export async function configureModel(threadId: string, cache: RoutesCache = {}): Promise<unknown> {
   const settled = await onAgent(
     threadId,
     "refresh",
-    async (entry, env, machine, thread) =>
+    async (entry, env, _machine, thread) =>
       callOn(
         entry,
         "t3_thread_configure",
-        { threadId: thread.threadId, modelSelection: modelFor(machine, true) },
+        { threadId: thread.threadId, modelSelection: modelFor("bot") },
         env,
       ),
     cache,

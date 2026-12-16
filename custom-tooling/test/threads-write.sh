@@ -41,8 +41,10 @@ TW_TOKEN="stub-fake-bearer-$$-$RANDOM"
 TW_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 printf '{"url": "http://127.0.0.1:%s", "token": "%s"}' "$TW_PORT" "$TW_TOKEN" \
   >"$TW_HOME/.pi/user/t3mcp/config.json"
-printf 'HOMELAB_LIGHT=pi/test-light\nHOMELAB_HEAVY=pi/test-heavy\nASUS_LIGHT=pi/asus-light\n' \
+printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' \
   >"$TW_MODELS"
+printf 'BOT=pi/opencode-go/bot-only\nREVIEWER=pi/opencode-go/reviewer-only\n' >"$TW_TMP/no-peak.env"
+printf 'BOT=pi/opencode-go/bot-offpeak\nFAST_WORKER=pi/opencode-go/fast-worker\nVISUAL=pi/opencode-go/visual-always\n' >"$TW_TMP/missing-key.env"
 printf 'happy\n' >"$TW_MODE"
 mkdir -p "$TW_TMP/proj-one" "$TW_TMP/proj-keep" "$TW_TMP/disc"
 printf '%s' '{"channels":{"55":{"bots":["superbot"],"kind":"bot","name":"superbot"}},"bots":{"superbot":{"display_name":"superbot","project":"proj","title":"superbot","idle_seconds":600,"thread_id":"mcp:thread:home:BOT00003"}}}' >"$TW_TMP/disc/routes.json"
@@ -116,11 +118,22 @@ TW_ENV=(
   "T3_MCP_URL=http://127.0.0.1:$TW_PORT"
   "T3_MCP_BEARER_TOKEN=$TW_TOKEN"
   "THREADS_MODELS=$TW_MODELS"
+  "THREADS_PEAK_OVERRIDE=off-peak"
   "THREADS_NOTIFY_STATE_DIR=$TW_NOTIFY"
   "CUSTOM_TOOLING_STATE_DIR=$TW_STATE"
   "DISCORD_STATE=$TW_TMP/disc"
   "COLUMNS=80"
 )
+
+tw_env_with_override() {
+  local value="$1" keep=() word
+  for word in "${TW_ENV[@]}"; do
+    case "$word" in THREADS_PEAK_OVERRIDE=*) continue ;; esac
+    keep+=("$word")
+  done
+  if [ -n "$value" ]; then keep+=("THREADS_PEAK_OVERRIDE=$value"); fi
+  TW_ENV=("${keep[@]}")
+}
 
 tw_service_start() {
   "${TW_ENV[@]}" node "$SVC" >"$TW_TMP/service.log" 2>&1 &
@@ -294,15 +307,28 @@ tw_check "threads projects remove missing" projects remove Nope
 tw_check "threads projects remove force" projects remove "Test Project" --force
 tw_check "threads projects remove json" projects remove "Asus Project" --force --json
 
-# Start: the light model by default, the heavy one with --heavy, scratch
-# unless a project is named, and the id printed before anything that can hang.
+# Start: fast_worker by default, --role picks bot, deep_worker, reviewer
+# or visual, scratch unless a project is named, and the id printed before
+# anything that can hang. THREADS_PEAK_OVERRIDE=off-peak keeps the model
+# goldens stable whatever the IST hour.
 TW_TOOL=t3_thread_launch
 tw_check "threads start" start "New thread"
 tw_check "threads start --project" start "New thread" --project "Test Project"
 tw_check "threads start bad project" start "New thread" --project Nope
 tw_check "threads start empty project" start "New thread" --project "  "
 tw_check "threads start --scratch" start "New thread" --scratch --json
-tw_check "threads start --heavy" start "New thread" --heavy
+TW_TOOL=t3_thread_launch
+tw_check "threads start --role bot" start "New thread" --role bot
+TW_TOOL=t3_thread_launch
+tw_check "threads start --role fast_worker" start "New thread" --role fast_worker
+TW_TOOL=t3_thread_launch
+tw_check "threads start --role deep_worker" start "New thread" --role deep_worker
+TW_TOOL=t3_thread_launch
+tw_check "threads start --role reviewer" start "New thread" --role reviewer
+TW_TOOL=t3_thread_launch
+tw_check "threads start --role visual" start "New thread" --role visual
+tw_check "threads start bad role" start "New thread" --role nope
+tw_check "threads start old heavy flag refused" start "New thread" --heavy
 tw_check "threads start --mode auto" start "New thread" --mode auto
 tw_check "threads start empty task" start "New thread" --task ""
 tw_check_stdin "threads start --task stdin" 'a first message
@@ -316,11 +342,44 @@ tw_check "threads start notify flags refused" start "New thread" --notify-me 'ec
 TW_TOOL=t3_thread_launch
 tw_check "threads start asus" start "New thread" --server asus
 
+# Peak: bot and reviewer switch to their _PEAK key; fast_worker,
+# deep_worker and visual stay on the base key, and the override forces the
+# branch.
+tw_env_with_override peak
+tw_service_restart
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak default" start "New thread"
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak --role bot" start "New thread" --role bot
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak --role fast_worker" start "New thread" --role fast_worker
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak --role deep_worker" start "New thread" --role deep_worker
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak --role reviewer" start "New thread" --role reviewer
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak --role visual" start "New thread" --role visual
+TW_ENV=("${TW_ENV[@]}" "THREADS_MODELS=$TW_TMP/no-peak.env")
+tw_service_restart
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak role without a peak key" start "New thread" --role bot
+TW_TOOL=t3_thread_launch
+tw_check "threads start peak reviewer without a peak key" start "New thread" --role reviewer
+TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
+tw_service_restart
+tw_env_with_override maybe
+tw_service_restart
+tw_check "threads start invalid peak override" start "New thread"
+tw_env_with_override off-peak
+tw_service_restart
+
 # The models file a launch reads: missing, and missing the key it asks for.
 TW_ENV=("${TW_ENV[@]}" "THREADS_MODELS=$TW_TMP/no-models.env")
 tw_service_restart
 tw_check "threads start without a models file" start "New thread"
-tw_check "threads start --heavy without the key" start "New thread" --heavy
+TW_ENV[$((${#TW_ENV[@]} - 1))]="THREADS_MODELS=$TW_TMP/missing-key.env"
+tw_service_restart
+tw_check "threads start with a role key missing" start "New thread" --role deep_worker
 TW_ENV=("${TW_ENV[@]:0:${#TW_ENV[@]}-1}")
 tw_service_restart
 

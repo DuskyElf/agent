@@ -70,13 +70,15 @@ Every line below is a tool argument list: `threads ps` is `args: ["threads", "ps
 
 ## Threads
 
-$ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--heavy] [--notify-me CMD|--notify-bot BOT]
+$ threads start TITLE [--task T|-] [--project P|--scratch] [--server asus] [--role {bot,fast_worker,deep_worker,reviewer,visual}] [--notify-me CMD|--notify-bot BOT]
 $ threads send ID [MSG|-] [--notify-me CMD|--notify-bot BOT] # on your own thread use bots refresh
 $ threads read ID [--limit N] [--no-toolcalls] [--full]
 $ threads settle ID | stop ID --reason R | snooze ID | inbox ID
 $ threads ps [--search Q] [--include-settled] | threads schedule --list [--all] | --cancel ID | ID PROMPT WHEN
 
 One thread per task, and an update goes to the same thread. The `--task` links `notes/threads.md` and says it is the thread's system prompt. A worker stopped with uncommitted work leaves a written verdict, pop or rebuild.
+
+`--role` picks the model role: `fast_worker` is the default, `deep_worker` is for heavy work, `reviewer` for fresh-context audits, `visual` for frontend and computer-use work, and `bot` for bot threads. A subagent call must pass `role` as `fast_worker`, `deep_worker`, `reviewer` or `visual`, never a model name.
 
 `settle` and `snooze` take no flags. Only `stop` takes `--reason R`.
 
@@ -90,7 +92,7 @@ A start that times out may still have made the thread. Run `threads ps` before y
 
 A bot may schedule its own thread to wake itself, and it is underused: the wake is a word, not a brief, and the prompt file `notes/personal/schedules/<bot>/<word>.md` is self-contained and time-agnostic. Scheduling your own thread binds directly in a fresh session, and scheduling another thread still goes through the send path. `threads schedule --list` defaults to the current thread, shows next runs in IST with an IST label, and takes `--all` to widen to every thread. When no current thread reaches the call, it shows all rows under an `all scheduled tasks (current thread unknown)` header. After a threads schedule fix or a service rebuild, list schedules and verify each next run against local time before relying on it.
 
-A merge is its own thread and runs on the machine's heavy model (`--heavy`).
+A merge is its own thread and runs with `--role deep_worker`.
 
 ## Wait for a thread
 

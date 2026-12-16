@@ -29,6 +29,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Api, Message, Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
+import { resolveRole, type Role } from "../custom-tooling/src/model-roles.ts";
 
 /** Above this the model-facing text is cut; the full messages stay in details. */
 const MAX_RESULT_CHARS = 20_000;
@@ -92,6 +93,42 @@ function resolveModel(reference: string | undefined, ctx: ExtensionToolContext):
 		matches.find((model) => model.provider === ctx.model?.provider) ??
 		matches[0]
 	);
+}
+
+/**
+ * Resolve a usage role through the shared models file, then find its model in
+ * this session's registry. selection.model carries the provider prefix too
+ * (opencode-go/<id>), so try that split first and fall back to the bare model
+ * id. A missing file or model keeps the session model and says so, the way an
+ * unknown model reference did before.
+ */
+function resolveRoleModel(
+	role: Role,
+	ctx: ExtensionToolContext,
+): { model: Model<Api> | undefined; note: string | undefined } {
+	let selection: { provider: string; model: string };
+	try {
+		selection = resolveRole(role);
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return {
+			model: undefined,
+			note: `Model role "${role}" could not be resolved (${detail}); the child ran on ${modelLabel(ctx.model) ?? "the session default model"}.`,
+		};
+	}
+	const slash = selection.model.indexOf("/");
+	const bareId = slash > 0 ? selection.model.slice(slash + 1) : selection.model;
+	const model =
+		resolveModel(selection.model, ctx) ??
+		(bareId !== selection.model ? resolveModel(bareId, ctx) : undefined);
+	if (model === undefined) {
+		const wanted = `${selection.provider}/${selection.model}`;
+		return {
+			model: undefined,
+			note: `Model role "${role}" resolved to "${wanted}", which is not available here; the child ran on ${modelLabel(ctx.model) ?? "the session default model"}.`,
+		};
+	}
+	return { model, note: undefined };
 }
 
 function assistantText(messages: Message[]): string {
@@ -255,6 +292,7 @@ export default function subagent(pi: ExtensionAPI) {
 			"The child starts with an empty conversation: it cannot see this conversation, so put everything the task needs in the task text.",
 			"It runs in the same working directory with its own system prompt.",
 			"Use it to keep a long side investigation out of this context window.",
+			"Pass role fast_worker, deep_worker, reviewer or visual; the role picks the model, never a model name.",
 			"Pass background true to return a handle at once while the child keeps running; its answer arrives as a follow-up message. Omit it to wait for the answer in this turn.",
 		].join(" "),
 		parameters: Type.Object({
@@ -267,11 +305,17 @@ export default function subagent(pi: ExtensionAPI) {
 						'Label recorded as the child agent. The child always runs in-process on pi; the label only names the run. Defaults to "pi".',
 				}),
 			),
-			model: Type.Optional(
-				Type.String({
+			role: Type.Union(
+				[
+					Type.Literal("fast_worker"),
+					Type.Literal("deep_worker"),
+					Type.Literal("reviewer"),
+					Type.Literal("visual"),
+				],
+				{
 					description:
-						'Model for the child as "provider/id" or a bare model id, for example "anthropic/claude-opus-4-5" or "gpt-6-luna". Omit it to use this session\'s model. An unknown value also keeps this session\'s model.',
-				}),
+						"Model role for the child: fast_worker for scoped edits, boilerplate and test runs; deep_worker for complex multi-step logic, heavy debugging and multi-file refactors; reviewer for fresh-context architectural and edge-case audits across the codebase; visual for frontend and computer-use work.",
+				},
 			),
 			background: Type.Optional(
 				Type.Boolean({
@@ -284,13 +328,10 @@ export default function subagent(pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const task = params.task;
 			const agent = typeof params.agent === "string" && params.agent.trim() ? params.agent.trim() : "pi";
-			const requested = typeof params.model === "string" ? params.model.trim() : "";
-			const override = resolveModel(requested, ctx);
-			const model = override ?? ctx.model;
-			const modelNote =
-				requested && override === undefined
-					? `Requested model "${requested}" is not available here; the child ran on ${modelLabel(model) ?? "the session default model"}.`
-					: undefined;
+			const role = params.role as Role;
+			const resolved = resolveRoleModel(role, ctx);
+			const model = resolved.model ?? ctx.model;
+			const modelNote = resolved.note;
 
 			if (params.background === true) {
 				const id = `sub-${nextBackgroundId++}`;
