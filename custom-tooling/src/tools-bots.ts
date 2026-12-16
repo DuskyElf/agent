@@ -30,7 +30,7 @@ import { exchange, routesPath, ServiceDown } from "./discord-ipc.ts";
 import { botStateFileForWrite, defaultBotStateFile, notesDirFor, resolveBotStateFile } from "./bot-state.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
-import { interruptThread, retitleThread, sendText, settleThread, startThread } from "./tools-threads.ts";
+import { botForThreadId, interruptThread, NOTIFY_THREAD_PREFIX, retitleThread, sendText, settleThread, startThread } from "./tools-threads.ts";
 import {
   buildSessionWakeLine,
   cleanSessionTitle,
@@ -1426,6 +1426,21 @@ export async function endBotSession(discordThreadId: string): Promise<boolean> {
   return true;
 }
 
+/* The bound origin thread a --notify-bot completion post names, or
+ * null. Only one token slot counts: the third word, right after the
+ * mention and the thread ref, where botNotifyCommand puts it. A post
+ * in an older shape, or a snippet that contains the same words, names
+ * no origin here. */
+function notifyThreadToken(text: string): string | null {
+  const tokens = text.split(/\s+/).filter(Boolean);
+  if (tokens.length < 3) return null;
+  if (!/^[A-Za-z][A-Za-z0-9-]*\/[A-Za-z0-9:_-]+$/.test(tokens[1]!)) return null;
+  const token = tokens[2]!;
+  if (!token.startsWith(NOTIFY_THREAD_PREFIX)) return null;
+  const id = token.slice(NOTIFY_THREAD_PREFIX.length).trim();
+  return id || null;
+}
+
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {
   const cid = typeof args.channel === "string" ? args.channel.trim() : "";
   const mention = typeof args.mention === "string" ? args.mention.trim() : "";
@@ -1438,6 +1453,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const routes = loadRoutes();
   let label: string;
   let members: string[];
+  let mentionThreadId: string | null = null;
   if (cid) {
     const found = channelEntry(routes.channels, cid);
     if (found === null) return fail(`bots: unknown channel ${pyRepr(cid)}`);
@@ -1453,6 +1469,17 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
     members = [mention];
     const found = channelEntry(routes.channels, origin);
     label = found === null ? mention : channelName(found[0], found[1]);
+    // A completion post that names its bound origin wakes that exact
+    // thread, main or open session of any bot, instead of the
+    // mentioned bot's main thread. The id counts only when it still
+    // belongs to a bot's main or open session thread, so a stale,
+    // ended or foreign token falls back to the main thread below. The
+    // fan-out sends once to the chosen thread, so the post wakes one
+    // thread and never two.
+    const originThread = notifyThreadToken(text);
+    if (originThread !== null && botForThreadId(originThread) !== null) {
+      mentionThreadId = originThread;
+    }
   }
   const line = forwardLine(label, text, author, replyText);
   const err: string[] = [];
@@ -1463,7 +1490,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);
-    const threadId = config?.thread_id;
+    const threadId = mentionThreadId ?? config?.thread_id;
     if (threadId === undefined) {
       err.push(`bots: cannot notify ${pyRepr(member)}: missing thread`);
       continue;

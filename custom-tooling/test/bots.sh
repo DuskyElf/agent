@@ -444,6 +444,30 @@ bots_ts notify --mention alpha
 SQ_LINE=$(grep 'second wake while queued' "$BLOG_T" | grep 'AAA11111' | head -1)
 [ "$CODE" -eq 0 ] && [ -n "$SQ_LINE" ] && [[ "$SQ_LINE" != *"freshContext"* ]] && grep -qF 't3_thread_configure' "$BLOG_T" && pass "bots notify to a queued stale thread sends no fresh context" || fail "bots notify to a queued stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SQ_LINE]"
 
+# A completion post naming its bound origin wakes that exact thread,
+# once, and not main. alpha's open session in this world is the stub
+# thread AAA11111, which is not alpha's main BOT00001. The token slot
+# is fixed after the ref, so a token naming another bot's thread wakes
+# that thread (the bot that bound the job), and the same words inside
+# a snippet name no origin at all and wake main.
+bots_reset happy ok
+printf '%s' '{"700":{"bot":"alpha","title":"alpha work","title_key":"alpha work","parent_channel_id":"500","discord_thread_id":"700","t3_thread_id":"mcp:thread:home:AAA11111","state":"open","created_at":"2026-12-10T00:00:00Z","ended_at":null}}' >"$BDISC/bot-sessions.json"
+STDIN="@alpha homelab/AAA11111 notify-thread:mcp:thread:home:AAA11111 completed probe done
+"
+bots_ts notify --mention alpha
+NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
+[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "1" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:AAA11111"' "$BLOG_T" && ! grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify completion post wakes its bound session thread once" || fail "bots notify completion post wakes its bound session thread once" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
+STDIN="@alpha homelab/AAA11111 notify-thread:mcp:thread:home:BOT00002 completed probe done
+"
+bots_ts notify --mention alpha
+NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
+[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "2" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00002"' "$BLOG_T" && ! grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify completion post wakes the other bot thread that bound it" || fail "bots notify completion post wakes the other bot thread that bound it" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
+STDIN="@alpha homelab/AAA11111 completed notify-thread:mcp:thread:home:AAA11111 probe done
+"
+bots_ts notify --mention alpha
+NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
+[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "3" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify token words inside a snippet wake main" || fail "bots notify token words inside a snippet wake main" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
+
 export DISCORD_REPLY_TO="999"
 export DISCORD_REPLY_TEXT="the quoted line"
 restart_service

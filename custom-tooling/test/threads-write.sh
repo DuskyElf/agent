@@ -48,6 +48,9 @@ printf 'BOT=pi/opencode-go/bot-offpeak\nFAST_WORKER=pi/opencode-go/fast-worker\n
 printf 'happy\n' >"$TW_MODE"
 mkdir -p "$TW_TMP/proj-one" "$TW_TMP/proj-keep" "$TW_TMP/disc"
 printf '%s' '{"channels":{"55":{"bots":["superbot"],"kind":"bot","name":"superbot"}},"bots":{"superbot":{"display_name":"superbot","project":"proj","title":"superbot","idle_seconds":600,"thread_id":"mcp:thread:home:BOT00003"}}}' >"$TW_TMP/disc/routes.json"
+# One open superbot session. A notify bound from its T3 thread counts
+# as superbot itself, and the bound origin rides in the registered post.
+printf '%s' '{"700":{"bot":"superbot","title":"notify origin","title_key":"notify origin","parent_channel_id":"55","discord_thread_id":"700","t3_thread_id":"mcp:thread:home:SESS0001","state":"open","created_at":"2026-12-10T00:00:00Z","ended_at":null}}' >"$TW_TMP/disc/bot-sessions.json"
 
 node "$AGENT/custom-tooling/test/stubs/threads-server.ts" "$TW_PORT" "$TW_MODE" \
   >"$TW_TMP/stub.log" 2>&1 &
@@ -464,10 +467,46 @@ import json, sys
 lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
 cmd = lines[-1].get("command", "") if lines else ""
 print(cmd[:240])
-sys.exit(0 if "bot-cli superbot superbot send" in cmd and "@superbot homelab/AAA11111 $THREAD_STATUS" in cmd and "$THREAD_TITLE" not in cmd and "$THREAD_ID" not in cmd and "$THREAD_LINK" not in cmd and "notify post failed for superbot" in cmd else 1)
+sys.exit(0 if "bot-cli superbot superbot send" in cmd and "@superbot homelab/AAA11111 $THREAD_STATUS" in cmd and "notify-thread:" not in cmd and "$THREAD_TITLE" not in cmd and "$THREAD_ID" not in cmd and "$THREAD_LINK" not in cmd and "notify post failed for superbot" in cmd else 1)
 PYEOF
 tw_check "threads notify-me --notify-bot register" notify-me homelab/AAA11111 --notify-bot superbot
 tw_check "threads notify-me --notify-bot unknown bot" notify-me homelab/AAA11111 --notify-bot nosuchbot
+# Bound from superbot's own session thread, the registered post names
+# that thread as the origin, so its completion wake returns there and
+# not to main. Bound from main, it names main.
+tw_reset
+TW_CALL_ENV=("T3CODE_THREAD_ID=mcp:thread:home:SESS0001")
+tw_call notify-me homelab/AAA11111 --notify-bot superbot
+TW_CALL_ENV=()
+python3 - "$TW_NOTIFY/requests.log" <<'PYEOF' && pass "threads notify-me --notify-bot bound from a session names the origin thread" || fail "threads notify-me --notify-bot bound from a session names the origin thread" "got [$(tw_watcher_last)]"
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+cmd = lines[-1].get("command", "") if lines else ""
+print(cmd[:240])
+sys.exit(0 if "@superbot homelab/AAA11111 notify-thread:mcp:thread:home:SESS0001 $THREAD_STATUS" in cmd else 1)
+PYEOF
+tw_reset
+TW_CALL_ENV=("T3CODE_THREAD_ID=mcp:thread:home:SESS0001")
+tw_call start "Notify thread" --notify-bot superbot
+TW_CALL_ENV=()
+python3 - "$TW_NOTIFY/requests.log" <<'PYEOF' && pass "threads start --notify-bot bound from a session names the origin thread" || fail "threads start --notify-bot bound from a session names the origin thread" "got [$(tw_watcher_last)]"
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+cmd = lines[-1].get("command", "") if lines else ""
+print(cmd[:240])
+sys.exit(0 if "notify-thread:mcp:thread:home:SESS0001" in cmd and lines[-1].get("waitForWorking") is True else 1)
+PYEOF
+tw_reset
+TW_CALL_ENV=("T3CODE_THREAD_ID=mcp:thread:home:BOT00003")
+tw_call send AAA11111 hello --notify-bot superbot
+TW_CALL_ENV=()
+python3 - "$TW_NOTIFY/requests.log" <<'PYEOF' && pass "threads send --notify-bot bound from main names the origin thread" || fail "threads send --notify-bot bound from main names the origin thread" "got [$(tw_watcher_last)]"
+import json, sys
+lines = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
+cmd = lines[-1].get("command", "") if lines else ""
+print(cmd[:240])
+sys.exit(0 if "notify-thread:mcp:thread:home:BOT00003" in cmd and lines[-1].get("waitForWorking") is True else 1)
+PYEOF
 
 # Stop, settle, snooze and inbox: the organize actions and their words.
 TW_TOOL=t3_thread_interrupt
