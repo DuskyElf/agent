@@ -4,7 +4,7 @@ A daily 04:00 wake for the nixbtw bot, ordered by DuskyElf on 2026-12-11. Run it
 
 ## Step 0
 
-Read your own state file, `notes/state/bots/nixbtw.md`, and `notes/homelab.md`. Then check the 03:00 homelab daily update you own. The unit is the user unit `daily-update.service`, from the daily-update app in the dotfiles repo, due at 03:00 with jitter so the run starts by about 03:30. These checks are read-only and need no turn.
+Read your own state file, `notes/personal/nixbtw/state.md`, and `notes/homelab.md`. Then check the 03:00 homelab daily update you own. The unit is the user unit `daily-update.service`, from the daily-update app in the dotfiles repo, due at 03:00 with jitter so the run starts by about 03:30. These checks are read-only and need no turn.
 
 ```
 systemctl --user show daily-update.service -p Result,ExecMainStatus,InactiveExitTimestamp,ActiveState
@@ -32,4 +32,4 @@ If you cannot tell whether it succeeded or whether a reboot is pending, say that
 
 Never reboot homelab yourself. Reboot asks go to `@turnip` in `#homelab-turns` with evidence attached. Turnip owns resources and passes it to DuskyElf, and DuskyElf reboots the box himself. No bot reboots the box, and turnip grants no reboot.
 
-No builds on homelab ever, no downloads, no checkout edits, no install or switch, and no service restarts. The only writes are your own state file `notes/state/bots/nixbtw.md` and, only in the failed, reboot-pending, or cannot-tell cases, the lines to `#nixbtw` and `#homelab-turns` named in Step 1.
+No builds on homelab ever, no downloads, no checkout edits, no install or switch, and no service restarts. The only writes are your own state file `notes/personal/nixbtw/state.md` and, only in the failed, reboot-pending, or cannot-tell cases, the lines to `#nixbtw` and `#homelab-turns` named in Step 1.

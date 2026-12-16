@@ -14,21 +14,12 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { quoteArgument, sendCommand } from "../custom-tooling/src/client.ts";
+import { notesDirFor, resolveBotStateFile } from "../custom-tooling/src/bot-state.ts";
 
 /** A local whoami answer is milliseconds; a hung service must not hold a run. */
 const ASK_TIMEOUT_MS = 2000;
-
-function notesDir(cwd: string): string {
-  try {
-    if (fs.statSync(path.join(cwd, "notes", "bots.md")).isFile()) return path.join(cwd, "notes");
-  } catch {
-    // Not an agent checkout; fall through to the homelab default.
-  }
-  return path.join(os.homedir(), ".pi", "agent", "notes");
-}
 
 function safeBotName(raw: unknown): string | null {
   if (typeof raw !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(raw)) return null;
@@ -56,10 +47,13 @@ function sectionFor(bot: string | null, dir: string): string {
   }
   const bots = fs.readFileSync(path.join(dir, "bots.md"), "utf-8");
   let state = "";
-  try {
-    state = fs.readFileSync(path.join(dir, "state", "bots", `${bot}.md`), "utf-8");
-  } catch {
-    // A bot without a state file still gets its runbook.
+  const statePath = resolveBotStateFile(bot, dir);
+  if (statePath !== null) {
+    try {
+      state = fs.readFileSync(statePath, "utf-8");
+    } catch {
+      // A bot without a readable state file still gets its runbook.
+    }
   }
   return state ? `${bots}\n\n${state}` : bots;
 }
@@ -83,7 +77,9 @@ export default function customToolingPrompt(pi: ExtensionAPI) {
       if (who === undefined) return undefined;
       // A section, not a replacement: the base prompt stays, and the files
       // the first turn would have read arrive as part of it instead.
-      event.systemPromptOptions.sections.custom_tooling_prompt = sectionFor(who.bot, notesDir(ctx.cwd));
+      // bot-state.ts owns the notes directory: a checkout cwd wins, then
+      // BOTS_DIR, then the homelab default.
+      event.systemPromptOptions.sections.custom_tooling_prompt = sectionFor(who.bot, notesDirFor(ctx.cwd));
       return undefined;
     } catch {
       return undefined;

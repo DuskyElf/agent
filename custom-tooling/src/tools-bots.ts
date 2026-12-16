@@ -9,8 +9,9 @@
  * and it reads its state file at each run start (see below).
  *
  * Two files keep a fixed byte shape, because other tools read them:
- * routes.json (read and rewritten whole, key order included) and
- * notes/state/bots/<name>.md with its `bots-handles` comment. The discord
+ * routes.json (read and rewritten whole, key order included) and a bot's
+ * state file, whose location bot-state.ts resolves, with its
+ * `bots-handles` comment. The discord
  * side is the socket the service serves, the threads side is the same MCP
  * entry `threads` uses, and a new bot's picture is drawn by the `avatar`
  * tool on PATH.
@@ -25,7 +26,8 @@ import { spawnSync } from "node:child_process";
 import type { ToolDef } from "./service.ts";
 import { buildHelp, formatUsage, formatWidth, type HelpRow } from "./argparse.ts";
 import { channelEntry, channelName, compareChannelOrder, newChannelName, slugify } from "./channels.ts";
-import { exchange, expandUser, routesPath, ServiceDown } from "./discord-ipc.ts";
+import { exchange, routesPath, ServiceDown } from "./discord-ipc.ts";
+import { botStateFileForWrite, defaultBotStateFile, notesDirFor, resolveBotStateFile } from "./bot-state.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
 import { retitleThread, sendText, startThread } from "./tools-threads.ts";
@@ -40,16 +42,13 @@ const FORWARD_SOURCE = "<from:discord>";
 const EXCERPT_CHARS = 60;
 const RECORD_RE = /<!--\s*bots-handles:\s*(\{[\s\S]*?\})\s*-->/;
 
-/* Paths, each honouring its environment override. */
+/* Paths. Where a bot's state file lives is bot-state.ts's call, shared
+ * with the prompt extension so a writer and a reader never disagree:
+ * the file that already resolves wins, and a new bot gets
+ * notes/personal/<name>/state.md. */
 
-function botsDir(): string {
-  const override = process.env.BOTS_DIR;
-  if (override) return expandUser(override);
-  return path.join(os.homedir(), ".pi", "agent", "notes", "state", "bots");
-}
-
-function botPath(name: string): string {
-  return path.join(botsDir(), `${name}.md`);
+function stateTarget(name: string): string {
+  return botStateFileForWrite(name, notesDirFor());
 }
 
 /* The routes model. Channels and bots live in Maps so a rewrite keeps the
@@ -263,7 +262,7 @@ const KEEP = Symbol("keep");
 
 /** Record this bot's channel name and its thread id in its state file. */
 function writeBotRecord(name: string, channel: string | null, threadId: string | typeof KEEP = KEEP): void {
-  const target = botPath(name);
+  const target = stateTarget(name);
   fs.mkdirSync(path.dirname(target) || ".", { recursive: true, mode: 0o700 });
   let text: string;
   try {
@@ -294,10 +293,10 @@ function writeBotRecord(name: string, channel: string | null, threadId: string |
 
 /** Seed a new bot's state file, leaving an existing one alone. */
 function seedBotFile(name: string): void {
-  const directory = botsDir();
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const target = path.join(directory, `${name}.md`);
-  if (fs.existsSync(target)) return;
+  const notesDir = notesDirFor();
+  if (resolveBotStateFile(name, notesDir) !== null) return;
+  const target = defaultBotStateFile(name, notesDir);
+  fs.mkdirSync(path.dirname(target) || ".", { recursive: true, mode: 0o700 });
   const tmp = target + ".tmp";
   fs.writeFileSync(tmp, `# ${name}\nNext: fill in your next step.\n`, "utf-8");
   fs.renameSync(tmp, target);
@@ -305,8 +304,9 @@ function seedBotFile(name: string): void {
 
 /** Move a bot state file, rewriting its `# OLD` heading when it has one. */
 function moveBotFile(old: string, next: string): void {
-  const oldPath = botPath(old);
-  const newPath = botPath(next);
+  const notesDir = notesDirFor();
+  const oldPath = botStateFileForWrite(old, notesDir);
+  const newPath = botStateFileForWrite(next, notesDir);
   let text: string;
   try {
     text = fs.readFileSync(oldPath, "utf-8");
@@ -321,6 +321,7 @@ function moveBotFile(old: string, next: string): void {
     fs.writeFileSync(tmp, text, "utf-8");
     fs.renameSync(tmp, oldPath);
   }
+  fs.mkdirSync(path.dirname(newPath) || ".", { recursive: true, mode: 0o700 });
   fs.renameSync(oldPath, newPath);
 }
 
@@ -977,7 +978,9 @@ async function commandRename(args: Args): Promise<Answer> {
     else grouped.push(cid);
   }
   if (owned.length === 0) return fail(`bots: cannot rename ${pyRepr(old)}: no channel`);
-  if (fs.existsSync(botPath(next)) && fs.existsSync(botPath(old))) {
+  const notesDir = notesDirFor();
+  const oldStatePath = resolveBotStateFile(old, notesDir);
+  if (resolveBotStateFile(next, notesDir) !== null && oldStatePath !== null) {
     return fail(`bots: cannot rename ${pyRepr(old)}: state file for ${pyRepr(next)} already exists`);
   }
   const newLabel = newChannelName(next);
@@ -1042,8 +1045,11 @@ async function commandRename(args: Args): Promise<Answer> {
   } catch (error) {
     await rollbackRename(finished, oldNames, oldCommands, oldMentionCommand, next, old, oldTitle, threadId, threadCache);
     try {
-      if (fs.existsSync(botPath(next)) && !fs.existsSync(botPath(old))) {
-        fs.renameSync(botPath(next), botPath(old));
+      const movedPath = resolveBotStateFile(next, notesDir);
+      const backTo = oldStatePath ?? defaultBotStateFile(old, notesDir);
+      if (movedPath !== null && resolveBotStateFile(old, notesDir) === null && movedPath !== backTo) {
+        fs.mkdirSync(path.dirname(backTo) || ".", { recursive: true, mode: 0o700 });
+        fs.renameSync(movedPath, backTo);
       }
     } catch {
       // The state file stays where it is; the refusal says what failed.

@@ -7,7 +7,7 @@ Efficiency and speed of development matter here. A bot that makes him wait is wo
 ## A run
 
 1. First, answer where the message landed. If the wake is addressed to you, post a one-line playful ack with no mention, in the channel with bot-cli as your first tool call and in T3 only here, generic with no findings or promises, before any read or research. If a shared-channel message names another bot or only closes a loop, stay silent. Progress lines are short and playful, only when a piece settles, fails, blocks, or hands off, with one going-quiet line for long research and no heartbeat pings.
-2. Read `notes/state/bots/<NAME>.md`.
+2. Read your state file. It is `notes/personal/<NAME>/state.md`, `notes/apalaka/state.md` for apalaka, or `notes/state/bots/gitbot.md` for gitbot.
 3. Anything that takes more than ten seconds goes to a background subagent or a thread, with a brief that carries the problem in the words of whoever hit it, what is already checked, what changes in behaviour, how to prove it, and what not to touch.
 4. Wait for it with `--notify-bot <you>` on start or send. Never poll or sleep on a thread. When it reports, settle it before you start the next piece.
 5. Trust the report only as far as the artifact proves it. Check that the proof is about the artifact you are settling, and that its scope matches what it claims (`git diff --stat`, or the ids it touched, against the files or records the report named). A code proof is a command and its pasted output; a state proof is an id and its read-back. Rerun only when the tree moved after the proof ran: a merge, a rebase, a restart. A negative claim, "no other caller", "nothing to migrate", gets one second look. Leave a receipt in the state file: what you settled, on what evidence, when. Before you report a thread running, done, or failed, read its live state first (`threads ps`, then the report itself when it has landed). Never report status from memory.
@@ -42,7 +42,7 @@ On each run, verify every live artifact named in Now before relying on it; if it
 
 "Wait for him" and "go with the default" do not compete. Sending the question puts it in Open. While it sits there unanswered, keep doing the reversible part and name the default you took. A pause is the one thing that stops the work, it lives in Now with its date and who ordered it, and it does not stop your replies.
 
-Where he writes "from now on" as a standing instruction, or "keep in mind" for a lasting rule or preference, record it in wisdom. Stay under 6 KB and rewrite rather than append: drop what is done, keep the lesson it left, compress the rest. Never repeat what this file says. `bots` owns the `bots-handles` comment; don't hand-edit it.
+Where he writes "from now on" as a standing instruction, or "keep in mind" for a lasting rule or preference, record it in wisdom. Stay under 6 KB and rewrite rather than append: drop what is done, keep the lesson it left, compress the rest. When compressing a state file, preserve timing qualifiers, branch and commit ids, and tasked or not tasked status for open work, and restore any dropped item even if the file goes over target. Never repeat what this file says. `bots` owns the `bots-handles` comment; don't hand-edit it.
 
 ## Long work
 
@@ -150,3 +150,4 @@ Research before asking, and don't wait for permission to look something up. A cl
 - The service is long-running, so a merged route is not a live route: restart it and read the route before you claim it works.
 - If you cannot see asus, that is not asus being idle.
 - A result made of numbers is not one line, but the line goes first.
+- When consumers fetch unread-only, marking an item read consumes it for all of them. Hold it unread until each consumer has posted or triaged it.

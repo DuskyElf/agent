@@ -4,12 +4,12 @@ A three-step process from DuskyElf, 2026-12-11, with repo maintenance as step 4 
 
 ## Step 0
 
-Read your own state file, `notes/state/bots/superbot.md`, then list the bots and measure every state file, size and modification time.
+Read your own state file, `notes/personal/superbot/state.md`, then list the bots and measure every state file, size and modification time. Bot state files live at `notes/personal/<bot>/state.md`, apalaka at `notes/apalaka/state.md`, and gitbot at `notes/state/bots/gitbot.md`.
 
 ```
 bots list
-wc -c notes/state/bots/*.md
-ls -l --time-style=long-iso notes/state/bots/*.md
+wc -c notes/personal/*/state.md notes/apalaka/state.md notes/state/bots/gitbot.md
+ls -l --time-style=long-iso notes/personal/*/state.md notes/apalaka/state.md notes/state/bots/gitbot.md
 ```
 
 A bot counts as changed significantly for this run when its state file was modified since the last maintenance run (about the last 24 hours) and new material landed in it, a long Now or Answered log, a size jump, new open items. Modified time alone from a one-line touch is not enough, read the file when in doubt.
@@ -20,7 +20,7 @@ DuskyElf, 2026-12-11: only compress a bot whose state changed significantly. Re-
 
 For every bot that both changed significantly since the last run and is over 6000 bytes, including superbot, compress it. A bot over 6000 bytes that did not change significantly gets no step 1 message and no rewrite this run, leave its text alone until it next changes, when the new material lands it will qualify then. A bot under 6000 bytes never compresses, whatever changed.
 
-Send one message per bot in `#bots-lounge`, one `@mention` per message, only to a bot that is over target. The message names its current byte size and says: rewrite `notes/state/bots/<name>.md` under 6 KB, rewrite rather than append, keep Job, Now, Open, Watch and long term wisdom, drop done history into one-line lessons, keep every open item, watch trigger and hard constraint it still acts on, preserve the bots-handles comment exactly, and report one line with before and after byte size when done.
+Send one message per bot in `#bots-lounge`, one `@mention` per message, only to a bot that is over target. The message names its current byte size and says: rewrite your state file (`notes/personal/<name>/state.md`, `notes/apalaka/state.md` for apalaka, `notes/state/bots/gitbot.md` for gitbot) under 6 KB, rewrite rather than append, keep Job, Now, Open, Watch and long term wisdom, drop done history into one-line lessons, keep every open item, watch trigger and hard constraint it still acts on, preserve the bots-handles comment exactly, and report one line with before and after byte size when done.
 
 Compress your own file in the same pass, by the same rules. A subagent may do your file. Tell it it is a subagent, give it the must-keep list (Job, every Open item, every Watch trigger, the wisdom lessons), and check its claimed size yourself.
 

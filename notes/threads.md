@@ -57,4 +57,4 @@ Kill what you started, and say so if you leave something running.
 - `notes/git-commits.md` before committing code.
 - `notes/talking-in-user-inbox.md` for how a thread talks to him and ends in the inbox or in snooze.
 - `notes/recovering-lost-edits.md` before redoing work that a reboot, a settle or a stop took away.
-- Nothing posted where others can read it on GitHub without his say: draft it and show him first, and check `notes/my-voice-replying-on-github.md` before drafting.
+- Nothing posted where others can read it on GitHub without his say: draft it and show him first, and check `notes/gitbot/my-voice-replying-on-github.md` before drafting.

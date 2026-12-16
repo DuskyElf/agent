@@ -21,6 +21,8 @@
 
 BD="$TMP/bots"
 BDISC="$BD/discord"
+# The notes directory itself. BOTS_DIR points here (see bot-state.ts), so
+# a bot with no existing file lands at personal/<bot>/state.md under it.
 BBOTS="$BD/notes"
 BHOME="$BD/home"
 BLOG_D="$BD/discord.log"
@@ -67,7 +69,7 @@ AVATAR
 bots_world() {
   local avatar_mode="${1:-ok}"
   rm -rf "$BD"
-  mkdir -p "$BDISC" "$BBOTS" "$BHOME/.pi/user/t3mcp" "$BHOME/.pi/user/threads" "$BFAKE" "$BSNAP"
+  mkdir -p "$BDISC" "$BBOTS/personal/alpha" "$BBOTS/personal/beta" "$BBOTS/personal/alpha2" "$BBOTS/state/bots" "$BHOME/.pi/user/t3mcp" "$BHOME/.pi/user/threads" "$BFAKE" "$BSNAP"
   printf 'ok\n' >"$BD/avatar.mode"
   [ "$avatar_mode" = "ok" ] || printf '%s\n' "$avatar_mode" >"$BD/avatar.mode"
   : >"$BLOG_D"
@@ -83,9 +85,14 @@ ROUTES
   NOW=$(date +%s)
   printf '{"alpha": %d, "beta": %d}\n' "$((NOW - 2400))" "$((NOW - 600))" >"$BDISC/replies.json"
 
-  printf '# alpha\nNext: fill in your next step.\n\n<!-- bots-handles: {"channel": "alpha", "thread_id": "mcp:thread:home:BOT00001"} -->\n' >"$BBOTS/alpha.md"
-  printf '# beta\nNext: fill in your next step.\n' >"$BBOTS/beta.md"
-  printf '# alpha2\nNext: fill in your next step.\n' >"$BBOTS/alpha2.md"
+  # BOTS_DIR is the notes directory. alpha, beta and alpha2 live at the
+  # current path, notes/personal/<bot>/state.md. gamma has no file at that
+  # path and lives at the old fallback, notes/state/bots/gamma.md, the way
+  # gitbot does live, so a writer must keep using the resolved old file.
+  printf '# alpha\nNext: fill in your next step.\n\n<!-- bots-handles: {"channel": "alpha", "thread_id": "mcp:thread:home:BOT00001"} -->\n' >"$BBOTS/personal/alpha/state.md"
+  printf '# beta\nNext: fill in your next step.\n' >"$BBOTS/personal/beta/state.md"
+  printf '# alpha2\nNext: fill in your next step.\n' >"$BBOTS/personal/alpha2/state.md"
+  printf '# gamma\nNext: fill in your next step.\n' >"$BBOTS/state/bots/gamma.md"
 
   printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' >"$BHOME/.pi/user/threads/models.env"
   printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-%s"}' "$BPORT" "bots-$$" >"$BHOME/.pi/user/t3mcp/config.json"
@@ -230,7 +237,7 @@ BIMAGE="$TMP/newbot.png"
 printf 'png-bytes-for-newbot\n' >"$BIMAGE"
 BOTS_SNAP_NEXT=1
 bots_both "bots create with a file avatar" "" happy ok \
-  "grep -qF '\"newbot\": {\"display_name\": \"newbot\", \"project\": \"homelab agent\", \"title\": \"newbot\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:LAUNCH01\"' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": \"newbot\", \"thread_id\": \"mcp:thread:home:LAUNCH01\"} -->' '$BBOTS/newbot.md' && grep -qF 't3_thread_launch' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"op\": \"provision.ensure_webhook\"' '$BLOG_D'" \
+  "grep -qF '\"newbot\": {\"display_name\": \"newbot\", \"project\": \"homelab agent\", \"title\": \"newbot\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:LAUNCH01\"' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": \"newbot\", \"thread_id\": \"mcp:thread:home:LAUNCH01\"} -->' '$BBOTS/personal/newbot/state.md' && grep -qF 't3_thread_launch' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"op\": \"provision.ensure_webhook\"' '$BLOG_D'" \
   create newbot --avatar "$BIMAGE"
 
 BOTS_SNAP_NEXT=1
@@ -287,7 +294,7 @@ BD_FAIL_OP=
 # rename: the happy path rewrites routes, the state file and the thread.
 BOTS_SNAP_NEXT=1
 bots_both "bots rename happy" "" happy ok \
-  "grep -qF '\"zeta\": {\"display_name\": \"zeta\", \"project\": \"homelab agent\", \"title\": \"zeta\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:BOT00001\"' '$BDISC/routes.json' && [ ! -e '$BBOTS/alpha.md' ] && grep -qxF '# zeta' '$BBOTS/zeta.md' && grep -qF 'Renamed from \`alpha\` to \`zeta\`.' '$BLOG_T' && grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
+  "grep -qF '\"zeta\": {\"display_name\": \"zeta\", \"project\": \"homelab agent\", \"title\": \"zeta\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:BOT00001\"' '$BDISC/routes.json' && [ ! -e '$BBOTS/personal/alpha/state.md' ] && grep -qxF '# zeta' '$BBOTS/personal/zeta/state.md' && grep -qF 'Renamed from \`alpha\` to \`zeta\`.' '$BLOG_T' && grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   rename alpha zeta
 
 bots_both "bots rename unknown bot" "" happy ok "" rename nosuch zeta
@@ -304,7 +311,7 @@ STDIN=""
 bots_ts rename alpha zeta
 if [ "$CODE" -eq 1 ] && \
   [ "$ERR" = "bots: cannot rename 'alpha': wake the thread: homelab: t3_thread_configure: send_failed: the stub refused the write" ] && \
-  grep -qF '"zeta"' "$BDISC/routes.json" && [ -f "$BBOTS/zeta.md" ] && [ ! -e "$BBOTS/alpha.md" ]; then
+  grep -qF '"zeta"' "$BDISC/routes.json" && [ -f "$BBOTS/personal/zeta/state.md" ] && [ ! -e "$BBOTS/personal/alpha/state.md" ]; then
   pass "bots rename keeps the rename when the wake fails"
 else
   fail "bots rename keeps the rename when the wake fails" "code=$CODE err=[$ERR]"
@@ -313,7 +320,7 @@ fi
 # retire keeps the state file as history and unmaps the bot everywhere.
 BOTS_SNAP_NEXT=1
 bots_both "bots retire happy" "" happy ok \
-  "! grep -qF '\"alpha\"' '$BDISC/routes.json' && ! grep -qF '\"500\"' '$BDISC/routes.json' && grep -qF '\"502\": {\"bots\": [\"beta\"], \"kind\": \"group\", \"name\": \"team\"}' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": null, \"thread_id\": \"mcp:thread:home:BOT00001\"} -->' '$BBOTS/alpha.md'" \
+  "! grep -qF '\"alpha\"' '$BDISC/routes.json' && ! grep -qF '\"500\"' '$BDISC/routes.json' && grep -qF '\"502\": {\"bots\": [\"beta\"], \"kind\": \"group\", \"name\": \"team\"}' '$BDISC/routes.json' && grep -qxF '<!-- bots-handles: {\"channel\": null, \"thread_id\": \"mcp:thread:home:BOT00001\"} -->' '$BBOTS/personal/alpha/state.md'" \
   retire alpha
 
 bots_both "bots retire unknown bot" "" happy ok "" retire nosuch
@@ -338,7 +345,7 @@ bots_both "bots group add an existing member" "" happy ok \
   group team --add alpha
 
 bots_both "bots group add recovers an avatar" "" happy ok \
-  "grep -qF '\"gamma\": {\"display_name\": \"gamma\", \"project\": \"homelab agent\", \"title\": \"gamma\", \"idle_seconds\": 600, \"avatar_b64\": \"c3R1Yi1hdmF0YXI=\"}' '$BDISC/routes.json' && grep -qF '\"502\": {\"bots\": [\"alpha\", \"beta\", \"gamma\"]' '$BDISC/routes.json'" \
+  "grep -qF '\"gamma\": {\"display_name\": \"gamma\", \"project\": \"homelab agent\", \"title\": \"gamma\", \"idle_seconds\": 600, \"avatar_b64\": \"c3R1Yi1hdmF0YXI=\"}' '$BDISC/routes.json' && grep -qF '\"502\": {\"bots\": [\"alpha\", \"beta\", \"gamma\"]' '$BDISC/routes.json' && grep -qF 'bots-handles' '$BBOTS/state/bots/gamma.md' && [ ! -e '$BBOTS/personal/gamma/state.md' ]" \
   group team --add gamma
 
 bots_both "bots group remove a member" "" happy ok \
@@ -502,12 +509,14 @@ bots_reset happy ok
 mkdir -p "$BPROMPT/notes"
 printf '# bots runbook\n\nBOTS-MARKER\n' >"$BPROMPT/notes/bots.md"
 printf '# worker runbook\n\nTHREADS-MARKER\n' >"$BPROMPT/notes/threads.md"
-export BOTS_DIR="$BPROMPT/notes/state/bots"
+# BOTS_DIR is the notes directory itself, so create must seed
+# notes/personal/probe/state.md under BPROMPT, not the old flat path.
+export BOTS_DIR="$BPROMPT/notes"
 restart_service
 wait_for_sock || fail "bots-service-restart" "no socket after restart"
 STDIN=""
 bots_ts create probe --avatar "$BIMAGE"
-[ "$CODE" -eq 0 ] && [ -f "$BPROMPT/notes/state/bots/probe.md" ] && pass "bots create seeds the state file" || fail "bots create seeds the state file" "code=$CODE err=[$ERR]"
+[ "$CODE" -eq 0 ] && [ -f "$BPROMPT/notes/personal/probe/state.md" ] && pass "bots create seeds the state file at the new path" || fail "bots create seeds the state file at the new path" "code=$CODE err=[$ERR]"
 
 cat >"$BD/prompt-probe.mjs" <<PROBE
 import prompt from "$AGENT/extensions/custom-tooling-prompt.ts";
@@ -527,7 +536,7 @@ PROBE
 
 BTHREAD=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['bots']['probe']['thread_id'])" "$BDISC/routes.json")
 OUT=$(node "$BD/prompt-probe.mjs" bot "$BPROMPT" "$BTHREAD" 2>"$BERR")
-WANT=$(cat "$BPROMPT/notes/bots.md"; printf '\n\n'; cat "$BPROMPT/notes/state/bots/probe.md")
+WANT=$(cat "$BPROMPT/notes/bots.md"; printf '\n\n'; cat "$BPROMPT/notes/personal/probe/state.md")
 if [ "$OUT" = "$WANT" ]; then
   pass "bots prompt section carries the runbook and the created bot's state file"
 else
