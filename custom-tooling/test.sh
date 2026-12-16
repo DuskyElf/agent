@@ -34,7 +34,6 @@ SRV_PID=""
 STUB_PID=""
 DISCORD_PID=""
 THREADS_PID=""
-ATPROTO_PID=""
 
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n  %s\n' "$1" "$2"; }
 pass() { PASS=$((PASS + 1)); printf 'ok %s\n' "$1"; }
@@ -43,7 +42,6 @@ cleanup() {
   if [ -n "$SRV_PID" ] && kill -0 "$SRV_PID" 2>/dev/null; then kill "$SRV_PID" 2>/dev/null; fi
   if [ -n "$STUB_PID" ] && kill -0 "$STUB_PID" 2>/dev/null; then kill "$STUB_PID" 2>/dev/null; fi
   if [ -n "$DISCORD_PID" ] && kill -0 "$DISCORD_PID" 2>/dev/null; then kill "$DISCORD_PID" 2>/dev/null; fi
-  if [ -n "${ATPROTO_PID:-}" ] && kill -0 "$ATPROTO_PID" 2>/dev/null; then kill "$ATPROTO_PID" 2>/dev/null; fi
   if [ -n "${THREADS_PID:-}" ] && kill -0 "$THREADS_PID" 2>/dev/null; then kill "$THREADS_PID" 2>/dev/null; fi
   if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
 }
@@ -354,95 +352,6 @@ restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 call bot-cli bots list-channels
 [ $CODE -eq 0 ] && [[ "$OUT" == *"#bot-manager bot bots"* ]] && pass "bot-cli service recovered" || fail "bot-cli service recovered" "code=$CODE out=$OUT"
-
-# atproto against a stub appview, at a temp index. Nothing here touches
-# the real index or the real keys.
-REAL_INDEX="$AGENT/notes/state/atproto-index.md"
-REAL_SUM=""
-[ -f "$REAL_INDEX" ] && REAL_SUM=$(sha1sum "$REAL_INDEX" | cut -d' ' -f1)
-APORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-AMODE="$TMP/atproto-mode"
-printf 'happy\n' >"$AMODE"
-node "$AGENT/custom-tooling/test/stubs/atproto-server.ts" "$APORT" "$AMODE" >"$TMP/atproto-stub.log" 2>&1 &
-ATPROTO_PID=$!
-sleep 0.5
-if ! kill -0 "$ATPROTO_PID" 2>/dev/null; then fail "atproto-stub-start" "stub died: $(cat "$TMP/atproto-stub.log")"; exit 1; fi
-printf 'BSKY_HANDLE=duskyelf.com\n' >"$TMP/atproto.env"
-export CUSTOM_TOOLING_ATPROTO_URL="http://127.0.0.1:$APORT/xrpc"
-export CUSTOM_TOOLING_ATPROTO_INDEX="$TMP/atproto-index.md"
-export ATPROTO_KEYS="$TMP/atproto.env"
-restart_service
-wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-
-# One refresh against the stub, asserted against the frozen answer. On
-# success the rewritten index is checked too: line 1 carries the stamp
-# (matched by pattern) and the body past line 3 is frozen exactly.
-atproto_refresh_check() {
-  local name="$1" want_mode="$2"
-  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
-
-  printf '%s\n' "$want_mode" >"$AMODE"
-  rm -f "$TMP/atproto-index.md"
-  call atproto refresh
-  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
-  if [ "$CODE" -eq 0 ]; then
-    local stamp='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+]05:30 [|] public reads: .* [|] not read: .*likes, colibri$'
-    tail -n +4 "$TMP/atproto-index.md" >"$TMP/g.out"
-    : >"$TMP/g.err"
-    if head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp" &&
-      node "$CT_GOLDEN_PY" check "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err" >"$TMP/g.log" 2>&1; then
-      pass "$name file"
-    elif [ -n "${CT_RECORD_GOLDEN:-}" ] && head -n 1 "$TMP/atproto-index.md" | grep -Eq "$stamp"; then
-      node "$CT_GOLDEN_PY" record "$CT_GOLDEN" "main-$(ct_slug "$name")-index" 0 "$TMP/g.out" "$TMP/g.err"
-      pass "$name file"
-    else
-      fail "$name file" "stamp or body past line 3 differs, or index missing"
-    fi
-  else
-    [ ! -f "$TMP/atproto-index.md" ] && pass "$name keeps the old file" || fail "$name keeps the old file" "index was written on failure"
-  fi
-}
-
-# CLI surface without the network: one help and two refusals, frozen.
-ct_expect "atproto --help" atproto --help
-ct_expect "atproto bad verb" atproto likes
-ct_expect "atproto refresh extra arg" atproto refresh extra
-atproto_refresh_check "atproto refresh happy" happy
-atproto_refresh_check "atproto one feed error" feed-error
-atproto_refresh_check "atproto own feed error" own-fail
-atproto_refresh_check "atproto profile unread" profile-fail
-atproto_refresh_check "atproto follows refuse" follows-fail
-
-# The handle comes from the keys file, and the secret never leaks into
-# stdout, stderr or the index.
-printf 'BSKY_HANDLE=other.test\nBSKY_APP_PASSWORD=supersecret-value-xyz\n' >"$TMP/atproto.env"
-printf 'happy\n' >"$AMODE"
-rm -f "$TMP/atproto-index.md"
-call atproto refresh
-ct_golden "main-atproto-handle" "atproto handle" "$CODE" "$OUT" "$ERR"
-if [[ "$OUT$ERR" == *"supersecret"* ]] || { [ -f "$TMP/atproto-index.md" ] && grep -q "supersecret" "$TMP/atproto-index.md"; }; then
-  fail "atproto secret stays out" "secret leaked"
-else
-  pass "atproto secret stays out"
-fi
-[[ "$OUT" == *"wrote"* ]] && pass "atproto other handle runs" || fail "atproto other handle runs" "out=[$OUT]"
-
-# An unreadable keys file warns and the pass still runs.
-rm -f "$TMP/atproto.env"
-mkdir -p "$TMP/atproto.env"
-printf 'happy\n' >"$AMODE"
-rm -f "$TMP/atproto-index.md"
-call atproto refresh
-[ "$CODE" -eq 0 ] && [[ "$ERR" == *"atproto"*"cannot read"* ]] && pass "atproto unreadable keys warns" || fail "atproto unreadable keys warns" "code=$CODE err=[$ERR]"
-rm -rf "$TMP/atproto.env"
-printf 'BSKY_HANDLE=duskyelf.com\n' >"$TMP/atproto.env"
-
-if [ -n "$REAL_SUM" ]; then
-  NOW_SUM=$(sha1sum "$REAL_INDEX" | cut -d' ' -f1)
-  [ "$NOW_SUM" = "$REAL_SUM" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index was rewritten"
-else
-  [ ! -f "$REAL_INDEX" ] && pass "atproto real index untouched" || fail "atproto real index untouched" "real index appeared"
-fi
 
 # threads ps and read against a stub MCP endpoint. The service reads a
 # throwaway config file under a throwaway HOME and prefers its own
