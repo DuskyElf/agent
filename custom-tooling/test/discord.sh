@@ -1279,6 +1279,143 @@ else
   dfail "backend send to deleted evt endpoint" "out=$(cat "$DS/wevtgone.out" 2>/dev/null)"
 fi
 
+# --- bot sessions: /new, session messages, /end, posting into a thread ----
+# The service running here is the webhook restart, with the threads stub
+# on WLOG and channel 100 bound to the one bot "bots". A session stands
+# under 100 with its own T3 thread. Counts come from the stub logs, so a
+# case that creates nothing proves it by every count staying put.
+rm -f "$STATE/bot-sessions.json"
+s_created() { grep -c '"ev": "create_thread"' "$STUBLOG" 2>/dev/null || true; }
+s_archived() { grep -c '"ev": "archive_thread"' "$STUBLOG" 2>/dev/null || true; }
+s_launches() { grep -c '"tool": "t3_thread_launch"' "$WLOG" 2>/dev/null || true; }
+s_wait() {
+  local _pattern="$1"
+  for _ in $(seq 1 150); do grep -qF "$_pattern" "$DS/svc-webhook.log" 2>/dev/null && return 0; sleep 0.1; done
+  return 1
+}
+s_user() {
+  python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"MESSAGE_CREATE\", \"d\": {\"id\": \"$1\", \"channel_id\": \"$2\", \"content\": \"$3\", \"author\": {\"id\": \"111\", \"username\": \"duskyelf\", \"bot\": false}, \"attachments\": [], \"timestamp\": \"2026-12-07T00:00:00+00:00\"}}"
+}
+S_CREATED0=$(s_created)
+S_LAUNCH0=$(s_launches)
+S_WAKE0=$(w_wakes)
+s_user 501 100 "/new alpha work"
+s_wait "msg=501 ran=session-new:bots" &&
+  [ "$(s_created)" = "$((S_CREATED0 + 1))" ] &&
+  [ "$(s_launches)" = "$((S_LAUNCH0 + 1))" ] &&
+  grep -qF '"ev": "create_thread"' "$STUBLOG" &&
+  grep -qF '"parent": "100"' "$STUBLOG" &&
+  grep -qF '"name": "alpha work"' "$STUBLOG" &&
+  grep -qF '"auto_archive_duration": 10080' "$STUBLOG" &&
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=list(d.values()); sys.exit(0 if len(r)==1 and r[0]["state"]=="open" and r[0]["bot"]=="bots" and r[0]["parent_channel_id"]=="100" and r[0]["title"]=="alpha work" else 1)' "$STATE/bot-sessions.json" &&
+  grep -qF 'You are bots, in session \"alpha work\"' "$WLOG" &&
+  grep -qF 'each bot thread can independently edit the same shared state file' "$WLOG" &&
+  ! grep -qF 'main owns' "$WLOG" &&
+  grep -qF '"ev": "post"' "$STUBLOG" &&
+  grep -qF '"content": "Session alpha work open."' "$STUBLOG" &&
+  dok "/new opens one Discord thread, one T3 thread, one record, and sends the wake line" ||
+  dfail "/new opens a session" "created=$(s_created) launches=$(s_launches) wake1=$(grep -cF 'You are bots, in session' "$WLOG") wake2=$(grep -cF 'independently edit the same shared state file' "$WLOG") svc=$(tail -3 "$DS/svc-webhook.log") stub=$(grep -E 'create_thread|"ev": "post"' "$STUBLOG" | tail -3) wlog=$(grep -E 'alpha work' "$WLOG" | tail -1)"
+SES_CH=$(python3 -c 'import json,sys; print(list(json.load(open(sys.argv[1])).values())[0]["discord_thread_id"])' "$STATE/bot-sessions.json" 2>/dev/null || echo 0)
+SES_T3=$(python3 -c 'import json,sys; print(list(json.load(open(sys.argv[1])).values())[0]["t3_thread_id"])' "$STATE/bot-sessions.json" 2>/dev/null || echo none)
+S_CREATED0=$(s_created)
+S_LAUNCH0=$(s_launches)
+S_WAKE0=$(w_wakes)
+s_user 502 100 "/new Alpha Work"
+s_wait "msg=502" && sleep 0.5
+[ "$(s_created)" = "$S_CREATED0" ] && [ "$(s_launches)" = "$S_LAUNCH0" ] && [ "$(w_wakes)" = "$S_WAKE0" ] &&
+  dok "a second identical /new creates no second Discord thread and no second T3 thread" ||
+  dfail "duplicate /new" "created=$(s_created) launches=$(s_launches) wakes=$(w_wakes)"
+S_WAKE0=$(w_wakes)
+: >"$DS/s-marker-before.txt"
+cp "$MARKER" "$DS/s-marker-before.txt" 2>/dev/null || true
+s_user 503 "$SES_CH" "plain session hello"
+s_wait "msg=503 ran=session:bots" &&
+  [ "$(w_wakes)" = "$((S_WAKE0 + 1))" ] &&
+  grep -qF "\"threadId\": \"$SES_T3\"" "$WLOG" &&
+  grep -qF "plain session hello" "$WLOG" &&
+  cmp -s "$MARKER" "$DS/s-marker-before.txt" &&
+  dok "a plain message in a session thread sends only to the session thread" ||
+  dfail "plain session message" "wakes=$(w_wakes) before=$S_WAKE0 marker=$(tail -2 "$MARKER") svc=$(grep 'msg=503' "$DS/svc-webhook.log" | tail -1)"
+S_WAKE0=$(w_wakes)
+cp "$MARKER" "$DS/s-marker-before.txt" 2>/dev/null || true
+s_user 504 "$SES_CH" "@bots still only you"
+s_wait "msg=504 ran=session:bots" &&
+  [ "$(w_wakes)" = "$((S_WAKE0 + 1))" ] &&
+  cmp -s "$MARKER" "$DS/s-marker-before.txt" &&
+  dok "naming the session bot inside its thread still sends only to the session" ||
+  dfail "session bot mention" "wakes=$(w_wakes) before=$S_WAKE0 svc=$(grep 'msg=504' "$DS/svc-webhook.log" | tail -1)"
+S_WAKE0=$(w_wakes)
+s_user 505 "$SES_CH" "@taskie second bot please"
+s_wait "msg=505 ran=session:bots" &&
+  grep -q "^$SES_CH""$(printf '\t')"505"$(printf '\t')" "$MARKER" &&
+  [ "$(w_wakes)" = "$((S_WAKE0 + 1))" ] &&
+  dok "naming a second bot sends to the session and to that bot's mention command" ||
+  dfail "second bot mention in a session" "wakes=$(w_wakes) before=$S_WAKE0 marker=$(grep 505 "$MARKER" | tail -1) svc=$(grep 'msg=505' "$DS/svc-webhook.log" | tail -1)"
+S_CREATED0=$(s_created)
+S_LAUNCH0=$(s_launches)
+S_WAKE0=$(w_wakes)
+S_ARCH0=$(s_archived)
+cp "$MARKER" "$DS/s-marker-before.txt" 2>/dev/null || true
+s_user 506 102 "/new group session"
+s_wait "msg=506" && sleep 0.4
+s_user 507 "$SES_CH" "/new nested one"
+s_wait "msg=507" && sleep 0.4
+s_user 508 100 "/end"
+s_wait "msg=508" && sleep 0.4
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "509", "channel_id": "100", "content": "/new bot made", "author": {"id": "222", "username": "bots", "bot": true}, "webhook_id": "w1", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+s_wait "msg=509" && sleep 0.4
+[ "$(s_created)" = "$S_CREATED0" ] && [ "$(s_launches)" = "$S_LAUNCH0" ] && [ "$(w_wakes)" = "$S_WAKE0" ] &&
+  [ "$(s_archived)" = "$S_ARCH0" ] && cmp -s "$MARKER" "$DS/s-marker-before.txt" &&
+  dok "/new in a group, /new nested, /end in main, and a bot authored /new each create nothing" ||
+  dfail "refused session commands" "created=$(s_created) launches=$(s_launches) wakes=$(w_wakes) archived=$(s_archived) svc=$(grep -E 'msg=50[6-9]' "$DS/svc-webhook.log" | tail -4)"
+SES_POST_OUT=$("$AGENT/custom-tooling/bin/custom-tooling" bot-cli bots "$SES_CH" send "reply inside the thread" 2>"$DS/s-post.err")
+SES_POST_CODE=$?
+if [ "$SES_POST_CODE" -eq 0 ] && python3 - "$STUBLOG" "$SES_CH" <<'PYEOF'
+import json
+import sys
+
+posts = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    if not line.strip():
+        continue
+    record = json.loads(line)
+    if record.get("ev") == "post":
+        posts.append(record)
+want_thread = sys.argv[2]
+reply = [p for p in posts if p.get("content") == "reply inside the thread"]
+ack = [p for p in posts if p.get("content") == "Session alpha work open."]
+ok = (
+    len(reply) == 1 and reply[0].get("thread_id") == want_thread
+    and len(ack) == 1 and ack[0].get("thread_id") == want_thread
+)
+print(f"reply={reply} ack={ack}")
+sys.exit(0 if ok else 1)
+PYEOF
+then
+  dok "bot-cli send to the numeric session thread id lands in the thread with thread_id recorded"
+else
+  dfail "post into a session thread" "code=$SES_POST_CODE out=$SES_POST_OUT err=$(cat "$DS/s-post.err") posts=$(grep 'reply inside the thread' "$STUBLOG" | tail -1)"
+fi
+S_ARCH0=$(s_archived)
+s_user 510 "$SES_CH" "/end"
+s_wait "msg=510 ran=session-end:bots" &&
+  [ "$(s_archived)" = "$((S_ARCH0 + 1))" ] &&
+  grep -qF '"ev": "archive_thread"' "$STUBLOG" &&
+  grep -qF '"tool": "t3_thread_interrupt"' "$WLOG" &&
+  grep -qF '"action": "settle"' "$WLOG" &&
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=list(d.values()); sys.exit(0 if len(r)==1 and r[0]["state"]=="ended" and r[0]["ended_at"] else 1)' "$STATE/bot-sessions.json" &&
+  dok "/end ends the record, archives the Discord thread, and interrupts and settles the T3 thread" ||
+  dfail "/end ends the session" "archived=$(s_archived) before=$S_ARCH0 svc=$(grep 'msg=510' "$DS/svc-webhook.log" | tail -1) log=$(grep -E 'interrupt|settle' "$WLOG" | tail -2)"
+S_WAKE0=$(w_wakes)
+S_ARCH0=$(s_archived)
+s_user 511 "$SES_CH" "anyone still there"
+s_wait "msg=511" && sleep 0.4
+s_user 512 "$SES_CH" "/end"
+s_wait "msg=512" && sleep 0.4
+[ "$(w_wakes)" = "$S_WAKE0" ] && [ "$(s_archived)" = "$S_ARCH0" ] &&
+  dok "after /end a later message wakes nobody and a repeated /end archives and settles nothing more" ||
+  dfail "after /end" "wakes=$(w_wakes) before=$S_WAKE0 archived=$(s_archived) before2=$S_ARCH0"
+
 # --- one forwarder per state dir -------------------------------------------
 CUSTOM_TOOLING_STATE_DIR="$DS/ct2" node "$AGENT/custom-tooling/src/service.ts" >"$DS/svc2.log" 2>&1 &
 DSVC2=$!

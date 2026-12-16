@@ -30,7 +30,19 @@ import { exchange, routesPath, ServiceDown } from "./discord-ipc.ts";
 import { botStateFileForWrite, defaultBotStateFile, notesDirFor, resolveBotStateFile } from "./bot-state.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
-import { retitleThread, sendText, startThread } from "./tools-threads.ts";
+import { interruptThread, retitleThread, sendText, settleThread, startThread } from "./tools-threads.ts";
+import {
+  buildSessionWakeLine,
+  cleanSessionTitle,
+  loadBotSessions,
+  openSessionByBotTitle,
+  openSessionsForBot,
+  putBotSession,
+  saveBotSessions,
+  sessionBlockLines,
+  sessionTitleKey,
+  type BotSessionRecord,
+} from "./bot-sessions.ts";
 import type { RoutesCache } from "./tools-threads.ts";
 
 const IDLE_DEFAULT_SECONDS = 600;
@@ -302,6 +314,53 @@ function seedBotFile(name: string): void {
   fs.renameSync(tmp, target);
 }
 
+/** Rewrite only the Sessions block in a bot's state file, from the session
+ * records. The block holds one line per open session and is absent when
+ * none stand open. The bots-handles comment and every other section stay
+ * as they stand. */
+function writeSessionsBlock(name: string): void {
+  const target = stateTarget(name);
+  fs.mkdirSync(path.dirname(target) || ".", { recursive: true, mode: 0o700 });
+  let text: string;
+  try {
+    text = fs.readFileSync(target, "utf-8");
+  } catch {
+    text = `# ${name}\nNext: fill in your next step.\n`;
+  }
+  const block = sessionBlockLines(name);
+  const lines = text.split("\n");
+  const headingAt = lines.findIndex((line) => line.trim() === "## Sessions");
+  const isEnd = (line: string): boolean =>
+    /^##\s/.test(line) || line.trim().startsWith("<!-- bots-handles:");
+  if (headingAt >= 0) {
+    let endAt = lines.length;
+    for (let at = headingAt + 1; at < lines.length; at += 1) {
+      if (isEnd(lines[at]!)) {
+        endAt = at;
+        break;
+      }
+    }
+    const replacement = block.length > 0 ? [...block, ""] : [];
+    lines.splice(headingAt, endAt - headingAt, ...replacement);
+  } else if (block.length > 0) {
+    const commentAt = lines.findIndex((line) => line.trim().startsWith("<!-- bots-handles:"));
+    const insertAt = commentAt >= 0 ? commentAt : lines.length;
+    // A trailing empty split entry is the file's last newline, not a line
+    // to keep blank space in front of the heading.
+    let at = insertAt;
+    while (at > 0 && lines[at - 1]!.trim() === "") at -= 1;
+    const head = [...lines.slice(0, at), "", ...block, ""];
+    const tail = lines.slice(insertAt).filter((line, index, all) => !(index === all.length - 1 && line === ""));
+    lines.length = 0;
+    lines.push(...head, ...tail);
+  }
+  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
+  const out = lines.join("\n") + "\n";
+  const tmp = target + ".tmp";
+  fs.writeFileSync(tmp, out, "utf-8");
+  fs.renameSync(tmp, target);
+}
+
 /** Move a bot state file, rewriting its `# OLD` heading when it has one. */
 function moveBotFile(old: string, next: string): void {
   const notesDir = notesDirFor();
@@ -466,6 +525,22 @@ const backend = {
       avatar_b64: avatarB64FromBytes(avatar),
     });
     return cid;
+  },
+
+  async createThread(parentChannel: unknown, title: string): Promise<string> {
+    const cid = needChannelId(parentChannel);
+    const wanted = cleanSessionTitle(title);
+    if (!wanted) throw new Error("discord: thread name is empty");
+    const made = await provision({
+      op: "provision.create_thread",
+      channel: cid,
+      name: wanted,
+    });
+    return channelIdOf(made, "discord: the thread answer was malformed");
+  },
+
+  async archiveThread(threadId: unknown): Promise<void> {
+    await provision({ op: "provision.archive_thread", channel: needChannelId(threadId) });
   },
 
   async createGroup(name: string): Promise<string> {
@@ -663,7 +738,7 @@ export function stampAt(when: Date): string {
   return `${day} ${month} ${hour}:${minute}`;
 }
 
-function forwardLine(label: string, text: string, author: string, replyText: string | null): string {
+export function forwardLine(label: string, text: string, author: string, replyText: string | null): string {
   const stamp = stampAt(new Date());
   let head = `${FORWARD_SOURCE} #${label}@${oneLine(author) || "unknown"} at ${stamp}`;
   if (replyText !== null) {
@@ -1225,6 +1300,130 @@ export async function sendToBotThread(name: string, line: string): Promise<unkno
   const threadId = routes.bots.get(name)?.thread_id;
   if (!threadId) throw new Error(`bots: cannot send to ${pyRepr(name)}: missing thread`);
   return await sendText(threadId, line, false, {}, "bot");
+}
+
+/** Send one line to a session thread by its T3 thread id. The session
+ * twin of sendToBotThread, which resolves a bot name to its main thread. */
+export async function sendToBotSessionThread(t3ThreadId: string, line: string): Promise<unknown> {
+  if (!t3ThreadId.trim()) throw new Error("bots: cannot send to a session thread: missing thread");
+  return await sendText(t3ThreadId, line, false, {}, "bot");
+}
+
+/**
+ * Open a session for one bot under its own channel: one Discord thread,
+ * one T3 thread, one open record, one new line in the state file's
+ * Sessions block, one wake line in the new thread, and one ack line in
+ * the Discord thread. An open session with the same title key already
+ * standing returns it with created false, and nothing else is made. A
+ * failure after the Discord thread stands archives it again and saves no
+ * open record.
+ */
+export async function createBotSession(
+  bot: string,
+  parentChannelId: string,
+  title: string,
+): Promise<{ record: BotSessionRecord; created: boolean }> {
+  const wanted = cleanSessionTitle(title);
+  if (!wanted) throw new Error("bots: a session needs a title");
+  const existing = openSessionByBotTitle(bot, wanted);
+  if (existing !== null) return { record: existing, created: false };
+  const routes = loadRoutes();
+  const config = routes.bots.get(bot);
+  if (config === undefined) throw new Error(`bots: cannot open a session for ${pyRepr(bot)}: unknown bot`);
+  const discordThreadId = await backend.createThread(parentChannelId, wanted);
+  let record: BotSessionRecord;
+  try {
+    const t3ThreadId = await startThread(config.project, `${bot}: ${wanted}`, null, "bot");
+    record = {
+      bot,
+      title: wanted,
+      title_key: sessionTitleKey(wanted),
+      parent_channel_id: String(parentChannelId).trim(),
+      discord_thread_id: discordThreadId,
+      t3_thread_id: t3ThreadId,
+      state: "open",
+      created_at: new Date().toISOString(),
+      ended_at: null,
+    };
+    putBotSession(record);
+  } catch (error) {
+    try {
+      await backend.archiveThread(discordThreadId);
+    } catch {
+      // Nothing more to undo. The refusal is the story.
+    }
+    throw error;
+  }
+  try {
+    writeSessionsBlock(bot);
+  } catch {
+    // The block is a mirror of the record file. The next create or end
+    // rewrites it from the records, so a failed rewrite loses no routing.
+  }
+  try {
+    await sendText(record.t3_thread_id, buildSessionWakeLine(record, openSessionsForBot(bot)), false, {}, "bot");
+  } catch (error) {
+    // A session that never woke does not stand open. Ending it archives
+    // the Discord thread and settles the T3 thread, best effort, and the
+    // wake refusal is the story the caller logs.
+    try {
+      await endBotSession(record.discord_thread_id);
+    } catch {
+      // The record ends first inside endBotSession either way.
+    }
+    throw error;
+  }
+  try {
+    await provision({
+      op: "send",
+      text: `Session ${wanted} open.`,
+      files: [],
+      channel: record.discord_thread_id,
+      bot,
+    });
+  } catch {
+    // The session stands open without its ack line.
+  }
+  return { record, created: true };
+}
+
+/**
+ * End the open session on one Discord thread. The record ends first, so
+ * later messages there wake nobody. Then the Discord thread archives,
+ * the T3 thread interrupts and settles, and the Sessions block loses its
+ * line. Nothing posts after the archive. An unknown or already ended
+ * thread ends nothing and answers false. When a step refuses, the later
+ * steps still run and the first refusal rides back to the caller.
+ */
+export async function endBotSession(discordThreadId: string): Promise<boolean> {
+  const sessions = loadBotSessions();
+  const record = sessions.get(String(discordThreadId || "").trim());
+  if (record === undefined || record.state !== "open") return false;
+  record.state = "ended";
+  record.ended_at = new Date().toISOString();
+  sessions.set(record.discord_thread_id, record);
+  saveBotSessions(sessions);
+  // Every step runs even when an earlier one refuses, so a failed archive
+  // does not leave the T3 thread live. The first refusal rides back to
+  // the caller, who logs it, after the block rewrite.
+  let failure: unknown = null;
+  const step = async (work: () => Promise<unknown>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      if (failure === null) failure = error;
+    }
+  };
+  await step(() => backend.archiveThread(record.discord_thread_id));
+  await step(() => interruptThread(record.t3_thread_id));
+  await step(() => settleThread(record.t3_thread_id));
+  try {
+    writeSessionsBlock(record.bot);
+  } catch (error) {
+    if (failure === null) failure = error;
+  }
+  if (failure !== null) throw failure;
+  return true;
 }
 
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {

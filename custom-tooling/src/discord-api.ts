@@ -324,6 +324,9 @@ export interface WebhookPost {
   text: string;
   channel?: string;
   uploads?: RestFile[];
+  /** A Discord thread under the webhook's channel. Sent as the thread_id
+   * query value, so the parent webhook posts into the thread. */
+  thread_id?: string;
 }
 
 interface WebhookTarget {
@@ -359,7 +362,8 @@ export async function postWebhook(post: WebhookPost): Promise<string> {
   }
   const body: Record<string, unknown> = { content: post.text };
   if (post.displayName) body.username = post.displayName;
-  const answer = (await rest("POST", `/webhooks/${target.id}/${target.token}?wait=true`, {
+  const threadQuery = post.thread_id ? `&thread_id=${encodeURIComponent(post.thread_id)}` : "";
+  const answer = (await rest("POST", `/webhooks/${target.id}/${target.token}?wait=true${threadQuery}`, {
     body,
     ...(post.uploads && post.uploads.length > 0 ? { files: post.uploads } : {}),
     unauthenticated: true,

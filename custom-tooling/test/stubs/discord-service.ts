@@ -203,6 +203,21 @@ function provision(request: JsonRecord): JsonRecord {
     CHANNELS.delete(pyStr(request["id"] || request["channel"] || ""));
     return { ok: true };
   }
+  if (op === "provision.create_thread") {
+    const cid = nextChannelId();
+    const name = request["name"] || "";
+    CHANNELS.set(cid, {
+      name: typeof name === "string" ? name : pyStr(name),
+      kind: "bot",
+      bots: [],
+    });
+    return { ok: true, id: cid };
+  }
+  if (op === "provision.archive_thread") {
+    const cid = pyStr(request["channel"] || request["id"] || "");
+    CHANNELS.delete(cid);
+    return { ok: true };
+  }
   if (op === "provision.rename_channel") {
     const cid = pyStr(request["channel"] || "");
     const entry = CHANNELS.get(cid);

@@ -559,6 +559,48 @@ export DISCORD_STATE="$BDISC"
 restart_service
 wait_for_sock || fail "bots-service-return" "no socket after restart"
 
+# Bot sessions: one create and one end through the library, against the
+# stub discord service and the stub threads endpoint. The session record
+# is the routing truth, the state file block is its mirror, and neither
+# routes.json nor the bots-handles comment moves.
+bots_reset happy ok
+SES_ROUTES_BEFORE=$(sha256sum "$BDISC/routes.json" | cut -d' ' -f1)
+cat >"$BD/session-probe.mjs" <<PROBE
+import { createBotSession, endBotSession } from "$AGENT/custom-tooling/src/tools-bots.ts";
+const mode = process.argv[2];
+if (mode === "create") {
+  const opened = await createBotSession("alpha", "500", "alpha work");
+  process.stdout.write(JSON.stringify({ created: opened.created, discord: opened.record.discord_thread_id, t3: opened.record.t3_thread_id }));
+} else {
+  const ended = await endBotSession(process.argv[3]);
+  process.stdout.write(JSON.stringify({ ended }));
+}
+PROBE
+SES_CREATED=$(node "$BD/session-probe.mjs" create 2>"$BERR")
+SES_CODE=$?
+SES_DISCORD=$(printf '%s' "$SES_CREATED" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("discord", ""))' 2>/dev/null || true)
+SES_T3=$(printf '%s' "$SES_CREATED" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("t3", ""))' 2>/dev/null || true)
+SES_WHOAMI=$("$CLI" whoami "$SES_T3" 2>/dev/null || true)
+SES_BLOCK_OK=0
+[ -n "$SES_DISCORD" ] && grep -qF -- "- alpha work (open, discord thread $SES_DISCORD)" "$BBOTS/personal/alpha/state.md" && SES_BLOCK_OK=1
+SES_ENDED=$(node "$BD/session-probe.mjs" end "$SES_DISCORD" 2>>"$BERR" || true)
+if [ "$SES_CODE" -eq 0 ] && [ "$SES_BLOCK_OK" = "1" ] &&
+  printf '%s' "$SES_CREATED" | grep -qF '"created":true' &&
+  printf '%s' "$SES_WHOAMI" | grep -qF '"bot": "alpha"' &&
+  printf '%s' "$SES_ENDED" | grep -qF '"ended":true' &&
+  ! grep -qF "alpha work (open" "$BBOTS/personal/alpha/state.md" &&
+  ! grep -qF "## Sessions" "$BBOTS/personal/alpha/state.md" &&
+  grep -qxF '<!-- bots-handles: {"channel": "alpha", "thread_id": "mcp:thread:home:BOT00001"} -->' "$BBOTS/personal/alpha/state.md" &&
+  [ "$(sha256sum "$BDISC/routes.json" | cut -d' ' -f1)" = "$SES_ROUTES_BEFORE" ] &&
+  grep -qF '"op": "provision.create_thread"' "$BLOG_D" &&
+  grep -qF '"op": "provision.archive_thread"' "$BLOG_D" &&
+  grep -qF '"tool": "t3_thread_interrupt"' "$BLOG_T" &&
+  grep -qF '"action": "settle"' "$BLOG_T"; then
+  pass "bots session whoami answers the bot and the Sessions block gains and loses its line"
+else
+  fail "bots session block and whoami" "code=$SES_CODE created=[$SES_CREATED] whoami=[$SES_WHOAMI] ended=[$SES_ENDED] err=$(cat "$BERR") state=$(cat "$BBOTS/personal/alpha/state.md" 2>/dev/null)"
+fi
+
 # A dead discord service names the unit, on create as on every other verb.
 bots_stubs_stop
 export DISCORD_STATE="$BD/dead"

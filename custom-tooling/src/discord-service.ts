@@ -27,7 +27,20 @@ import {
   type DiscordMessage,
   type RestFile,
 } from "./discord-api.ts";
-import { runRegisteredBotsNotify, sendToBotThread } from "./tools-bots.ts";
+import {
+  createBotSession,
+  endBotSession,
+  forwardLine,
+  runRegisteredBotsNotify,
+  sendToBotSessionThread,
+  sendToBotThread,
+} from "./tools-bots.ts";
+import {
+  cleanSessionTitle,
+  loadBotSessions,
+  openSessionByDiscordThread,
+  sessionByDiscordThread,
+} from "./bot-sessions.ts";
 import { ENDPOINT_NAME, isGhPollPost } from "./gh-notifications.ts";
 import { THREAD_MACHINES } from "./thread-refs.ts";
 
@@ -561,6 +574,19 @@ function channelsAnswer(routes: Routes): Record<string, { name: string; kind: st
       bots: [entry.bot],
     };
   }
+  // Open bot sessions live in their own record file, never in routes.json.
+  // Union them in read-only, bound to their one bot, so a numeric thread
+  // id resolves and bot-cli can address the thread. The title is the
+  // display name here only. Callers address a session by numeric id.
+  for (const record of loadBotSessions().values()) {
+    if (record.state !== "open") continue;
+    if (found[record.discord_thread_id] !== undefined) continue;
+    found[record.discord_thread_id] = {
+      name: record.title,
+      kind: "bot",
+      bots: [record.bot],
+    };
+  }
   return found;
 }
 
@@ -788,6 +814,32 @@ async function provisionCreateChannel(
     body: { name: slug, type: 0, parent_id: parent },
   })) as Record<string, unknown> | null;
   return String(made?.id ?? "");
+}
+
+/** One bot session thread under a parent channel. Type 11 is a public
+ * thread. The longest auto archive Discord allows keeps a quiet session
+ * from vanishing while its record stands open. */
+async function provisionCreateThread(parent: unknown, name: unknown): Promise<string> {
+  const want = checkChannelId(parent);
+  const title = typeof name === "string" ? cleanSessionTitle(name) : "";
+  if (!title) throw new DiscordFailed("discord: thread name is empty");
+  readyGateway();
+  const made = (await rest("POST", `/channels/${encodeURIComponent(want)}/threads`, {
+    body: { name: title, type: 11, auto_archive_duration: 10080 },
+  })) as Record<string, unknown> | null;
+  return String(made?.id ?? "");
+}
+
+/** Archive one session thread. An already gone thread archives nothing
+ * and raises nothing, the way deleting a gone channel does. */
+async function provisionArchiveThread(cid: unknown): Promise<void> {
+  const want = checkChannelId(cid);
+  readyGateway();
+  try {
+    await rest("PATCH", `/channels/${encodeURIComponent(want)}`, { body: { archived: true } });
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+  }
 }
 
 async function provisionDeleteChannel(cid: unknown): Promise<void> {
@@ -1186,6 +1238,14 @@ async function routeSend(
       .map((entry) => entry.bot);
     names = [...new Set(bound)];
   }
+  let session: ReturnType<typeof openSessionByDiscordThread> = null;
+  if (names.length === 0) {
+    // An open bot session thread lives only in the session record file.
+    // Its bot and its parent channel come from the record, and the post
+    // goes out on the parent webhook with the thread_id parameter.
+    session = openSessionByDiscordThread(String(channel));
+    if (session !== null) names = [session.bot];
+  }
   if (names.length === 0) return { ok: false, error: `discord: channel ${channel} not configured` };
   let chosen: string;
   if (bot) {
@@ -1204,7 +1264,7 @@ async function routeSend(
       return { ok: false, error: detailOf(error) };
     }
   }
-  const url = webhookUrl(chosen, String(channel));
+  const url = webhookUrl(chosen, session?.parent_channel_id ?? String(channel));
   if (!url) return { ok: false, error: `discord: no webhook for bot '${chosen}'` };
   let messageId: string;
   try {
@@ -1213,8 +1273,9 @@ async function routeSend(
       url,
       displayName: config.display_name,
       text,
-      channel: String(channel),
+      channel: session?.discord_thread_id ?? String(channel),
       uploads,
+      ...(session !== null ? { thread_id: session.discord_thread_id } : {}),
     });
   } catch (error) {
     if (error instanceof DiscordFailed) return { ok: false, error: error.message };
@@ -1855,6 +1916,86 @@ async function runFor(
     return false;
   };
 
+  const finishSession = (): string[] => {
+    logFanout(channelId, message.id, fired, failed, skipped);
+    return fired;
+  };
+
+  // Bot sessions first. A user message in an open session thread wakes
+  // that session's own T3 thread and no registry channel command, with
+  // the session bot seeded as reached so naming it does not also wake
+  // main. A mention of a second bot still runs below. /new in a bot
+  // channel opens a session, /end in a session thread ends it, and the
+  // same words anywhere else create nothing. Bot posts never open or
+  // end a session, because every branch here requires the user.
+  const sessionRecord = sessionByDiscordThread(String(channelId));
+  const firstWord = text.trim().split(/\s+/)[0] ?? "";
+  let sessionBot: string | null = null;
+  if (sessionRecord !== null && sessionRecord.state === "ended" && fromUser) {
+    skipped.push("ended session");
+    return finishSession();
+  }
+  if (sessionRecord !== null && sessionRecord.state === "open" && fromUser) {
+    if (firstWord === "/end") {
+      try {
+        if (await endBotSession(sessionRecord.discord_thread_id)) {
+          fired.push(`session-end:${sessionRecord.bot}`);
+        } else {
+          skipped.push("session /end (already ended)");
+        }
+      } catch (error) {
+        failed.push("session-end");
+        log(`${LOG_PREFIX}: session /end failed thread=${sessionRecord.discord_thread_id}: ${oneLine(detailOf(error))}`.slice(0, 300));
+      }
+      return finishSession();
+    }
+    if (firstWord === "/new") {
+      skipped.push("session /new (nested sessions are out of scope)");
+      return finishSession();
+    }
+    sessionBot = sessionRecord.bot;
+    const parentEntry = loadRoutes().channels[sessionRecord.parent_channel_id];
+    const label = channelName(sessionRecord.parent_channel_id, parentEntry);
+    const replyTextArg = message.referenceId ? message.replyText || "" : null;
+    const line = forwardLine(label, text, author.name || "", replyTextArg);
+    try {
+      const settled = await settleWithin(
+        sendToBotSessionThread(sessionRecord.t3_thread_id, line),
+        COMMAND_TIMEOUT_MS,
+      );
+      if (!settled.done) throw new Error("session send timed out after 120 seconds");
+      fired.push(`session:${sessionRecord.bot}`);
+    } catch (error) {
+      failed.push(`session:${sessionRecord.bot}`);
+      log(`${LOG_PREFIX}: session send failed bot=${sessionRecord.bot} thread=${sessionRecord.discord_thread_id}: ${oneLine(detailOf(error))}`.slice(0, 300));
+    }
+  } else if (fromUser && firstWord === "/new") {
+    const title = cleanSessionTitle(text.trim().slice("/new".length));
+    if (!title) {
+      skipped.push("session /new with no title");
+      return finishSession();
+    }
+    const routesNow = loadRoutes();
+    const entry = routesNow.channels[String(channelId)];
+    const members = entry === undefined ? [] : channelBots(routesNow, String(channelId));
+    if (entry === undefined || entry.kind !== "bot" || members.length !== 1) {
+      skipped.push("session /new refused for this channel");
+      return finishSession();
+    }
+    try {
+      const opened = await createBotSession(members[0]!, String(channelId), title);
+      if (opened.created) fired.push(`session-new:${members[0]}`);
+      else skipped.push(`session /new duplicate ${oneLine(title)}`);
+    } catch (error) {
+      failed.push("session-new");
+      log(`${LOG_PREFIX}: session /new failed channel=${channelId}: ${oneLine(detailOf(error))}`.slice(0, 300));
+    }
+    return finishSession();
+  } else if (fromUser && firstWord === "/end") {
+    skipped.push("session /end outside a session thread");
+    return finishSession();
+  }
+
   // A user's message in a bot channel runs the channel command, which
   // wakes that channel's bot. A user's message in a group channel runs only
   // its mentions, like a bot's message, so one post cannot wake every bot
@@ -1863,12 +2004,16 @@ async function runFor(
   const channelCmd = registry.channels[String(channelId)];
   const isGroup = loadRoutes().channels[String(channelId)]?.kind === "group";
   let fannedOut = false;
-  if (channelCmd) {
+  if (channelCmd && sessionBot === null) {
     if (fromUser && !isGroup) fannedOut = await run(`channel:${channelId}`, channelCmd);
     else if (fromUser) skipped.push("channel command (user group post)");
     else skipped.push("channel command (bot post)");
   }
-  const reached = fannedOut ? new Set(channelMembers(channelId).map(casefold)) : new Set<string>();
+  const reached = fannedOut
+    ? new Set(channelMembers(channelId).map(casefold))
+    : sessionBot !== null
+      ? new Set([casefold(sessionBot)])
+      : new Set<string>();
   const own = (author.name || "").trim();
   for (const token of mentionTokens(text)) {
     if (botPost && casefold(token) === casefold(own)) {
@@ -2203,6 +2348,10 @@ async function answerOp(request: Record<string, unknown>): Promise<Answer> {
       return answerCreateChannel(request);
     case "provision.delete_channel":
       return answerDeleteChannel(request);
+    case "provision.create_thread":
+      return answerCreateThread(request);
+    case "provision.archive_thread":
+      return answerArchiveThread(request);
     case "provision.rename_channel":
       return answerRenameChannel(request);
     case "provision.ensure_webhook":
@@ -2369,6 +2518,27 @@ async function answerDeleteChannel(request: Record<string, unknown>): Promise<An
   if (problem) return { ok: false, error: problem };
   readKeys();
   await provisionDeleteChannel(cid);
+  return { ok: true };
+}
+
+async function answerCreateThread(request: Record<string, unknown>): Promise<Answer> {
+  const channel = request.channel;
+  const problem = channelProblem(channel);
+  if (problem) return { ok: false, error: problem };
+  const name = request.name;
+  if (typeof name !== "string" || !name.trim()) {
+    return { ok: false, error: "discord: thread name is empty" };
+  }
+  readKeys();
+  return { ok: true, id: await provisionCreateThread(channel, name.trim()) };
+}
+
+async function answerArchiveThread(request: Record<string, unknown>): Promise<Answer> {
+  const channel = request.channel;
+  const problem = channelProblem(channel);
+  if (problem) return { ok: false, error: problem };
+  readKeys();
+  await provisionArchiveThread(channel);
   return { ok: true };
 }
 

@@ -16,6 +16,7 @@ import {
 import { oneLine, pyRepr } from "./py-text.ts";
 import { envValue } from "./env-scope.ts";
 import { routesPath } from "./discord-ipc.ts";
+import { botForSessionT3Thread } from "./bot-sessions.ts";
 import { ModelRolesError, resolveRole, ROLES, type Role } from "./model-roles.ts";
 
 /**
@@ -2278,6 +2279,11 @@ function loadDiscordRoutes(): Record<string, unknown> | null {
 function notifyCallerBot(): string | null {
   const threadId = (envValue("T3CODE_THREAD_ID") || "").trim();
   if (!threadId) return null;
+  // A session thread is the same bot as its main thread, so it counts as
+  // its own bot here too. Routes keeps the main thread, and the session
+  // file keeps the rest.
+  const sessionBot = botForSessionT3Thread(threadId);
+  if (sessionBot !== null) return sessionBot;
   const bots = loadDiscordRoutes()?.bots;
   if (typeof bots !== "object" || bots === null || Array.isArray(bots)) return null;
   for (const [name, entry] of Object.entries(bots as Record<string, unknown>)) {
@@ -3924,6 +3930,30 @@ export async function sendText(threadId: string, message: string, fresh: boolean
       return sent;
     },
     cache,
+  );
+  return settled.value;
+}
+
+/** Interrupt one thread's active run. The stop verb's own call. */
+export async function interruptThread(threadId: string): Promise<unknown> {
+  const settled = await onAgent(
+    threadId,
+    "stop",
+    async (entry, env, _machine, thread) =>
+      callOn(entry, "t3_thread_interrupt", { threadId: thread.threadId, stop: true }, env),
+    {},
+  );
+  return settled.value;
+}
+
+/** Settle one thread. The settle verb's own call. */
+export async function settleThread(threadId: string): Promise<unknown> {
+  const settled = await onAgent(
+    threadId,
+    "settle",
+    async (entry, env, _machine, thread) =>
+      callOn(entry, "t3_thread_organize", { threadId: thread.threadId, action: "settle" }, env),
+    {},
   );
   return settled.value;
 }
