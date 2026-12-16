@@ -19,6 +19,48 @@
 discord_suite() {
   # Count from here: the harness counters already hold every earlier suite.
   local base_pass=$PASS base_fail=$FAIL
+  # Every variable this suite exports is restored before it returns, so
+  # later suites see the harness environment and not these throwaway paths.
+  local _d_name _d_decl _d_flags _d_i
+  local _d_restore_vars=(DISCORD_GOLDEN DISCORD_STATE DISCORD_KEYS DISCORD_GUILD_ID \
+    CUSTOM_TOOLING_DISCORD CUSTOM_TOOLING_DISCORD_API CUSTOM_TOOLING_STATE_DIR \
+    CUSTOM_TOOLING_T3_STATE CUSTOM_TOOLING_MODELS_STORE)
+  local _d_save_set=() _d_save_exp=() _d_save_val=()
+  for _d_i in "${!_d_restore_vars[@]}"; do
+    _d_name="${_d_restore_vars[$_d_i]}"
+    _d_flags=""
+    _d_decl=$(declare -p "$_d_name" 2>/dev/null || true)
+    case "${_d_decl#declare }" in
+      -*) _d_flags="${_d_decl#declare }"; _d_flags="${_d_flags%% *}";;
+    esac
+    if [ -n "${!_d_name+x}" ]; then
+      _d_save_set[$_d_i]=1
+      _d_save_val[$_d_i]="${!_d_name}"
+    else
+      _d_save_set[$_d_i]=0
+      _d_save_val[$_d_i]=""
+    fi
+    case "$_d_flags" in
+      *x*) _d_save_exp[$_d_i]=1;;
+      *) _d_save_exp[$_d_i]=0;;
+    esac
+  done
+  drestore() {
+    local _d_r_name _d_r_i
+    for _d_r_i in "${!_d_restore_vars[@]}"; do
+      _d_r_name="${_d_restore_vars[$_d_r_i]}"
+      if [ "${_d_save_set[$_d_r_i]}" = 1 ]; then
+        if [ "${_d_save_exp[$_d_r_i]}" = 1 ]; then
+          export "$_d_r_name=${_d_save_val[$_d_r_i]}"
+        else
+          export -n "$_d_r_name" 2>/dev/null || true
+          printf -v "$_d_r_name" '%s' "${_d_save_val[$_d_r_i]}"
+        fi
+      else
+        unset "$_d_r_name"
+      fi
+    done
+  }
 DS=$(mktemp -d "${TMPDIR:-/tmp}/ct-discord.XXXXXX")
 DPID=""
 SPID=""
@@ -536,6 +578,7 @@ sleep 0.6
 if ! kill -0 "$DPID" 2>/dev/null; then
   dfail "discord stub start" "stub died: $(cat "$DS/stub.out")"
   dkill
+  drestore
   return 1
 fi
 
@@ -557,6 +600,7 @@ wait_for_discord() {
 wait_for_discord || {
   dfail "discord service start" "no socket: $(cat "$DS/svc.log")"
   dkill
+  drestore
   return 1
 }
 for _ in $(seq 1 100); do grep -q '"identify"' "$STUBLOG" 2>/dev/null && break; sleep 0.1; done
@@ -1280,6 +1324,7 @@ else
 fi
 
 dkill
+drestore
 printf 'discord suite pass=%d fail=%d\n' "$((PASS - base_pass))" "$((FAIL - base_fail))"
 [ "$FAIL" -eq 0 ]
 

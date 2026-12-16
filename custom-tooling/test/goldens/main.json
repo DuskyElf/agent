@@ -27,7 +27,7 @@
  "main-atproto-one-feed-error-index": {
   "code": 0,
   "err": "",
-  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2026-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2026-11-28\nbea.test | Bea | bea.test builds things | error: HTTP 500 app.bsky.feed.getAuthorFeed: boom | -\nzed.test | Zed | writing compilers for a living | 2 | 2026-12-05\n\n## moving\n\n2026-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2026-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
+  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2099-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2099-11-28\nbea.test | Bea | bea.test builds things | error: HTTP 500 app.bsky.feed.getAuthorFeed: boom | -\nzed.test | Zed | writing compilers for a living | 2 | 2099-12-05\n\n## moving\n\n2099-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2099-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
  },
  "main-atproto-own-feed-error": {
   "code": 0,
@@ -37,7 +37,7 @@
  "main-atproto-own-feed-error-index": {
   "code": 0,
   "err": "",
-  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\nerror: HTTP 500 app.bsky.feed.getAuthorFeed: down\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2026-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2026-12-05\n\n## moving\n\n2026-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2026-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
+  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\nerror: HTTP 500 app.bsky.feed.getAuthorFeed: down\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2099-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2099-12-05\n\n## moving\n\n2099-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2099-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
  },
  "main-atproto-profile-unread": {
   "code": 0,
@@ -47,7 +47,7 @@
  "main-atproto-profile-unread-index": {
   "code": 0,
   "err": "",
-  "out": "\n## scope\n\nPublic reads only, no auth: his profile was not read this pass, his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2026-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2026-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2026-12-05\n\n## moving\n\n2026-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2026-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
+  "out": "\n## scope\n\nPublic reads only, no auth: his profile was not read this pass, his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2099-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2099-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2099-12-05\n\n## moving\n\n2099-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2099-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
  },
  "main-atproto-refresh-extra-arg": {
   "code": 2,
@@ -62,7 +62,7 @@
  "main-atproto-refresh-happy-index": {
   "code": 0,
   "err": "",
-  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2026-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2026-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2026-12-05\n\n## moving\n\n2026-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2026-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
+  "out": "\n## scope\n\nPublic reads only, no auth: his profile (37 followers, 51 follows, 93 posts), his last 50 posts, his 3 follows with their last 5 posts each, and everything they posted in the last 14 days; `posts` in the follows table counts the fetched window, not a total. Likes and colibri are not read, both need a session.\n\n## my recent posts\n\n2099-12-08 shipped the index (https://bsky.app/profile/duskyelf.com/post/own1)\n2026-11-20 old news (https://bsky.app/profile/duskyelf.com/post/own2)\n\n## follows\n\namir.test | Amir | nix, keyboards | 1 | 2099-11-28\nbea.test | Bea | bea.test builds things | 0 | -\nzed.test | Zed | writing compilers for a living | 2 | 2099-12-05\n\n## moving\n\n2099-12-05 zed.test: wrote a tokenizer in an afternoon (https://bsky.app/profile/zed.test/post/z1)\n2099-11-28 amir.test: fixed the pipe | leak (https://bsky.app/profile/amir.test/post/a1)\n"
  },
  "main-bot-cli-ambiguous-name": {
   "code": 0,
@@ -317,12 +317,12 @@
  "main-threads-ps": {
   "code": 0,
   "err": "",
-  "out": "homelab/BOT00002  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed  -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                               -              -                          No project task"
+  "out": "homelab/BOT00002  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working  weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                             Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed  -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                             -              -                          No project task"
  },
  "main-threads-ps-abbrev-flag": {
   "code": 0,
   "err": "threads: no project on asus matches 'Test'; it has:\n  Asus Project  /tmp/threads-asus",
-  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                               Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project  pi                         Beta task\nasus              no project  -                                                                        no match"
+  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, due)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                             Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)             Test Project  pi                         Beta task\nasus              no project  -                                                                      no match"
  },
  "main-threads-ps-all-down": {
   "code": 1,
@@ -337,7 +337,7 @@
  "main-threads-ps-asus-down": {
   "code": 0,
   "err": "threads: t3_thread_list: unreachable: asus is down for the test",
-  "out": "homelab/BOT00002  snoozed    -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working    weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed    -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed    -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed    -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox      daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox      -                               -              -                          No project task\nasus              no answer  -                                                                         -"
+  "out": "homelab/BOT00002  snoozed    -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working    weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed    -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed    -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed    -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox      daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox      -                             -              -                          No project task\nasus              no answer  -                                                                       -"
  },
  "main-threads-ps-asus-down-json": {
   "code": 0,
@@ -367,7 +367,7 @@
  "main-threads-ps-include-settled": {
   "code": 0,
   "err": "",
-  "out": "homelab/BOT00002  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/SET00001  settled  every 1h (paused)               Test Project   pi/opencode-go/test-model  Settled chore\nhomelab/DEADBEEF  snoozed  -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                               -              -                          No project task"
+  "out": "homelab/BOT00002  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working  weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                             Asus Project   pi/opencode-go/test-model  Asus job\nhomelab/LAUNCH01  snoozed  -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed  -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/SET00001  settled  every 1h (paused)             Test Project   pi/opencode-go/test-model  Settled chore\nhomelab/DEADBEEF  snoozed  -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox    daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox    -                             -              -                          No project task"
  },
  "main-threads-ps-json": {
   "code": 0,
@@ -377,7 +377,7 @@
  "main-threads-ps-limit": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                               Asus Project  pi/opencode-go/test-model  Asus job"
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, due)  Test Project  pi/opencode-go/test-model  Unsettled job\nasus/ASUS1111     inbox    -                             Asus Project  pi/opencode-go/test-model  Asus job"
  },
  "main-threads-ps-negative-limit": {
   "code": 2,
@@ -387,12 +387,12 @@
  "main-threads-ps-one-project": {
   "code": 0,
   "err": "threads: no project on asus matches 'Test Project'; it has:\n  Asus Project  /tmp/threads-asus",
-  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                               Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project  pi                         Beta task\nasus              no project  -                                                                        no match"
+  "out": "homelab/AAA11111  working     weekdays 09:00 (failed, due)  Test Project  pi/opencode-go/test-model  Unsettled job\nhomelab/DEADBEEF  snoozed     -                             Test Project  -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)             Test Project  pi                         Beta task\nasus              no project  -                                                                      no match"
  },
  "main-threads-ps-search": {
   "code": 0,
   "err": "",
-  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, in __DUE__)  Test Project  pi/opencode-go/test-model  Unsettled job"
+  "out": "homelab/AAA11111  working  weekdays 09:00 (failed, due)  Test Project  pi/opencode-go/test-model  Unsettled job"
  },
  "main-threads-ps-search-miss": {
   "code": 0,
@@ -402,7 +402,7 @@
  "main-threads-ps-unlinked": {
   "code": 0,
   "err": "",
-  "out": "homelab/BOT00002  snoozed     -                               homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working     weekdays 09:00 (failed, in __DUE__)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed     -                               homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed     -                               homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed     -                               Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)               Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox       -                               -              -                          No project task\nasus              not linked  -                                                                         turn Linked environments on in T3 Settings, under Labs, then retry"
+  "out": "homelab/BOT00002  snoozed     -                             homelab agent  pi/opencode-go/test-model  Bots beta\nhomelab/AAA11111  working     weekdays 09:00 (failed, due)  Test Project   pi/opencode-go/test-model  Unsettled job\nhomelab/LAUNCH01  snoozed     -                             homelab agent  pi/opencode-go/test-model  Launched bot\nhomelab/BOT00001  snoozed     -                             homelab agent  pi/opencode-go/test-model  Bots alpha\nhomelab/DEADBEEF  snoozed     -                             Test Project   -                          Alpha task\nhomelab/DEADBEEF  inbox       daily 18:00 (due)             Test Project   pi                         Beta task\nhomelab/NOPROJ01  inbox       -                             -              -                          No project task\nasus              not linked  -                                                                       turn Linked environments on in T3 Settings, under Labs, then retry"
  },
  "main-threads-read": {
   "code": 0,

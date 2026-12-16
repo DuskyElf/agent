@@ -65,16 +65,18 @@ function post(handle: string, text: string, created: string, rkey: string): unkn
   };
 }
 
+// Recent posts sit far in the future so the 14-day moving window stays
+// deterministic as real time passes; only own2 and z2 are old dates.
 const FEEDS: Record<string, unknown[]> = {
   "duskyelf.com": [
-    post("duskyelf.com", "shipped the index", "2026-12-08T10:00:00.000Z", "own1"),
+    post("duskyelf.com", "shipped the index", "2099-12-08T10:00:00.000Z", "own1"),
     post("duskyelf.com", "old news", "2026-11-20T10:00:00.000Z", "own2"),
   ],
   "zed.test": [
-    post("zed.test", "wrote a tokenizer\nin an afternoon", "2026-12-05T09:00:00.000Z", "z1"),
+    post("zed.test", "wrote a tokenizer\nin an afternoon", "2099-12-05T09:00:00.000Z", "z1"),
     post("zed.test", "ancient", "2026-11-01T09:00:00.000Z", "z2"),
   ],
-  "amir.test": [post("amir.test", "fixed the pipe | leak", "2026-11-28T09:00:00.000Z", "a1")],
+  "amir.test": [post("amir.test", "fixed the pipe | leak", "2099-11-28T09:00:00.000Z", "a1")],
   "bea.test": [],
 };
 
