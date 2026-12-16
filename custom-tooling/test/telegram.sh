@@ -438,8 +438,11 @@ printf '{"offset": 101}\n' >"$TG_DISC/telegram-offset.json"
 # BOT00001 misses on both machines. THREADS_NOTIFY_STATE_DIR names a
 # seeded watcher dir so the scratch service serves a watcher instead of
 # logging the off line; the registry is empty, so the watcher never polls.
-mkdir -p "$TG_HOME/.pi/user/t3mcp" "$TG_NOTIFY_DIR"
+mkdir -p "$TG_HOME/.pi/user/t3mcp" "$TG_HOME/.pi/user/threads" "$TG_NOTIFY_DIR"
 printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-telegram"}' "$TG_THREAD_PORT" >"$TG_HOME/.pi/user/t3mcp/config.json"
+# The listener wakes prahlad, and every wake reconfigures the thread to
+# the bot role's current model, so the fake home carries a models file.
+printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' >"$TG_HOME/.pi/user/threads/models.env"
 printf '{\n  "version": 1,\n  "registrations": []\n}\n' >"$TG_NOTIFY_DIR/notify.json"
 chmod 600 "$TG_NOTIFY_DIR/notify.json"
 export HOME="$TG_HOME"

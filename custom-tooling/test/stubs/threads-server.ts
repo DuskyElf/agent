@@ -30,6 +30,8 @@
  *   all-down     every tool call fails, which is the exit-1 path
  *   launch-fail  t3_thread_launch answers a tool error, the failed-create path
  *   send-fail    t3_thread_send answers a tool error, the failed-wake path
+ *   send-late-fail like send-fail, but t3_thread_configure still answers,
+ *                so the write fails after a successful reconfigure
  *   wait-timeout t3_thread_wait reports a run that is still going
  *   pending      thread lists carry pendingBackgroundTasks on three threads
  *   queued-stale AAA11111 lists as queued with its old updatedAt
@@ -625,7 +627,7 @@ function routed(
   }
 
   if (name === "t3_thread_send") {
-    if (current === "send-fail") {
+    if (current === "send-fail" || current === "send-late-fail") {
       toolError(res, ident, "send_failed", "the stub refused the write");
       return;
     }

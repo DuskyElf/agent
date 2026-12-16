@@ -1001,8 +1001,11 @@ WPID=$!
 sleep 0.6
 kill -0 "$WPID" 2>/dev/null && dok "webhook threads stub starts" || dfail "webhook threads stub" "$(head -3 "$DS/wstub.out")"
 WHOME="$DS/whome"
-mkdir -p "$WHOME/.pi/user/t3mcp"
+mkdir -p "$WHOME/.pi/user/t3mcp" "$WHOME/.pi/user/threads"
 printf '{"url": "http://127.0.0.1:%s", "token": "stub-wake"}' "$WPORT" >"$WHOME/.pi/user/t3mcp/config.json"
+# Bot wakes reconfigure the thread to the bot role's current model, so the
+# fake home carries the same models fixture the bots suite uses.
+printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' >"$WHOME/.pi/user/threads/models.env"
 python3 - "$STATE/routes.json" <<'PYEOF'
 import json
 import sys
@@ -1090,6 +1093,13 @@ w_wait '"tool": "t3_thread_send"' "$WLOG" && [ "$(w_wakes)" -gt "$W_BEFORE" ] &&
 FIRST_WAKE=$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments']['message'] if lines else '')" "$WLOG")
 WANT_WAKE=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['firstWake'])" "$WGOLDEN")
 [ "$FIRST_WAKE" = "$WANT_WAKE" ] && dok "the wake is the frozen pointer text" || dfail "wake text" "got=[$FIRST_WAKE] want=[$WANT_WAKE]"
+python3 - "$WLOG" <<'PYEOF' && dok "the wake reconfigures the thread before sending" || dfail "wake reconfigure" "no t3_thread_configure before the first t3_thread_send"
+import json
+import sys
+
+calls = [json.loads(line).get("tool") for line in open(sys.argv[1]) if line.strip()]
+sys.exit(0 if "t3_thread_configure" in calls and calls.index("t3_thread_configure") < calls.index("t3_thread_send") else 1)
+PYEOF
 [ "$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments'].get('freshContext', False))" "$WLOG")" = "True" ] && dok "the wake to a long idle thread sends fresh context" || dfail "wake fresh context" "freshContext missing from the thread send"
 [ ! -s "$MARKER" ] && dok "payload mentions fire no registry commands" || dfail "payload mentions" "marker=$(cat "$MARKER")"
 

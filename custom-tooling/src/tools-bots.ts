@@ -28,7 +28,7 @@ import { channelEntry, channelName, compareChannelOrder, newChannelName, slugify
 import { exchange, expandUser, routesPath, ServiceDown } from "./discord-ipc.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
-import { configureModel, retitleThread, sendText, startThread } from "./tools-threads.ts";
+import { retitleThread, sendText, startThread } from "./tools-threads.ts";
 import type { RoutesCache } from "./tools-threads.ts";
 
 const IDLE_DEFAULT_SECONDS = 600;
@@ -564,7 +564,8 @@ async function botAvatarB64(routes: Routes, name: string): Promise<string | null
 /* No pre-text. Every message to a bot thread carries only what it says:
  * the launch is idle, a wake is the forward line, a refresh is the reason.
  * Automatic wakes keep the bot's context, unless the thread has been idle
- * for over 30 minutes, in which case sendText sends fresh. The bot reads
+ * for over 30 minutes, in which case sendText sends fresh, and every wake
+ * first reconfigures the thread to the bot role's current model. The bot reads
  * its state file at the start of every run, so a continuing session does
  * not act on a stale copy. A manual refresh always sends fresh, and that
  * new session re-injects notes/bots.md plus the bot's state file through
@@ -935,7 +936,7 @@ async function rollbackRename(
     try {
       if (step[0] === "thread") {
         await retitleBotThread(threadId, oldTitle, cache);
-        await sendText(threadId, `Rename to \`${next}\` failed.`, true, cache);
+        await sendText(threadId, `Rename to \`${next}\` failed.`, true, cache, "bot");
       } else if (step[0] === "mention") {
         try {
           await backend.unregisterMention(next);
@@ -1063,17 +1064,13 @@ async function commandRename(args: Args): Promise<Answer> {
   // wake. A wake that fails here keeps the rename, which is already the
   // user's answer, and says so in one line.
   try {
-    await sendText(threadId, `Renamed from \`${old}\` to \`${next}\`.`, true, threadCache);
+    await sendText(threadId, `Renamed from \`${old}\` to \`${next}\`.`, true, threadCache, "bot");
   } catch (error) {
     return fail(
       `bots: cannot rename ${pyRepr(old)}: wake the thread: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
     );
   }
   return ok([newLabel]);
-}
-
-async function reloadModel(threadId: string, cache: RoutesCache): Promise<unknown> {
-  return configureModel(threadId, cache);
 }
 
 async function commandRefresh(args: Args): Promise<Answer> {
@@ -1085,12 +1082,12 @@ async function commandRefresh(args: Args): Promise<Answer> {
   if (config === undefined) return fail(`bots: unknown bot ${pyRepr(name)}`);
   const threadId = config.thread_id;
   if (threadId === undefined) return fail(`bots: cannot refresh ${pyRepr(name)}: missing thread`);
-  // Same one-lookup-per-command sharing as a rename: the configure and the
-  // fresh send below ask the link list once between them.
+  // The role reconfigures the thread to the bot model's current peak
+  // branch inside the same resolved send, so refresh is one configure
+  // and one fresh send with a single link-list lookup.
   const threadCache: RoutesCache = {};
   try {
-    await reloadModel(threadId, threadCache);
-    await sendText(threadId, reason, true, threadCache);
+    await sendText(threadId, reason, true, threadCache, "bot");
   } catch (error) {
     return fail(
       `bots: cannot refresh ${pyRepr(name)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
@@ -1214,12 +1211,14 @@ async function commandGroup(args: Args): Promise<Answer> {
 
 /** Send one line to a bot's thread. Automatic wakes keep the session,
  * unless the thread has been idle for over 30 minutes, so a thread
- * notification cannot clear a message that arrived just before it. */
+ * notification cannot clear a message that arrived just before it. Every
+ * wake first reconfigures the thread to the bot role's current model, so
+ * a peak switch takes effect on the next message. */
 export async function sendToBotThread(name: string, line: string): Promise<unknown> {
   const routes = loadRoutes();
   const threadId = routes.bots.get(name)?.thread_id;
   if (!threadId) throw new Error(`bots: cannot send to ${pyRepr(name)}: missing thread`);
-  return await sendText(threadId, line, false, {});
+  return await sendText(threadId, line, false, {}, "bot");
 }
 
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {
@@ -1254,7 +1253,8 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const err: string[] = [];
   // One lookup for the whole fan-out, not one per member: the first send
   // resolves the link list and the rest reuse it. Discord wakes go fresh
-  // only when the bot thread has been idle for over 30 minutes.
+  // only when the bot thread has been idle for over 30 minutes. Every
+  // member send first reconfigures to the bot role's current model.
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);
@@ -1264,7 +1264,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
       continue;
     }
     try {
-      await sendText(threadId, line, false, threadCache);
+      await sendText(threadId, line, false, threadCache, "bot");
     } catch (error) {
       err.push(
         `bots: cannot notify ${pyRepr(member)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),

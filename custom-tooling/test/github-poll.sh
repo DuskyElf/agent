@@ -31,7 +31,10 @@ GHP_OLD_HOME="${HOME:-}"
 GHP_OLD_T3_URL="${T3_MCP_URL:-}"
 GHP_OLD_T3_TOKEN="${T3_MCP_BEARER_TOKEN:-}"
 
-mkdir -p "$GHP_DISC" "$GHP_HOME/.pi/user/t3mcp"
+mkdir -p "$GHP_DISC" "$GHP_HOME/.pi/user/t3mcp" "$GHP_HOME/.pi/user/threads"
+# The poller wakes gitbot, and every wake reconfigures the thread to the
+# bot role's current model, so the fake home carries a models file.
+printf 'BOT=pi/opencode-go/bot-offpeak\nBOT_PEAK=pi/opencode-go/bot-peak\nFAST_WORKER=pi/opencode-go/fast-worker\nDEEP_WORKER=pi/opencode-go/deep-worker\nREVIEWER=pi/opencode-go/reviewer-offpeak\nREVIEWER_PEAK=pi/opencode-go/reviewer-peak\nVISUAL=pi/opencode-go/visual-always\n' >"$GHP_HOME/.pi/user/threads/models.env"
 cat >"$GHP_DISC/routes.json" <<'ROUTES'
 {"channels": {}, "bots": {"gitbot": {"display_name": "gitbot", "project": "homelab agent", "title": "gitbot", "idle_seconds": 600, "thread_id": "mcp:thread:home:BOT00001"}, "superbot": {"display_name": "superbot", "project": "homelab agent", "title": "superbot", "idle_seconds": 600, "thread_id": "mcp:thread:home:BOT00003"}}}
 ROUTES

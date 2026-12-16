@@ -3842,9 +3842,11 @@ export async function machineFinalMessage(
 }
 
 /* The library surface another tool calls: startThread, sendText,
- * retitleThread, modelFor and configureModel, the configure step a refresh
- * runs first. Each one is the verb's own path underneath, so a bot and a
- * human cannot drift apart. */
+ * retitleThread and modelFor. sendText takes an optional role and
+ * reconfigures the thread to that role's current model inside the same
+ * resolved send, so a bot wake follows a peak switch live. Each one is
+ * the verb's own path underneath, so a bot and a human cannot drift
+ * apart. */
 
 /** Launch a snoozed thread and return its id. */
 export async function startThread(
@@ -3875,14 +3877,26 @@ export async function startThread(
   return String(outcome.started.threadId);
 }
 
-/** Deliver one message through the same path as `threads send`. */
-export async function sendText(threadId: string, message: string, fresh: boolean, cache: RoutesCache = {}): Promise<unknown> {
+/** Deliver one message through the same path as `threads send`. When
+ * role is given, the thread is reconfigured to that role's current model
+ * first, inside the same resolved send, so a wake sent after a peak
+ * switch runs on the new model. A configure refusal propagates and the
+ * message is not sent. */
+export async function sendText(threadId: string, message: string, fresh: boolean, cache: RoutesCache = {}, role?: Role): Promise<unknown> {
   if (!threadId.trim()) throw new Usage("send_text needs a thread id");
   if (!message.trim()) throw new Usage("send_text needs a message; it read nothing");
   const settled = await onAgent(
     threadId,
     "send",
     async (entry, env, _machine, thread) => {
+      if (role !== undefined) {
+        await callOn(
+          entry,
+          "t3_thread_configure",
+          { threadId: thread.threadId, modelSelection: modelFor(role) },
+          env,
+        );
+      }
       const args: Record<string, unknown> = { threadId: thread.threadId, message };
       // Bot wakes pass fresh=false. A wake after a gap of over 30 minutes
       // starts a new session instead, so the bot rereads notes/bots.md and
@@ -3890,6 +3904,8 @@ export async function sendText(threadId: string, message: string, fresh: boolean
       // A thread already showing a working or queued run keeps its
       // session however old updatedAt reads, so a second wake queued
       // behind the first fresh-context wake does not force another one.
+      // The stale read comes from the same resolved snapshot the
+      // configure above ran against, so freshness is unaffected by it.
       const updatedAt = momentMs(thread.updatedAt);
       const stale = updatedAt !== null && Date.now() - updatedAt > 30 * 60 * 1000;
       if (fresh || (stale && !isWorking(thread))) args.freshContext = true;
@@ -3919,23 +3935,6 @@ export async function retitleThread(threadId: string, title: string, cache: Rout
     "rename",
     async (entry, env, _machine, thread) =>
       callOn(entry, "t3_thread_update", { threadId: thread.threadId, action: "rename", title }, env),
-    cache,
-  );
-  return settled.value;
-}
-
-/** Point the thread at the bot role's model before a fresh send. */
-export async function configureModel(threadId: string, cache: RoutesCache = {}): Promise<unknown> {
-  const settled = await onAgent(
-    threadId,
-    "refresh",
-    async (entry, env, _machine, thread) =>
-      callOn(
-        entry,
-        "t3_thread_configure",
-        { threadId: thread.threadId, modelSelection: modelFor("bot") },
-        env,
-      ),
     cache,
   );
   return settled.value;

@@ -244,7 +244,17 @@
   "err": "bots: notify needs --channel CHANNEL or --mention NAME",
   "out": ""
  },
+ "bots-bots-notify-reconfigures-to-the-peak-model": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
  "bots-bots-notify-send-refused": {
+  "code": 1,
+  "err": "bots: cannot notify 'alpha': homelab: t3_thread_configure: send_failed: the stub refused the write\nbots: cannot notify 'beta': homelab: t3_thread_configure: send_failed: the stub refused the write",
+  "out": ""
+ },
+ "bots-bots-notify-send-refused-after-configure": {
   "code": 1,
   "err": "bots: cannot notify 'alpha': homelab: t3_thread_send: send_failed: the stub refused the write\nbots: cannot notify 'beta': homelab: t3_thread_send: send_failed: the stub refused the write",
   "out": ""

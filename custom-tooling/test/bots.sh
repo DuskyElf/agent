@@ -287,7 +287,7 @@ BD_FAIL_OP=
 # rename: the happy path rewrites routes, the state file and the thread.
 BOTS_SNAP_NEXT=1
 bots_both "bots rename happy" "" happy ok \
-  "grep -qF '\"zeta\": {\"display_name\": \"zeta\", \"project\": \"homelab agent\", \"title\": \"zeta\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:BOT00001\"' '$BDISC/routes.json' && [ ! -e '$BBOTS/alpha.md' ] && grep -qxF '# zeta' '$BBOTS/zeta.md' && grep -qF 'Renamed from \`alpha\` to \`zeta\`.' '$BLOG_T'" \
+  "grep -qF '\"zeta\": {\"display_name\": \"zeta\", \"project\": \"homelab agent\", \"title\": \"zeta\", \"idle_seconds\": 600, \"thread_id\": \"mcp:thread:home:BOT00001\"' '$BDISC/routes.json' && [ ! -e '$BBOTS/alpha.md' ] && grep -qxF '# zeta' '$BBOTS/zeta.md' && grep -qF 'Renamed from \`alpha\` to \`zeta\`.' '$BLOG_T' && grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   rename alpha zeta
 
 bots_both "bots rename unknown bot" "" happy ok "" rename nosuch zeta
@@ -303,7 +303,7 @@ bots_reset send-fail ok
 STDIN=""
 bots_ts rename alpha zeta
 if [ "$CODE" -eq 1 ] && \
-  [ "$ERR" = "bots: cannot rename 'alpha': wake the thread: homelab: t3_thread_send: send_failed: the stub refused the write" ] && \
+  [ "$ERR" = "bots: cannot rename 'alpha': wake the thread: homelab: t3_thread_configure: send_failed: the stub refused the write" ] && \
   grep -qF '"zeta"' "$BDISC/routes.json" && [ -f "$BBOTS/zeta.md" ] && [ ! -e "$BBOTS/alpha.md" ]; then
   pass "bots rename keeps the rename when the wake fails"
 else
@@ -379,13 +379,26 @@ wait_for_sock || fail "bots-service-restart" "no socket after restart"
 # wake keeps the session. A wake to alpha alone is fresh too.
 bots_both "bots notify fan out" "hello from discord
 " happy ok \
-  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\", \"freshContext\": true}' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -F '\"threadId\": \"mcp:thread:home:BOT00002\"' '$BLOG_T' | grep -qF '\"freshContext\"' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
+  "grep -qF '\"threadId\": \"mcp:thread:home:BOT00001\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && grep -qF 'hello from discord\", \"freshContext\": true}' '$BLOG_T' && grep -qF '\"threadId\": \"mcp:thread:home:BOT00002\", \"message\": \"<from:discord> #team@duskyelf at ' '$BLOG_T' && ! grep -F '\"threadId\": \"mcp:thread:home:BOT00002\"' '$BLOG_T' | grep -qF '\"freshContext\"' && ! grep -qF 'notes/bots.md' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   notify --channel team
 
 bots_both "bots notify a mention" "hello there
 " happy ok \
-  "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && grep -qF '\"freshContext\": true' '$BLOG_T'" \
+  "grep -qF '#alpha@duskyelf at ' '$BLOG_T' && grep -qF '\"freshContext\": true' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   notify --mention alpha
+
+# A peak move between messages reaches the next wake: the override flips
+# the reconfigure to the peak model, still before the send.
+export THREADS_PEAK_OVERRIDE=peak
+restart_service
+wait_for_sock || fail "bots-service-restart" "no socket after restart"
+bots_both "bots notify reconfigures to the peak model" "hello there
+" happy ok \
+  "grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-peak\"}' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T' && grep -qF '\"freshContext\": true' '$BLOG_T'" \
+  notify --mention alpha
+export THREADS_PEAK_OVERRIDE=off-peak
+restart_service
+wait_for_sock || fail "bots-service-restart" "no socket after restart"
 
 # A wake to a thread already showing a working run keeps its session, even
 # when updatedAt is stale. AAA11111 lists as running with an old stamp in
@@ -404,7 +417,7 @@ STDIN="second wake while running
 "
 bots_ts notify --mention alpha
 SW_LINE=$(grep 'second wake while running' "$BLOG_T" | grep 'AAA11111' | head -1)
-[ "$CODE" -eq 0 ] && [ -n "$SW_LINE" ] && [[ "$SW_LINE" != *"freshContext"* ]] && pass "bots notify to a working stale thread sends no fresh context" || fail "bots notify to a working stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SW_LINE]"
+[ "$CODE" -eq 0 ] && [ -n "$SW_LINE" ] && [[ "$SW_LINE" != *"freshContext"* ]] && grep -qF 't3_thread_configure' "$BLOG_T" && pass "bots notify to a working stale thread sends no fresh context" || fail "bots notify to a working stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SW_LINE]"
 
 # The same holds for a queued run, the state a fresh-context wake queued
 # behind another one shows in the thread list.
@@ -422,7 +435,7 @@ STDIN="second wake while queued
 "
 bots_ts notify --mention alpha
 SQ_LINE=$(grep 'second wake while queued' "$BLOG_T" | grep 'AAA11111' | head -1)
-[ "$CODE" -eq 0 ] && [ -n "$SQ_LINE" ] && [[ "$SQ_LINE" != *"freshContext"* ]] && pass "bots notify to a queued stale thread sends no fresh context" || fail "bots notify to a queued stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SQ_LINE]"
+[ "$CODE" -eq 0 ] && [ -n "$SQ_LINE" ] && [[ "$SQ_LINE" != *"freshContext"* ]] && grep -qF 't3_thread_configure' "$BLOG_T" && pass "bots notify to a queued stale thread sends no fresh context" || fail "bots notify to a queued stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SQ_LINE]"
 
 export DISCORD_REPLY_TO="999"
 export DISCORD_REPLY_TEXT="the quoted line"
@@ -448,10 +461,11 @@ unset DISCORD_REPLY_TEXT
 restart_service
 wait_for_sock || fail "bots-service-restart" "no socket after restart"
 
-# refresh: the model is reloaded, then the bot task and the reason go in
-# fresh, so the new session still starts from notes/bots.md.
+# refresh: the model is reloaded inside the same send, then the bot task
+# and the reason go in fresh, so the new session still starts from
+# notes/bots.md. One configure precedes the one fresh send.
 bots_both "bots refresh" "" happy ok \
-  "grep -qF 't3_thread_configure' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && grep -qF '\"message\": \"Manual refresh.\", \"freshContext\": true' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T'" \
+  "grep -qF 't3_thread_configure' '$BLOG_T' && grep -qF '\"modelSelection\": {\"provider\": \"pi\", \"model\": \"opencode-go/bot-offpeak\"}' '$BLOG_T' && grep -qF '\"message\": \"Manual refresh.\", \"freshContext\": true' '$BLOG_T' && ! grep -qF 'notes/bots.md' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   refresh alpha
 
 bots_both "bots refresh with a message" "" happy ok \
@@ -468,6 +482,13 @@ bots_both "bots refresh write refused" "" send-fail ok "" refresh alpha
 # The notify fan-out counts a refused send and still wakes the rest.
 bots_both "bots notify send refused" "hello from discord
 " send-fail ok "" notify --channel team
+
+# A send that fails after a successful reconfigure still propagates with
+# the send's line, and the log shows the configure went first.
+bots_both "bots notify send refused after configure" "hello from discord
+" send-late-fail ok \
+  "grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
+  notify --channel team
 
 # The prompt a bot session starts with is a section the extension injects,
 # not a message: the cases above prove no wake carries the pre-text any more.
