@@ -17,8 +17,8 @@ knowledge might be needed. That's why you'd see "use before" everywhere.
 ### State, data and personal (not published)
 
 Bot state files change every run and stay out of the repo. Most live at
-`notes/personal/<bot>/state.md`, apalaka at `notes/apalaka/state.md`, and
-gitbot at `notes/state/bots/gitbot.md`.
+`notes/personal/<bot>/state.md`, and gitbot at
+`notes/state/bots/gitbot.md`.
 - `notes/personal/`: notes about me that are not part of the workflow, and
   most bots' state files
 - `notes/state/`: gitbot's state file and its poll seen file

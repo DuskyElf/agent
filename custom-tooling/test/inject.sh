@@ -6,7 +6,7 @@ INOTES="$ITMP/notes"
 # The extension finds its checkout through cwd, ahead of any BOTS_DIR a
 # suite sourced earlier exported. Drop it so this suite stands alone.
 unset BOTS_DIR
-mkdir -p "$INOTES/personal/testbot" "$INOTES/apalaka" "$INOTES/state/bots"
+mkdir -p "$INOTES/personal/testbot" "$INOTES/state/bots"
 printf 'BOTS-MARKER first line\nsecond line\n' >"$INOTES/bots.md"
 printf 'THREADS-MARKER first line\nsecond line\n' >"$INOTES/threads.md"
 # One bot per candidate path in bot-state.ts. testbot also has a stale file
@@ -14,7 +14,6 @@ printf 'THREADS-MARKER first line\nsecond line\n' >"$INOTES/threads.md"
 # below is built from the personal file and never the stale one.
 printf 'STATE-MARKER for testbot\nCHANNEL-SECOND-TIME-MARKER: #testbot\nlast line\n' >"$INOTES/personal/testbot/state.md"
 printf 'STALE-MARKER for testbot at the old path\n' >"$INOTES/state/bots/testbot.md"
-printf 'APALAKA-MARKER for apalaka\nlast line\n' >"$INOTES/apalaka/state.md"
 printf 'GITBOT-MARKER for gitbot at the old path\nlast line\n' >"$INOTES/state/bots/gitbot.md"
 
 # The driver registers the real extension against a fake Pi, opens the socket
@@ -89,9 +88,6 @@ DRIVER
 cat "$INOTES/bots.md" >"$ITMP/bot-section"
 printf '\n\n' >>"$ITMP/bot-section"
 cat "$INOTES/personal/testbot/state.md" >>"$ITMP/bot-section"
-cat "$INOTES/bots.md" >"$ITMP/apalaka-section"
-printf '\n\n' >>"$ITMP/apalaka-section"
-cat "$INOTES/apalaka/state.md" >>"$ITMP/apalaka-section"
 cat "$INOTES/bots.md" >"$ITMP/gitbot-section"
 printf '\n\n' >>"$ITMP/gitbot-section"
 cat "$INOTES/state/bots/gitbot.md" >>"$ITMP/gitbot-section"
@@ -111,7 +107,6 @@ inject_case() {
   [[ "$meta" == *"\"calls\":$want_calls"* ]] || ok=0
   case "$want" in
     bot) cmp -s "$out" "$ITMP/bot-section" || ok=0 ;;
-    apalaka) cmp -s "$out" "$ITMP/apalaka-section" || ok=0 ;;
     gitbot) cmp -s "$out" "$ITMP/gitbot-section" || ok=0 ;;
     threads) cmp -s "$out" "$INOTES/threads.md" || ok=0 ;;
     none) [ ! -f "$out" ] || ok=0 ;;
@@ -120,7 +115,6 @@ inject_case() {
   CASE_META="$meta"
 }
 inject_case "inject bot thread gets bots.md and state" bot bot-thread-1 1 "$ITMP/fake-state" bot 1
-inject_case "inject apalaka path bot gets its state" bot bot-thread-1 1 "$ITMP/fake-state" apalaka 1 apalaka
 inject_case "inject gitbot old path bot gets its state" bot bot-thread-1 1 "$ITMP/fake-state" gitbot 1 gitbot
 inject_case "inject worker thread gets threads.md" worker worker-thread-1 1 "$ITMP/fake-state" threads 1
 inject_case "inject unknown thread gets threads.md" unknown missing-thread 1 "$ITMP/fake-state" threads 1

@@ -22,9 +22,8 @@ __pycache__/
 
 # Live state and personal notes stay local; the index, schedules, rules and
 # references ship with the repo. Bot state files hold what changes every run:
-# most live at notes/personal/<bot>/state.md, apalaka at
-# notes/apalaka/state.md (covered by the notes/*/state.md rule below), and
-# gitbot at notes/state/bots/gitbot.md. notes/personal/ holds anything about
+# most live at notes/personal/<bot>/state.md, and gitbot at
+# notes/state/bots/gitbot.md. notes/personal/ holds anything about
 # me that is not part of the workflow.
 notes/state/
 notes/personal/
