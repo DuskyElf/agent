@@ -429,7 +429,7 @@ ct_threads "threads read missing" read zzz999
 ct_threads_stdin "threads read stdin" 'AAA11111' read -
 
 # A running thread whose tail page comes back empty while the thread has
-# items (apalaka's own-thread report): plain read retries with a full page
+# items (a bot's own-thread report): plain read retries with a full page
 # and prints the last items, and a read that stays empty fails loud instead
 # of succeeding with no output. The frozen goldens have no such path, so
 # these two checks call the wrapper only.

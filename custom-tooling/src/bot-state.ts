@@ -6,7 +6,6 @@
  * order:
  *
  *   notes/personal/<bot>/state.md   the current home for most bots
- *   notes/<bot>/state.md            apalaka, agreed as an exception
  *   notes/state/bots/<bot>.md       the old path, kept as a fallback
  *
  * The fallback is what lets gitbot stay at the old path while the other
@@ -48,7 +47,6 @@ export function notesDirFor(cwd?: string): string {
 function botStateCandidates(bot: string, notesDir: string): string[] {
   return [
     path.join(notesDir, "personal", bot, "state.md"),
-    path.join(notesDir, bot, "state.md"),
     path.join(notesDir, "state", "bots", `${bot}.md`),
   ];
 }
