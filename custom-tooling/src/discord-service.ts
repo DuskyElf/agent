@@ -25,7 +25,7 @@ import {
   type DiscordMessage,
   type RestFile,
 } from "./discord-api.ts";
-import { runRegisteredBotsNotify, sendToBotThread } from "./tools-bots.ts";
+import { queueBotRefresh, runRegisteredBotsNotify, sendToBotThread } from "./tools-bots.ts";
 import { ENDPOINT_NAME, isGhPollPost } from "./gh-notifications.ts";
 import { THREAD_MACHINES } from "./thread-refs.ts";
 
@@ -1865,6 +1865,39 @@ async function runFor(
     return fired;
   }
 
+  // A user's /refresh message queues one fresh refresh for the bot bound
+  // to this channel and posts its one-line answer. It returns here, so
+  // the channel command and mentions for this message never run and the
+  // refresh send is the only wake. Group and unbound channels follow
+  // /context: post the same refusal line and queue nothing, because one
+  // post must not guess a bot or wake a whole group by accident.
+  if (fromUser && firstWord === "/refresh") {
+    const routesNow = loadRoutes();
+    const entry = routesNow.channels[String(channelId)];
+    const bots = entry ? channelBots(routesNow, String(channelId)) : [];
+    if (bots.length === 0 || entry?.kind !== "bot" || bots.length !== 1) {
+      const answer =
+        bots.length === 0 ? "No bot is bound to this channel." : "No single bot is bound to this channel.";
+      if (await postContextLine(String(channelId), null, answer, "/refresh")) fired.push("refresh");
+      else failed.push("refresh");
+      logFanout(channelId, message.id, fired, failed, skipped);
+      return fired;
+    }
+    const bot = bots[0]!;
+    const restText = text.trim().slice(firstWord.length).trim();
+    const outcome = await queueBotRefresh(bot, restText || undefined);
+    if (!outcome.ok) {
+      log(`${LOG_PREFIX}: /refresh failed channel=${channelId} bot=${bot}: ${oneLine(outcome.text)}`.slice(0, 300));
+      failed.push("refresh");
+      logFanout(channelId, message.id, fired, failed, skipped);
+      return fired;
+    }
+    if (await postContextLine(String(channelId), bot, `${bot}: refresh queued.`, "/refresh")) fired.push("refresh");
+    else failed.push("refresh");
+    logFanout(channelId, message.id, fired, failed, skipped);
+    return fired;
+  }
+
   // A user's message in a bot channel runs the channel command, which
   // wakes that channel's bot. A user's message in a group channel runs only
   // its mentions, like a bot's message, so one post cannot wake every bot
@@ -2118,15 +2151,16 @@ function contextLine(channelId: string): string {
   }
 }
 
-/** Post one /context answer line in its channel. The bound bot webhook
- * posts it where one exists. A channel
- * with no bot webhook takes the line through the channel itself, so the
- * unbound and no-usage answers still land where they were asked. A
- * failure logs one line and answers false. */
+/** Post one text-command answer line in its channel, for /context and
+ * for /refresh. The bound bot webhook posts it where one exists. A
+ * channel with no bot webhook takes the line through the channel
+ * itself, so the unbound and no-usage answers still land where they
+ * were asked. A failure logs one line and answers false. */
 async function postContextLine(
   channelId: string,
   bot: string | null,
   content: string,
+  label = "/context",
 ): Promise<boolean> {
   const sent = await routeSend(channelId, bot, content, []);
   if (sent.ok) return true;
@@ -2136,18 +2170,24 @@ async function postContextLine(
     });
     return true;
   } catch (error) {
-    log(`${LOG_PREFIX}: /context post failed channel=${channelId}: ${oneLine(detailOf(error))}`.slice(0, 300));
+    log(`${LOG_PREFIX}: ${label} post failed channel=${channelId}: ${oneLine(detailOf(error))}`.slice(0, 300));
     return false;
   }
 }
 
 let contextDeletionRunning = false;
 
-/** Delete the global /context slash command when present, once. Lists
- * the application's commands first. A restart with no such command does
- * nothing and logs nothing. The text form needs no registration, so the
- * command is never created or patched again. Any failure logs one line;
- * the gateway keeps running. */
+/** Delete every registered /context command Discord still holds, once
+ * at startup. The global list comes first, then the guild lists for the
+ * guilds this bot serves: the DISCORD_GUILD_ID guild the service usually
+ * runs in, plus every guild the bot account belongs to. A guild-scoped
+ * or non-chat-input context command is invisible to a global, type-1
+ * only list, which is how one can outlive its global twin in the app.
+ * Any command named context goes, whatever its type. One line logs per
+ * deletion and per failed listing. A restart with no such command
+ * anywhere does nothing and logs nothing. The text form needs no
+ * registration, so the command is never created or patched again. Any
+ * failure logs one line for its scope; the gateway keeps running. */
 async function deleteContextCommand(): Promise<void> {
   if (contextDeletionRunning) return;
   contextDeletionRunning = true;
@@ -2158,16 +2198,50 @@ async function deleteContextCommand(): Promise<void> {
       log(`${LOG_PREFIX}: /context deletion skipped, no application id`);
       return;
     }
-    const listed = await rest("GET", `/applications/${encodeURIComponent(appId)}/commands`);
-    const commands = Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [];
-    const found = commands.find((item) => item.name === "context" && item.type === 1);
-    if (!found) return;
-    const commandId = found.id === undefined || found.id === null ? "" : String(found.id);
-    await rest(
-      "DELETE",
-      `/applications/${encodeURIComponent(appId)}/commands/${encodeURIComponent(commandId)}`,
-    );
-    log(`${LOG_PREFIX}: deleted the /context command`);
+    const scopes: Array<string | null> = [null];
+    const envGuild = (process.env.DISCORD_GUILD_ID || "").trim();
+    if (isDigits(envGuild)) scopes.push(envGuild);
+    try {
+      const guilds = await rest("GET", "/users/@me/guilds");
+      const items = Array.isArray(guilds) ? (guilds as Record<string, unknown>[]) : [];
+      for (const item of items) {
+        const gid = item && item.id !== undefined && item.id !== null ? String(item.id).trim() : "";
+        if (isDigits(gid) && !scopes.includes(gid)) scopes.push(gid);
+      }
+    } catch (error) {
+      log(`${LOG_PREFIX}: /context guild list failed: ${oneLine(detailOf(error))}`.slice(0, 300));
+    }
+    for (const scope of scopes) {
+      const base =
+        scope === null
+          ? `/applications/${encodeURIComponent(appId)}/commands`
+          : `/applications/${encodeURIComponent(appId)}/guilds/${encodeURIComponent(scope)}/commands`;
+      let listed: unknown;
+      try {
+        listed = await rest("GET", base);
+      } catch (error) {
+        const where = scope === null ? "global" : `guild ${scope}`;
+        log(`${LOG_PREFIX}: /context command list failed (${where}): ${oneLine(detailOf(error))}`.slice(0, 300));
+        continue;
+      }
+      const commands = Array.isArray(listed) ? (listed as Record<string, unknown>[]) : [];
+      for (const item of commands) {
+        if (!item || item.name !== "context") continue;
+        const commandId = item.id === undefined || item.id === null ? "" : String(item.id);
+        if (!commandId) continue;
+        try {
+          await rest("DELETE", `${base}/${encodeURIComponent(commandId)}`);
+          log(
+            scope === null
+              ? `${LOG_PREFIX}: deleted the /context command`
+              : `${LOG_PREFIX}: deleted the /context command in guild ${scope}`,
+          );
+        } catch (error) {
+          const where = scope === null ? "global" : `guild ${scope}`;
+          log(`${LOG_PREFIX}: /context deletion failed (${where}): ${oneLine(detailOf(error))}`.slice(0, 300));
+        }
+      }
+    }
   } catch (error) {
     log(`${LOG_PREFIX}: /context deletion failed: ${oneLine(detailOf(error))}`.slice(0, 300));
   } finally {
