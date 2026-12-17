@@ -3877,25 +3877,89 @@ export async function startThread(
   return String(outcome.started.threadId);
 }
 
+/* A configure that outlives this bound is abandoned and the send goes
+ * out on the previous model. The next wake reconfigures. */
+const CONFIGURE_TIMEOUT_MS = 10_000;
+
+/** Settle one piece of work within a bound, or say the bound won. The
+ * work itself is not cancelled; the bound only stops the caller waiting.
+ * A refusal that lands after the bound reads as the bound winning. */
+async function settleWithin<T>(
+  work: Promise<T>,
+  ms: number,
+): Promise<{ done: true; value: T } | { done: false; error?: unknown }> {
+  let timer: NodeJS.Timeout | undefined;
+  const bound: Promise<{ done: false }> = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ done: false }), ms);
+  });
+  try {
+    return await Promise.race([
+      work.then(
+        (value) => ({ done: true as const, value }),
+        (error: unknown) => ({ done: false as const, error }),
+      ),
+      bound,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** Deliver one message through the same path as `threads send`. When
- * role is given, the thread is reconfigured to that role's current model
- * first, inside the same resolved send, so a wake sent after a peak
- * switch runs on the new model. A configure refusal propagates and the
- * message is not sent. */
+ * role is given and the resolved thread does not already carry that
+ * role's current model, the thread is reconfigured first, inside the
+ * same resolved send, so a wake sent after a peak switch runs on the
+ * new model. A configure that refuses or outlives its bound does not
+ * block the send; the wake goes out on the previous model and the next
+ * wake reconfigures. Step timings land on stderr so the journal shows
+ * which step a slow wake spent its time in. */
 export async function sendText(threadId: string, message: string, fresh: boolean, cache: RoutesCache = {}, role?: Role): Promise<unknown> {
   if (!threadId.trim()) throw new Usage("send_text needs a thread id");
   if (!message.trim()) throw new Usage("send_text needs a message; it read nothing");
+  const startedAt = Date.now();
+  const step = (name: string): void => {
+    process.stderr.write(`threads-send: ${name} ${Date.now() - startedAt}ms\n`);
+  };
+  await linkIdsOf(cache);
+  step("linkIdsOf");
   const settled = await onAgent(
     threadId,
     "send",
     async (entry, env, _machine, thread) => {
+      step("resolveOn");
       if (role !== undefined) {
-        await callOn(
-          entry,
-          "t3_thread_configure",
-          { threadId: thread.threadId, modelSelection: modelFor(role) },
-          env,
-        );
+        const wanted = modelFor(role);
+        if (modelOf(thread) === `${wanted.provider}/${wanted.model}`) {
+          step("configure-skip");
+        } else {
+          const outcome = await settleWithin(
+            callOn(
+              entry,
+              "t3_thread_configure",
+              { threadId: thread.threadId, modelSelection: wanted },
+              env,
+            ),
+            CONFIGURE_TIMEOUT_MS,
+          );
+          if (!outcome.done) {
+            const previous = modelOf(thread);
+            if (outcome.error !== undefined) {
+              const detail =
+                outcome.error instanceof Error ? outcome.error.message : String(outcome.error ?? "");
+              process.stderr.write(
+                `threads-send: configure failed ${Date.now() - startedAt}ms: ${oneLine(detail)}, sending on previous model ${previous}\n`,
+              );
+            } else {
+              process.stderr.write(
+                `threads-send: configure timed out ${Date.now() - startedAt}ms, sending on previous model ${previous}\n`,
+              );
+            }
+          } else {
+            step("configure");
+          }
+        }
+      } else {
+        step("configure-skip");
       }
       const args: Record<string, unknown> = { threadId: thread.threadId, message };
       // Bot wakes pass fresh=false. A wake after a gap of over 30 minutes
@@ -3910,6 +3974,7 @@ export async function sendText(threadId: string, message: string, fresh: boolean
       const stale = updatedAt !== null && Date.now() - updatedAt > 30 * 60 * 1000;
       if (fresh || (stale && !isWorking(thread))) args.freshContext = true;
       const sent = await callOn(entry, "t3_thread_send", args, env);
+      step("send");
       if (thread.snoozedUntil === SNOOZE_UNTIL) {
         try {
           await callOn(entry, "t3_thread_organize", {

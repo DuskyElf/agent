@@ -174,7 +174,7 @@ bots_both() {
   bots_ts "$@"
   if [ "$snap" = "1" ]; then bots_snapshot ts; fi
   printf '%s' "$OUT" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.out"
-  printf '%s' "$ERR" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g" >"$BD/g.err"
+  printf '%s' "$ERR" | sed "s|$TMP|__TMP__|g; s|bots-avatar-[A-Za-z0-9_.-]*|bots-avatar-X|g; /^threads-send: /d" >"$BD/g.err"
   local slug="bots-$(bots_slug "$name")"
   local detail=""
   if [ -n "${CT_RECORD_GOLDEN:-}" ]; then
@@ -310,7 +310,8 @@ bots_reset send-fail ok
 STDIN=""
 bots_ts rename alpha zeta
 if [ "$CODE" -eq 1 ] && \
-  [ "$ERR" = "bots: cannot rename 'alpha': wake the thread: homelab: t3_thread_configure: send_failed: the stub refused the write" ] && \
+  [[ "$ERR" == *"bots: cannot rename 'alpha': wake the thread: homelab: t3_thread_send: send_failed: the stub refused the write"* ]] && \
+  grep -qF '"tool": "t3_thread_send"' "$BLOG_T" && \
   grep -qF '"zeta"' "$BDISC/routes.json" && [ -f "$BBOTS/personal/zeta/state.md" ] && [ ! -e "$BBOTS/personal/alpha/state.md" ]; then
   pass "bots rename keeps the rename when the wake fails"
 else
@@ -496,6 +497,27 @@ bots_both "bots notify send refused after configure" "hello from discord
 " send-late-fail ok \
   "grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(m&&!bad)}' '$BLOG_T'" \
   notify --channel team
+
+# A wake whose thread already carries the role model skips the
+# reconfigure entirely: no configure call reaches the stub, one send.
+bots_both "bots notify skips configure when the model is current" "hello from discord
+" "happy bot-model-current" ok \
+  "! grep -qF 't3_thread_configure' '$BLOG_T' && awk '/\"tool\": \"t3_thread_send\"/{n++} END{exit !(n==1)}' '$BLOG_T' && grep -qF 'hello from discord' '$BLOG_T'" \
+  notify --mention alpha
+
+# A configure that refuses no longer blocks the wake: one configure, then
+# one send on the previous model, and the wake lands.
+bots_both "bots notify sends when configure is refused" "hello from discord
+" configure-fail ok \
+  "awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(n==1 && m==1 && !bad)}' '$BLOG_T'" \
+  notify --mention alpha
+
+# A configure that hangs past its bound is abandoned the same way: the
+# wake still lands with one send, inside the bound plus the send.
+bots_both "bots notify sends when configure hangs" "hello from discord
+" configure-hang ok \
+  "awk '/\"tool\": \"t3_thread_configure\"/{n++} /\"tool\": \"t3_thread_send\"/{m++; if(m>n) bad=1} END{exit !(n==1 && m==1 && !bad)}' '$BLOG_T'" \
+  notify --mention alpha
 
 # The prompt a bot session starts with is a section the extension injects,
 # not a message: the cases above prove no wake carries the pre-text any more.

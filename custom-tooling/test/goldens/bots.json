@@ -249,9 +249,24 @@
   "err": "",
   "out": ""
  },
+ "bots-bots-notify-sends-when-configure-hangs": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-sends-when-configure-is-refused": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
+ "bots-bots-notify-skips-configure-when-the-model-is-current": {
+  "code": 0,
+  "err": "",
+  "out": ""
+ },
  "bots-bots-notify-send-refused": {
   "code": 1,
-  "err": "bots: cannot notify 'alpha': homelab: t3_thread_configure: send_failed: the stub refused the write\nbots: cannot notify 'beta': homelab: t3_thread_configure: send_failed: the stub refused the write",
+  "err": "bots: cannot notify 'alpha': homelab: t3_thread_send: send_failed: the stub refused the write\nbots: cannot notify 'beta': homelab: t3_thread_send: send_failed: the stub refused the write",
   "out": ""
  },
  "bots-bots-notify-send-refused-after-configure": {
@@ -301,7 +316,7 @@
  },
  "bots-bots-refresh-write-refused": {
   "code": 1,
-  "err": "bots: cannot refresh 'alpha': homelab: t3_thread_configure: send_failed: the stub refused the write",
+  "err": "bots: cannot refresh 'alpha': homelab: t3_thread_send: send_failed: the stub refused the write",
   "out": ""
  },
  "bots-bots-rename-bot-without-a-thread": {
