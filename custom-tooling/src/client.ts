@@ -12,6 +12,10 @@ export interface ToolReply {
   text?: string;
   error?: string;
   exitCode?: number;
+  /** Image payload from a tool that returns one, as the service sent it.
+   * The CLI prints text and error only, so a human caller reads the path
+   * in the text. The Pi extension shows the image itself. */
+  image?: { data: string; mimeType: string };
 }
 
 /** Quote one argv word so the service's shell-free split reads it back whole. */
