@@ -41,7 +41,7 @@ PY
 
 life_env() {
   # The service reads the backend from its own environment. Every suite before
-  # this one exports a state dir of its own (discord.sh:418, fetch.sh:97), and
+  # this one exports a state dir of its own (fetch.sh), and
   # the service binds into whatever it inherits, so name ours again rather
   # than inherit one that was killed with its suite.
   export CUSTOM_TOOLING_STATE_DIR="$TMP/state"

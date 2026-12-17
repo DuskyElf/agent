@@ -16,12 +16,9 @@ export default tseslint.config(
   {
     files: ["**/*.ts", "bin/custom-tooling"],
     rules: {
-      // Warn, not error, for now. This tree has pre-existing dead definitions
-      // (for example the unused psHelp, notifyHelp and readHelp functions in
-      // tools-threads.ts, with the helpers only they use). Deleting those is
-      // a cleanup of its own. Warnings keep them visible in every lint
-      // run without blocking work on them here. Raise this to "error" once
-      // the dead definitions are gone.
+      // Warn, not error, for now: this tree may carry pre-existing dead
+      // definitions. Warnings keep them visible in every lint run without
+      // blocking work here. Raise this to "error" once they are gone.
       "@typescript-eslint/no-unused-vars": [
         "warn",
         { varsIgnorePattern: "^_", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },

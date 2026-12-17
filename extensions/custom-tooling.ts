@@ -249,27 +249,8 @@ export default function customTooling(pi: ExtensionAPI) {
     async execute(_toolCallId, params) {
       const words = Array.isArray(params.args) ? params.args.filter((word) => typeof word === "string") : [];
       const legacy = typeof params.command === "string" && params.command.trim() ? params.command.trim() : "";
-      // The calling thread's own identity and MCP session, by name, scoped
-      // to this one call. `threads schedule` on this thread binds through
-      // that session, which the long-running service does not have. A
-      // webhook call proves its caller bot from the thread id alone.
-      const env: Record<string, string> = {};
-      const carryNames =
-        words[0] === "threads" || /^threads(?:\s|$)/.test(legacy)
-          ? ["T3CODE_THREAD_ID", "T3_MCP_URL", "T3_MCP_BEARER_TOKEN"]
-          : words[0] === "webhook" || /^webhook(?:\s|$)/.test(legacy)
-            ? ["T3CODE_THREAD_ID"]
-            : [];
-      for (const name of carryNames) {
-        const value = process.env[name];
-        if (value !== undefined) env[name] = value;
-      }
-      const request: { args?: string[]; command?: string; env?: Record<string, string> } =
-        words.length > 0
-          ? { args: words, ...(Object.keys(env).length === 0 ? {} : { env }) }
-          : legacy
-            ? { command: legacy, ...(Object.keys(env).length === 0 ? {} : { env }) }
-            : { args: [] };
+      const request: { args?: string[]; command?: string } =
+        words.length > 0 ? { args: words } : legacy ? { command: legacy } : { args: [] };
       const requestJson = JSON.stringify(request);
       try {
         const reply = await sendOnce(requestJson, 60000);

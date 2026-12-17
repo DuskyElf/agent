@@ -63,9 +63,8 @@ function codepointCompare(a: string, b: string): number {
  * One JSON number the way Python's encoder writes it. A parsed 1.0 and 1
  * are the same JS number, so the encoder cannot tell them apart, and
  * integers past 2^53 lose precision; non-integers follow Python's repr
- * thresholds instead of JS Number.toString. The entry-shaped goldens hold
- * integers only. The one float pair in the tree sits in discord.json,
- * which this tool never writes.
+ * thresholds instead of JS Number.toString. The goldens hold integers
+ * only, which this tool never writes floats beside.
  */
 function pyNumber(value: number): string {
   if (Number.isNaN(value)) return "NaN";

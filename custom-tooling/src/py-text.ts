@@ -84,8 +84,8 @@ function pyFloat(value: number): string {
  * json.dumps(value) with its defaults: ", " between items, ": " after a
  * key, every non-ASCII character escaped, keys in insertion order.
  *
- * A Map is written in its own order, which is how `bots` keeps the key
- * order of a routes.json it read and rewrote.
+ * A Map is written in its own order, preserving the key order of a
+ * JSON object it read and rewrote.
  */
 export function pyJsonDumps(value: unknown): string {
   if (value === null || value === undefined) return "null";

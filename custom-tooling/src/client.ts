@@ -1,7 +1,6 @@
 /** Client for the custom-tooling service socket: send one command line,
  * read one JSON reply line. Exports ToolReply, quoteArgument, socketPath
- * and sendCommand. Only the named route values travel with a call, never
- * the whole environment; the service scopes them to one dispatch.
+ * and sendCommand.
  */
 import net from "node:net";
 import os from "node:os";
@@ -31,48 +30,6 @@ export function socketPath(): string {
   return path.join(dir, "custom-tooling.sock");
 }
 
-/**
- * The route's own environment, by name.
- *
- * A `bots notify` call through the client CLI is a separate process, so the
- * values the service set for that command (who wrote the message, which
- * message, what it replied to) live in this process and would be lost on the
- * way to the service. They are names, never the whole environment: the
- * service keeps its own.
- */
-const ROUTE_ENV = [
-  "DISCORD_CHANNEL",
-  "DISCORD_MSG_ID",
-  "DISCORD_AUTHOR",
-  "DISCORD_REPLY_TO",
-  "DISCORD_REPLY_TEXT",
-  "DISCORD_MENTION",
-];
-
-// The calling thread's own identity and MCP session. `threads schedule` on
-// the caller's own thread binds through that session, so the service needs
-// the session the caller runs in, scoped to this one call. Only a threads
-// call carries them.
-const THREAD_ENV = ["T3CODE_THREAD_ID", "T3_MCP_URL", "T3_MCP_BEARER_TOKEN"];
-
-// A webhook call proves its caller bot from the calling thread id alone,
-// mapped through routes.json in the service. No MCP session travels.
-const WEBHOOK_ENV = ["T3CODE_THREAD_ID"];
-
-function routeEnv(command: string): Record<string, string> {
-  const env: Record<string, string> = {};
-  const names = /^custom-tooling\s+threads(?:\s|$)/.test(command)
-    ? [...ROUTE_ENV, ...THREAD_ENV]
-    : /^custom-tooling\s+webhook(?:\s|$)/.test(command)
-      ? [...ROUTE_ENV, ...WEBHOOK_ENV]
-      : ROUTE_ENV;
-  for (const name of names) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
 /** Send one command to the service and read its one-line reply. */
 export function sendCommand(
   command: string,
@@ -89,14 +46,12 @@ export function sendCommand(
     }, timeoutMs);
     let buffer = "";
     sock.on("connect", () => {
-      const env = routeEnv(command);
       sock.write(
         JSON.stringify({
           command,
           ...(stdin === undefined ? {} : { stdin }),
           ...(width === undefined ? {} : { width }),
           ...(cwd === undefined ? {} : { cwd }),
-          ...(Object.keys(env).length === 0 ? {} : { env }),
         }) + "\n",
       );
     });

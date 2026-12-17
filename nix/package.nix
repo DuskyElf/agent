@@ -6,8 +6,7 @@
 #
 # The service in custom-tooling/src/service.ts answers every route, and
 # agents reach it through the custom-tooling Pi tool, so there are no
-# per-tool clients to build. avatar is the Go module in tooling/avatar, on
-# the service wrapper PATH. The service wrapper carries the Playwright
+# per-tool clients to build. The service wrapper carries the Playwright
 # driver its fetch browser path needs, so driver and Chromium stay the pair
 # nixpkgs tested, not a runtime download. node is pinned to nodejs_24 here,
 # because both the service and the client run the sources through node type
@@ -16,7 +15,6 @@
   lib,
   fetchurl,
   runCommand,
-  buildGoModule,
   writeShellScript,
   writeShellScriptBin,
   nodejs_24,
@@ -24,7 +22,6 @@
   zk,
   chromium,
   playwright-driver,
-  librsvg,
   coreutils,
   util-linux,
   bash,
@@ -96,22 +93,10 @@ let
       );
   };
 
-  # avatar draws one 128px PNG per bot name from a small Go CLI over the
-  # vendored boring-avatars-go generators (beam, bauhaus, ring) in
-  # tooling/avatar. The module needs nothing outside the standard library, so
-  # vendorHash is null and the build never reaches the network. rsvg-convert
-  # is on the service wrapper PATH too, so the Go binary finds it with no
-  # PATH dependency.
-  avatarCli = buildGoModule {
-    pname = "avatar";
-    version = "0.1.0";
-    src = ../tooling/avatar;
-    vendorHash = null;
-  };
 in
 {
   # The service itself: node, the sources, and every dependency the routes
-  # need. `zk`, `gwscli`, `gh` and `avatar` live on PATH here, so a route that
+  # need. `zk`, `gwscli` and `gh` live on PATH here, so a route that
   # shells out to one finds it without the unit naming a store path. The
   # fetch browser path loads playwright-core from the driver store path
   # named below.
@@ -120,12 +105,10 @@ in
       lib.makeBinPath [
         nodejs_24
         gwscliBin
-        avatarCli
         playwrightCliBin
         chromium
         gh
         zk
-        librsvg
         coreutils
         util-linux
         bash

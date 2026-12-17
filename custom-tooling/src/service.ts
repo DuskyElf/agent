@@ -1,8 +1,7 @@
 /** The custom-tooling service: the tool registry, dispatch, and the socket
  * serve() listens on. Exports ToolReply, ToolContext, ToolDef, splitCommand,
  * dispatch, dispatchArgv, sendCommand, indexText and serve. ToolDef.run
- * answers in a ToolReply (text, error, exitCode); serve also starts the
- * discord and notify components.
+ * answers in a ToolReply (text, error, exitCode).
  */
 import net from "node:net";
 import fs from "node:fs";
@@ -11,19 +10,8 @@ import path from "node:path";
 import { zkTool } from "./tools-zk.ts";
 import { playwrightTool } from "./tools-playwright.ts";
 import { searchTool } from "./tools-search.ts";
-import { botCliTool } from "./tools-bot-cli.ts";
-import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
-import { botsTool } from "./tools-bots.ts";
-import { routesPath } from "./discord-ipc.ts";
 import { lifeTool } from "./tools-life.ts";
-import { discordTool } from "./tools-discord.ts";
-import { runWithEnv } from "./env-scope.ts";
-import { startDiscordService } from "./discord-service.ts";
-import { notifyServiceTool, startNotify, stopNotify } from "./notify.ts";
 import { fetchTool } from "./tools-fetch.ts";
-import { webhookTool } from "./tools-webhook.ts";
-import { startTelegramListener, telegramTool } from "./tools-telegram.ts";
-import { startGhNotificationsPoller } from "./gh-notifications.ts";
 
 export interface ToolReply {
   ok: boolean;
@@ -42,9 +30,8 @@ export interface ToolReply {
 }
 
 export interface ToolContext {
-  /** Carried stdin: a command whose argv names `-`, or `bots notify`, which
-   * reads its text from stdin. Absent on Pi
-   * tool calls, which carry none. */
+  /** Carried stdin: a command whose argv names `-`, which reads its text
+   * from stdin. Absent on Pi tool calls, which carry none. */
   stdin?: string;
   /** Terminal columns the human CLI sees; absent means the 80-column default. */
   width?: number;
@@ -155,35 +142,11 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, playwrightTool, searchTool, botCliTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
+const TOOLS: ToolDef[] = [zkTool, playwrightTool, searchTool, lifeTool, fetchTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
   return `custom-tooling tools:\n${rows.join("\n")}\ncustom-tooling <tool> --help shows one tool's flags.`;
-}
-
-async function whoami(args: string[]): Promise<ToolReply> {
-  let threadId = "";
-  const flagAt = args.indexOf("--thread-id");
-  if (flagAt >= 0) threadId = (args[flagAt + 1] || "").trim();
-  else if (args.length === 1) threadId = (args[0] || "").trim();
-  if (!threadId) return { ok: false, error: "whoami needs a thread id" };
-  let bot: string | null = null;
-  try {
-    const raw = fs.readFileSync(routesPath(), "utf-8");
-    const routes = JSON.parse(raw);
-    const bots = (routes && routes.bots) || {};
-    for (const name of Object.keys(bots)) {
-      const entry = bots[name];
-      if (entry && entry.thread_id === threadId) {
-        bot = name;
-        break;
-      }
-    }
-  } catch {
-    bot = null;
-  }
-  return { ok: true, text: JSON.stringify({ threadId, bot }, null, 1) };
 }
 
 function isHelpFlag(args: string[]): boolean {
@@ -207,7 +170,6 @@ export async function dispatchArgv(
     return { ok: true, text: indexText() };
   }
   const [toolName, ...toolArgs] = rest as [string, ...string[]];
-  if (toolName === "whoami") return whoami(toolArgs);
   const tool = TOOLS.find((entry) => entry.name === toolName);
   if (!tool) {
     return { ok: false, error: `unknown tool ${toolName}; custom-tooling lists: ${TOOLS.map((entry) => entry.name).join(", ")}` };
@@ -318,22 +280,6 @@ async function handleLine(line: string): Promise<ToolReply> {
     return { ok: false, error: "request is not an object" };
   }
   const stdin = (request as Record<string, unknown>).stdin;
-  /* The route's own environment travels with the request: a channel command
-     runs as a client, and the names the service set for that one command
-     would not otherwise reach it. Names only, and scoped to this dispatch. */
-  const carried = (request as Record<string, unknown>).env;
-  const env: Record<string, string> = {};
-  if (carried !== undefined && carried !== null) {
-    if (typeof carried !== "object" || Array.isArray(carried)) {
-      return { ok: false, error: "request env must be an object of strings" };
-    }
-    for (const [name, value] of Object.entries(carried as Record<string, unknown>)) {
-      if (typeof value !== "string") {
-        return { ok: false, error: "request env must be an object of strings" };
-      }
-      env[name] = value;
-    }
-  }
   const width = (request as Record<string, unknown>).width;
   const sized = {
     stdin: typeof stdin === "string" ? stdin : undefined,
@@ -350,7 +296,7 @@ async function handleLine(line: string): Promise<ToolReply> {
       return { ok: false, error: "request args must all be strings" };
     }
     const argv = ["custom-tooling", ...(args as string[])];
-    const reply = await runWithEnv(env, () => dispatchArgv(argv, sized.stdin, sized.width, sized.cwd));
+    const reply = await dispatchArgv(argv, sized.stdin, sized.width, sized.cwd);
     log(`${argv.slice(1, 3).join(" ") || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
     return reply;
   }
@@ -359,13 +305,11 @@ async function handleLine(line: string): Promise<ToolReply> {
   if (typeof command !== "string") {
     return { ok: false, error: "request needs args, an array of words, or a command string" };
   }
-  const reply = await runWithEnv(env, () => dispatch(command, sized.stdin, sized.width, sized.cwd));
+  const reply = await dispatch(command, sized.stdin, sized.width, sized.cwd);
   const label = command.trim().split(/\s+/, 2).slice(0, 2).join(" ");
   log(`${label || "(index)"} -> ${reply.ok ? "ok" : "refusal"}`);
   return reply;
 }
-
-const shutdownHooks: Array<() => Promise<void>> = [];
 
 export function serve(): net.Server {
   const dir = stateDir();
@@ -424,42 +368,8 @@ export function serve(): net.Server {
       process.exit(1);
     }
     log(`listening at ${sock}`);
-    // The Discord component takes its own forwarder lock before it binds
-    // anything: when another forwarder holds it, this one stays out.
-    void startDiscordService().then(
-      (component) => {
-        if (component) shutdownHooks.push(component.close);
-      },
-      (error: unknown) => log(`discord: ${error instanceof Error ? error.message : String(error)}`),
-    );
-    void startTelegramListener().then(
-      (component) => {
-        if (component) shutdownHooks.push(component.close);
-      },
-      (error: unknown) => log(`telegram: ${error instanceof Error ? error.message : String(error)}`),
-    );
-    // The GitHub notifications poller posts new batches into the evt
-    // channel and wakes gitbot. CUSTOM_TOOLING_GH_POLL=0 turns it off.
-    const ghPoller = startGhNotificationsPoller();
-    if (ghPoller) shutdownHooks.push(ghPoller.close);
-    // The completion daemon is the second half of this service: one process
-    // owns the tool socket and the watcher's socket, so a bot's tools and its
-    // pending notification share one lifetime. It declines to bind where
-    // another daemon answers, and when this instance runs out of a
-    // scratch state dir without THREADS_NOTIFY_STATE_DIR.
-    void startNotify({ snapshots: machineSnapshots, finalMessage: machineFinalMessage }).catch(
-      (error: unknown) => log(`notify: ${error instanceof Error ? error.message : String(error)}`),
-    );
   });
   const shutdown = async () => {
-    // The watcher's socket goes first: its close is synchronous, and a
-    // restart must not find a stale notify.sock behind a stopped daemon.
-    stopNotify();
-    // Let a component give back what it holds (a socket, a lock) before the
-    // process goes; the timer keeps a stuck one from holding the exit open.
-    for (const hook of shutdownHooks.splice(0)) {
-      await hook().catch(() => undefined);
-    }
     server.close(() => {
       try {
         fs.unlinkSync(sock);

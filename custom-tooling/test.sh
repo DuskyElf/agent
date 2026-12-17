@@ -32,8 +32,6 @@ FAIL=0
 TMP=""
 SRV_PID=""
 STUB_PID=""
-DISCORD_PID=""
-THREADS_PID=""
 
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n  %s\n' "$1" "$2"; }
 pass() { PASS=$((PASS + 1)); printf 'ok %s\n' "$1"; }
@@ -41,19 +39,12 @@ pass() { PASS=$((PASS + 1)); printf 'ok %s\n' "$1"; }
 cleanup() {
   if [ -n "$SRV_PID" ] && kill -0 "$SRV_PID" 2>/dev/null; then kill "$SRV_PID" 2>/dev/null; fi
   if [ -n "$STUB_PID" ] && kill -0 "$STUB_PID" 2>/dev/null; then kill "$STUB_PID" 2>/dev/null; fi
-  if [ -n "$DISCORD_PID" ] && kill -0 "$DISCORD_PID" 2>/dev/null; then kill "$DISCORD_PID" 2>/dev/null; fi
-  if [ -n "${THREADS_PID:-}" ] && kill -0 "$THREADS_PID" 2>/dev/null; then kill "$THREADS_PID" 2>/dev/null; fi
   if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
 
 TMP=$(mktemp -d)
 export CUSTOM_TOOLING_STATE_DIR="$TMP/state"
-# The GitHub notifications poller defaults on in the live service. Suites
-# run it only where a case turns it on against a stub endpoint, so the
-# harness keeps it off and unpointed for every other suite.
-export CUSTOM_TOOLING_GH_POLL=0
-unset CUSTOM_TOOLING_GH_NOTIFICATIONS_URL CUSTOM_TOOLING_GH_POLL_INTERVAL_MS
 export CUSTOM_TOOLING_TAVILY_URL="http://127.0.0.1:PORT_PLACEHOLDER/tavily-ok"
 SOCK="$TMP/state/custom-tooling.sock"
 
@@ -119,9 +110,7 @@ call zk --help
 # run's own tmp dir, repo path and stub port, which differ per run.
 ct_slug() { printf '%s' "$1" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-*//;s/-*$//'; }
 ct_normalize() {
-  # The last expression squeezes table padding to two spaces. The service
-  # pads the schedule column from the raw due text ("in 9h" versus "in 10h"),
-  # so the padding alone changed with the hour and flaked the ps goldens.
+  # The last expression squeezes table padding to two spaces.
   local -a exprs=(-e "s|$TMP|__TMP__|g" -e "s|$AGENT|__AGENT__|g" -e 's/"ageSeconds": [0-9][0-9]*/"ageSeconds": N/g' -e 's/"updatedAt": "[^"]*"/"updatedAt": "STUB_TIME"/g' -e 's/in [0-9][0-9]*[mhd]\b/in __DUE__/g' -e 's/[0-9][0-9]*[mhd] ago/__AGO__/g' -e 's/  +/  /g')
   [ -n "${TPORT:-}" ] && exprs+=(-e "s|$TPORT|__TPORT__|g")
   [ -n "${PORT:-}" ] && exprs+=(-e "s|$PORT|__PORT__|g")
@@ -150,18 +139,14 @@ ct_expect() {
   ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
 }
 
-# The body is everything the main checkout's own routes are checked on, and it
+# The body is everything the main checkout routes are checked on, and it
 # costs minutes. A worker that changed one route should not pay for it: pass
-# CUSTOM_TOOLING_SUITES=discord to run named suites only, and CUSTOM_TOOLING_SKIP_BODY
+# CUSTOM_TOOLING_SUITES=fetch to run named suites only, and CUSTOM_TOOLING_SKIP_BODY
 # to leave the body out. CUSTOM_TOOLING_CASE=<exact case name> runs one
 # helper-driven case only; the case helpers check it and return early. Suite
 # setup always runs (the stub, the service and the counters), and these
-# procedural blocks still run whole because their steps share one sequence:
-# the test.sh body setup checks, the discord gateway sequence and its
-# post-checks in discord.sh, the notify socket, daemon-down, scratch and
-# firing sequences in notify.sh, the real-session block in inject.sh, the
-# prompt chain in bots.sh, and the watcher and schedule sequences in
-# threads-write.sh. A full run passes neither.
+# procedural blocks still run whole because their steps share one sequence.
+# A full run passes neither.
 run_body() {
 # zk refusal: a flag zk does not know. The golden pins status, stdout and stderr.
 ct_expect "zk refusal" zk list --bogus-flag-xyz
@@ -220,12 +205,6 @@ export CUSTOM_TOOLING_TINYFISH_URL="http://127.0.0.1:$PORT/tinyfish-many"
 restart_service
 wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
 
-# whoami maps an unknown thread to no bot, and needs an id.
-call whoami does-not-exist
-[ $CODE -eq 0 ] && [[ "$OUT" == *'"bot": null'* ]] && pass "whoami unknown thread" || fail "whoami" "code=$CODE out=$OUT"
-call whoami
-[ $CODE -ne 0 ] && pass "whoami refusal" || fail "whoami refusal" "code=$CODE out=$OUT"
-
 # Bad requests cannot kill the daemon: garbage, wrong shape, unknown tool.
 raw 'not json'
 [[ "$OUT" == *'"ok":false'* ]] && pass "garbage refused" || fail "garbage" "out=$OUT"
@@ -235,231 +214,6 @@ call frobnicate
 [ $CODE -ne 0 ] && pass "unknown tool refused" || fail "unknown tool" "code=$CODE"
 call zk list -n 1
 [ $CODE -eq 0 ] && [[ "$OUT" == *"hello test note"* ]] && pass "daemon still answers" || fail "daemon survival" "code=$CODE out=$OUT err=$ERR"
-
-# bot-cli through a stub discord service socket.
-# No network, no real tokens: the stub answers routes.channels, send, read
-# and reply.context, and send ids hash the text to prove verbatim arrival.
-DSTUB="$AGENT/custom-tooling/test/stubs/discord-service.ts"
-DISTATE="$TMP/discord"
-export DISCORD_STATE="$DISTATE"
-mkdir -p "$DISTATE"
-node "$DSTUB" >"$TMP/discord-stub.log" 2>&1 &
-DISCORD_PID=$!
-for _ in $(seq 1 50); do [ -S "$DISTATE/ipc.sock" ] && break; sleep 0.1; done
-[ -S "$DISTATE/ipc.sock" ] || { fail "discord-stub-start" "no socket: $(cat "$TMP/discord-stub.log")"; exit 1; }
-restart_service
-wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-
-ct_expect_stdin() {
-  local name="$1" words="$2"
-  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
-  shift 2
-  OUT=$(printf '%s' "$words" | "$CLI" bot-cli "$@" 2>"$TMP/stderr"); CODE=$?
-  ERR=$(cat "$TMP/stderr")
-  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
-}
-
-# list-channels: the bot's own channel first, then its groups by name. The
-# golden pins the order and the exact bytes.
-ct_expect "bot-cli list" bot-cli bots list-channels
-ct_expect "bot-cli list narrows to the actor" bot-cli taskie list-channels
-ct_expect "bot-cli list unknown bot" bot-cli nope list-channels
-
-# send happy path. The frozen id hashes the text, so the golden proves verbatim arrival.
-ct_expect "bot-cli send happy" bot-cli bots bot-manager send hello
-
-# send with --reply-to: webhooks cannot reply, so both fall back to a quote plus link.
-ct_expect "bot-cli send reply fallback" bot-cli bots bot-manager send hello --reply-to 999
-
-# Unreadable reply target: the link alone. An id that is no message in the
-# channel: refused, with nothing posted.
-ct_expect "bot-cli unreadable reply target" bot-cli bots bot-manager send hello --reply-to 111
-ct_expect "bot-cli empty reply context" bot-cli bots bot-manager send hello --reply-to 222
-
-# send with one --file.
-printf 'file body\n' >"$TMP/attach.txt"
-ct_expect "bot-cli send one file" bot-cli bots bot-manager send --file "$TMP/attach.txt" "with file"
-
-# A message holding a backtick, a $ and a lone quote passes through as one argument.
-SPECIAL='the value is `abc` and $HOME stays plus lone '\'' quote'
-ct_expect "bot-cli special chars" bot-cli bots bot-manager send "$SPECIAL"
-
-# send - reads stdin on both, minus one trailing newline.
-ct_expect_stdin "bot-cli stdin" 'hello via stdin
-' bots bot-manager send -
-ct_expect_stdin "bot-cli stdin keeps backticks and dollars" 'the value is `x` and $HOME is literal
-' bots bot-manager send -
-ct_expect_stdin "bot-cli stdin multiline" 'first line\n\nthird line\n' bots bot-manager send -
-ct_expect_stdin "bot-cli empty stdin refused" '' bots bot-manager send -
-ct_expect_stdin "bot-cli empty stdin with file" '' bots bot-manager send - --file "$TMP/attach.txt"
-# A Pi tool call has no stdin, so - through the tool refuses with one clear
-# line. The human CLI always carries stdin (possibly empty), so this goes
-# through the raw socket the way the Pi tool does: no stdin field at all.
-raw '{"command": "custom-tooling bot-cli bots bot-manager send -"}'
-[[ "$OUT" == *'"ok":false'* && "$OUT" == *'"exitCode":1'* && "$OUT" == *'bot-cli: - reads stdin, but the tool call carries none; pass the message as an argument'* ]] && pass "bot-cli dash without stdin refused" || fail "bot-cli dash without stdin refused" "out=[$OUT]"
-
-# Empty human stdin is the ct_expect_stdin empty case above, kept as its golden.
-
-# read with defaults and with --limit/--before. Plain read is compact;
-# --ids restores the backend line with its full header.
-ct_expect "bot-cli read defaults" bot-cli bots bot-manager read
-ct_expect "bot-cli read limit and before" bot-cli bots bot-manager read --limit 5 --before 77
-ct_expect "bot-cli read ids" bot-cli bots bot-manager read --ids
-# --since takes a snowflake boundary, inclusive, or an ISO timestamp.
-# --mention keeps lines whose text contains @NAME. Both apply after the
-# fetch, together with --limit, --before and --ids.
-ct_expect "bot-cli read since inclusive" bot-cli bots bot-manager read --since 1579808191552950314
-ct_expect "bot-cli read since after first" bot-cli bots bot-manager read --since 1579808191552950315
-ct_expect "bot-cli read since iso" bot-cli bots bot-manager read --since 2026-12-12T01:34:00+00:00
-ct_expect "bot-cli read mention" bot-cli bots bot-manager read --mention superbot
-ct_expect "bot-cli read since and mention ids" bot-cli bots bot-manager read --limit 5 --before 77 --since 1579808191552950314 --mention superbot --ids
-ct_expect "bot-cli read mention empty" bot-cli bots bot-manager read --mention nobody
-# A read whose final result has zero lines prints no messages at exit 0,
-# in plain and --ids modes, whether the backend answered zero lines or a
-# filter dropped them all. The stub's zz channel (104) answers zero lines.
-ct_expect "bot-cli read since empty" bot-cli bots bot-manager read --since 1579808191552950316
-ct_expect "bot-cli read since empty ids" bot-cli bots bot-manager read --since 1579808191552950316 --ids
-ct_expect "bot-cli read empty channel" bot-cli bots zz read
-ct_expect "bot-cli bot help" bot-cli bots --help
-ct_expect "bot-cli channel help" bot-cli bots bot-manager --help
-ct_expect "bot-cli read help" bot-cli bots bot-manager read --help
-ct_expect "bot-cli read bad since" bot-cli bots bot-manager read --since yesterday
-
-# Refusals: unknown bot, unknown channel, ambiguous name, over-long message.
-ct_expect "bot-cli unknown bot" bot-cli nope bot-manager send hi
-ct_expect "bot-cli unknown channel" bot-cli bots nowhere send hi
-ct_expect "bot-cli unknown channel read" bot-cli bots nowhere read
-ct_expect "bot-cli ambiguous name" bot-cli bots dup send hi
-ct_expect "bot-cli stored name beats derived" bot-cli bots nick send hi
-LONGMSG=$(python3 -c 'print("x" * 2001)')
-ct_expect "bot-cli over-long message" bot-cli bots bot-manager send "$LONGMSG"
-
-# Usage sampled once per tool: one help and two refusals. The bad reply id
-# case is a validation refusal, not formatter wording, so it is the second.
-ct_expect "bot-cli --help alone" bot-cli --help
-ct_expect "bot-cli no args" bot-cli
-ct_expect "bot-cli send bad reply id" bot-cli bots bot-manager send hi --reply-to soon
-
-# A dead discord service names the unit on both, with status 1.
-export DISCORD_STATE="$TMP/dead-discord"
-mkdir -p "$DISCORD_STATE"
-restart_service
-wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-ct_expect "bot-cli dead service" bot-cli bots bot-manager send hi
-ct_expect "bot-cli dead service list" bot-cli bots list-channels
-export DISCORD_STATE="$DISTATE"
-restart_service
-wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-call bot-cli bots list-channels
-[ $CODE -eq 0 ] && [[ "$OUT" == *"#bot-manager bot bots"* ]] && pass "bot-cli service recovered" || fail "bot-cli service recovered" "code=$CODE out=$OUT"
-
-# threads ps and read against a stub MCP endpoint. The service reads a
-# throwaway config file under a throwaway HOME and prefers its own
-# T3_MCP_URL and T3_MCP_BEARER_TOKEN from its environment. The bearer is
-# fake and no assertion echoes it; nothing touches the real token or index.
-TSTUB="$AGENT/custom-tooling/test/stubs/threads-server.ts"
-TPORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-TMODE="$TMP/threads-mode"
-printf 'happy\n' >"$TMODE"
-node "$TSTUB" "$TPORT" "$TMODE" >"$TMP/threads-stub.log" 2>&1 &
-THREADS_PID=$!
-sleep 0.5
-if ! kill -0 "$THREADS_PID" 2>/dev/null; then fail "threads-stub-start" "stub died: $(cat "$TMP/threads-stub.log")"; exit 1; fi
-THREADS_HOME="$TMP/t3home"
-mkdir -p "$THREADS_HOME/.pi/user/t3mcp"
-printf '{"url": "http://127.0.0.1:%s", "token": "stub-fake-bearer-%s"}' "$TPORT" "$$-$RANDOM" >"$THREADS_HOME/.pi/user/t3mcp/config.json"
-export T3_MCP_URL="http://127.0.0.1:$TPORT"
-export T3_MCP_BEARER_TOKEN="stub-fake-bearer-$$-$RANDOM"
-export HOME="$THREADS_HOME"
-restart_service
-wait_for_sock || { fail "service-restart" "no socket after restart"; exit 1; }
-
-ct_threads() {
-  local name="$1"
-  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
-  shift
-  call threads "$@"
-  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
-}
-
-ct_threads_stdin() {
-  local name="$1" words="$2"
-  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$name" ]; then return 0; fi
-  shift 2
-  OUT=$(printf '%s' "$words" | "$CLI" threads "$@" 2>"$TMP/stderr"); CODE=$?
-  ERR=$(cat "$TMP/stderr")
-  ct_golden "main-$(ct_slug "$name")" "$name" "$CODE" "$OUT" "$ERR"
-}
-
-# Usage sampled once: one help and two refusals.
-ct_threads "threads --help" --help
-ct_threads "threads bad verb" frobnicate
-ct_threads "threads ps bad limit" ps --limit 0
-
-# ps happy paths: rows, widths, schedule cells and the settled switch.
-ct_threads "threads ps" ps
-ct_threads "threads ps --search" ps --search Unsettled
-ct_threads "threads ps search miss" ps --search zzz-no-match
-ct_threads "threads ps --include-settled" ps --include-settled
-ct_threads "threads ps --limit" ps --limit 2
-ct_threads "threads ps --json" ps --json
-ct_threads "threads ps abbrev flag" ps --proj Test
-ct_threads "threads ps negative limit" ps --limit -5
-
-# ps project paths: one machine answers, neither does, and empty is usage.
-ct_threads "threads ps one project" ps --project "Test Project"
-ct_threads "threads ps bad project" ps --project Nope
-ct_threads "threads ps bad project json" ps --project Nope --json
-ct_threads "threads ps empty project" ps --project ""
-
-# read paths: defaults, limits, tool-call filtering and the char cap.
-ct_threads "threads read" read AAA11111
-ct_threads "threads read --limit" read AAA11111 --limit 3
-ct_threads "threads read --no-toolcalls" read AAA11111 --no-toolcalls
-ct_threads "threads read filtered --limit" read AAA11111 --no-toolcalls --limit 3
-ct_threads "threads read --full" read AAA11111 --full
-ct_threads "threads read --full=C" read AAA11111 --full=100
-ct_threads "threads read --json" read AAA11111 --json
-ct_threads "threads read filtered --json" read AAA11111 --no-toolcalls --json
-ct_threads "threads read machine prefix" read homelab/AAA11111
-ct_threads "threads read other machine" read asus/ASUS1111
-ct_threads "threads read bad machine" read foo/bar
-ct_threads "threads read ambiguous" read DEADBEEF
-ct_threads "threads read missing" read zzz999
-ct_threads_stdin "threads read stdin" 'AAA11111' read -
-
-# A running thread whose tail page comes back empty while the thread has
-# items (a bot's own-thread report): plain read retries with a full page
-# and prints the last items, and a read that stays empty fails loud instead
-# of succeeding with no output. The frozen goldens have no such path, so
-# these two checks call the wrapper only.
-printf 'happy read-empty\n' >"$TMODE"
-call threads read AAA11111 --limit 3
-[ $CODE -eq 0 ] && [[ "$OUT" == *"dynamic_tool: dynamic call"* && "$OUT" == *"assistant: third answer"* && "$OUT" == *"user: last word"* ]] && pass "threads read retries a full page when the tail page is empty" || fail "threads read empty tail page" "code=$CODE out=[$OUT] err=[$ERR]"
-printf 'happy read-empty-always\n' >"$TMODE"
-call threads read AAA11111 --limit 3
-[ $CODE -ne 0 ] && [[ "$ERR" == *"returned no items"* ]] && pass "threads read fails loud when a busy thread reads empty" || fail "threads read busy but empty" "code=$CODE out=[$OUT] err=[$ERR]"
-printf 'happy\n' >"$TMODE"
-
-# A linked machine that does not answer: one stderr line, and the other
-# machine's rows still print. The stub reports the failure as a
-# tool error, the way homelab reports an unreachable peer.
-printf 'asus-down\n' >"$TMODE"
-ct_threads "threads ps asus down" ps
-ct_threads "threads ps asus down json" ps --json
-ct_threads "threads read home when asus down" read AAA11111
-ct_threads "threads read asus down" read asus/ASUS1111
-
-# No link at all: the not-linked row and stderr line, answered by homelab.
-printf 'unlinked\n' >"$TMODE"
-ct_threads "threads ps unlinked" ps
-ct_threads "threads read unlinked" read asus/ASUS1111
-
-# Nothing answers: exit 1, with both error lines.
-printf 'all-down\n' >"$TMODE"
-ct_threads "threads ps all down" ps
-ct_threads "threads ps all down json" ps --json
-printf 'happy\n' >"$TMODE"
 
 }
 
