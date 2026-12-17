@@ -124,8 +124,9 @@ function replyImageBlock(reply: ServiceReply): { type: "image"; data: string; mi
 }
 
 /** The tool result content for one service reply: its text, then its
- * image block when it carries one. The see tool uses this to put the
- * exported png pixels in front of the model in the same call. */
+ * image block when it carries one. The playwright screenshot verb
+ * uses this to put the png pixels in front of the model in the same
+ * call. */
 function replyContent(reply: ServiceReply): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
   const blocks: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [
     { type: "text", text: reply.text || reply.error || "the service refused the call" },

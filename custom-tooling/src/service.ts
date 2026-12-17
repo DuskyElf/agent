@@ -9,8 +9,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { zkTool } from "./tools-zk.ts";
-import { openpencilTool } from "./tools-openpencil.ts";
-import { seeTool } from "./tools-see.ts";
+import { playwrightTool } from "./tools-playwright.ts";
 import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
@@ -36,8 +35,9 @@ export interface ToolReply {
   exitCode?: number;
   /** An image payload for the caller, base64 data with its mime type.
    * The Pi extension turns this into an image content block beside the
-   * text, so the model sees the pixels in the same call. The see tool
-   * sets it on success. Refusals carry no image. */
+   * text, so the model sees the pixels in the same call. The
+   * playwright screenshot verb sets it on success. Refusals carry
+   * no image. */
   image?: { data: string; mimeType: string };
 }
 
@@ -155,7 +155,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, openpencilTool, seeTool, searchTool, botCliTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
+const TOOLS: ToolDef[] = [zkTool, playwrightTool, searchTool, botCliTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);

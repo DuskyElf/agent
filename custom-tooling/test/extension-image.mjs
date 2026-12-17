@@ -4,7 +4,8 @@
  * under a temp state dir, the way extension-fallback.mjs does, so the
  * live socket and the live state dir are never touched.
  *
- * The stub service answers one see call with a text line and an image
+ * The stub service answers one playwright screenshot call with a text
+ * line and an image
  * field. The driver prints the tool result content as JSON. A good image
  * field becomes an image block after the text block. A malformed image
  * field falls back to the text block alone and never throws.
@@ -65,7 +66,7 @@ if (!typebox) {
 
 const pngBytes = Buffer.concat([
   Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.from("openpencil-stub-png\n", "utf-8"),
+  Buffer.from("playwright-stub-png\n", "utf-8"),
 ]);
 const pngBase64 = pngBytes.toString("base64");
 
@@ -82,7 +83,7 @@ try {
       'import extension from "./custom-tooling.ts";',
       "let tool;",
       "extension({ registerTool(t) { tool = t; } });",
-      'const reply = await tool.execute("stub-call", { args: ["see"] });',
+      'const reply = await tool.execute("stub-call", { args: ["playwright", "screenshot"] });',
       "process.stdout.write(JSON.stringify(reply.content) + \"\\n\");",
       "",
     ].join("\n"),
@@ -143,7 +144,7 @@ try {
   {
     const { result, content } = runCase("good", {
       ok: true,
-      text: "/tmp/see/out/see-20261217-134500-1234.png (27 bytes)",
+      text: `/tmp/playwright/out/screenshot-20261217-134500-1234.png (${pngBytes.length} bytes)`,
       image: { data: pngBase64, mimeType: "image/png" },
     });
     check(
@@ -152,7 +153,7 @@ try {
         Array.isArray(content) &&
         content.length === 2 &&
         content[0].type === "text" &&
-        content[0].text.includes("27 bytes") &&
+        content[0].text.includes(`${pngBytes.length} bytes`) &&
         content[1].type === "image" &&
         content[1].mimeType === "image/png" &&
         content[1].data === pngBase64 &&
