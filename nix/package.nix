@@ -22,6 +22,7 @@
   nodejs_24,
   gh,
   zk,
+  chromium,
   playwright-driver,
   librsvg,
   coreutils,
@@ -43,6 +44,38 @@ let
   gwscliBin = runCommand "gwscli-${gwscliVersion}" { } ''
     mkdir -p $out/bin
     install -m755 ${gwscliSrc} $out/bin/gwscli
+  '';
+
+  # playwright-cli is the npm @playwright/cli package. It is not in nixpkgs,
+  # so the release tarball is pinned by hash like gwscli above. The entry
+  # point is package.json's bin field: playwright-cli.js, a node script with
+  # a #!/usr/bin/env node shebang. That script requires
+  # playwright-core/lib/tools/cli-client/program and
+  # playwright-core/lib/coreBundle, so the tarball alone cannot run. The
+  # CLI's own package.json pins playwright-core to the version below, and
+  # that tarball carries both required files and declares no dependencies
+  # of its own. The full playwright package is not needed: neither the CLI
+  # nor skillCheck.js requires it. Both tarballs unpack into the npm
+  # layout, CLI in lib/playwright-cli with playwright-core in its
+  # node_modules, and bin/playwright-cli symlinks to the entry script.
+  # No browser is downloaded here. The service wrapper points the CLI at
+  # the nixpkgs Chromium below through PLAYWRIGHT_CLI_EXECUTABLE_PATH.
+  playwrightCliVersion = "0.1.26";
+  playwrightCoreVersion = "1.66.0-alpha-2026-12-10";
+  playwrightCliSrc = fetchurl {
+    url = "https://registry.npmjs.org/@playwright/cli/-/cli-${playwrightCliVersion}.tgz";
+    hash = "sha256-qvfcFr5Jsu3U8OrQukD53kaXD8j1gxF6Y5nguXV8wL4=";
+  };
+  playwrightCoreSrc = fetchurl {
+    url = "https://registry.npmjs.org/playwright-core/-/playwright-core-${playwrightCoreVersion}.tgz";
+    hash = "sha256-/tDU5EtjgVB9NbaCEvPeRFyLGi12TegzN8igFAThMHU=";
+  };
+  playwrightCliBin = runCommand "playwright-cli-${playwrightCliVersion}" { } ''
+    mkdir -p $out/bin $out/lib/playwright-cli/node_modules/playwright-core
+    tar -xzf ${playwrightCliSrc} -C $out/lib/playwright-cli --strip-components=1
+    tar -xzf ${playwrightCoreSrc} -C $out/lib/playwright-cli/node_modules/playwright-core --strip-components=1
+    chmod +x $out/lib/playwright-cli/playwright-cli.js
+    ln -s ../lib/playwright-cli/playwright-cli.js $out/bin/playwright-cli
   '';
 
   # The sources live at the repo root, not under tooling/, so they are copied
@@ -88,6 +121,8 @@ in
         nodejs_24
         gwscliBin
         avatarCli
+        playwrightCliBin
+        chromium
         gh
         zk
         librsvg
@@ -97,6 +132,7 @@ in
       ]
     }:$PATH
     export PLAYWRIGHT_BROWSERS_PATH=${playwright-driver.browsers}
+    export PLAYWRIGHT_CLI_EXECUTABLE_PATH=${chromium}/bin/chromium
     export CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE=${playwright-driver}/index.mjs
     export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
     umask 077
