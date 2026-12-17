@@ -14,7 +14,6 @@ import { botCliTool } from "./tools-bot-cli.ts";
 import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
 import { botsTool } from "./tools-bots.ts";
 import { routesPath } from "./discord-ipc.ts";
-import { botForSessionT3Thread } from "./bot-sessions.ts";
 import { lifeTool } from "./tools-life.ts";
 import { discordTool } from "./tools-discord.ts";
 import { runWithEnv } from "./env-scope.ts";
@@ -177,9 +176,6 @@ async function whoami(args: string[]): Promise<ToolReply> {
   } catch {
     bot = null;
   }
-  // A session thread is the same bot as its main thread. Routes holds
-  // only main, so a session thread id resolves through the session file.
-  if (bot === null) bot = botForSessionT3Thread(threadId);
   return { ok: true, text: JSON.stringify({ threadId, bot }, null, 1) };
 }
 

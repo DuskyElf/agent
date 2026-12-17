@@ -87,7 +87,6 @@ class State {
   webhooks: Map<string, Hook> = new Map();
   createdCategories = 0;
   createdText = 0;
-  createdThreads = 0;
   createdHooks = 0;
   messageIds: unknown[];
   appCommands: Rec[] = [];
@@ -345,8 +344,7 @@ function executeWebhook(
     body = parseBodyJson(raw);
   }
   const messageId = state.messageIds.length > 0 ? state.messageIds.shift() : "800";
-  const threadId = new URL(req.url ?? "", "http://stub").searchParams.get("thread_id");
-  const postLog: Rec = {
+  log("post", {
     hook: wid,
     channel: hook["channel_id"],
     content: body["content"] ?? null,
@@ -354,11 +352,7 @@ function executeWebhook(
     files: uploads,
     id: messageId ?? null,
     has_username: "username" in body,
-  };
-  // A thread post records where it landed. A plain post log line stays
-  // byte for byte what it was before threads existed.
-  if (threadId !== null) postLog["thread_id"] = threadId;
-  log("post", postLog);
+  });
   sendJson(res, { id: messageId ?? null, content: body["content"] ?? null });
 }
 
@@ -596,34 +590,6 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
     sendJson(res, channel, 201);
     return;
   }
-  if (parts[0] === "channels" && parts.length === 3 && parts[2] === "threads") {
-    const payload = parseBodyJson(raw);
-    if (!state.channels.has(parts[1] as string)) {
-      httpError(res, 404, "Unknown Channel", 10003);
-      return;
-    }
-    // Thread ids count up from 600, clear of the text channel ids above.
-    const tid = String(600 + state.createdThreads);
-    state.createdThreads += 1;
-    const thread: Rec = {
-      id: tid,
-      name: payload["name"] ?? null,
-      type: payload["type"] ?? 11,
-      parent_id: parts[1] as string,
-      auto_archive_duration: payload["auto_archive_duration"] ?? null,
-      archived: false,
-    };
-    state.channels.set(tid, thread);
-    log("create_thread", {
-      id: tid,
-      name: payload["name"] ?? null,
-      parent: parts[1],
-      kind: payload["type"] ?? null,
-      auto_archive_duration: payload["auto_archive_duration"] ?? null,
-    });
-    sendJson(res, thread, 201);
-    return;
-  }
   if (parts[0] === "channels" && parts.length === 3 && parts[2] === "webhooks") {
     const payload = parseBodyJson(raw);
     if (!state.channels.has(parts[1] as string)) {
@@ -704,14 +670,8 @@ async function handlePatch(req: http.IncomingMessage, res: http.ServerResponse):
       httpError(res, 404, "Unknown Channel", 10003);
       return;
     }
-    if ("archived" in payload) {
-      channel["archived"] = payload["archived"];
-      log("archive_thread", { id: parts[1], archived: payload["archived"] ?? null });
-    }
-    if ("name" in payload) {
-      channel["name"] = payload["name"];
-      log("rename_channel", { id: parts[1], name: payload["name"] ?? null });
-    }
+    if ("name" in payload) channel["name"] = payload["name"];
+    log("rename_channel", { id: parts[1], name: payload["name"] ?? null });
     sendJson(res, channel);
     return;
   }

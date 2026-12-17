@@ -16,7 +16,6 @@ import {
 import { oneLine, pyRepr } from "./py-text.ts";
 import { envValue } from "./env-scope.ts";
 import { routesPath } from "./discord-ipc.ts";
-import { botForSessionT3Thread } from "./bot-sessions.ts";
 import { ModelRolesError, resolveRole, ROLES, type Role } from "./model-roles.ts";
 
 /**
@@ -2276,15 +2275,9 @@ function loadDiscordRoutes(): Record<string, unknown> | null {
   }
 }
 
-/* The bot a T3 thread id belongs to as its main thread or as one of
- * its open session threads, or null. Routes keeps each bot's main
- * thread, and the session file keeps the rest. A session thread is
- * the same bot as its main thread, so it answers with that bot too. */
-export function botForThreadId(threadIdRaw: string): string | null {
-  const threadId = (threadIdRaw || "").trim();
+function notifyCallerBot(): string | null {
+  const threadId = (envValue("T3CODE_THREAD_ID") || "").trim();
   if (!threadId) return null;
-  const sessionBot = botForSessionT3Thread(threadId);
-  if (sessionBot !== null) return sessionBot;
   const bots = loadDiscordRoutes()?.bots;
   if (typeof bots !== "object" || bots === null || Array.isArray(bots)) return null;
   for (const [name, entry] of Object.entries(bots as Record<string, unknown>)) {
@@ -2293,27 +2286,6 @@ export function botForThreadId(threadIdRaw: string): string | null {
     if (typeof bound === "string" && bound.trim() === threadId) return name.trim();
   }
   return null;
-}
-
-function notifyCallerBot(): string | null {
-  return botForThreadId(envValue("T3CODE_THREAD_ID") || "");
-}
-
-/* The prefix of the bound-origin token a --notify-bot completion post
- * carries after its thread ref. tools-bots parses it back. */
-export const NOTIFY_THREAD_PREFIX = "notify-thread:";
-
-/* The thread that bound this notify, when that thread is any bot's
- * main or open session thread. The client forwards
- * T3CODE_THREAD_ID on threads calls, so the binding thread's id is
- * here at bind time. A bot binding for another bot (superbot does)
- * binds its own thread too. Any other caller (a human thread, no
- * caller at all) binds no origin, and the completion wake falls back
- * to the notified bot's main thread as it always has. */
-function notifyOriginThread(): string | null {
-  const threadId = (envValue("T3CODE_THREAD_ID") || "").trim();
-  if (!threadId) return null;
-  return botForThreadId(threadId) !== null ? threadId : null;
 }
 
 function botNotifyChannel(botRaw: string): string {
@@ -2338,26 +2310,16 @@ function botNotifyChannel(botRaw: string): string {
   throw new Usage(`notify-bot: bot ${bot} has no channel of its own`);
 }
 
-function botNotifyCommand(botRaw: string, target: string, channel: string, originThread: string | null = null): string {
+function botNotifyCommand(botRaw: string, target: string, channel: string): string {
   const bot = botRaw.trim();
   const client = shlexQuote(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "custom-tooling"));
   // The post carries the short ref, machine/short id, from the target when
   // it names a machine. A bare target takes the machine from THREAD_MACHINE,
   // which the notify daemon sets from the thread's own machine at run time.
-  // The short part comes from short(), the same rule label() uses. When the
-  // binding thread is known, its id rides along as a notify-thread token
-  // right after the ref, so the mention wake in tools-bots can send this
-  // one completion to that exact thread instead of the bot's main thread.
-  // The token's slot is fixed, ahead of the status and the snippet, so
-  // nothing in the finished text can impersonate it. The id is checked
-  // here, where the shell string is built and the other words are quoted:
-  // only word characters and colons may ride inside the double quotes.
+  // The short part comes from short(), the same rule label() uses.
   const [machine, rest] = splitThreadRef(target);
   const ref = `${machine ?? "$THREAD_MACHINE"}/${short(rest)}`;
-  const originId =
-    originThread !== null && /^[A-Za-z0-9:_-]+$/.test(originThread) ? originThread : null;
-  const origin = originId ? ` ${NOTIFY_THREAD_PREFIX}${originId}` : "";
-  const text = `"@${bot} ${ref}${origin} $THREAD_STATUS $(head -c 160 | tr '\\n' ' ')"`;
+  const text = `"@${bot} ${ref} $THREAD_STATUS $(head -c 160 | tr '\\n' ' ')"`;
   const post = `${client} bot-cli ${bot} ${channel} send ${text}`;
   const fail = `${client} threads send ${shlexQuote(target)} ${shlexQuote(`notify post failed for ${bot}, see the service log`)}`;
   return `${post} || ${fail}`;
@@ -2431,7 +2393,7 @@ async function commandNotify(
   if (notifyBot !== undefined) {
     if (command.length > 0) throw new Usage("notify-me --notify-bot takes no command");
     const channel = botNotifyChannel(notifyBot);
-    const registration = await notifyRegister(id, botNotifyCommand(notifyBot, id, channel, notifyOriginThread()));
+    const registration = await notifyRegister(id, botNotifyCommand(notifyBot, id, channel));
     sink.out.push(`registered completion notification ${registration.slice(0, SHORT)} for ${id}`);
     return EXIT_OK;
   }
@@ -3056,7 +3018,7 @@ async function commandStart(
     if (!values.json) sink.out.push(startedLine(machineRoute.name, started));
     if (notifyCommand || notifyBot) {
       const target = `${machineRoute.name}/${String(started.threadId)}`;
-      const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!, notifyOriginThread());
+      const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!);
       notifyError = await registerRequested(command, target);
     }
   };
@@ -3163,7 +3125,7 @@ async function commandSend(
       if (!values.json) sink.out.push(`sent ${label(machine, String(thread.threadId))}`);
       if (notifyCommand || notifyBot) {
         const target = `${machine}/${String(thread.threadId)}`;
-        const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!, notifyOriginThread());
+        const command = notifyCommand ?? botNotifyCommand(notifyBot!, target, notifyChannel!);
         notifyError = await registerRequested(command, target);
       }
       let warning: Failure | null = null;
@@ -3962,30 +3924,6 @@ export async function sendText(threadId: string, message: string, fresh: boolean
       return sent;
     },
     cache,
-  );
-  return settled.value;
-}
-
-/** Interrupt one thread's active run. The stop verb's own call. */
-export async function interruptThread(threadId: string): Promise<unknown> {
-  const settled = await onAgent(
-    threadId,
-    "stop",
-    async (entry, env, _machine, thread) =>
-      callOn(entry, "t3_thread_interrupt", { threadId: thread.threadId, stop: true }, env),
-    {},
-  );
-  return settled.value;
-}
-
-/** Settle one thread. The settle verb's own call. */
-export async function settleThread(threadId: string): Promise<unknown> {
-  const settled = await onAgent(
-    threadId,
-    "settle",
-    async (entry, env, _machine, thread) =>
-      callOn(entry, "t3_thread_organize", { threadId: thread.threadId, action: "settle" }, env),
-    {},
   );
   return settled.value;
 }

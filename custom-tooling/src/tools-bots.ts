@@ -30,19 +30,7 @@ import { exchange, routesPath, ServiceDown } from "./discord-ipc.ts";
 import { botStateFileForWrite, defaultBotStateFile, notesDirFor, resolveBotStateFile } from "./bot-state.ts";
 import { asRecord, keysOf, topLevelSlice } from "./json-order.ts";
 import { oneLine, osErrorText, pyJsonDumps, pyRepr } from "./py-text.ts";
-import { botForThreadId, interruptThread, NOTIFY_THREAD_PREFIX, retitleThread, sendText, settleThread, startThread } from "./tools-threads.ts";
-import {
-  buildSessionWakeLine,
-  cleanSessionTitle,
-  loadBotSessions,
-  openSessionByBotTitle,
-  openSessionsForBot,
-  putBotSession,
-  saveBotSessions,
-  sessionBlockLines,
-  sessionTitleKey,
-  type BotSessionRecord,
-} from "./bot-sessions.ts";
+import { retitleThread, sendText, startThread } from "./tools-threads.ts";
 import type { RoutesCache } from "./tools-threads.ts";
 
 const IDLE_DEFAULT_SECONDS = 600;
@@ -314,53 +302,6 @@ function seedBotFile(name: string): void {
   fs.renameSync(tmp, target);
 }
 
-/** Rewrite only the Sessions block in a bot's state file, from the session
- * records. The block holds one line per open session and is absent when
- * none stand open. The bots-handles comment and every other section stay
- * as they stand. */
-function writeSessionsBlock(name: string): void {
-  const target = stateTarget(name);
-  fs.mkdirSync(path.dirname(target) || ".", { recursive: true, mode: 0o700 });
-  let text: string;
-  try {
-    text = fs.readFileSync(target, "utf-8");
-  } catch {
-    text = `# ${name}\nNext: fill in your next step.\n`;
-  }
-  const block = sessionBlockLines(name);
-  const lines = text.split("\n");
-  const headingAt = lines.findIndex((line) => line.trim() === "## Sessions");
-  const isEnd = (line: string): boolean =>
-    /^##\s/.test(line) || line.trim().startsWith("<!-- bots-handles:");
-  if (headingAt >= 0) {
-    let endAt = lines.length;
-    for (let at = headingAt + 1; at < lines.length; at += 1) {
-      if (isEnd(lines[at]!)) {
-        endAt = at;
-        break;
-      }
-    }
-    const replacement = block.length > 0 ? [...block, ""] : [];
-    lines.splice(headingAt, endAt - headingAt, ...replacement);
-  } else if (block.length > 0) {
-    const commentAt = lines.findIndex((line) => line.trim().startsWith("<!-- bots-handles:"));
-    const insertAt = commentAt >= 0 ? commentAt : lines.length;
-    // A trailing empty split entry is the file's last newline, not a line
-    // to keep blank space in front of the heading.
-    let at = insertAt;
-    while (at > 0 && lines[at - 1]!.trim() === "") at -= 1;
-    const head = [...lines.slice(0, at), "", ...block, ""];
-    const tail = lines.slice(insertAt).filter((line, index, all) => !(index === all.length - 1 && line === ""));
-    lines.length = 0;
-    lines.push(...head, ...tail);
-  }
-  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
-  const out = lines.join("\n") + "\n";
-  const tmp = target + ".tmp";
-  fs.writeFileSync(tmp, out, "utf-8");
-  fs.renameSync(tmp, target);
-}
-
 /** Move a bot state file, rewriting its `# OLD` heading when it has one. */
 function moveBotFile(old: string, next: string): void {
   const notesDir = notesDirFor();
@@ -525,22 +466,6 @@ const backend = {
       avatar_b64: avatarB64FromBytes(avatar),
     });
     return cid;
-  },
-
-  async createThread(parentChannel: unknown, title: string): Promise<string> {
-    const cid = needChannelId(parentChannel);
-    const wanted = cleanSessionTitle(title);
-    if (!wanted) throw new Error("discord: thread name is empty");
-    const made = await provision({
-      op: "provision.create_thread",
-      channel: cid,
-      name: wanted,
-    });
-    return channelIdOf(made, "discord: the thread answer was malformed");
-  },
-
-  async archiveThread(threadId: unknown): Promise<void> {
-    await provision({ op: "provision.archive_thread", channel: needChannelId(threadId) });
   },
 
   async createGroup(name: string): Promise<string> {
@@ -738,7 +663,7 @@ export function stampAt(when: Date): string {
   return `${day} ${month} ${hour}:${minute}`;
 }
 
-export function forwardLine(label: string, text: string, author: string, replyText: string | null): string {
+function forwardLine(label: string, text: string, author: string, replyText: string | null): string {
   const stamp = stampAt(new Date());
   let head = `${FORWARD_SOURCE} #${label}@${oneLine(author) || "unknown"} at ${stamp}`;
   if (replyText !== null) {
@@ -1302,145 +1227,6 @@ export async function sendToBotThread(name: string, line: string): Promise<unkno
   return await sendText(threadId, line, false, {}, "bot");
 }
 
-/** Send one line to a session thread by its T3 thread id. The session
- * twin of sendToBotThread, which resolves a bot name to its main thread. */
-export async function sendToBotSessionThread(t3ThreadId: string, line: string): Promise<unknown> {
-  if (!t3ThreadId.trim()) throw new Error("bots: cannot send to a session thread: missing thread");
-  return await sendText(t3ThreadId, line, false, {}, "bot");
-}
-
-/**
- * Open a session for one bot under its own channel: one Discord thread,
- * one T3 thread, one open record, one new line in the state file's
- * Sessions block, one wake line in the new thread, and one ack line in
- * the Discord thread. An open session with the same title key already
- * standing returns it with created false, and nothing else is made. A
- * failure after the Discord thread stands archives it again and saves no
- * open record.
- */
-export async function createBotSession(
-  bot: string,
-  parentChannelId: string,
-  title: string,
-): Promise<{ record: BotSessionRecord; created: boolean }> {
-  const wanted = cleanSessionTitle(title);
-  if (!wanted) throw new Error("bots: a session needs a title");
-  const existing = openSessionByBotTitle(bot, wanted);
-  if (existing !== null) return { record: existing, created: false };
-  const routes = loadRoutes();
-  const config = routes.bots.get(bot);
-  if (config === undefined) throw new Error(`bots: cannot open a session for ${pyRepr(bot)}: unknown bot`);
-  const discordThreadId = await backend.createThread(parentChannelId, wanted);
-  let record: BotSessionRecord;
-  try {
-    const t3ThreadId = await startThread(config.project, `${bot}: ${wanted}`, null, "bot");
-    record = {
-      bot,
-      title: wanted,
-      title_key: sessionTitleKey(wanted),
-      parent_channel_id: String(parentChannelId).trim(),
-      discord_thread_id: discordThreadId,
-      t3_thread_id: t3ThreadId,
-      state: "open",
-      created_at: new Date().toISOString(),
-      ended_at: null,
-    };
-    putBotSession(record);
-  } catch (error) {
-    try {
-      await backend.archiveThread(discordThreadId);
-    } catch {
-      // Nothing more to undo. The refusal is the story.
-    }
-    throw error;
-  }
-  try {
-    writeSessionsBlock(bot);
-  } catch {
-    // The block is a mirror of the record file. The next create or end
-    // rewrites it from the records, so a failed rewrite loses no routing.
-  }
-  try {
-    await sendText(record.t3_thread_id, buildSessionWakeLine(record, openSessionsForBot(bot)), false, {}, "bot");
-  } catch (error) {
-    // A session that never woke does not stand open. Ending it archives
-    // the Discord thread and settles the T3 thread, best effort, and the
-    // wake refusal is the story the caller logs.
-    try {
-      await endBotSession(record.discord_thread_id);
-    } catch {
-      // The record ends first inside endBotSession either way.
-    }
-    throw error;
-  }
-  try {
-    await provision({
-      op: "send",
-      text: `Session ${wanted} open.`,
-      files: [],
-      channel: record.discord_thread_id,
-      bot,
-    });
-  } catch {
-    // The session stands open without its ack line.
-  }
-  return { record, created: true };
-}
-
-/**
- * End the open session on one Discord thread. The record ends first, so
- * later messages there wake nobody. Then the Discord thread archives,
- * the T3 thread interrupts and settles, and the Sessions block loses its
- * line. Nothing posts after the archive. An unknown or already ended
- * thread ends nothing and answers false. When a step refuses, the later
- * steps still run and the first refusal rides back to the caller.
- */
-export async function endBotSession(discordThreadId: string): Promise<boolean> {
-  const sessions = loadBotSessions();
-  const record = sessions.get(String(discordThreadId || "").trim());
-  if (record === undefined || record.state !== "open") return false;
-  record.state = "ended";
-  record.ended_at = new Date().toISOString();
-  sessions.set(record.discord_thread_id, record);
-  saveBotSessions(sessions);
-  // Every step runs even when an earlier one refuses, so a failed archive
-  // does not leave the T3 thread live. The first refusal rides back to
-  // the caller, who logs it, after the block rewrite.
-  let failure: unknown = null;
-  const step = async (work: () => Promise<unknown>): Promise<void> => {
-    try {
-      await work();
-    } catch (error) {
-      if (failure === null) failure = error;
-    }
-  };
-  await step(() => backend.archiveThread(record.discord_thread_id));
-  await step(() => interruptThread(record.t3_thread_id));
-  await step(() => settleThread(record.t3_thread_id));
-  try {
-    writeSessionsBlock(record.bot);
-  } catch (error) {
-    if (failure === null) failure = error;
-  }
-  if (failure !== null) throw failure;
-  return true;
-}
-
-/* The bound origin thread a --notify-bot completion post names, or
- * null. Only one token slot counts: the third word, right after the
- * mention and the thread ref, where botNotifyCommand puts it. A post
- * in an older shape, or a snippet that contains the same words, names
- * no origin here. */
-function notifyThreadToken(text: string): string | null {
-  const tokens = text.split(/\s+/).filter(Boolean);
-  if (tokens.length < 3) return null;
-  if (!/^[A-Za-z][A-Za-z0-9-]*\/[A-Za-z0-9:_-]+$/.test(tokens[1]!)) return null;
-  const token = tokens[2]!;
-  if (!token.startsWith(NOTIFY_THREAD_PREFIX)) return null;
-  const id = token.slice(NOTIFY_THREAD_PREFIX.length).trim();
-  return id || null;
-}
-
 async function commandNotify(args: Args, stdin: string | undefined): Promise<Answer> {
   const cid = typeof args.channel === "string" ? args.channel.trim() : "";
   const mention = typeof args.mention === "string" ? args.mention.trim() : "";
@@ -1453,7 +1239,6 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const routes = loadRoutes();
   let label: string;
   let members: string[];
-  let mentionThreadId: string | null = null;
   if (cid) {
     const found = channelEntry(routes.channels, cid);
     if (found === null) return fail(`bots: unknown channel ${pyRepr(cid)}`);
@@ -1469,17 +1254,6 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
     members = [mention];
     const found = channelEntry(routes.channels, origin);
     label = found === null ? mention : channelName(found[0], found[1]);
-    // A completion post that names its bound origin wakes that exact
-    // thread, main or open session of any bot, instead of the
-    // mentioned bot's main thread. The id counts only when it still
-    // belongs to a bot's main or open session thread, so a stale,
-    // ended or foreign token falls back to the main thread below. The
-    // fan-out sends once to the chosen thread, so the post wakes one
-    // thread and never two.
-    const originThread = notifyThreadToken(text);
-    if (originThread !== null && botForThreadId(originThread) !== null) {
-      mentionThreadId = originThread;
-    }
   }
   const line = forwardLine(label, text, author, replyText);
   const err: string[] = [];
@@ -1490,7 +1264,7 @@ async function commandNotify(args: Args, stdin: string | undefined): Promise<Ans
   const threadCache: RoutesCache = {};
   for (const member of members) {
     const config = routes.bots.get(member);
-    const threadId = mentionThreadId ?? config?.thread_id;
+    const threadId = config?.thread_id;
     if (threadId === undefined) {
       err.push(`bots: cannot notify ${pyRepr(member)}: missing thread`);
       continue;

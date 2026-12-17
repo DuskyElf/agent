@@ -444,30 +444,6 @@ bots_ts notify --mention alpha
 SQ_LINE=$(grep 'second wake while queued' "$BLOG_T" | grep 'AAA11111' | head -1)
 [ "$CODE" -eq 0 ] && [ -n "$SQ_LINE" ] && [[ "$SQ_LINE" != *"freshContext"* ]] && grep -qF 't3_thread_configure' "$BLOG_T" && pass "bots notify to a queued stale thread sends no fresh context" || fail "bots notify to a queued stale thread" "code=$CODE out=[$OUT] err=[$ERR] line=[$SQ_LINE]"
 
-# A completion post naming its bound origin wakes that exact thread,
-# once, and not main. alpha's open session in this world is the stub
-# thread AAA11111, which is not alpha's main BOT00001. The token slot
-# is fixed after the ref, so a token naming another bot's thread wakes
-# that thread (the bot that bound the job), and the same words inside
-# a snippet name no origin at all and wake main.
-bots_reset happy ok
-printf '%s' '{"700":{"bot":"alpha","title":"alpha work","title_key":"alpha work","parent_channel_id":"500","discord_thread_id":"700","t3_thread_id":"mcp:thread:home:AAA11111","state":"open","created_at":"2026-12-10T00:00:00Z","ended_at":null}}' >"$BDISC/bot-sessions.json"
-STDIN="@alpha homelab/AAA11111 notify-thread:mcp:thread:home:AAA11111 completed probe done
-"
-bots_ts notify --mention alpha
-NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
-[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "1" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:AAA11111"' "$BLOG_T" && ! grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify completion post wakes its bound session thread once" || fail "bots notify completion post wakes its bound session thread once" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
-STDIN="@alpha homelab/AAA11111 notify-thread:mcp:thread:home:BOT00002 completed probe done
-"
-bots_ts notify --mention alpha
-NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
-[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "2" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00002"' "$BLOG_T" && ! grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify completion post wakes the other bot thread that bound it" || fail "bots notify completion post wakes the other bot thread that bound it" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
-STDIN="@alpha homelab/AAA11111 completed notify-thread:mcp:thread:home:AAA11111 probe done
-"
-bots_ts notify --mention alpha
-NT_SENDS=$(grep -c '"tool": "t3_thread_send"' "$BLOG_T" || true)
-[ "$CODE" -eq 0 ] && [ "$NT_SENDS" = "3" ] && grep -qF '"tool": "t3_thread_send", "arguments": {"threadId": "mcp:thread:home:BOT00001"' "$BLOG_T" && pass "bots notify token words inside a snippet wake main" || fail "bots notify token words inside a snippet wake main" "code=$CODE sends=$NT_SENDS err=[$ERR] log: $(cat "$BLOG_T")"
-
 export DISCORD_REPLY_TO="999"
 export DISCORD_REPLY_TEXT="the quoted line"
 restart_service
@@ -582,48 +558,6 @@ export BOTS_DIR="$BBOTS"
 export DISCORD_STATE="$BDISC"
 restart_service
 wait_for_sock || fail "bots-service-return" "no socket after restart"
-
-# Bot sessions: one create and one end through the library, against the
-# stub discord service and the stub threads endpoint. The session record
-# is the routing truth, the state file block is its mirror, and neither
-# routes.json nor the bots-handles comment moves.
-bots_reset happy ok
-SES_ROUTES_BEFORE=$(sha256sum "$BDISC/routes.json" | cut -d' ' -f1)
-cat >"$BD/session-probe.mjs" <<PROBE
-import { createBotSession, endBotSession } from "$AGENT/custom-tooling/src/tools-bots.ts";
-const mode = process.argv[2];
-if (mode === "create") {
-  const opened = await createBotSession("alpha", "500", "alpha work");
-  process.stdout.write(JSON.stringify({ created: opened.created, discord: opened.record.discord_thread_id, t3: opened.record.t3_thread_id }));
-} else {
-  const ended = await endBotSession(process.argv[3]);
-  process.stdout.write(JSON.stringify({ ended }));
-}
-PROBE
-SES_CREATED=$(node "$BD/session-probe.mjs" create 2>"$BERR")
-SES_CODE=$?
-SES_DISCORD=$(printf '%s' "$SES_CREATED" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("discord", ""))' 2>/dev/null || true)
-SES_T3=$(printf '%s' "$SES_CREATED" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("t3", ""))' 2>/dev/null || true)
-SES_WHOAMI=$("$CLI" whoami "$SES_T3" 2>/dev/null || true)
-SES_BLOCK_OK=0
-[ -n "$SES_DISCORD" ] && grep -qF -- "- alpha work (open, discord thread $SES_DISCORD)" "$BBOTS/personal/alpha/state.md" && SES_BLOCK_OK=1
-SES_ENDED=$(node "$BD/session-probe.mjs" end "$SES_DISCORD" 2>>"$BERR" || true)
-if [ "$SES_CODE" -eq 0 ] && [ "$SES_BLOCK_OK" = "1" ] &&
-  printf '%s' "$SES_CREATED" | grep -qF '"created":true' &&
-  printf '%s' "$SES_WHOAMI" | grep -qF '"bot": "alpha"' &&
-  printf '%s' "$SES_ENDED" | grep -qF '"ended":true' &&
-  ! grep -qF "alpha work (open" "$BBOTS/personal/alpha/state.md" &&
-  ! grep -qF "## Sessions" "$BBOTS/personal/alpha/state.md" &&
-  grep -qxF '<!-- bots-handles: {"channel": "alpha", "thread_id": "mcp:thread:home:BOT00001"} -->' "$BBOTS/personal/alpha/state.md" &&
-  [ "$(sha256sum "$BDISC/routes.json" | cut -d' ' -f1)" = "$SES_ROUTES_BEFORE" ] &&
-  grep -qF '"op": "provision.create_thread"' "$BLOG_D" &&
-  grep -qF '"op": "provision.archive_thread"' "$BLOG_D" &&
-  grep -qF '"tool": "t3_thread_interrupt"' "$BLOG_T" &&
-  grep -qF '"action": "settle"' "$BLOG_T"; then
-  pass "bots session whoami answers the bot and the Sessions block gains and loses its line"
-else
-  fail "bots session block and whoami" "code=$SES_CODE created=[$SES_CREATED] whoami=[$SES_WHOAMI] ended=[$SES_ENDED] err=$(cat "$BERR") state=$(cat "$BBOTS/personal/alpha/state.md" 2>/dev/null)"
-fi
 
 # A dead discord service names the unit, on create as on every other verb.
 bots_stubs_stop
