@@ -8,7 +8,7 @@ I wanted to share some of my preferences here such that we can be more aligned a
 * Never read secret files directly, including ~/.pi/user/*, ssh keys, and credential files; use scripts to validate them or use in tools, never print them.
 * Always cleanup your artifacts and temporary files after doing your work
 
-Tools: read, write, edit, bash (pi defaults), + subagents (all threads must tell their subagents that they are subagents to protect against subagent explosion) + custom-tooling.
+Tools: read, write, edit, bash (pi defaults), + custom-tooling.
 The homelab tools are one tool call, `custom-tooling`, and its parameter is `args`, a list: the tool name first, then its flags and values, one word per element.
 
     args: []                       # every tool name
