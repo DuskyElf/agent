@@ -42,7 +42,14 @@ function servicePath(): string {
   }
 }
 
-function sendOnce(requestJson: string, timeoutMs: number): Promise<{ ok: boolean; text?: string; error?: string }> {
+interface ServiceReply {
+  ok: boolean;
+  text?: string;
+  error?: string;
+  image?: unknown;
+}
+
+function sendOnce(requestJson: string, timeoutMs: number): Promise<ServiceReply> {
   return new Promise((resolve, reject) => {
     const sock = net.createConnection(socketPath());
     const timer = setTimeout(() => {
@@ -101,6 +108,31 @@ function exists(file: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** The image block for a service reply, or null when the reply carries
+ * no usable image. A reply image counts only with a non-empty base64
+ * string and an image mime type. Anything else falls back to text, so a
+ * malformed field never loses the answer or throws. */
+function replyImageBlock(reply: ServiceReply): { type: "image"; data: string; mimeType: string } | null {
+  const image = reply.image;
+  if (!image || typeof image !== "object") return null;
+  const candidate = image as { data?: unknown; mimeType?: unknown };
+  if (typeof candidate.data !== "string" || candidate.data.length === 0) return null;
+  if (typeof candidate.mimeType !== "string" || !/^image\//.test(candidate.mimeType)) return null;
+  return { type: "image", data: candidate.data, mimeType: candidate.mimeType };
+}
+
+/** The tool result content for one service reply: its text, then its
+ * image block when it carries one. The see tool uses this to put the
+ * exported png pixels in front of the model in the same call. */
+function replyContent(reply: ServiceReply): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
+  const blocks: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [
+    { type: "text", text: reply.text || reply.error || "the service refused the call" },
+  ];
+  const image = replyImageBlock(reply);
+  if (image) blocks.push(image);
+  return blocks;
 }
 
 /** The live unit's state word, or empty when systemctl cannot answer. */
@@ -240,16 +272,12 @@ export default function customTooling(pi: ExtensionAPI) {
       const requestJson = JSON.stringify(request);
       try {
         const reply = await sendOnce(requestJson, 60000);
-        return {
-          content: [{ type: "text", text: reply.text || reply.error || "the service refused the call" }],
-        };
+        return { content: replyContent(reply) };
       } catch (firstError) {
         try {
           await startServiceOnce();
           const reply = await sendOnce(requestJson, 60000);
-          return {
-            content: [{ type: "text", text: reply.text || reply.error || "the service refused the call" }],
-          };
+          return { content: replyContent(reply) };
         } catch (secondError) {
           const detail =
             secondError instanceof Error ? secondError.message : String(secondError ?? firstError);

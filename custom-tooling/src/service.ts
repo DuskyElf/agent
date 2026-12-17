@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { zkTool } from "./tools-zk.ts";
 import { openpencilTool } from "./tools-openpencil.ts";
+import { seeTool } from "./tools-see.ts";
 import { searchTool } from "./tools-search.ts";
 import { botCliTool } from "./tools-bot-cli.ts";
 import { machineFinalMessage, machineSnapshots, threadsTool } from "./tools-threads.ts";
@@ -33,6 +34,11 @@ export interface ToolReply {
   error?: string;
   /** What the tool exits with. 0 when omitted and ok is true. */
   exitCode?: number;
+  /** An image payload for the caller, base64 data with its mime type.
+   * The Pi extension turns this into an image content block beside the
+   * text, so the model sees the pixels in the same call. The see tool
+   * sets it on success. Refusals carry no image. */
+  image?: { data: string; mimeType: string };
 }
 
 export interface ToolContext {
@@ -149,7 +155,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, openpencilTool, searchTool, botCliTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
+const TOOLS: ToolDef[] = [zkTool, openpencilTool, seeTool, searchTool, botCliTool, threadsTool, botsTool, discordTool, notifyServiceTool, lifeTool, fetchTool, telegramTool, webhookTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);
@@ -222,6 +228,9 @@ export async function dispatchArgv(
         // A warning line travels beside stdout, the way read warnings do.
         ...(reply.error === undefined ? {} : { error: reply.error }),
         exitCode: reply.exitCode ?? 0,
+        // An image payload travels beside the text, for the extension to
+        // show the caller. Dropping it here would leave only the text.
+        ...(reply.image === undefined ? {} : { image: reply.image }),
       };
     }
     return { ok: false, text: reply.text, error: reply.error, exitCode: reply.exitCode ?? 1 };
