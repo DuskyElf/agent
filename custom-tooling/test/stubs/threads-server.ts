@@ -35,6 +35,10 @@
  *   wait-timeout t3_thread_wait reports a run that is still going
  *   pending      thread lists carry pendingBackgroundTasks on three threads
  *   queued-stale AAA11111 lists as queued with its old updatedAt
+ *   bot-model-current the two seeded bot threads list with the off-peak bot
+ *                model, so a bot wake finds the role model already applied
+ *   configure-fail t3_thread_configure answers a tool error
+ *   configure-hang t3_thread_configure holds its answer for 12 seconds
  *
  * Every tools/call is appended to LOG_FILE, one JSON object per line, when a
  * third argument names one; the bots checks diff two runs of that log.
@@ -613,6 +617,10 @@ function routed(
   }
 
   if (name === "t3_thread_configure") {
+    if (flags().has("configure-fail")) {
+      toolError(res, ident, "configure_failed", "the stub refused the configure");
+      return;
+    }
     if (current === "send-fail") {
       toolError(res, ident, "send_failed", "the stub refused the write");
       return;
@@ -726,6 +734,17 @@ function routed(
 
   if (name === "t3_thread_list") {
     let threads = (world.threads[machine] ?? []).map((thread) => ({ ...thread }));
+    if (flags().has("bot-model-current")) {
+      for (const thread of threads) {
+        if (
+          thread["threadId"] === "mcp:thread:home:BOT00001" ||
+          thread["threadId"] === "mcp:thread:home:BOT00002"
+        ) {
+          thread["providerInstanceId"] = "pi";
+          thread["model"] = "opencode-go/bot-offpeak";
+        }
+      }
+    }
     if (arguments_["settled"] === false) {
       threads = threads.filter((thread) => !thread["settled"]);
     }
@@ -925,6 +944,9 @@ async function handlePost(req: http.IncomingMessage, res: http.ServerResponse): 
   world.last.set(name, { machine, arguments: arguments_ });
   record(name, arguments_);
 
+  if (name === "t3_thread_configure" && flags().has("configure-hang")) {
+    await new Promise((resolve) => setTimeout(resolve, 12_000));
+  }
   routed(res, ident, name, arguments_, machine, current);
 }
 

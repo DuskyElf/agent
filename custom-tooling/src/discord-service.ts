@@ -2734,6 +2734,7 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
         },
         onMessage: (message: DiscordMessage) => {
           void (async () => {
+            const startedAt = Date.now();
             const snapshot: MessageSnapshot = {
               id: message.id,
               content: message.content,
@@ -2747,6 +2748,7 @@ export async function startDiscordService(): Promise<DiscordComponent | null> {
                   : ""),
               attachments: message.attachments.map((att) => ({ filename: att.filename })),
             };
+            log(`${LOG_PREFIX}: snapshot built ${Date.now() - startedAt}ms channel=${message.channelId} id=${message.id}`);
             await runFor(snapshot, message.channelId, userInt);
           })().catch((error) => {
             log(`${LOG_PREFIX}: ${oneLine(detailOf(error))}`.slice(0, 200));
