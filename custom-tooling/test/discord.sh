@@ -451,7 +451,18 @@ world = {
     },
     "message_ids": ["800", "801", "802"],
     "app_commands": [{"id": "5000", "application_id": "900", "name": "context",
-                     "description": "Show the bound bot's current context usage", "type": 1}],
+                     "description": "Show the bound bot's current context usage", "type": 2},
+                     {"id": "5001", "application_id": "900", "name": "other",
+                     "description": "Keep me", "type": 1}],
+    "guild_app_commands": {
+        "9": [{"id": "5100", "application_id": "900", "guild_id": "9", "name": "context",
+               "description": "Show the bound bot's current context usage", "type": 1},
+              {"id": "5101", "application_id": "900", "guild_id": "9", "name": "other",
+               "description": "Keep me", "type": 1}],
+        "77": [{"id": "5200", "application_id": "900", "guild_id": "77", "name": "context",
+                "description": "Show the bound bot's current context usage", "type": 3}],
+    },
+    "bot_guilds": [{"id": "9", "name": "Stub Guild"}, {"id": "77", "name": "Other Guild"}],
     "messages": {
         "100": [
             {"id": "5", "content": "hello there", "timestamp": "2026-12-07T00:00:00+00:00",
@@ -774,18 +785,23 @@ json.dump(routes_data, open(path, "w", encoding="utf-8"))
 PYEOF
 CTX_MARKER_BEFORE=$(wc -l <"$MARKER")
 for _ in $(seq 1 120); do
-  grep -q '"ev": "delete_app_command"' "$STUBLOG" 2>/dev/null && break
+  [ "$(grep -c '"ev": "delete_guild_app_command"' "$STUBLOG" 2>/dev/null)" -ge 2 ] && grep -q '"ev": "delete_app_command"' "$STUBLOG" 2>/dev/null && break
   sleep 0.1
 done
 sleep 0.3
 if [ "$(grep -c '"ev": "delete_app_command"' "$STUBLOG")" -eq 1 ] &&
+  [ "$(grep -c '"ev": "delete_guild_app_command"' "$STUBLOG")" -eq 2 ] &&
   [ "$(grep -c 'create_app_command' "$STUBLOG")" -eq 0 ] &&
   [ "$(grep -c 'update_app_command' "$STUBLOG")" -eq 0 ] &&
-  grep -q "deleted the /context command" "$DS/svc.log" &&
-  ! grep -q "/context deletion failed" "$DS/svc.log"; then
-  dok "startup deletes the global /context command and creates none"
+  grep -q "deleted the /context command$" "$DS/svc.log" &&
+  grep -q "deleted the /context command in guild 9" "$DS/svc.log" &&
+  grep -q "deleted the /context command in guild 77" "$DS/svc.log" &&
+  ! grep -q "/context deletion failed" "$DS/svc.log" &&
+  ! grep -q "/context command list failed" "$DS/svc.log" &&
+  ! grep -q "/context guild list failed" "$DS/svc.log"; then
+  dok "startup deletes the global and guild /context commands and creates none"
 else
-  dfail "context startup deletion" "deletes=$(grep -c 'delete_app_command' "$STUBLOG" 2>/dev/null) creates=$(grep -c 'create_app_command' "$STUBLOG" 2>/dev/null) svc=$(grep '/context' "$DS/svc.log" 2>/dev/null | head -3)"
+  dfail "context startup deletion" "deletes=$(grep -c 'delete_app_command' "$STUBLOG" 2>/dev/null) guild_deletes=$(grep -c 'delete_guild_app_command' "$STUBLOG" 2>/dev/null) creates=$(grep -c 'create_app_command' "$STUBLOG" 2>/dev/null) svc=$(grep '/context' "$DS/svc.log" 2>/dev/null | head -5)"
 fi
 ctx_user() {
   python3 "$DS/post.py" "$DPORT" /stub/dispatch "{\"t\": \"MESSAGE_CREATE\", \"d\": {\"id\": \"$1\", \"channel_id\": \"$2\", \"content\": \"/context\", \"author\": {\"id\": \"111\", \"username\": \"duskyelf\", \"bot\": false}, \"attachments\": [], \"timestamp\": \"2026-12-07T00:00:00+00:00\"}}"
@@ -1067,13 +1083,15 @@ w_restart() {
 w_restart
 grep -q "listens to guilds" "$DS/svc-webhook.log" && dok "webhook service restarts with the threads stub" || dfail "webhook service restart" "$(head -5 "$DS/svc-webhook.log")"
 sleep 1
-if [ "$(grep -c 'delete_app_command' "$STUBLOG")" -eq 1 ] &&
+if [ "$(grep -c '"ev": "delete_app_command"' "$STUBLOG")" -eq 1 ] &&
+  [ "$(grep -c '"ev": "delete_guild_app_command"' "$STUBLOG")" -eq 2 ] &&
   [ "$(grep -c 'create_app_command' "$STUBLOG")" -eq 0 ] &&
   ! grep -q "deleted the /context command" "$DS/svc-webhook.log" &&
-  ! grep -q "/context deletion failed" "$DS/svc-webhook.log"; then
-  dok "a restart with no global /context command deletes nothing and logs no error"
+  ! grep -q "/context deletion failed" "$DS/svc-webhook.log" &&
+  ! grep -q "/context command list failed" "$DS/svc-webhook.log"; then
+  dok "a restart with no /context command anywhere deletes nothing and logs no error"
 else
-  dfail "context restart no-op" "deletes=$(grep -c 'delete_app_command' "$STUBLOG") creates=$(grep -c 'create_app_command' "$STUBLOG") svc=$(grep '/context' "$DS/svc-webhook.log" 2>/dev/null | head -3)"
+  dfail "context restart no-op" "deletes=$(grep -c 'delete_app_command' "$STUBLOG") guild_deletes=$(grep -c 'delete_guild_app_command' "$STUBLOG") creates=$(grep -c 'create_app_command' "$STUBLOG") svc=$(grep '/context' "$DS/svc-webhook.log" 2>/dev/null | head -3)"
 fi
 
 OUTBOUND_BEFORE=$(sha256sum "$STATE/webhooks.json" | cut -d' ' -f1)
@@ -1091,6 +1109,60 @@ dcheck "inbound registry holds the endpoint beside webhooks.json" "registry" "$D
 grep -q '"ev": "create_channel", "id": "402", "name": "evt-test"' "$STUBLOG" && grep -q '"ev": "create_webhook", "id": "701", "channel": "402", "name": "evt-test"' "$STUBLOG" && dok "endpoint create makes the channel and webhook in the stub" || dfail "endpoint create stub" "$(grep -E 'create_channel|create_webhook' "$STUBLOG" | tail -3)"
 
 : >"$MARKER"
+
+# --- /refresh: text command queues one fresh refresh and posts its answer --
+# The bound bot for channel 100 is bots, on the threads stub thread. A
+# user /refresh must send exactly one fresh send, post its answer line,
+# and run no channel command, so the marker stays empty.
+R_MARKER_BEFORE=$(wc -l <"$MARKER")
+R_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "610", "channel_id": "100", "content": "/refresh", "author": {"id": "111", "username": "duskyelf", "bot": false}, "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+for _ in $(seq 1 120); do [ "$(w_wakes)" -gt "$R_BEFORE" ] && break; sleep 0.1; done
+ctx_wait_post 100 "bots: refresh queued." ""
+R_LAST_MSG=$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; a=lines[-1]['arguments'] if lines else {}; print(a.get('message','') + '|' + str(a.get('freshContext', False)))" "$WLOG")
+if python3 "$CHECK" post-content "$STUBLOG" 100 "bots: refresh queued." "" >/dev/null 2>&1 && [ "$(w_wakes)" -eq "$((R_BEFORE + 1))" ] && [ "$R_LAST_MSG" = "Manual refresh.|True" ] &&
+  grep -q "msg=610 ran=refresh" "$DS/svc-webhook.log" && [ "$(wc -l <"$MARKER")" -eq "$R_MARKER_BEFORE" ]; then
+  dok "a text /refresh queues one fresh refresh for the bound bot and posts its answer"
+else
+  dfail "/refresh bound bot" "wakes=$(w_wakes) before=$R_BEFORE last=[$R_LAST_MSG] svc=$(grep 'msg=610' "$DS/svc-webhook.log" 2>/dev/null | tail -1) marker=$(wc -l <"$MARKER")"
+fi
+R_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "611", "channel_id": "100", "content": "/refresh because reasons", "author": {"id": "111", "username": "duskyelf", "bot": false}, "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+for _ in $(seq 1 120); do [ "$(w_wakes)" -gt "$R_BEFORE" ] && break; sleep 0.1; done
+R_LAST_MSG=$(python3 -c "import json,sys; lines=[json.loads(l) for l in open(sys.argv[1]) if 't3_thread_send' in l]; print(lines[-1]['arguments'].get('message','') if lines else '')" "$WLOG")
+if [ "$(w_wakes)" -eq "$((R_BEFORE + 1))" ] && [ "$R_LAST_MSG" = "because reasons" ]; then
+  dok "a text /refresh with trailing text sends that text as the refresh message"
+else
+  dfail "/refresh trailing text" "wakes=$(w_wakes) before=$R_BEFORE last=[$R_LAST_MSG]"
+fi
+R_BEFORE=$(w_wakes)
+R_POSTS_BEFORE=$(grep -cF "bots: refresh queued." "$STUBLOG")
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "612", "channel_id": "100", "content": "/refresh", "author": {"id": "222", "username": "bots", "bot": true}, "webhook_id": "w1", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+w_wait "msg=612" "$DS/svc-webhook.log" && sleep 0.5
+if [ "$(w_wakes)" -eq "$R_BEFORE" ] && [ "$(grep -cF 'bots: refresh queued.' "$STUBLOG")" -eq "$R_POSTS_BEFORE" ]; then
+  dok "a bot post starting with /refresh triggers nothing"
+else
+  dfail "bot /refresh" "wakes=$(w_wakes) before=$R_BEFORE posts=$(grep -cF 'bots: refresh queued.' "$STUBLOG") before_posts=$R_POSTS_BEFORE"
+fi
+R_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "613", "channel_id": "102", "content": "/refresh", "author": {"id": "111", "username": "duskyelf", "bot": false}, "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+ctx_wait_post 102 "No single bot is bound to this channel." ""; R_POSTED=$?
+sleep 0.3
+if [ "$R_POSTED" -eq 0 ] && [ "$(w_wakes)" -eq "$R_BEFORE" ]; then
+  dok "a text /refresh in a group channel posts the no single bot answer and queues nothing"
+else
+  dfail "/refresh group" "wakes=$(w_wakes) before=$R_BEFORE svc=$(grep 'msg=613' "$DS/svc-webhook.log" 2>/dev/null | tail -1)"
+fi
+R_BEFORE=$(w_wakes)
+python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "614", "channel_id": "999", "content": "/refresh", "author": {"id": "111", "username": "duskyelf", "bot": false}, "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
+ctx_wait_post 999 "No bot is bound to this channel." ""; R_POSTED=$?
+sleep 0.3
+if [ "$R_POSTED" -eq 0 ] && [ "$(w_wakes)" -eq "$R_BEFORE" ] && [ "$(wc -l <"$MARKER")" -eq "$R_MARKER_BEFORE" ]; then
+  dok "a text /refresh with no bot bound posts that answer, queues nothing and runs no channel command"
+else
+  dfail "/refresh unbound" "wakes=$(w_wakes) before=$R_BEFORE marker=$(wc -l <"$MARKER") svc=$(grep 'msg=614' "$DS/svc-webhook.log" 2>/dev/null | tail -1)"
+fi
+
 W_BEFORE=$(w_wakes)
 python3 "$DS/post.py" "$DPORT" /stub/dispatch '{"t": "MESSAGE_CREATE", "d": {"id": "301", "channel_id": "402", "content": "event_id: evt-1 deploy failed @taskie\nsecond line", "author": {"id": "222", "username": "evt-test", "bot": true}, "webhook_id": "701", "attachments": [], "timestamp": "2026-12-07T00:00:00+00:00"}}'
 w_wait '"tool": "t3_thread_send"' "$WLOG" && [ "$(w_wakes)" -gt "$W_BEFORE" ] && dok "an inbound event wakes the bound bot thread" || dfail "inbound wake" "wakes=$(w_wakes) before=$W_BEFORE log=$(tail -2 "$WLOG")"

@@ -1079,15 +1079,25 @@ async function commandRename(args: Args): Promise<Answer> {
   return ok([newLabel]);
 }
 
-async function commandRefresh(args: Args): Promise<Answer> {
-  const name = (args.name || "").trim();
-  if (!validName(name)) return fail("bots: bot needs a name");
-  const reason = oneLine(args.message || MANUAL_REFRESH_MESSAGE).trim() || MANUAL_REFRESH_MESSAGE;
+export interface BotRefreshOutcome {
+  ok: boolean;
+  text: string;
+}
+
+/** Queue a fresh-context refresh for one bot. The `bots refresh` verb and
+ * the Discord text `/refresh` command both call this, so the model reload
+ * inside the send, the fresh send and the refusal wording stay one path.
+ * The text is the CLI answer line, or the refusal line when the refresh
+ * cannot queue. */
+export async function queueBotRefresh(name: string, message?: string): Promise<BotRefreshOutcome> {
+  const clean = (name || "").trim();
+  if (!validName(clean)) return { ok: false, text: "bots: bot needs a name" };
+  const reason = oneLine(message || MANUAL_REFRESH_MESSAGE).trim() || MANUAL_REFRESH_MESSAGE;
   const routes = loadRoutes();
-  const config = routes.bots.get(name);
-  if (config === undefined) return fail(`bots: unknown bot ${pyRepr(name)}`);
+  const config = routes.bots.get(clean);
+  if (config === undefined) return { ok: false, text: `bots: unknown bot ${pyRepr(clean)}` };
   const threadId = config.thread_id;
-  if (threadId === undefined) return fail(`bots: cannot refresh ${pyRepr(name)}: missing thread`);
+  if (threadId === undefined) return { ok: false, text: `bots: cannot refresh ${pyRepr(clean)}: missing thread` };
   // The role reconfigures the thread to the bot model's current peak
   // branch inside the same resolved send, so refresh is one configure
   // and one fresh send with a single link-list lookup.
@@ -1095,11 +1105,19 @@ async function commandRefresh(args: Args): Promise<Answer> {
   try {
     await sendText(threadId, reason, true, threadCache, "bot");
   } catch (error) {
-    return fail(
-      `bots: cannot refresh ${pyRepr(name)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
-    );
+    return {
+      ok: false,
+      text: `bots: cannot refresh ${pyRepr(clean)}: ${oneLine(error instanceof Error ? error.message : String(error))}`.slice(0, 300),
+    };
   }
-  return ok([`bots: queued refresh for ${name}; it takes effect when the bot completes the current task.`]);
+  return { ok: true, text: `bots: queued refresh for ${clean}; it takes effect when the bot completes the current task.` };
+}
+
+async function commandRefresh(args: Args): Promise<Answer> {
+  const name = (args.name || "").trim();
+  if (!validName(name)) return fail("bots: bot needs a name");
+  const outcome = await queueBotRefresh(name, args.message);
+  return outcome.ok ? ok([outcome.text]) : fail(outcome.text);
 }
 
 async function groupCreate(rawName: string): Promise<Answer> {

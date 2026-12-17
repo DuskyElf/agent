@@ -90,6 +90,7 @@ class State {
   createdHooks = 0;
   messageIds: unknown[];
   appCommands: Rec[] = [];
+  guildAppCommands: Map<string, Rec[]> = new Map();
   createdAppCommands = 0;
   avatarBytes: Map<string, Buffer> = new Map();
   messages: Map<string, Rec[]> = new Map();
@@ -158,6 +159,14 @@ class State {
     this.appCommands = Array.isArray(seededCommands)
       ? seededCommands.map((item) => ({ ...asRec(item) }))
       : [];
+    const seededGuildCommands = asRec(world["guild_app_commands"] || {});
+    for (const gid of Object.keys(seededGuildCommands)) {
+      const items = seededGuildCommands[gid];
+      this.guildAppCommands.set(
+        String(gid),
+        Array.isArray(items) ? items.map((item) => ({ ...asRec(item) })) : [],
+      );
+    }
   }
 }
 
@@ -434,8 +443,26 @@ async function handleGet(req: http.IncomingMessage, res: http.ServerResponse): P
     sendJson(res, { ok: true, dropped });
     return;
   }
+  if (parts.length === 3 && parts[0] === "users" && parts[1] === "@me" && parts[2] === "guilds") {
+    const seeded = state.world["bot_guilds"];
+    if (Array.isArray(seeded)) {
+      sendJson(res, seeded.map((item) => ({ ...asRec(item) })));
+    } else {
+      sendJson(res, [state.guild]);
+    }
+    return;
+  }
   if (parts.length === 3 && parts[0] === "applications" && parts[2] === "commands") {
     sendJson(res, state.appCommands);
+    return;
+  }
+  if (
+    parts.length === 5 &&
+    parts[0] === "applications" &&
+    parts[2] === "guilds" &&
+    parts[4] === "commands"
+  ) {
+    sendJson(res, state.guildAppCommands.get(parts[3] as string) ?? []);
     return;
   }
   if (parts.length === 3 && parts[0] === "guilds" && parts[2] === "channels") {
@@ -711,6 +738,28 @@ function handleDelete(req: http.IncomingMessage, res: http.ServerResponse): void
     }
     const [removed] = state.appCommands.splice(index, 1);
     log("delete_app_command", { id: removed?.["id"] ?? parts[3], name: removed?.["name"] ?? null });
+    httpEmpty(res);
+    return;
+  }
+  if (
+    parts[0] === "applications" &&
+    parts.length === 6 &&
+    parts[2] === "guilds" &&
+    parts[4] === "commands"
+  ) {
+    const items = state.guildAppCommands.get(parts[3] as string) ?? [];
+    const index = items.findIndex((item) => item["id"] === parts[5]);
+    if (index < 0) {
+      httpError(res, 404, "Unknown Application Command", 10002);
+      return;
+    }
+    const [removed] = items.splice(index, 1);
+    state.guildAppCommands.set(parts[3] as string, items);
+    log("delete_guild_app_command", {
+      guild: parts[3],
+      id: removed?.["id"] ?? parts[5],
+      name: removed?.["name"] ?? null,
+    });
     httpEmpty(res);
     return;
   }
