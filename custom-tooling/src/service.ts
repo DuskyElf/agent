@@ -7,7 +7,6 @@ import net from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { zkTool } from "./tools-zk.ts";
 import { playwrightTool } from "./tools-playwright.ts";
 import { searchTool } from "./tools-search.ts";
 import { lifeTool } from "./tools-life.ts";
@@ -142,7 +141,7 @@ export function splitCommand(line: string): string[] {
   return argv;
 }
 
-const TOOLS: ToolDef[] = [zkTool, playwrightTool, searchTool, lifeTool, fetchTool];
+const TOOLS: ToolDef[] = [playwrightTool, searchTool, lifeTool, fetchTool];
 
 export function indexText(): string {
   const rows = TOOLS.map((tool) => `${tool.name} - ${tool.description}\n  usage: ${tool.usage}`);

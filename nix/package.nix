@@ -19,7 +19,6 @@
   writeShellScriptBin,
   nodejs_24,
   gh,
-  zk,
   chromium,
   playwright-driver,
   coreutils,
@@ -96,8 +95,8 @@ let
 in
 {
   # The service itself: node, the sources, and every dependency the routes
-  # need. `zk`, `gwscli` and `gh` live on PATH here, so a route that
-  # shells out to one finds it without the unit naming a store path. The
+  # need. `gwscli`, `playwright-cli` and `gh` live on PATH here, so a route
+  # that shells out to one finds it without the unit naming a store path. The
   # fetch browser path loads playwright-core from the driver store path
   # named below.
   custom-tooling-service = writeShellScript "custom-tooling-service" ''
@@ -108,7 +107,6 @@ in
         playwrightCliBin
         chromium
         gh
-        zk
         coreutils
         util-linux
         bash
@@ -117,7 +115,6 @@ in
     export PLAYWRIGHT_BROWSERS_PATH=${playwright-driver.browsers}
     export PLAYWRIGHT_CLI_EXECUTABLE_PATH=${chromium}/bin/chromium
     export CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE=${playwright-driver}/index.mjs
-    export ZK_NOTEBOOK_DIR="''${ZK_NOTEBOOK_DIR:-$HOME/.pi/agent/notes}"
     umask 077
     exec node ${serviceSrc}/src/service.ts
   '';

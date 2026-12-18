@@ -74,7 +74,7 @@ try {
       'import extension from "./custom-tooling.ts";',
       "let tool;",
       "extension({ registerTool(t) { tool = t; } });",
-      'const reply = await tool.execute("stub-call", { args: ["zk", "list", "-n", "1"] });',
+      'const reply = await tool.execute("stub-call", { args: ["search", "probe"] });',
       "process.stdout.write(reply.content[0].text + \"\\n\");",
       "",
     ].join("\n"),
