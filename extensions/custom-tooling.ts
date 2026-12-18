@@ -2,7 +2,7 @@
  * custom-tooling - the one Pi tool that reaches the local tool service.
  *
  * Bots never use bash or a binary for these calls. They call this tool with
- * the arguments, e.g. ["zk", "list", "-n", "5"]. No arguments returns the
+ * the arguments, e.g. ["search", "pi harness", "--limit", "5"]. No arguments returns the
  * tool index. A refusal comes back as text, never as a throw, so a broken
  * daemon cannot fail a bot's turn.
  */
@@ -176,8 +176,9 @@ async function waitForSocket(timeoutMs: number): Promise<boolean> {
  * Start a fallback service, without ever putting a plain-PATH service.ts on
  * the live socket while the systemd wrapper service is installed. A plain
  * spawn unlinks the socket path and binds its own socket, so it takes the
- * live socket from the wrapper service and then answers zk and life calls
- * with ENOENT, because plain pi PATH has neither binary. So on the live
+ * live socket from the wrapper service and then answers calls that need a
+ * wrapper binary with ENOENT, because plain pi PATH has neither gwscli nor
+ * playwright-cli. So on the live
  * socket: while the unit owns the service, wait for its socket instead of
  * spawning (the unit restarts itself 10s after a crash); when the unit is
  * down, spawn the gcroot wrapper the unit itself runs, which carries the
@@ -231,7 +232,7 @@ export default function customTooling(pi: ExtensionAPI) {
     name: "custom-tooling",
     label: "Custom tooling",
     description:
-      "Run a homelab tool by its arguments, e.g. args: [\"zk\", \"list\", \"-n\", \"5\"]. No args lists the tools.",
+      "Run a local tool by its arguments, e.g. args: [\"search\", \"pi harness\", \"--limit\", \"5\"]. No args lists the tools.",
     parameters: Type.Object({
       args: Type.Optional(
         Type.Array(Type.String(), {

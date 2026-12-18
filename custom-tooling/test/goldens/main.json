@@ -33,10 +33,5 @@
     "code": 2,
     "err": "usage: search [-h] [--limit LIMIT] [--freshness {day,week,month,year}]\n              [--provider {tavily,exa,tinyfish}]\n              QUERY [QUERY ...]\nsearch: error: unrecognized arguments: --bogus",
     "out": ""
-  },
-  "main-zk-refusal": {
-    "code": 1,
-    "err": "zk: error: unknown flag --bogus-flag-xyz",
-    "out": ""
   }
 }

@@ -33,7 +33,6 @@ let
 
   hostEnv =
     {
-      ZK_NOTEBOOK_DIR = "${cfg.agentDir}/notes";
       CUSTOM_TOOLING_STATE_DIR = stateDir;
       PATH = "/run/current-system/sw/bin:/usr/bin:/bin";
     }

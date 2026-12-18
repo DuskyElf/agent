@@ -18,15 +18,6 @@ STUB="$AGENT/custom-tooling/test/stubs/search-server.ts"
 CT_GOLDEN="$AGENT/custom-tooling/test/goldens/main.json"
 CT_GOLDEN_PY="$AGENT/custom-tooling/test/golden.ts"
 
-# The service under test spawns bare `zk`, which the live wrapper puts on
-# PATH from nixpkgs. This script starts the service with node directly, so
-# it must put zk on PATH itself when the caller did not. Resolving from
-# nixpkgs gives the same store path the wrapper carries.
-if ! command -v zk >/dev/null 2>&1; then
-  ZK_BIN=$(nix-build --no-out-link -E 'with import <nixpkgs> {}; lib.getBin zk' 2>/dev/null) && [ -n "$ZK_BIN" ] && export PATH="$ZK_BIN/bin:$PATH"
-fi
-command -v zk >/dev/null 2>&1 || { printf 'FAIL zk-bootstrap\n  zk not on PATH and nix-build could not resolve it\n'; exit 1; }
-
 PASS=0
 FAIL=0
 TMP=""
@@ -57,11 +48,7 @@ STUB_PID=$!
 sleep 0.5
 if ! kill -0 "$STUB_PID" 2>/dev/null; then fail "stub-start" "stub died: $(cat "$TMP/stub.log")"; exit 1; fi
 
-# Throwaway notebook and throwaway keys; nothing here touches the real ones.
-export ZK_NOTEBOOK_DIR="$TMP/notes"
-mkdir -p "$ZK_NOTEBOOK_DIR/.zk"
-touch "$ZK_NOTEBOOK_DIR/.zk/config.toml"
-printf '# hello test note\n\nsome content here\n' >"$ZK_NOTEBOOK_DIR/test-note.md"
+# Throwaway keys; nothing here touches the real ones.
 export SEARCH_KEYS="$TMP/keys.env"
 printf 'TAVILY_API_KEY=test-key\nEXA_API_KEY=test-key\n' >"$SEARCH_KEYS"
 
@@ -95,15 +82,7 @@ export CT_SOCK="$SOCK"
 
 # The index answers with no arguments.
 call
-[ $CODE -eq 0 ] && [[ "$OUT" == *"zk - "* && "$OUT" == *"search - "* ]] && pass "index lists zk and search" || fail "index" "code=$CODE out=$OUT"
-
-# zk happy path.
-call zk list -n 5
-[ $CODE -eq 0 ] && [[ "$OUT" == *"hello test note"* ]] && pass "zk happy path" || fail "zk happy" "code=$CODE out=$OUT err=$ERR"
-
-# zk --help carries the flags.
-call zk --help
-[ $CODE -eq 0 ] && [[ "$OUT" == *"--match"* ]] && pass "zk --help" || fail "zk --help" "code=$CODE out=$OUT"
+[ $CODE -eq 0 ] && [[ "$OUT" == *"playwright - "* && "$OUT" == *"search - "* ]] && pass "index lists playwright and search" || fail "index" "code=$CODE out=$OUT"
 
 # Run the service once and assert the frozen answer: the code, stdout and
 # stderr in goldens/main.json under the case name. ct_normalize blanks the
@@ -148,9 +127,6 @@ ct_expect() {
 # procedural blocks still run whole because their steps share one sequence.
 # A full run passes neither.
 run_body() {
-# zk refusal: a flag zk does not know. The golden pins status, stdout and stderr.
-ct_expect "zk refusal" zk list --bogus-flag-xyz
-
 # search happy path against the stub, pinned to tavily.
 call search --provider tavily "stub probe words" --limit 1
 [ $CODE -eq 0 ] && [[ "$OUT" == *'"provider": "tavily"'* && "$OUT" == *"Stub Tavily Hit"* ]] && pass "search happy path" || fail "search happy" "code=$CODE out=$OUT err=$ERR"
@@ -212,8 +188,8 @@ raw '{"op":"register","target":"x"}'
 [[ "$OUT" == *'"ok":false'* ]] && pass "wrong shape refused" || fail "wrong shape" "out=$OUT"
 call frobnicate
 [ $CODE -ne 0 ] && pass "unknown tool refused" || fail "unknown tool" "code=$CODE"
-call zk list -n 1
-[ $CODE -eq 0 ] && [[ "$OUT" == *"hello test note"* ]] && pass "daemon still answers" || fail "daemon survival" "code=$CODE out=$OUT err=$ERR"
+call search "stub probe words" --limit 1
+[ $CODE -eq 0 ] && [[ "$OUT" == *'"provider": "tavily"'* ]] && pass "daemon still answers" || fail "daemon survival" "code=$CODE out=$OUT err=$ERR"
 
 }
 
