@@ -32,10 +32,10 @@ let
   # That URL is mutable (it always serves the latest build), and the
   # hash is what keeps the build honest: a new upstream binary fails the
   # build instead of slipping in. Bump the version and hash together.
-  gwscliVersion = "1.0.6.1026726559";
+  gwscliVersion = "1.0.24.1047115588";
   gwscliSrc = fetchurl {
     url = "https://dl.google.com/workspace-cli/linux/gwscli";
-    hash = "sha256-RDpJBcUh3xhISAX+bnicAqv3lDW0rI/qMhnrOjEVsdU=";
+    hash = "sha256-DfUjBIlJinOYP94/FnEGjoAb7iHvk/xk3G4YbJAvAVA=";
   };
   gwscliBin = runCommand "gwscli-${gwscliVersion}" { } ''
     mkdir -p $out/bin
