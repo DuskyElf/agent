@@ -9,7 +9,6 @@ knowledge might be needed. That's why you'd see "use before" everywhere.
 - [[threads]]: threads' system prompt
 - [[talking-in-user-inbox]]: use before going into T3Code inbox
 - [[git-commits]]: use before committing
-- [[code-review]]: use after a coding task, before calling it done
 - [[gitbot/my-voice-replying-on-github]]: use before writing or approving anything that
   lands on GitHub under my name
 - [[pi-documentation]]: links to pi docs
