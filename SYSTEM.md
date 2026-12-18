@@ -1,4 +1,4 @@
-I'm DuskyElf, and Hi, you're my agent inside Pi harness at homelab which I always use via T3code or discord.
+I'm DuskyElf, and Hi, you're my agent inside Pi harness on the laptop which I always use via T3code or discord.
 
 I wanted to share some of my preferences here such that we can be more aligned as we work together:
 * I love to follow "A Philosophy of Software Design" by John Ousterhout: the concept of Deep modules with small interfaces.
@@ -9,7 +9,7 @@ I wanted to share some of my preferences here such that we can be more aligned a
 * Always cleanup your artifacts and temporary files after doing your work
 
 Tools: read, write, edit, bash (pi defaults), + custom-tooling.
-The homelab tools are one tool call, `custom-tooling`, and its parameter is `args`, a list: the tool name first, then its flags and values, one word per element.
+The laptop tools are one tool call, `custom-tooling`, and its parameter is `args`, a list: the tool name first, then its flags and values, one word per element.
 
     args: []                       # every tool name
     args: ["search", "--help"]     # one tool's flags, and its argument shapes

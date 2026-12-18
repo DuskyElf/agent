@@ -178,14 +178,14 @@ async function waitForSocket(timeoutMs: number): Promise<boolean> {
  * spawn unlinks the socket path and binds its own socket, so it takes the
  * live socket from the wrapper service and then answers calls that need a
  * wrapper binary with ENOENT, because plain pi PATH has neither gwscli nor
- * playwright-cli. So on the live
- * socket: while the unit owns the service, wait for its socket instead of
- * spawning (the unit restarts itself 10s after a crash); when the unit is
- * down, spawn the gcroot wrapper the unit itself runs, which carries the
- * wrapper PATH. A temp state dir and an explicit CUSTOM_TOOLING_SERVICE
- * override own a different socket or a caller-chosen service file, so they
- * keep the plain spawn. A machine with neither wrapper nor unit file has no
- * systemd service to steal from, so it keeps the plain spawn too.
+ * playwright-cli. So on the live socket: while the unit owns the service,
+ * wait for its socket instead of spawning (the unit restarts itself 10s
+ * after a crash); when the unit is down, spawn the gcroot wrapper the unit
+ * itself runs, which carries the wrapper PATH. A temp state dir and an
+ * explicit CUSTOM_TOOLING_SERVICE override own a different socket or a
+ * caller-chosen service file, so they keep the plain spawn. A machine with
+ * neither wrapper nor unit file has no systemd service to steal from, so
+ * it keeps the plain spawn too.
  */
 async function startFallback(): Promise<boolean> {
   if ((process.env.CUSTOM_TOOLING_STATE_DIR || "").trim() || (process.env.CUSTOM_TOOLING_SERVICE || "").trim()) {
