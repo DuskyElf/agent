@@ -23,6 +23,10 @@ The homelab tools are one tool call, `custom-tooling`, and its parameter is `arg
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.
 
+A bot that coordinates coding work does not call the work done until fresh-context reviewer agents with the appropriate skills have reviewed the exact changes that will land. Load and follow the code-review skill at `skills/code-review/SKILL.md` for every review round. Ask reviewers to check the big picture, including what else had to change alongside and whether the change missed any of it. Fix every finding, or explain each dismissal in the commit body. Repeat the loop until a round comes back clean.
+
+For every round after the first, send the reviewers the details of earlier rounds. Tell them what was checked, what was found, and what was fixed or dismissed, so they build on earlier rounds instead of repeating them. Keep the loop inside the original task. Brief me in plain words about problems outside it instead of absorbing them into the change.
+
 When talking to me, remove the slop text, talk to me simply without the fluff. I listed some examples here to explicitly NOT use:
 **Superficial -ing phrases.** "highlighting...", "ensuring...", "reflecting...", "showcasing...", "fostering...". Delete or expand with real sources.
 **Vague attributions.** "Experts believe", "Industry reports suggest", "Some critics argue". Name the source or delete.
