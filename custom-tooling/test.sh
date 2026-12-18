@@ -188,7 +188,9 @@ raw '{"op":"register","target":"x"}'
 [[ "$OUT" == *'"ok":false'* ]] && pass "wrong shape refused" || fail "wrong shape" "out=$OUT"
 call frobnicate
 [ $CODE -ne 0 ] && pass "unknown tool refused" || fail "unknown tool" "code=$CODE"
-call search "stub probe words" --limit 1
+# Pin the provider: search shuffles providers, so an unpinned call can
+# answer exa and fail this assertion for reasons unrelated to the daemon.
+call search --provider tavily "stub probe words" --limit 1
 [ $CODE -eq 0 ] && [[ "$OUT" == *'"provider": "tavily"'* ]] && pass "daemon still answers" || fail "daemon survival" "code=$CODE out=$OUT err=$ERR"
 
 }
