@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { GUEST_WORKSPACE } from "./permissions.ts";
+import { GUEST_WORKSPACE, type OwnedPlaceholder } from "./permissions.ts";
 
 export interface GitBindPair {
   host: string;
@@ -318,7 +318,7 @@ export function linkedGitBinds(localCwd: string): GitBindPair[] {
 export interface ProtectedGitBinds {
   binds: GitBindPair[];
   tmpfs: string[];
-  mountpoints: string[];
+  owned: OwnedPlaceholder[];
 }
 
 function isFile(p: string): boolean {
@@ -330,26 +330,31 @@ function isFile(p: string): boolean {
 }
 
 /** Placeholder file contents for absent optional git metadata. A missing
- * commondir placeholder holds a single dot, which git reads as a no-op
- * common dir pointing at the gitdir itself. The other placeholders are
- * empty files. Host placeholder files live in the jail runtime dir. */
-function placeholderFile(runtimeDir: string, sub: string): string {
-  const dir = path.join(runtimeDir, "protected-git");
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, sub);
-  const content = sub === "commondir" ? ".\n" : "";
-  try {
-    if (fs.readFileSync(file, "utf8") !== content) fs.writeFileSync(file, content);
-  } catch {
-    fs.writeFileSync(file, content);
-  }
-  return file;
+ * commondir placeholder holds a single dot and newline, which git reads
+ * as a no-op common dir pointing at the gitdir itself. The other
+ * placeholders are empty files. The host files are pre-created at the
+ * real repo paths before bwrap mounts over them, so host git reads valid
+ * content while the jail runs instead of a 0-byte mountpoint artifact. */
+function placeholderContent(sub: string): string {
+  return sub === "commondir" ? ".\n" : "";
 }
 
-function buildProtectedBinds(resolved: GitDirs, localCwd: string, runtimeDir: string): ProtectedGitBinds {
+/** Create an absent placeholder file with wx so a file that appears in
+ * the race is never truncated. Returns true only when this call created
+ * the file, which is the ownership record cleanup keys on. */
+function precreatePlaceholder(hostPath: string, content: string): boolean {
+  try {
+    fs.writeFileSync(hostPath, content, { flag: "wx" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitBinds {
   const binds: GitBindPair[] = [];
   const tmpfs: string[] = [];
-  const mountpoints: string[] = [];
+  const owned: OwnedPlaceholder[] = [];
   const addBind = (host: string, guest: string) => {
     if (guest === "/") return;
     if (!binds.some((b) => b.host === host && b.guest === guest)) binds.push({ host, guest });
@@ -384,37 +389,50 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string, runtimeDir: st
       }
       for (const sub of ["config.worktree", "commondir", "gitdir"]) {
         const hostPath = path.join(base.host, sub);
-        if (isFile(hostPath)) addBind(hostPath, path.join(base.guest, sub));
-        else {
-          addBind(placeholderFile(runtimeDir, sub), path.join(base.guest, sub));
-          mountpoints.push(hostPath);
+        if (isFile(hostPath)) {
+          addBind(hostPath, path.join(base.guest, sub));
+        } else if (precreatePlaceholder(hostPath, placeholderContent(sub))) {
+          owned.push({ path: hostPath, kind: "file", content: placeholderContent(sub) });
+          addBind(hostPath, path.join(base.guest, sub));
+        } else if (isFile(hostPath)) {
+          // Appeared during the race. Bind what is there, record nothing.
+          addBind(hostPath, path.join(base.guest, sub));
         }
       }
       const hostHooks = path.join(base.host, "hooks");
-      if (isDir(hostHooks)) addBind(hostHooks, path.join(base.guest, "hooks"));
-      else addTmpfs(path.join(base.guest, "hooks"));
+      if (isDir(hostHooks)) {
+        addBind(hostHooks, path.join(base.guest, "hooks"));
+      } else {
+        try {
+          fs.mkdirSync(hostHooks);
+          owned.push({ path: hostHooks, kind: "dir", content: "" });
+        } catch {
+          /* appeared in the race or cannot be created; tmpfs still mounts */
+        }
+        addTmpfs(path.join(base.guest, "hooks"));
+      }
     }
   }
-  return { binds, tmpfs, mountpoints };
+  return { binds, tmpfs, owned };
 }
 
 /** Both git bind lists from one resolution of the .git entry, so the
  * read-write binds and the protected binds always agree on the git dirs. */
-export function resolveGitBinds(localCwd: string, runtimeDir: string): {
+export function resolveGitBinds(localCwd: string): {
   linked: GitBindPair[];
   protectedBinds: GitBindPair[];
   protectedTmpfs: string[];
-  placeholderMountpoints: string[];
+  ownedArtifacts: OwnedPlaceholder[];
   symlinkEntry: string | null;
 } {
   const resolved = resolveGitDirs(localCwd);
-  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [], placeholderMountpoints: [], symlinkEntry: null };
-  const protectedBinds = buildProtectedBinds(resolved, localCwd, runtimeDir);
+  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [], ownedArtifacts: [], symlinkEntry: null };
+  const protectedBinds = buildProtectedBinds(resolved, localCwd);
   return {
     linked: resolved.pairs,
     protectedBinds: protectedBinds.binds,
     protectedTmpfs: protectedBinds.tmpfs,
-    placeholderMountpoints: protectedBinds.mountpoints,
+    ownedArtifacts: protectedBinds.owned,
     symlinkEntry: resolved.entryIsSymlink ? resolved.entry : null,
   };
 }

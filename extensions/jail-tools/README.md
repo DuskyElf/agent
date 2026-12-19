@@ -89,9 +89,12 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    naming the entry and the worktree. Bubblewrap cannot mount on a
    symlink destination, so the entry cannot be its own mountpoint and a
    guest could otherwise replace it. Absent `commondir`,
-   `config.worktree`, and `gitdir` files get read-only placeholder binds
-   from the jail runtime dir, so the guest cannot create metadata that
-   host git later reads. A normal `.git` directory binds as an explicit
+   `config.worktree`, and `gitdir` files get pre-created placeholder
+   files in the repo (a single dot for commondir, empty for the others)
+   bound read-only, so the guest cannot create metadata that host git
+   later reads, and host git reads valid content during the session.
+   Placeholders the extension created are removed at shutdown only when
+   their recorded content is unchanged. User-touched files stay. A normal `.git` directory binds as an explicit
    mountpoint at `/workspace/.git`, so the guest cannot rename it.
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension

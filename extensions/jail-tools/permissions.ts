@@ -107,10 +107,18 @@ export interface ResolveFacts {
    * entry cannot be its own mountpoint, so selectionPermission refuses
    * startup for it when workspace-rw is selected. */
   gitSymlinkEntry: string | null;
-  /** Host repo paths that were absent at resolve time and that bwrap
-   * creates as empty mountpoint files for placeholder binds. host.ts
-   * removes the ones it created at jail shutdown. */
-  placeholderMountpoints: string[];
+  /** Host files and dirs gitbinds pre-created for placeholder binds,
+   * with the exact content recorded. host.ts removes a tracked file at
+   * shutdown only when lstat shows a regular non-symlink file with
+   * exactly the recorded content, and a tracked dir only when it is
+   * still empty. User files at those paths stay untouched. */
+  ownedArtifacts: OwnedPlaceholder[];
+}
+
+export interface OwnedPlaceholder {
+  path: string;
+  kind: "file" | "dir";
+  content: string;
 }
 
 export interface ExtraArgs {

@@ -231,7 +231,34 @@ if (MODE === "gitprotect") {
   console.log(`normal hook append: ${text(hookAppend).trim().replace(/\n/g, ",")}`);
   const worktreeConfigWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config.worktree" });
   console.log(`normal config.worktree write: ${text(worktreeConfigWrite).trim().replace(/\n/g, ",")}`);
+  try {
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["-C", process.cwd(), "status", "--porcelain"], { encoding: "utf8" });
+    console.log("host git while jail alive: ok");
+  } catch (error) {
+    console.log(`host git while jail alive: failed ${String(error?.stderr || error?.message || error).split("\n")[0]}`);
+  }
   await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "ownartifacts") {
+  console.log("=== owned placeholder artifacts survive user touches, ours clean up ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const cwd = process.cwd();
+  fs.appendFileSync(path.join(cwd, ".git", "commondir"), "user\n");
+  fs.writeFileSync(path.join(cwd, ".git", "config.worktree"), "user\n");
+  fs.writeFileSync(path.join(cwd, ".git", "hooks", "user-note"), "user\n");
+  console.log("host touches done");
+  const guest = await call("bash", { command: "echo evil > /workspace/.git/commondir; echo evil > /workspace/.git/gitdir; echo evil > /workspace/.git/hooks/evil-hook" });
+  console.log(`guest placeholder writes: ${text(guest).trim().replace(/\n/g, ",")}`);
+  await emit("session_shutdown");
+  const kept = (name) => fs.existsSync(path.join(cwd, ".git", name));
+  console.log(`after shutdown commondir kept: ${kept("commondir")}`);
+  console.log(`after shutdown config.worktree kept: ${kept("config.worktree")}`);
+  console.log(`after shutdown gitdir kept: ${kept("gitdir")}`);
+  console.log(`after shutdown hooks user-note kept: ${kept(path.join("hooks", "user-note"))}`);
   process.exit(0);
 }
 

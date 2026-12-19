@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
 import { canonical, isDir, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
+import type { OwnedPlaceholder } from "./permissions.ts";
 
 export { canonical };
 import {
@@ -351,7 +352,7 @@ export interface AgentFact {
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
 export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
-  const gitBinds = resolveGitBinds(localCwd, runtimeDir);
+  const gitBinds = resolveGitBinds(localCwd);
   return {
     localCwd: canonical(localCwd),
     runtimeDir,
@@ -366,7 +367,7 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     protectedGitBinds: gitBinds.protectedBinds,
     protectedGitTmpfs: gitBinds.protectedTmpfs,
     gitSymlinkEntry: gitBinds.symlinkEntry,
-    placeholderMountpoints: gitBinds.placeholderMountpoints,
+    ownedArtifacts: gitBinds.ownedArtifacts,
   };
 }
 
@@ -574,11 +575,19 @@ function makeMapper(localCwd: string, bindList: readonly ResolvedBind[]): GuestM
   };
 }
 
-function removePlaceholderMountpoints(mountpoints: readonly string[]): void {
-  for (const mountpoint of mountpoints) {
+function removeOwnedArtifacts(owned: readonly OwnedPlaceholder[]): void {
+  for (const artifact of owned) {
     try {
-      const st = fs.statSync(mountpoint);
-      if (st.isFile() && st.size === 0) fs.rmSync(mountpoint, { force: true });
+      const st = fs.lstatSync(artifact.path);
+      if (artifact.kind === "file") {
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        if (fs.readFileSync(artifact.path, "utf8") !== artifact.content) continue;
+        fs.rmSync(artifact.path, { force: true });
+      } else {
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        if (fs.readdirSync(artifact.path).length > 0) continue;
+        fs.rmdirSync(artifact.path);
+      }
     } catch {
       /* already gone */
     }
@@ -587,7 +596,7 @@ function removePlaceholderMountpoints(mountpoints: readonly string[]): void {
 
 export class Jail {
   seq = 0;
-  placeholderMountpoints: string[] = [];
+  ownedArtifacts: OwnedPlaceholder[] = [];
   socketPath: string;
   child: ChildProcess;
   runtimeDir: string;
@@ -697,7 +706,7 @@ export class Jail {
       await new Promise((rest) => setTimeout(rest, 150));
       if (child.exitCode === null) child.kill("SIGKILL");
     }
-    removePlaceholderMountpoints(this.placeholderMountpoints);
+    removeOwnedArtifacts(this.ownedArtifacts);
     try {
       fs.rmSync(this.runtimeDir, { recursive: true, force: true });
     } catch {
@@ -749,14 +758,14 @@ export async function startJail(
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let agent: AgentSetup;
   let resolved: ResolvedPermissions;
-  let placeholderMountpoints: string[] = [];
+  let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
     agent = await setupAgent(runtimeDir, agentChoiceOf(validated));
     const agentUnit =
       agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
     const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, unit: agentUnit });
     resolved = resolveUnits(validated, facts, source);
-    placeholderMountpoints = facts.placeholderMountpoints;
+    ownedArtifacts = facts.ownedArtifacts;
   } catch (error) {
     if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
     fs.rmSync(runtimeDir, { recursive: true, force: true });
@@ -796,7 +805,7 @@ export async function startJail(
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
     const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, resolved.binds), resolved);
-    created.placeholderMountpoints = placeholderMountpoints;
+    created.ownedArtifacts = ownedArtifacts;
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
@@ -812,7 +821,7 @@ export async function startJail(
   } catch (error) {
     if (child && child.exitCode === null) child.kill("SIGKILL");
     if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
-    removePlaceholderMountpoints(placeholderMountpoints);
+    removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`jail startup failed: ${detail}`);

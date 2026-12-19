@@ -645,6 +645,19 @@ OUT="$TMP/gitprotect-nohooks.out"
 has "$OUT" "] protected" && pass "git commit works when the host repo has no hooks dir" || fail "nohooks commit" "$(grep -m1 'normal repo commit' "$OUT")"
 has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "nohooks repo config is read-only in the jail" || fail "nohooks config" "$(grep -m1 'normal config write' "$OUT")"
 if [ ! -e "$TMP/nohooks/.git/hooks/evil-hook" ] && [ ! -e "$TMP/nohooks/.git/hooks/pre-commit" ]; then pass "guest hook writes land in the guest tmpfs, never on the host"; else fail "nohooks tmpfs" "guest hook file landed on host"; fi
+has "$OUT" "host git while jail alive: ok" && pass "host git status works while the jail runs in a normal repo" || fail "host git alive" "$(grep -m1 'host git while' "$OUT")"
+mkdir -p "$TMP/owncase"
+git init -q "$TMP/owncase"
+printf 'x\n' > "$TMP/owncase/f"
+git -C "$TMP/owncase" add f && git -C "$TMP/owncase" -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -q -m init
+rm -rf "$TMP/owncase/.git/hooks"
+OUT="$TMP/ownartifacts.out"
+( cd "$TMP/owncase" && node "$HERE/test/harness.mjs" ownartifacts ) >"$OUT" 2>&1
+has "$OUT" "after shutdown commondir kept: true" && pass "user-touched commondir placeholder survives cleanup" || fail "owned commondir kept" "$(cat "$OUT")"
+has "$OUT" "after shutdown config.worktree kept: true" && pass "user-touched config.worktree placeholder survives cleanup" || fail "owned config.worktree kept" "$(cat "$OUT")"
+has "$OUT" "after shutdown gitdir kept: false" && pass "untouched gitdir placeholder is removed at shutdown" || fail "owned gitdir removed" "$(cat "$OUT")"
+has "$OUT" "after shutdown hooks user-note kept: true" && pass "non-empty owned hooks dir survives cleanup" || fail "owned hooks kept" "$(cat "$OUT")"
+if grep -q "user" "$TMP/owncase/.git/commondir" && grep -q "user" "$TMP/owncase/.git/config.worktree"; then pass "host-side user content remains in placeholder paths"; else fail "owned user content" "user content lost"; fi
 
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"
