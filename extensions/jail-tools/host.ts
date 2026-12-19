@@ -360,12 +360,23 @@ function boundFiles(): BindPair[] {
   return files;
 }
 
-/** Fixed read-only mounts, shared by the bwrap argv and the path mapper. */
+/** Fixed read-only mounts, shared by the bwrap argv and the path mapper.
+ * /etc/resolv.conf joins only when the host has it as a regular file. The
+ * host path resolves through any symlink, so the guest file holds the target
+ * content. JAIL_TOOLS_RESOLV_CONF overrides the host source, for tests with a
+ * dummy file. A missing host file skips the bind instead of failing startup. */
 function fixedBinds(): BindPair[] {
-  return ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
+  const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
     host: p,
     guest: p,
   }));
+  const resolvHost = process.env.JAIL_TOOLS_RESOLV_CONF || "/etc/resolv.conf";
+  try {
+    if (fs.statSync(resolvHost).isFile()) binds.push({ host: canonical(resolvHost), guest: "/etc/resolv.conf" });
+  } catch {
+    /* absent on this host, so the jail starts without name resolution */
+  }
+  return binds;
 }
 
 /** Guest paths the tools may name through the roots loop: the workspace,
@@ -492,6 +503,9 @@ function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
     return aExact - bExact || a.guest.length - b.guest.length;
   });
   const files = boundFiles();
+  const guestBinds = binds
+    .filter((bind) => bind.guest !== "/")
+    .sort((a, b) => b.guest.length - a.guest.length);
   return function mapPath(p: unknown): string {
     const trimmed = String(p ?? "").trim().replace(/^@/, "");
     if (!trimmed) return GUEST_WORKSPACE;
@@ -502,6 +516,16 @@ function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
     if (candidate === GUEST_WORKSPACE || candidate.startsWith(GUEST_WORKSPACE + "/")) {
       const guestRel = path.relative(GUEST_WORKSPACE, candidate);
       candidate = guestRel ? path.join(workspace, guestRel) : workspace;
+    }
+    // A request that already names a guest bind path goes straight through.
+    // Resolving it on the host first can land on the host target behind a
+    // symlink, which misses a bind whose guest path differs from its host
+    // path, such as the resolv.conf override in tests. The daemon checks
+    // guest symlinks again inside the jail.
+    for (const bind of guestBinds) {
+      if (absolute === bind.guest || (bind.guest !== bind.host && isWithin(bind.guest, absolute))) {
+        return absolute.split(path.sep).join("/");
+      }
     }
     const effective = resolveChain(workspace, candidate);
     if (isWithin(workspace, effective)) {
@@ -678,7 +702,7 @@ export async function startJail(localCwd: string, ctx?: ExtensionContext, forced
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, [...binds, ...skills]));
+    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, [...binds, ...skills, ...fixedBinds()]));
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {

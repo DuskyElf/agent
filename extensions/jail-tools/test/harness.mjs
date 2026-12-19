@@ -147,6 +147,33 @@ if (MODE === "skills") {
   process.exit(0);
 }
 
+if (MODE === "resolv") {
+  console.log("=== resolv.conf bind ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const viaBash = await call("bash", {
+    command: "test -f /etc/resolv.conf && cat /etc/resolv.conf || echo NOFILE",
+  });
+  console.log(`resolv bash: ${text(viaBash).trim().replace(/\n/g, ",")}`);
+  try {
+    const viaRead = await call("read", { path: "/etc/resolv.conf" });
+    console.log(`resolv read: ${text(viaRead).trim().replace(/\n/g, ",")}`);
+  } catch (error) {
+    console.log(`resolv read: ${error.message}`);
+  }
+  const resolvHostPath = process.env.JT_RESOLV_HOST || "";
+  if (resolvHostPath) {
+    try {
+      const viaHostRead = await call("read", { path: resolvHostPath });
+      console.log(`resolv host read: ${text(viaHostRead).trim().replace(/\n/g, ",")}`);
+    } catch (error) {
+      console.log(`resolv host read: ${error.message}`);
+    }
+  }
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "start-ok") {
   console.log("=== jail starts ===");
   await emit("session_start");

@@ -91,6 +91,13 @@ its resolved form. The agent root stays outside the jail, so `auth.json`
 and other agent state stay unreachable inside. `JAIL_TOOLS_SKILLS_DIR`
 overrides the skills directory, for tests with a dummy skills tree.
 
+The jail also binds the host `/etc/resolv.conf` read-only at the same guest
+path when the host has it, resolving any symlink so the guest holds the
+target content. The jail shares the host network, so the bind adds name
+lookup only. A host without the file starts the jail without it.
+`JAIL_TOOLS_RESOLV_CONF` overrides the host source, for tests with a dummy
+file.
+
 The suite uses only throwaway keys and files. A fake key in the temp dir
 proves the confinement error, so no real key is opened. A throwaway sshd
 serves a bare repo over localhost. `git push --dry-run` from inside the jail
@@ -118,6 +125,7 @@ the dedicated agent, as the suite proves with a throwaway key.
 | `JAIL_TOOLS_PASSTHROUGH_CWD` | `/home/duskyelf/.orca/bots/superbot` |
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
+| `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 
 ## Tests
 
