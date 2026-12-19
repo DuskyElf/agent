@@ -58,11 +58,6 @@ export interface ProfileDef {
   agentLabels: { dedicated: string; shared: string } | null;
 }
 
-const entryPairBind = (facts: ResolveFacts): Permission => {
-  const entry = facts.linkedGitBinds.find((bind) => bind.guest === "/workspace/.git");
-  return entry ? rwBind(entry.host, entry.guest) : compose();
-};
-
 const BASE_GRANTS: GrantDef[] = [
   {
     label: "base",
@@ -102,7 +97,7 @@ const WORKSPACE_GRANT: GrantDef = {
   description: "read-write bind of the workspace at /workspace, with git metadata protected read-only on top",
   locked: true,
   rwBinds: true,
-  build: (facts) => compose(workspaceRw(facts), entryPairBind(facts)),
+  build: (facts) => workspaceRw(facts),
 };
 
 const GIT_GRANT: GrantDef = {
@@ -171,6 +166,14 @@ const JAIL_CHANNEL_GRANT: GrantDef = {
   build: (facts) => jailChannel(facts),
 };
 
+const PASSTHROUGH_GRANT: GrantDef = {
+  label: "superbot-passthrough",
+  description: "no jail for the Superbot home session; tools run on the host",
+  locked: true,
+  rwBinds: false,
+  build: () => compose(),
+};
+
 /** Every jailed grant in composition and display order. The git grant
  * composes before the workspace grant so protected metadata binds from
  * the workspace grant mount over the git read-write binds. */
@@ -185,15 +188,10 @@ const JAILED_GRANTS: GrantDef[] = [
   AGENT_DEDICATED_GRANT,
   AGENT_SHARED_GRANT,
   JAIL_CHANNEL_GRANT,
+  PASSTHROUGH_GRANT,
 ];
 
-const PASSTHROUGH_GRANT: GrantDef = {
-  label: "superbot-passthrough",
-  description: "no jail for the Superbot home session; tools run on the host",
-  locked: true,
-  rwBinds: false,
-  build: () => compose(),
-};
+
 
 const BOT_DEFAULT_LABELS: readonly string[] = [
   "base",
@@ -230,7 +228,7 @@ export const PROFILES: Record<ProfileKey, ProfileDef> = {
     label: "superbot passthrough (no jail)",
     passthrough: true,
     reportEligible: false,
-    grants: [PASSTHROUGH_GRANT, ...JAILED_GRANTS],
+    grants: JAILED_GRANTS,
     defaultLabels: ["superbot-passthrough"],
     agentLabels: null,
   },
@@ -278,11 +276,15 @@ export function agentChoiceForLabels(profile: ProfileDef, labels: readonly strin
 /** Compose one profile permission from a grant label set, in grant
  * order, each grant tagged with its label for the bind side record.
  * Unknown labels fail closed naming the valid grants. */
-export function buildProfilePermission(
-  profile: ProfileDef,
-  labels: readonly string[],
-  facts: ResolveFacts,
-): Permission {
+export function buildProfilePermission({
+  profile,
+  labels,
+  facts,
+}: {
+  profile: ProfileDef;
+  labels: readonly string[];
+  facts: ResolveFacts;
+}): Permission {
   const known = new Set(profile.grants.map((grant) => grant.label));
   const unknown = labels.filter((label) => !known.has(label));
   if (unknown.length > 0) {

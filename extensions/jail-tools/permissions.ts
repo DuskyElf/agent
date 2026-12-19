@@ -319,9 +319,14 @@ export function workspaceRw(facts: ResolveFacts): Permission {
       `symlinked .git entry at ${facts.gitSymlinkEntry} in workspace ${facts.localCwd} cannot be protected as a mountpoint; refusing to start the jail`,
     );
   }
+  // The workspace .git entry pair binds next, as its own mountpoint on
+  // top of the workspace bind, and protected metadata binds mount after
+  // it so nothing read-write covers them.
+  const entryPair = facts.linkedGitBinds.find((bind) => bind.guest === "/workspace/.git");
   return compose(
     dir(GUEST_WORKSPACE),
     rwBind(facts.localCwd, GUEST_WORKSPACE),
+    ...(entryPair ? [rwBind(entryPair.host, entryPair.guest)] : []),
     ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
     ...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)),
   );
