@@ -19,6 +19,7 @@ import {
   daemonGuardRoots,
   isNoJailSelection,
   NO_JAIL_UNIT,
+  replaceBindTriples,
   resolveUnits,
   type AgentChoice,
   type ResolvedBind,
@@ -827,35 +828,6 @@ export interface StartJailOptions {
   source?: SelectionSource;
 }
 
-const BIND_FLAGS = new Set(["--bind", "--ro-bind", "--bind-try", "--ro-bind-try"]);
-
-/** The resolved argv with the requested agent bind triples replaced by the
- * one bind that runs. A dedicated bind whose socket never started must not
- * reach bwrap, and a shared fallback bind replaces it at the same place. */
-function argvWithAgentBind(
-  argv: readonly string[],
-  oldBinds: readonly ResolvedBind[],
-  replacement: ResolvedBind | null,
-): string[] {
-  const args = [...argv];
-  const hits: number[] = [];
-  for (const bind of oldBinds) {
-    for (let i = 0; i + 2 < args.length; i++) {
-      if (BIND_FLAGS.has(args[i]) && args[i + 1] === bind.host && args[i + 2] === bind.guest) {
-        hits.push(i);
-        break;
-      }
-    }
-  }
-  hits.sort((a, b) => b - a);
-  for (const at of hits) args.splice(at, 3);
-  if (replacement) {
-    const at = hits.length > 0 ? Math.min(...hits) : args.length;
-    args.splice(at, 0, "--bind", replacement.host, replacement.guest);
-  }
-  return args;
-}
-
 /** Start one jail from one frozen ResolvedPermissions. Every failure removes
  * the runtime dir and stops the agent. The same bind list feeds bwrap argv,
  * the path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
@@ -913,11 +885,19 @@ export async function startJail(
     finalAgentBind = Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit });
     finalBinds.splice(at, 0, finalAgentBind);
   }
-  const finalArgv = argvWithAgentBind(resolved.argv, agentBinds, finalAgentBind);
+  // The resolved argv holds the requested agent binds at the positions
+  // recorded during resolution. Remove exactly those triples and put the
+  // bind that runs at the first recorded spot. A dedicated bind whose
+  // socket never started must not reach bwrap, and a shared fallback bind
+  // replaces it there.
+  const finalArgv = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, finalAgentBind);
+  const agentAt =
+    resolved.agentBindArgvIndices.length > 0 ? Math.min(...resolved.agentBindArgvIndices) : resolved.argv.length;
   const finalResolved: ResolvedPermissions = Object.freeze({
     ...resolved,
     binds: Object.freeze(finalBinds),
     argv: Object.freeze(finalArgv),
+    agentBindArgvIndices: Object.freeze(finalAgentBind ? [agentAt] : []),
   });
   let child: ChildProcess | null = null;
   try {

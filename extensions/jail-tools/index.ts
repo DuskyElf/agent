@@ -43,7 +43,7 @@ import {
   validateSelection,
   type SelectionSource,
 } from "./permissions.ts";
-import { profileForIdentity } from "./config.ts";
+import { profileForIdentity, type ProfileIdentity } from "./config.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -298,19 +298,27 @@ export default function jailTools(pi: ExtensionAPI): void {
   // A Superbot passthrough session runs with the named no-jail unit and no
   // other unit. /jail and /jail-edit read and refuse edits from this one
   // selection, so the Superbot config stays in the same named commands.
-  function initPassthroughSelection(): void {
+  function initPassthroughSelection(kind: ProfileIdentity): void {
     readEnvOnce();
     if (isNoJailSelection(initialSelection ?? [])) return;
-    initialSelection = profileForIdentity("passthrough");
+    initialSelection = profileForIdentity(kind);
     initialSource = "identity";
-    activeSelection = profileForIdentity("passthrough");
+    activeSelection = profileForIdentity(kind);
     activeSource = "identity";
+  }
+
+  // The derived identity kind for a cwd, narrowed to the no-jail kinds the
+  // passthrough selection serves. A session already flagged passthrough
+  // keeps the passthrough kind if a later cwd classifies as worker.
+  function passthroughKind(cwd: string): ProfileIdentity {
+    const identity = classifyIdentity(cwd);
+    return isNoJailIdentity(identity) ? identity.kind : "passthrough";
   }
 
   async function ensureJail(ctx?: ExtensionContext): Promise<Jail | null> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       return null;
     }
     if (startError) throw startError;
@@ -358,7 +366,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     const identity = classifyIdentity(cwd);
     const noJail = isNoJailIdentity(identity);
     const resolved = noJail ? null : jail?.permissions ?? null;
-    const units = noJail ? [NO_JAIL_UNIT] : currentUnits();
+    const units = noJail ? profileForIdentity(identity.kind) : currentUnits();
     const source = noJail ? "identity" : resolved?.source ?? activeSource;
     // Agent unit rows report what ran, not what was requested. A shared
     // fallback shows dedicated off and shared on. A dedicated run shows
@@ -427,7 +435,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   async function ensureViewState(ctx: any): Promise<boolean> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       return false;
     }
     if (!jail && !startError) {
@@ -836,7 +844,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     readEnvOnce();
     passthrough = isPassthrough(ctx?.cwd || localCwd);
     if (passthrough) {
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       ctx?.ui?.setStatus?.(JAIL_NAME, "passthrough");
       return;
     }

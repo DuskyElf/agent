@@ -77,6 +77,10 @@ export interface ResolvedPermissions {
   source: SelectionSource;
   binds: readonly ResolvedBind[];
   argv: readonly string[];
+  /** Indices into argv where the ssh-agent bind triples start, recorded
+   * during resolution. host.ts removes exactly those ranges and puts the
+   * agent bind that runs at the first one. */
+  agentBindArgvIndices: readonly number[];
   env: readonly (readonly [string, string])[];
   extraBwrapArgs: readonly string[];
   extraArgsByUnit: readonly ExtraArgs[];
@@ -97,6 +101,7 @@ export interface JailState {
   binds: ResolvedBind[];
   unit: string;
   extraArgsByUnit: ExtraArgs[];
+  agentBindIndices: number[];
 }
 
 export type Permission = (state: JailState) => void;
@@ -104,7 +109,15 @@ export type Permission = (state: JailState) => void;
 /** The initial state for one resolution. compose folds permissions over it
  * in order. */
 export function reset(): JailState {
-  return { args: [], env: new Map(), includedOnce: new Set(), binds: [], unit: "", extraArgsByUnit: [] };
+  return {
+    args: [],
+    env: new Map(),
+    includedOnce: new Set(),
+    binds: [],
+    unit: "",
+    extraArgsByUnit: [],
+    agentBindIndices: [],
+  };
 }
 
 function pushArgs(state: JailState, tokens: readonly string[]): void {
@@ -119,6 +132,9 @@ function pushArgs(state: JailState, tokens: readonly string[]): void {
 }
 
 function pushBind(state: JailState, flag: string, from: string, to: string, mode: BindMode): void {
+  if (state.unit === "ssh-agent-dedicated" || state.unit === "ssh-agent-shared") {
+    state.agentBindIndices.push(state.args.length);
+  }
   state.args.push(flag, from, to);
   state.binds.push(Object.freeze({ host: from, guest: to, mode, unit: state.unit }));
 }
@@ -178,6 +194,21 @@ export function addPath(p: string): Permission {
   };
 }
 
+/** Tag a permission with a unit name for the duration of its fold. Binds
+ * recorded while it runs carry that name, and non-bind tokens land in
+ * that unit's extra args bucket. */
+export function asUnit(name: string, permission: Permission): Permission {
+  return (state) => {
+    const previous = state.unit;
+    state.unit = name;
+    try {
+      permission(state);
+    } finally {
+      state.unit = previous;
+    }
+  };
+}
+
 /** Fold permissions over the state in order. */
 export function compose(...permissions: Permission[]): Permission {
   return (state) => {
@@ -199,6 +230,27 @@ export function includeOnce(key: string, permission: Permission): Permission {
 export function envArgs(state: JailState): string[] {
   const args: string[] = [];
   for (const [name, value] of state.env) args.push("--setenv", name, value);
+  return args;
+}
+
+/** Return argv with the bind triples at the recorded indices removed and
+ * the replacement bind triple inserted at the first recorded index. No
+ * other token moves, so a duplicate triple elsewhere survives. With no
+ * recorded indices the replacement goes at the end. A null replacement
+ * only removes. Indices come from resolution state, never from string
+ * matching over argv. */
+export function replaceBindTriples(
+  argv: readonly string[],
+  indices: readonly number[],
+  replacement: { host: string; guest: string } | null,
+): string[] {
+  const args = [...argv];
+  const descending = [...indices].sort((a, b) => b - a);
+  for (const at of descending) args.splice(at, 3);
+  if (replacement) {
+    const at = indices.length > 0 ? Math.min(...indices) : args.length;
+    args.splice(at, 0, "--bind", replacement.host, replacement.guest);
+  }
   return args;
 }
 
@@ -551,10 +603,13 @@ export function validateSelection(selection: readonly string[]): string[] {
 }
 
 /** Wrap facts so each list callback runs at most once per resolution, even
- * when several units read the same list. */
-function cachedFacts(facts: ResolveFacts): ResolveFacts {
+ * when several units read the same list. Profile compositions that build
+ * from facts directly must go through this wrapper too. */
+export function cachedFacts(facts: ResolveFacts): ResolveFacts {
   let boundFilesCache: RawBind[] | null = null;
   let fixedBindsCache: RawBind[] | null = null;
+  let skillsBindsCache: RawBind[] | null = null;
+  let linkedGitBindsCache: RawBind[] | null = null;
   return {
     ...facts,
     boundFiles() {
@@ -564,6 +619,14 @@ function cachedFacts(facts: ResolveFacts): ResolveFacts {
     fixedBinds() {
       if (fixedBindsCache === null) fixedBindsCache = facts.fixedBinds();
       return fixedBindsCache;
+    },
+    skillsBinds() {
+      if (skillsBindsCache === null) skillsBindsCache = facts.skillsBinds();
+      return skillsBindsCache;
+    },
+    linkedGitBinds() {
+      if (linkedGitBindsCache === null) linkedGitBindsCache = facts.linkedGitBinds();
+      return linkedGitBindsCache;
     },
   };
 }
@@ -575,17 +638,7 @@ export function selectionPermission(facts: ResolveFacts, selection: readonly str
   const parts: Permission[] = [];
   for (const unit of UNIT_CATALOG) {
     if (!units.includes(unit.name)) continue;
-    const permission = unit.build(cached);
-    const name = unit.name;
-    parts.push((state) => {
-      const previous = state.unit;
-      state.unit = name;
-      try {
-        permission(state);
-      } finally {
-        state.unit = previous;
-      }
-    });
+    parts.push(asUnit(unit.name, unit.build(cached)));
   }
   return compose(...parts);
 }
@@ -602,12 +655,13 @@ export function resolveUnits(
     Object.freeze({ unit: entry.unit, args: Object.freeze([...entry.args]) }),
   );
   const extraBwrapArgs = extraArgsByUnit.flatMap((entry) => [...entry.args]);
-  const env = [...state.env.entries()].map((pair) => Object.freeze([...pair] as readonly [string, string]));
+  const env = [...state.env.entries()].map(([name, value]) => Object.freeze([name, value] as const));
   const resolved: ResolvedPermissions = {
     selection: Object.freeze([...units]),
     source,
     binds: Object.freeze(state.binds),
     argv: Object.freeze(finalizeArgs(state)),
+    agentBindArgvIndices: Object.freeze([...state.agentBindIndices]),
     env: Object.freeze(env),
     extraBwrapArgs: Object.freeze(extraBwrapArgs),
     extraArgsByUnit: Object.freeze(extraArgsByUnit),

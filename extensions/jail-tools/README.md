@@ -126,7 +126,9 @@ units compose the leaves. `resolveUnits(selection, facts)` returns one
 frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
 ordered bind list drives the host path mapper, the daemon guard roots, and
 the `/jail` view. `config.ts` holds one profile per identity. Superbot is
-`superbot-passthrough` alone. Bot and worker are the default selection.
+`superbot-passthrough` alone, and bot is the same passthrough selection
+because host classification treats bot as a no-jail identity. Worker is
+the default selection.
 Reviewer and probe are read-only compositions that no identity selects yet. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
@@ -190,7 +192,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 235 assertions, including 43 pure argv assertions for the
+temp dir and deletes them on exit. It checks 243 assertions, including 51 pure argv assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
