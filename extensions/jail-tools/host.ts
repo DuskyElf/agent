@@ -22,11 +22,14 @@ import {
   replaceBindTriples,
   resolveUnits,
   type AgentChoice,
+  type IdentityKind,
   type ResolvedBind,
   type ResolvedPermissions,
   type SelectionSource,
 } from "./permissions.ts";
 import { profileForIdentity } from "./config.ts";
+
+export type { IdentityKind };
 
 export { GUEST_WORKSPACE };
 export type { ResolvedBind, ResolvedPermissions };
@@ -181,8 +184,6 @@ function resolveGuestCwd(cwd: string): string {
  * including one with bot identity in a worker workspace and one with no
  * identity at the bot home, is a jailed worker. Env values never leave this
  * function. Only the name of a present var is reported. */
-export type IdentityKind = "passthrough" | "bot" | "worker";
-
 export interface SessionIdentity {
   kind: IdentityKind;
   cwdMatch: boolean;
@@ -882,7 +883,8 @@ export async function startJail(
   let finalAgentBind: ResolvedBind | null = null;
   if (agentUnit && agent.socket) {
     const at = agentBinds.length > 0 ? Math.max(0, resolved.binds.indexOf(agentBinds[0])) : finalBinds.length;
-    finalAgentBind = Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit });
+    const bind: ResolvedBind = { host: agent.socket, guest: agent.guestSocket, mode: "rw", unit: agentUnit };
+    finalAgentBind = Object.freeze(bind);
     finalBinds.splice(at, 0, finalAgentBind);
   }
   // The resolved argv holds the requested agent binds at the positions
@@ -890,19 +892,17 @@ export async function startJail(
   // bind that runs at the first recorded spot. A dedicated bind whose
   // socket never started must not reach bwrap, and a shared fallback bind
   // replaces it there.
-  const finalArgv = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, finalAgentBind);
-  const agentAt =
-    resolved.agentBindArgvIndices.length > 0 ? Math.min(...resolved.agentBindArgvIndices) : resolved.argv.length;
+  const replaced = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, finalAgentBind);
   const finalResolved: ResolvedPermissions = Object.freeze({
     ...resolved,
     binds: Object.freeze(finalBinds),
-    argv: Object.freeze(finalArgv),
-    agentBindArgvIndices: Object.freeze(finalAgentBind ? [agentAt] : []),
+    argv: Object.freeze(replaced.argv),
+    agentBindArgvIndices: Object.freeze(finalAgentBind && replaced.bindIndex >= 0 ? [replaced.bindIndex] : []),
   });
   let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
-    const args: string[] = [...finalArgv];
+    const args: string[] = [...replaced.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
       "--setenv", "USER", "duskyelf",

@@ -2,11 +2,13 @@
  * Per-identity jail profiles for jail-tools.
  *
  * A profile is a composed list of permissions from permissions.ts.
- * profileForIdentity wires the three identities host.ts already derives to
- * unit selections. The reviewer and probe profiles are permission
- * compositions, not unit selections. They bind the workspace and git dirs
- * read-only, so validateSelection would refuse them. No identity
- * classification selects them. Tests prove them by resolving their argv.
+ * profileForIdentity maps each identity kind host.ts derives to its unit
+ * selection. Passthrough and bot kinds get the passthrough selection.
+ * Worker gets the default selection. Reviewer and probe are permission
+ * compositions, not unit selections, because they bind the workspace
+ * read-only and validateSelection requires the workspace-rw unit. No
+ * identity classification selects them. Tests prove them by resolving
+ * their argv.
  */
 import {
   NO_JAIL_UNIT,
@@ -24,14 +26,12 @@ import {
   skillsRo,
   superbotPassthrough,
   workspaceRo,
+  type IdentityKind,
   type Permission,
   type ResolveFacts,
 } from "./permissions.ts";
 
 export type ProfileName = "superbot" | "bot" | "worker" | "reviewer" | "probe";
-
-/** The identity kinds host.ts classifyIdentity derives. */
-export type ProfileIdentity = "passthrough" | "bot" | "worker";
 
 export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker", "reviewer", "probe"];
 
@@ -47,7 +47,7 @@ export const PROFILE_UNITS: Record<Exclude<ProfileName, "reviewer" | "probe">, r
 
 /** The unit selection for one derived identity. The passthrough and bot
  * kinds run with no jail. The worker kind runs jailed. */
-export function profileForIdentity(identity: ProfileIdentity): string[] {
+export function profileForIdentity(identity: IdentityKind): string[] {
   switch (identity) {
     case "passthrough":
       return [...PROFILE_UNITS.superbot];

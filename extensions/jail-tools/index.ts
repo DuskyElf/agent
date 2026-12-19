@@ -41,9 +41,10 @@ import {
   NO_JAIL_UNIT,
   unitDef,
   validateSelection,
+  type IdentityKind,
   type SelectionSource,
 } from "./permissions.ts";
-import { profileForIdentity, type ProfileIdentity } from "./config.ts";
+import { profileForIdentity } from "./config.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -298,7 +299,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   // A Superbot passthrough session runs with the named no-jail unit and no
   // other unit. /jail and /jail-edit read and refuse edits from this one
   // selection, so the Superbot config stays in the same named commands.
-  function initPassthroughSelection(kind: ProfileIdentity): void {
+  function initPassthroughSelection(kind: IdentityKind): void {
     readEnvOnce();
     if (isNoJailSelection(initialSelection ?? [])) return;
     initialSelection = profileForIdentity(kind);
@@ -310,7 +311,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   // The derived identity kind for a cwd, narrowed to the no-jail kinds the
   // passthrough selection serves. A session already flagged passthrough
   // keeps the passthrough kind if a later cwd classifies as worker.
-  function passthroughKind(cwd: string): ProfileIdentity {
+  function passthroughKind(cwd: string): IdentityKind {
     const identity = classifyIdentity(cwd);
     return isNoJailIdentity(identity) ? identity.kind : "passthrough";
   }

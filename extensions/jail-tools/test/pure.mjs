@@ -334,18 +334,13 @@ check("resolving reviewer runs each used fact list exactly once", () => {
   const { counts, counted } = countingFacts();
   const state = reset();
   profilePermission("reviewer", counted)(state);
-  eq(counts.fixedBinds, 1);
-  eq(counts.skillsBinds, 1);
-  eq(counts.linkedGitBinds, 1);
-  assert.ok(counts.boundFiles <= 1);
+  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
 });
 check("resolving probe runs each used fact list exactly once", () => {
   const { counts, counted } = countingFacts();
   const state = reset();
   profilePermission("probe", counted)(state);
-  eq(counts.fixedBinds, 1);
-  eq(counts.skillsBinds, 0);
-  eq(counts.linkedGitBinds, 0);
+  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 0, linkedGitBinds: 0 });
 });
 check("every reviewer bind carries a non-blank unit", () => {
   const state = reset();
@@ -382,7 +377,7 @@ check("replaceBindTriples through the resolution path leaves a duplicate triple 
   const replaced = replaceBindTriples(withDuplicate, resolved.agentBindArgvIndices, {
     host: "/new/agent.sock",
     guest: "/run/jail-tools/agent.sock",
-  });
+  }).argv;
   eq(countTriple(replaced, "--bind", "/new/agent.sock", "/run/jail-tools/agent.sock"), 1);
   eq(countTriple(replaced, "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
   // The appended duplicate survives. Only the recorded range was removed.
@@ -390,11 +385,32 @@ check("replaceBindTriples through the resolution path leaves a duplicate triple 
   eq(replaced.slice(-3), ["--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"]);
 });
 check("replaceBindTriples with no recorded indices appends the replacement", () =>
-  eq(replaceBindTriples(["--dir", "/x"], [], { host: "/h", guest: "/g" }), [
+  eq(replaceBindTriples(["--dir", "/x"], [], { host: "/h", guest: "/g" }).argv, [
     "--dir", "/x", "--bind", "/h", "/g",
   ]));
-check("replaceBindTriples with a null replacement only removes", () =>
-  eq(replaceBindTriples(["--bind", "/h", "/g", "--dir", "/x"], [0], null), ["--dir", "/x"]));
+check("replaceBindTriples emits missing guest parent --dir tokens before the replacement bind", () => {
+  const resolved = resolveUnits(defaultSelection(), facts);
+  const { argv, bindIndex } = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, {
+    host: "/run/user/1000/gcr/ssh",
+    guest: "/run/user/1000/gcr/ssh",
+  });
+  eq(argv[bindIndex], "--bind");
+  eq(argv[bindIndex + 1], "/run/user/1000/gcr/ssh");
+  eq(argv[bindIndex + 2], "/run/user/1000/gcr/ssh");
+  eq(countTriple(argv, "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
+  for (const parent of ["/run", "/run/user", "/run/user/1000", "/run/user/1000/gcr"]) {
+    let found = false;
+    for (let i = 0; i + 1 < bindIndex; i++) {
+      if (argv[i] === "--dir" && argv[i + 1] === parent) found = true;
+    }
+    assert.ok(found, `no --dir token for ${parent} before the replacement bind`);
+  }
+});
+check("replaceBindTriples with a null replacement only removes and reports bindIndex -1", () => {
+  const result = replaceBindTriples(["--bind", "/h", "/g", "--dir", "/x"], [0], null);
+  eq(result.argv, ["--dir", "/x"]);
+  eq(result.bindIndex, -1);
+});
 
 console.log(`pure pass=${pass} fail=${fail} assertions=${pass + fail}`);
 process.exit(fail === 0 ? 0 : 1);

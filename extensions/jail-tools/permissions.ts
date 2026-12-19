@@ -30,6 +30,10 @@ export type BindMode = "ro" | "rw";
 export type AgentChoice = "dedicated" | "shared" | "dedicated+shared" | "off";
 export type SelectionSource = "env" | "default" | "session" | "identity";
 
+/** The session identity kinds host.ts classifyIdentity derives. One
+ * definition lives here so config.ts profiles and host.ts cannot drift. */
+export type IdentityKind = "passthrough" | "bot" | "worker";
+
 /** The named permission for a session that runs with no jail at all. A
  * Superbot home session with bot identity gets this unit and no other unit.
  * It expands to no binds and no bwrap args. host.ts refuses to start a jail
@@ -233,25 +237,51 @@ export function envArgs(state: JailState): string[] {
   return args;
 }
 
+function guestParentDirs(guest: string): string[] {
+  const parts = guest.split("/").filter(Boolean);
+  parts.pop();
+  const dirs: string[] = [];
+  let current = "";
+  for (const part of parts) {
+    current += "/" + part;
+    dirs.push(current);
+  }
+  return dirs;
+}
+
+function hasDirTokenBefore(args: readonly string[], at: number, p: string): boolean {
+  for (let i = 0; i + 1 < at; i++) {
+    if (args[i] === "--dir" && args[i + 1] === p) return true;
+  }
+  return false;
+}
+
 /** Return argv with the bind triples at the recorded indices removed and
- * the replacement bind triple inserted at the first recorded index. No
- * other token moves, so a duplicate triple elsewhere survives. With no
- * recorded indices the replacement goes at the end. A null replacement
- * only removes. Indices come from resolution state, never from string
- * matching over argv. */
+ * the replacement bind triple inserted at the first recorded index, plus
+ * the index where that triple starts. No other token moves, so a
+ * duplicate triple elsewhere survives. With no recorded indices the
+ * replacement goes at the end. A null replacement only removes and
+ * reports bindIndex -1. Any --dir token for a guest parent of the
+ * replacement that does not already appear before the insertion point is
+ * emitted immediately before the replacement triple, shallowest first,
+ * because a bind needs its guest parent chain to exist. Indices come
+ * from resolution state, never from string matching over argv. */
 export function replaceBindTriples(
   argv: readonly string[],
   indices: readonly number[],
   replacement: { host: string; guest: string } | null,
-): string[] {
+): { argv: string[]; bindIndex: number } {
   const args = [...argv];
   const descending = [...indices].sort((a, b) => b - a);
   for (const at of descending) args.splice(at, 3);
-  if (replacement) {
-    const at = indices.length > 0 ? Math.min(...indices) : args.length;
-    args.splice(at, 0, "--bind", replacement.host, replacement.guest);
-  }
-  return args;
+  if (!replacement) return { argv: args, bindIndex: -1 };
+  const at = indices.length > 0 ? Math.min(...indices) : args.length;
+  const missing = guestParentDirs(replacement.guest).filter((p) => !hasDirTokenBefore(args, at, p));
+  const tokens: string[] = [];
+  for (const p of missing) tokens.push("--dir", p);
+  tokens.push("--bind", replacement.host, replacement.guest);
+  args.splice(at, 0, ...tokens);
+  return { argv: args, bindIndex: at + missing.length * 2 };
 }
 
 /** The full argv for one state. Leaf tokens keep their fold order. Env
@@ -534,7 +564,7 @@ export function isLockedUnit(name: string): boolean {
 
 /** The built-in default selection. This is the unit set host.ts built before
  * named units existed, with ssh-agent-shared included explicitly instead of
- * as a silent fallback. config.ts uses it for the bot and worker profiles. */
+ * as a silent fallback. config.ts uses it for the worker profile. */
 export function defaultSelection(): string[] {
   return UNIT_NAMES.filter((name) => name !== NO_JAIL_UNIT);
 }
@@ -655,7 +685,7 @@ export function resolveUnits(
     Object.freeze({ unit: entry.unit, args: Object.freeze([...entry.args]) }),
   );
   const extraBwrapArgs = extraArgsByUnit.flatMap((entry) => [...entry.args]);
-  const env = [...state.env.entries()].map(([name, value]) => Object.freeze([name, value] as const));
+  const env = [...state.env.entries()].map(([name, value]) => Object.freeze<[string, string]>([name, value]));
   const resolved: ResolvedPermissions = {
     selection: Object.freeze([...units]),
     source,

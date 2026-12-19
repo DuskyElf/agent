@@ -26,7 +26,7 @@ in every session without a project trust decision. Project-local
 `.pi/extensions` need trust, RPC cannot prompt, and the default ask setting
 skips project resources, so that layout never loads in a real Orca session.
 The suite proves the user layout by symlinking this directory into a temp agent
-dir and calling Pi's own `discoverAndLoadExtensions`. All four TypeScript files
+dir and calling Pi's own `discoverAndLoadExtensions`. All six TypeScript files
 run through Node type stripping, so there is no build step. The extension binds
 the daemon read-only into the jail.
 
@@ -128,8 +128,10 @@ ordered bind list drives the host path mapper, the daemon guard roots, and
 the `/jail` view. `config.ts` holds one profile per identity. Superbot is
 `superbot-passthrough` alone, and bot is the same passthrough selection
 because host classification treats bot as a no-jail identity. Worker is
-the default selection.
-Reviewer and probe are read-only compositions that no identity selects yet. The daemon guard allows the exact guest bind paths plus `/tmp`,
+the default selection. Reviewer and probe build on a shared base with a
+read-only workspace bind and no identity selects either profile yet.
+Reviewer adds read-only git and skills binds on top of that base. Probe
+adds nothing beyond the base. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
 
@@ -192,7 +194,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 243 assertions, including 51 pure argv assertions for the
+temp dir and deletes them on exit. It checks 244 assertions, including 52 pure argv assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
