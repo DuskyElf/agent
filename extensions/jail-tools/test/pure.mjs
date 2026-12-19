@@ -1,0 +1,317 @@
+// Pure argv tests for the jail combinators in permissions.ts and config.ts.
+// No bubblewrap, no live jail, no real secret file. Dummy facts only.
+import assert from "node:assert/strict";
+import {
+  addPath,
+  clearEnv,
+  compose,
+  daemonGuardRoots,
+  defaultSelection,
+  dev,
+  dir,
+  envArgs,
+  finalizeArgs,
+  includeOnce,
+  proc,
+  rawArgs,
+  reset,
+  resolveUnits,
+  roBind,
+  rwBind,
+  setEnv,
+  shareNet,
+  tmpfs,
+  tryRoBind,
+  tryRwBind,
+  validateSelection,
+} from "../permissions.ts";
+import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
+
+let pass = 0;
+let fail = 0;
+function check(name, fn) {
+  try {
+    fn();
+    pass += 1;
+    console.log(`ok ${name}`);
+  } catch (error) {
+    fail += 1;
+    console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+function eq(actual, expected) {
+  assert.deepEqual(actual, expected);
+}
+function apply(permission) {
+  const state = reset();
+  permission(state);
+  return state;
+}
+function countTriple(argv, flag, host, guest) {
+  let n = 0;
+  for (let i = 0; i + 2 < argv.length; i++) {
+    if (argv[i] === flag && argv[i + 1] === host && argv[i + 2] === guest) n += 1;
+  }
+  return n;
+}
+
+const facts = {
+  localCwd: "/ws",
+  runtimeDir: "/rt",
+  daemonFile: "/ext/daemon.ts",
+  daemonSiblingFile: "/ext/jail-path.ts",
+  sharedAgentSocket: "/run/user/1000/gcr/ssh",
+  boundFiles: () => [
+    { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
+    { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
+    { host: "/h/.ssh/known_hosts", guest: "/home/duskyelf/.ssh/known_hosts" },
+    { host: "/h/.ssh/id.pub", guest: "/home/duskyelf/.ssh/id.pub" },
+  ],
+  fixedBinds: () => [
+    { host: "/nix/store", guest: "/nix/store" },
+    { host: "/etc/passwd", guest: "/etc/passwd" },
+    { host: "/etc/group", guest: "/etc/group" },
+    { host: "/etc/nsswitch.conf", guest: "/etc/nsswitch.conf" },
+    { host: "/etc/hosts", guest: "/etc/hosts" },
+    { host: "/resolv.conf", guest: "/etc/resolv.conf" },
+  ],
+  skillsBinds: () => [{ host: "/skills", guest: "/skills" }],
+  linkedGitBinds: () => [
+    { host: "/gd", guest: "/gd" },
+    { host: "/common", guest: "/common" },
+  ],
+};
+
+// Leaf token output.
+check("rawArgs appends exact tokens", () => eq(finalizeArgs(apply(rawArgs("--x", "y"))), ["--x", "y"]));
+check("roBind appends --ro-bind and records the bind", () => {
+  const state = apply(roBind("/a", "/b"));
+  eq(finalizeArgs(state), ["--ro-bind", "/a", "/b"]);
+  eq(state.binds, [{ host: "/a", guest: "/b", mode: "ro", unit: "" }]);
+});
+check("rwBind appends --bind and records mode rw", () => {
+  const state = apply(rwBind("/a", "/b"));
+  eq(finalizeArgs(state), ["--bind", "/a", "/b"]);
+  eq(state.binds[0].mode, "rw");
+});
+check("tryRoBind appends --ro-bind-try", () => {
+  const state = apply(tryRoBind("/a", "/b"));
+  eq(finalizeArgs(state), ["--ro-bind-try", "/a", "/b"]);
+  eq(state.binds[0].mode, "ro");
+});
+check("tryRwBind appends --bind-try, the bwrap try form for rw binds", () => {
+  const state = apply(tryRwBind("/a", "/b"));
+  eq(finalizeArgs(state), ["--bind-try", "/a", "/b"]);
+  eq(state.binds[0].mode, "rw");
+});
+check("bind leaves record the current unit", () => {
+  const state = reset();
+  state.unit = "mine";
+  rwBind("/a", "/b")(state);
+  eq(state.binds, [{ host: "/a", guest: "/b", mode: "rw", unit: "mine" }]);
+});
+check("tmpfs appends --tmpfs path", () => eq(finalizeArgs(apply(tmpfs("/tmp"))), ["--tmpfs", "/tmp"]));
+check("dir appends --dir path", () => eq(finalizeArgs(apply(dir("/run/x"))), ["--dir", "/run/x"]));
+check("proc appends --proc /proc", () => eq(finalizeArgs(apply(proc)), ["--proc", "/proc"]));
+check("dev appends --dev /dev", () => eq(finalizeArgs(apply(dev)), ["--dev", "/dev"]));
+check("shareNet appends --share-net", () => eq(finalizeArgs(apply(shareNet)), ["--share-net"]));
+check("clearEnv appends --clearenv at its fold point", () =>
+  eq(finalizeArgs(apply(compose(rawArgs("--unshare-all"), clearEnv, tmpfs("/tmp")))), [
+    "--unshare-all",
+    "--clearenv",
+    "--tmpfs",
+    "/tmp",
+  ]));
+
+// Compose, includeOnce, reset.
+check("compose folds in order", () =>
+  eq(finalizeArgs(apply(compose(rawArgs("a"), rawArgs("b"), roBind("/h", "/g")))), ["a", "b", "--ro-bind", "/h", "/g"]));
+check("includeOnce applies a permission only once per resolution", () => {
+  const state = apply(compose(includeOnce("k", roBind("/h", "/g")), includeOnce("k", roBind("/h2", "/g2"))));
+  eq(finalizeArgs(state), ["--ro-bind", "/h", "/g"]);
+  eq(state.binds.length, 1);
+});
+check("includeOnce with a new key applies again", () => {
+  const state = apply(compose(includeOnce("k", rawArgs("a")), includeOnce("j", rawArgs("b"))));
+  eq(finalizeArgs(state), ["a", "b"]);
+});
+check("reset returns a fresh empty state and leaves the old one alone", () => {
+  const state = apply(compose(roBind("/h", "/g"), setEnv("A", "1")));
+  const fresh = reset();
+  eq(fresh.args, []);
+  eq([...fresh.env.entries()], []);
+  eq([...fresh.includedOnce], []);
+  eq(fresh.binds, []);
+  eq(finalizeArgs(state), ["--ro-bind", "/h", "/g", "--setenv", "A", "1"]);
+});
+
+// Env finalize.
+check("setEnv finalizes to --setenv pairs in set order", () =>
+  eq(envArgs(apply(compose(setEnv("B", "2"), setEnv("A", "1")))), ["--setenv", "B", "2", "--setenv", "A", "1"]));
+check("addPath prepends to PATH and finalizes in place", () =>
+  eq(envArgs(apply(compose(setEnv("PATH", "/bin"), addPath("/opt"), setEnv("Z", "9")))), [
+    "--setenv",
+    "PATH",
+    "/opt:/bin",
+    "--setenv",
+    "Z",
+    "9",
+  ]));
+check("addPath on an unset PATH sets it, and a second addPath prepends again", () =>
+  eq(envArgs(apply(compose(addPath("/opt"), addPath("/usr/local")))), ["--setenv", "PATH", "/usr/local:/opt"]));
+check("finalizeArgs puts env pairs after leaf tokens", () =>
+  eq(finalizeArgs(apply(compose(setEnv("A", "1"), rawArgs("--x")))), ["--x", "--setenv", "A", "1"]));
+
+// Golden argv per profile.
+const BASE = [
+  "--unshare-all", "--clearenv", "--die-with-parent",
+  "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
+  "--tmpfs", "/home/duskyelf",
+  "--dir", "/home/duskyelf/.ssh",
+  "--dir", "/home/duskyelf/.config",
+  "--dir", "/home/duskyelf/.config/git",
+  "--dir", "/run", "--dir", "/run/jail-tools",
+  "--bind", "/rt", "/run/jail-tools",
+];
+const ETC = [
+  "--ro-bind", "/etc/passwd", "/etc/passwd",
+  "--ro-bind", "/etc/group", "/etc/group",
+  "--ro-bind", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
+  "--ro-bind", "/etc/hosts", "/etc/hosts",
+];
+const NIX = ["--ro-bind", "/nix/store", "/nix/store"];
+const GIT_RW = ["--bind", "/gd", "/gd", "--bind", "/common", "/common"];
+const GIT_RO = ["--ro-bind", "/gd", "/gd", "--ro-bind", "/common", "/common"];
+const SKILLS = ["--ro-bind", "/skills", "/skills"];
+const CHANNEL = [
+  "--dir", "/jail-tools",
+  "--ro-bind", "/ext/daemon.ts", "/jail-tools/daemon.ts",
+  "--ro-bind", "/ext/jail-path.ts", "/jail-tools/jail-path.ts",
+];
+const WORKER = [
+  ...BASE, ...ETC, ...NIX,
+  "--share-net",
+  "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
+  "--dir", "/workspace", "--bind", "/ws", "/workspace",
+  ...GIT_RW, ...SKILLS,
+  "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config",
+  "--ro-bind", "/h/.ssh/known_hosts", "/home/duskyelf/.ssh/known_hosts",
+  "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
+  "--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config",
+  "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
+  "--dir", "/run/user", "--dir", "/run/user/1000", "--dir", "/run/user/1000/gcr",
+  "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh",
+  ...CHANNEL,
+];
+const REVIEWER = [
+  ...BASE, ...ETC, ...NIX,
+  "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
+  ...GIT_RO, ...SKILLS, ...CHANNEL,
+];
+const PROBE = [...BASE, ...ETC, "--dir", "/workspace", "--ro-bind", "/ws", "/workspace", ...CHANNEL];
+
+function profileArgv(name) {
+  const state = reset();
+  profilePermission(name, facts)(state);
+  return finalizeArgs(state);
+}
+
+check("golden argv for the superbot profile is empty", () => eq(profileArgv("superbot"), []));
+check("golden argv for the bot profile", () => eq(profileArgv("bot"), WORKER));
+check("golden argv for the worker profile", () => eq(profileArgv("worker"), WORKER));
+check("golden argv for the reviewer profile", () => eq(profileArgv("reviewer"), REVIEWER));
+check("golden argv for the probe profile", () => eq(profileArgv("probe"), PROBE));
+check("resolveUnits on the default selection matches the worker golden", () =>
+  eq([...resolveUnits(defaultSelection(), facts).argv], WORKER));
+check("reviewer argv differs from worker argv", () => assert.notDeepEqual(profileArgv("reviewer"), profileArgv("worker")));
+check("reviewer has no network, dns, or ssh binds", () => {
+  const argv = profileArgv("reviewer");
+  assert.ok(!argv.includes("--share-net"));
+  assert.ok(!argv.includes("/etc/resolv.conf"));
+  assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
+  assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
+});
+check("reviewer workspace and git binds are read-only", () => {
+  const argv = profileArgv("reviewer");
+  eq(countTriple(argv, "--ro-bind", "/ws", "/workspace"), 1);
+  eq(countTriple(argv, "--bind", "/ws", "/workspace"), 0);
+  eq(countTriple(argv, "--ro-bind", "/gd", "/gd"), 1);
+  eq(countTriple(argv, "--bind", "/gd", "/gd"), 0);
+});
+check("probe has no nix store, skills, or network", () => {
+  const argv = profileArgv("probe");
+  assert.ok(!argv.includes("/nix/store"));
+  assert.ok(!argv.includes("/skills"));
+  assert.ok(!argv.includes("--share-net"));
+});
+
+// Whole-store bind and guard roots.
+check("the whole-store bind appears exactly once in bot argv and binds", () => {
+  const resolved = resolveUnits(profileForIdentity("bot"), facts);
+  eq(countTriple([...resolved.argv], "--ro-bind", "/nix/store", "/nix/store"), 1);
+  eq(resolved.binds.filter((b) => b.guest === "/nix/store").length, 1);
+});
+check("guard roots come from the side record plus /tmp, /dev, /proc", () => {
+  const resolved = resolveUnits(defaultSelection(), facts);
+  const roots = daemonGuardRoots(resolved);
+  for (const expected of ["/tmp", "/dev", "/proc", "/workspace", "/skills", "/etc/passwd", "/run/jail-tools"]) {
+    assert.ok(roots.includes(expected), `missing ${expected}`);
+  }
+  assert.ok(!roots.includes("/etc"));
+  assert.ok(!roots.includes("/home/duskyelf"));
+});
+check("reviewer guard roots exclude resolv.conf, the shared socket, and the agent socket", () => {
+  const state = reset();
+  profilePermission("reviewer", facts)(state);
+  const roots = new Set(["/tmp", "/dev", "/proc", ...state.binds.map((b) => b.guest)]);
+  assert.ok(!roots.has("/etc/resolv.conf"));
+  assert.ok(!roots.has("/run/user/1000/gcr/ssh"));
+  assert.ok(!roots.has("/run/jail-tools/agent.sock"));
+  assert.ok(roots.has("/nix/store"));
+});
+
+// Identity wiring and preserved validation.
+check("profileForIdentity maps passthrough to superbot-passthrough alone", () =>
+  eq(profileForIdentity("passthrough"), ["superbot-passthrough"]));
+check("profileForIdentity maps bot to the default selection", () =>
+  eq(profileForIdentity("bot"), defaultSelection()));
+check("profileForIdentity maps worker to the default selection", () =>
+  eq(profileForIdentity("worker"), defaultSelection()));
+check("PROFILE_UNITS bot and worker equal the default selection", () => {
+  eq([...PROFILE_UNITS.bot], defaultSelection());
+  eq([...PROFILE_UNITS.worker], defaultSelection());
+});
+check("PROFILE_NAMES lists all five profiles", () =>
+  eq(PROFILE_NAMES, ["superbot", "bot", "worker", "reviewer", "probe"]));
+check("validateSelection still refuses dns-resolv-try without network", () =>
+  assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
+check("validateSelection still refuses passthrough combined with jail units", () =>
+  assert.throws(() => validateSelection(["superbot-passthrough", "base"]), /cannot combine/));
+check("each fact list runs at most once per resolveUnits call", () => {
+  const counts = { boundFiles: 0, fixedBinds: 0, skillsBinds: 0, linkedGitBinds: 0 };
+  const counted = {
+    ...facts,
+    boundFiles: () => { counts.boundFiles += 1; return facts.boundFiles(); },
+    fixedBinds: () => { counts.fixedBinds += 1; return facts.fixedBinds(); },
+    skillsBinds: () => { counts.skillsBinds += 1; return facts.skillsBinds(); },
+    linkedGitBinds: () => { counts.linkedGitBinds += 1; return facts.linkedGitBinds(); },
+  };
+  resolveUnits(defaultSelection(), counted);
+  eq(counts, { boundFiles: 1, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
+});
+check("resolved binds carry their unit names", () => {
+  const resolved = resolveUnits(defaultSelection(), facts);
+  const units = new Set(resolved.binds.map((b) => b.unit));
+  for (const expected of ["base", "etc-ro", "nix-store-ro", "dns-resolv-try", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel"]) {
+    assert.ok(units.has(expected), `missing unit ${expected}`);
+  }
+});
+check("resolved extraBwrapArgs still holds the non-bind unit tokens", () => {
+  const resolved = resolveUnits(defaultSelection(), facts);
+  assert.ok(resolved.extraBwrapArgs.includes("--share-net"));
+  assert.ok(resolved.extraBwrapArgs.includes("--unshare-all"));
+  assert.ok(!resolved.extraBwrapArgs.includes("/nix/store"));
+});
+
+console.log(`pure pass=${pass} fail=${fail} assertions=${pass + fail}`);
+process.exit(fail === 0 ? 0 : 1);

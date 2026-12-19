@@ -37,13 +37,13 @@ import {
   UNIT_NAMES,
   agentChoiceOf,
   consumeEnvSelection,
-  defaultSelection,
   isNoJailSelection,
   NO_JAIL_UNIT,
   unitDef,
   validateSelection,
   type SelectionSource,
 } from "./permissions.ts";
+import { profileForIdentity } from "./config.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -257,7 +257,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         initialSelection = envSelection;
         initialSource = "env";
       } else {
-        initialSelection = defaultSelection();
+        initialSelection = profileForIdentity("worker");
         initialSource = "default";
       }
     }
@@ -268,7 +268,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   function currentUnits(): string[] {
     if (jail) return effectiveUnits();
     if (activeSelection) return [...activeSelection];
-    return defaultSelection();
+    return profileForIdentity("worker");
   }
 
   // The effective unit set is what actually ran. Agent units come from
@@ -284,7 +284,7 @@ export default function jailTools(pi: ExtensionAPI): void {
 
   function currentUnitsFallback(): string[] {
     if (activeSelection) return [...activeSelection];
-    return defaultSelection();
+    return profileForIdentity("worker");
   }
 
   function jailedExecute(localTool: any, makeTool: (j: Jail) => any) {
@@ -301,9 +301,9 @@ export default function jailTools(pi: ExtensionAPI): void {
   function initPassthroughSelection(): void {
     readEnvOnce();
     if (isNoJailSelection(initialSelection ?? [])) return;
-    initialSelection = [NO_JAIL_UNIT];
+    initialSelection = profileForIdentity("passthrough");
     initialSource = "identity";
-    activeSelection = [NO_JAIL_UNIT];
+    activeSelection = profileForIdentity("passthrough");
     activeSource = "identity";
   }
 
@@ -319,7 +319,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (!starting) {
       const forced = process.env.JAIL_TOOLS_FORCE_START_FAILURE === "1";
       starting = startJail(localCwd, ctx, forced, {
-        selection: activeSelection ?? defaultSelection(),
+        selection: activeSelection ?? profileForIdentity("worker"),
         source: activeSource,
       }).then(
         (created) => {
@@ -737,7 +737,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         return;
       }
       if (verb === "reset") {
-        const target = initialSelection ?? defaultSelection();
+        const target = initialSelection ?? profileForIdentity("worker");
         await presentDiff([...target], "reset", ctx, { dryRun, yes });
         return;
       }

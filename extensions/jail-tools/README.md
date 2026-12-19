@@ -10,13 +10,15 @@ binds a live socket or starts a systemd unit.
 ```
 extensions/jail-tools/
 ├── index.ts        # Pi extension entry, /jail and /jail-edit commands
-├── permissions.ts  # named units and the frozen resolved bind list
+├── permissions.ts  # leaf combinators, named units, frozen resolved value
+├── config.ts       # per-identity profiles composed from the units
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
 ├── daemon.ts       # in-jail daemon, run with node inside the jail
 ├── jail-path.ts    # path walker shared by the mapper and the daemon
 ├── test.sh         # full self-test, all artifacts in one mktemp dir
 └── test/
-    └── harness.mjs # mocks ExtensionAPI and drives the registered tools
+    ├── harness.mjs # mocks ExtensionAPI and drives the registered tools
+    └── pure.mjs    # argv tests for the combinators, no jail needed
 ```
 
 Pi discovers `<agentDir>/extensions/*/index.ts` for user extensions. Those load
@@ -118,10 +120,14 @@ writes no remote refs.
 
 ## Named units, /jail, and /jail-edit
 
-`permissions.ts` holds the unit catalog. `resolveUnits(selection, facts)`
-returns one frozen `ResolvedPermissions` value. Its ordered bind list drives
-bwrap argv, the host path mapper, the daemon guard roots, and the `/jail`
-view. The daemon guard allows the exact guest bind paths plus `/tmp`,
+`permissions.ts` holds the unit catalog. Leaf combinators fold over a jail
+state of bwrap argv tokens, an env map, and a side record of binds. Named
+units compose the leaves. `resolveUnits(selection, facts)` returns one
+frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
+ordered bind list drives the host path mapper, the daemon guard roots, and
+the `/jail` view. `config.ts` holds one profile per identity. Superbot is
+`superbot-passthrough` alone. Bot and worker are the default selection.
+Reviewer and probe are read-only compositions that no identity selects yet. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
 
@@ -184,7 +190,8 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 192 assertions, including Pi
+temp dir and deletes them on exit. It checks 235 assertions, including 43 pure argv assertions for the
+combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
 the daemon guard roots, and cleanup. The one-list invariant mode asserts

@@ -16,7 +16,6 @@ import {
   GUEST_WORKSPACE,
   RUNTIME_GUEST,
   consumeEnvSelection,
-  defaultSelection,
   daemonGuardRoots,
   isNoJailSelection,
   NO_JAIL_UNIT,
@@ -26,6 +25,7 @@ import {
   type ResolvedPermissions,
   type SelectionSource,
 } from "./permissions.ts";
+import { profileForIdentity } from "./config.ts";
 
 export { GUEST_WORKSPACE };
 export type { ResolvedBind, ResolvedPermissions };
@@ -827,6 +827,35 @@ export interface StartJailOptions {
   source?: SelectionSource;
 }
 
+const BIND_FLAGS = new Set(["--bind", "--ro-bind", "--bind-try", "--ro-bind-try"]);
+
+/** The resolved argv with the requested agent bind triples replaced by the
+ * one bind that runs. A dedicated bind whose socket never started must not
+ * reach bwrap, and a shared fallback bind replaces it at the same place. */
+function argvWithAgentBind(
+  argv: readonly string[],
+  oldBinds: readonly ResolvedBind[],
+  replacement: ResolvedBind | null,
+): string[] {
+  const args = [...argv];
+  const hits: number[] = [];
+  for (const bind of oldBinds) {
+    for (let i = 0; i + 2 < args.length; i++) {
+      if (BIND_FLAGS.has(args[i]) && args[i + 1] === bind.host && args[i + 2] === bind.guest) {
+        hits.push(i);
+        break;
+      }
+    }
+  }
+  hits.sort((a, b) => b - a);
+  for (const at of hits) args.splice(at, 3);
+  if (replacement) {
+    const at = hits.length > 0 ? Math.min(...hits) : args.length;
+    args.splice(at, 0, "--bind", replacement.host, replacement.guest);
+  }
+  return args;
+}
+
 /** Start one jail from one frozen ResolvedPermissions. Every failure removes
  * the runtime dir and stops the agent. The same bind list feeds bwrap argv,
  * the path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
@@ -855,7 +884,7 @@ export async function startJail(
       resolved = resolveForSelection(
         localCwd,
         runtimeDir,
-        envSelection ?? defaultSelection(),
+        envSelection ?? profileForIdentity("worker"),
         envSelection ? "env" : "default",
       );
     }
@@ -878,18 +907,22 @@ export async function startJail(
   const finalBinds: ResolvedBind[] = resolved.binds.filter(
     (bind) => bind.unit !== "ssh-agent-dedicated" && bind.unit !== "ssh-agent-shared",
   );
+  let finalAgentBind: ResolvedBind | null = null;
   if (agentUnit && agent.socket) {
     const at = agentBinds.length > 0 ? Math.max(0, resolved.binds.indexOf(agentBinds[0])) : finalBinds.length;
-    finalBinds.splice(at, 0, Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit }));
+    finalAgentBind = Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit });
+    finalBinds.splice(at, 0, finalAgentBind);
   }
-  const finalResolved: ResolvedPermissions = Object.freeze({ ...resolved, binds: Object.freeze(finalBinds) });
+  const finalArgv = argvWithAgentBind(resolved.argv, agentBinds, finalAgentBind);
+  const finalResolved: ResolvedPermissions = Object.freeze({
+    ...resolved,
+    binds: Object.freeze(finalBinds),
+    argv: Object.freeze(finalArgv),
+  });
   let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
-    const args: string[] = [...resolved.extraBwrapArgs];
-    for (const bind of finalResolved.binds) {
-      args.push(bind.mode === "ro" ? "--ro-bind" : "--bind", bind.host, bind.guest);
-    }
+    const args: string[] = [...finalArgv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
       "--setenv", "USER", "duskyelf",
