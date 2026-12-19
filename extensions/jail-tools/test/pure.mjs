@@ -33,7 +33,7 @@ import {
   validateSelection,
 } from "../permissions.ts";
 import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
-import { resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, resolveProfileBinDirs } from "../host.ts";
 
 let pass = 0;
 let fail = 0;
@@ -303,6 +303,14 @@ check("PROFILE_NAMES lists all three profiles", () =>
   eq(PROFILE_NAMES, ["superbot", "bot", "worker"]));
 check("validateSelection still refuses dns-resolv-try without network", () =>
   assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
+check("detectImageMime matches magic bytes and rejects other content", () => {
+  eq(detectImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])), "image/png");
+  eq(detectImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00])), "image/jpeg");
+  eq(detectImageMime(Buffer.from("GIF89a", "ascii")), "image/gif");
+  eq(detectImageMime(Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.from([0, 0, 0, 0]), Buffer.from("WEBP", "ascii")])), "image/webp");
+  eq(detectImageMime(Buffer.from("plain text", "utf8")), null);
+  eq(detectImageMime(Buffer.from([0x89, 0x50])), null);
+});
 check("host home and username derive from os.userInfo", () => {
   eq(hostHomeDir(), os.userInfo().homedir);
   eq(hostUsername(), os.userInfo().username);

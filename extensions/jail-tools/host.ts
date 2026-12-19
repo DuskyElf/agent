@@ -413,13 +413,47 @@ function exitStatus(cmd: string, args: string[]): number | null {
 
 class DedicatedAgentError extends Error {}
 
+/** Image type from magic bytes, for the read tool image path. Returns
+ * null for anything that is not PNG, JPEG, GIF, or WebP. */
+export function detectImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return "image/gif";
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  )
+    return "image/webp";
+  return null;
+}
+
+// Per-process cache for the ssh-keygen passphrase probe, keyed by key path
+// plus file size and mtime, so repeated jail starts in one Pi process do
+// not re-run ssh-keygen for every key. A changed key file re-probes.
+const keyProbeCache = new Map<string, { size: number; mtimeMs: number; ok: boolean }>();
+
+function keyProbeOk(key: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(key);
+  } catch {
+    return false;
+  }
+  const cached = keyProbeCache.get(key);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.ok;
+  const ok = exitStatus("ssh-keygen", ["-y", "-P", "", "-f", key]) === 0;
+  keyProbeCache.set(key, { size: stat.size, mtimeMs: stat.mtimeMs, ok });
+  return ok;
+}
+
 /** Start a dedicated per-session ssh-agent holding only the configured keys.
  * ssh-add loads the keys host-side, so no key contents pass through this process.
  * A passphrase-protected key cannot load without a prompt, so the exact limit
  * is reported. The caller decides whether a shared fallback is allowed. */
 async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   const keys = configuredKeys().filter((key) => fs.existsSync(key));
-  const protectedKeys = keys.filter((key) => exitStatus("ssh-keygen", ["-y", "-P", "", "-f", key]) !== 0);
+  const protectedKeys = keys.filter((key) => !keyProbeOk(key));
   if (keys.length === 0 || protectedKeys.length > 0) {
     const reason = protectedKeys.length
       ? `a dedicated agent cannot load the passphrase-protected key ${path.basename(protectedKeys[0])} without a prompt (ssh-keygen -y -P '' was refused)`
@@ -568,17 +602,22 @@ export class Jail {
     return ++this.seq;
   }
 
-  send(id: number, op: string, args: Record<string, unknown>, onData?: (chunk: Buffer) => void): Promise<unknown> {
+  send(id: number, op: string, args: Record<string, unknown>, onData?: (chunk: Buffer) => void, timeoutMs?: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const sock = net.createConnection({ path: this.socketPath });
       let buf = "";
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
       const done = (fn: (value: unknown) => void, value: unknown) => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
         sock.destroy();
         fn(value);
       };
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => done(reject, new Error(`jail-tools: daemon request ${op} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }
       sock.on("connect", () => sock.write(JSON.stringify({ id, op, args }) + "\n"));
       sock.on("data", (chunk) => {
         buf += chunk.toString("utf8");
@@ -605,8 +644,11 @@ export class Jail {
     });
   }
 
+  /** One daemon request with a 30 second timeout, so a hung daemon fails
+   * the tool call instead of hanging it. Bash streaming calls go through
+   * send directly and keep no fixed timeout beyond the caller timeout. */
   request(op: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    return this.send(this.nextId(), op, args);
+    return this.send(this.nextId(), op, args, undefined, 30_000);
   }
 
   async shutdown(): Promise<void> {

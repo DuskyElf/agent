@@ -524,7 +524,7 @@ if (MODE === "undowalk") {
 }
 
 if (MODE === "failrestart") {
-  console.log("=== failed restart after tightening leaves no old jail ===");
+  console.log("=== failed restart keeps the old jail running ===");
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   // Isolate this harness jail's node daemon by pid. A bwrap monitor
@@ -559,22 +559,25 @@ if (MODE === "failrestart") {
   const oldDaemonPid = findOwnDaemonPid();
   console.log(`old daemon pid found before tightening: ${oldDaemonPid !== null} (${oldDaemonPid})`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
+  console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`entries after failed restart: ${entries.length}`);
+  const stillThere = oldDaemonPid !== null && fs.existsSync(`/proc/${oldDaemonPid}`);
+  console.log(`old daemon still running after failed restart: ${stillThere}`);
+  const back = await call("bash", { command: "echo BACK" });
+  console.log(`bash after failed restart: ${text(back).trim()}`);
+  await runCommand("jail", "");
+  console.log(`view agent after failed restart: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
+  // A later successful edit swaps the jail and only then stops the old one.
+  await runCommand("jail-edit", "toggle skills-ro --yes");
   let gone = false;
   for (let attempt = 0; attempt < 50 && oldDaemonPid !== null; attempt++) {
     if (!fs.existsSync(`/proc/${oldDaemonPid}`)) { gone = true; break; }
     await new Promise((rest) => setTimeout(rest, 100));
   }
-  console.log(`old daemon gone after failed restart: ${gone}`);
-  console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
-  console.log(`entries after failed restart: ${entries.length}`);
-  await expectReject("bash after failed restart", () => call("bash", { command: "echo BACK" }));
-  await runCommand("jail", "");
-  console.log(`view after failed restart: ${(lastMessageText().match(/Jail startup failed:[^\n]*/g) || []).join(",")}`);
-  console.log(`view agent after failed restart: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
-  await runCommand("jail-edit", "undo --yes");
-  const back = await call("bash", { command: "echo BACK" });
-  console.log(`bash after undo recovery: ${text(back).trim()}`);
-  console.log(`agent mode after recovery: ${agentMode()}`);
+  console.log(`old daemon gone after successful edit: ${gone}`);
+  const back2 = await call("bash", { command: "echo BACK" });
+  console.log(`bash after successful edit: ${text(back2).trim()}`);
+  console.log(`entries final: ${entries.length}`);
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -646,12 +649,13 @@ if (MODE === "envreload") {
 }
 
 if (MODE === "treefail") {
-  console.log("=== tree switch after a failed restart starts the restored jail ===");
+  console.log("=== tree switch after a failed restart keeps the running jail ===");
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
   console.log(`failed restart block: ${lastMessageText().trim().split("\n")[0]}`);
-  await expectReject("bash while failed", () => call("bash", { command: "echo BACK" }));
+  const kept = await call("bash", { command: "echo BACK" });
+  console.log(`bash while old jail kept: ${text(kept).trim()}`);
   branchOverride = [];
   await emit("session_tree");
   const back = await call("bash", { command: "echo BACK" });

@@ -158,10 +158,10 @@ unit count next to the agent mode.
 `menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in plain
 words. The host-only bot store is a later phase. Typed edits print a diff
 and wait for a reply of `1` or `yes`. The menu form toggles numbered rows
-over chat turns. Applying persists the selection to session state with
-`pi.appendEntry`, shuts the old jail down, and starts a new one. A failed
-restart leaves no jail running. It reports that the stored selection holds
-the new state and tells the owner to run undo or fix and retry. Sessions may
+over chat turns. Applying starts the new jail first, then persists the
+selection to session state with `pi.appendEntry` and shuts the old jail
+down. A failed restart keeps the old jail running and stores no state for
+the failed selection. Sessions may
 only narrow themselves in v1, apart from ssh-agent mode changes and undo or
 reset back toward the session-start selection. Nothing here registers a
 tool.

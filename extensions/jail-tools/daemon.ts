@@ -45,6 +45,10 @@ function derivedUsername(): string {
 }
 const SKIP_DIRS = new Set([".git", "node_modules"]);
 const MAX_JOBS = 16;
+/** Cap for one daemon readFile, 10 MiB. Normal source files sit far below
+ * it, so Pi read and edit flows keep working, and one huge file cannot
+ * make the daemon buffer unbounded content for a single tool call. */
+const MAX_READ_BYTES = 10 * 1024 * 1024;
 const children = new Map<number, import("node:child_process").ChildProcess>();
 // A detached bash can exit while its background jobs keep running. Keep those
 // process groups tracked so they count against the cap and die at shutdown.
@@ -105,7 +109,18 @@ async function walk(root: string, visit: Visitor): Promise<void> {
     await visit(root, path.basename(root));
     return;
   }
+  // Track visited canonical directory paths so a symlinked directory cycle
+  // terminates instead of recursing forever. A repeat visit is skipped.
+  const visited = new Set<string>();
   const walkDir = async (dir: string, relDir: string): Promise<boolean> => {
+    let canonicalDir = dir;
+    try {
+      canonicalDir = await fsp.realpath(dir);
+    } catch {
+      /* keep the lexical path */
+    }
+    if (visited.has(canonicalDir)) return true;
+    visited.add(canonicalDir);
     for (const entry of await fsp.readdir(dir)) {
       if (SKIP_DIRS.has(entry)) continue;
       const full = path.join(dir, entry);
@@ -156,7 +171,9 @@ async function opGrep(args: Record<string, any>) {
     try {
       const st = await fsp.stat(full);
       if (st.size > 2_000_000) return true;
-      content = await fsp.readFile(full, "utf8");
+      const bytes = await fsp.readFile(full);
+      if (bytes.includes(0)) return true;
+      content = bytes.toString("utf8");
     } catch {
       return true;
     }
@@ -272,7 +289,16 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
 
 const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> = {
   ping: async () => ({ ok: true }),
-  readFile: async ({ path: p }) => (await fsp.readFile(guard(p))).toString("base64"),
+  readFile: async ({ path: p }) => {
+    const full = guard(p);
+    const st = await fsp.stat(full);
+    if (st.size > MAX_READ_BYTES) {
+      throw new Error(
+        `jail-tools: readFile refused ${p}: file is ${st.size} bytes, over the ${MAX_READ_BYTES} byte cap for jailed reads`,
+      );
+    }
+    return (await fsp.readFile(full)).toString("base64");
+  },
   access: async ({ path: p }) => {
     await fsp.access(guard(p), fs.constants.R_OK);
     return true;

@@ -23,6 +23,7 @@ import {
   GUEST_WORKSPACE,
   canonical,
   classifyIdentity,
+  detectImageMime,
   identityLabel,
   isNoJailIdentity,
   isPassthrough,
@@ -56,7 +57,14 @@ function makeReadOps(jail: Jail) {
     access: async (p: string) => {
       await jail.request("access", { path: jail.mapPath(p) });
     },
-    detectImageMimeType: async () => null,
+    detectImageMimeType: async (p: string) => {
+      try {
+        const data = await jail.request("readFile", { path: jail.mapPath(p) });
+        return detectImageMime(Buffer.from(String(data), "base64"));
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -513,6 +521,54 @@ export default function jailTools(pi: ExtensionAPI): void {
 
   async function applySelection(targetRaw: string[], label: string, ctx: any, viaYes: boolean, undo = false): Promise<void> {
     const target = validateSelection(targetRaw);
+    const old = jail;
+    const previousSelection = activeSelection ? [...activeSelection] : null;
+    const previousSource = activeSource;
+    await ctx?.waitForIdle?.();
+    // Start the new jail before shutting the old one down. On failure the
+    // old jail keeps running and the session stays usable. History and
+    // the stored state entry commit only after the new jail runs.
+    let runtimeDir: string | null = null;
+    let created: Jail;
+    try {
+      runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
+      created = await startJail(localCwd, ctx, false, { selection: target, source: "session", runtimeDir });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastChange = label;
+      try {
+        if (runtimeDir) fs.rmSync(runtimeDir, { recursive: true, force: true });
+      } catch {
+        /* startJail may already have removed it */
+      }
+      if (old) {
+        jail = old;
+        activeSelection = previousSelection ?? [...old.permissions.selection];
+        activeSource = previousSource;
+        sendJailMessage(
+          "jail-edit-failed",
+          [
+            `Restart failed (${label}): ${message}`,
+            "The previous jail is still running. No state was stored for the failed selection.",
+            "Fix the selection and retry with /jail-edit.",
+          ].join("\n"),
+          { applied: false, label, selection: target, error: message },
+        );
+      } else {
+        startError = error instanceof Error ? error : new Error(message);
+        jail = null;
+        ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
+        sendJailMessage(
+          "jail-edit-failed",
+          [
+            `Restart failed (${label}): ${message}`,
+            "No jail is running. Run /jail-edit undo or fix the selection and retry with /jail-edit.",
+          ].join("\n"),
+          { applied: false, label, selection: target, error: message },
+        );
+      }
+      return;
+    }
     if (undo) {
       historyCursor = Math.max(-1, historyCursor - 1);
     } else {
@@ -529,50 +585,20 @@ export default function jailTools(pi: ExtensionAPI): void {
     });
     activeSelection = [...target];
     activeSource = "session";
-    await ctx?.waitForIdle?.();
-    const old = jail;
-    jail = null;
+    jail = created;
     startError = null;
     starting = null;
+    lastChange = label;
+    setFooter(ctx, created);
     if (old) await old.shutdown();
-    let runtimeDir: string | null = null;
-    try {
-      runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
-      const created = await startJail(localCwd, ctx, false, { selection: target, source: "session", runtimeDir });
-      jail = created;
-      lastChange = label;
-      setFooter(ctx, created);
-      const details = viewDetails();
-      const applied = [
-        `Applied (${label}) to this session.`,
-        viaYes ? "--yes skipped the confirm turn." : "Confirmed by reply.",
-        "",
-        renderViewText(details),
-      ].join("\n");
-      sendJailMessage("jail-edit-applied", applied, { applied: true, viaYes, label, view: details });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      startError = error instanceof Error ? error : new Error(message);
-      jail = null;
-      lastChange = label;
-      if (runtimeDir && !jail) {
-        try {
-          fs.rmSync(runtimeDir, { recursive: true, force: true });
-        } catch {
-          /* startJail may already have removed it */
-        }
-      }
-      ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
-      sendJailMessage(
-        "jail-edit-failed",
-        [
-          `Restart failed (${label}): ${message}`,
-          "The stored selection holds the new state.",
-          "Run /jail-edit undo or fix the selection and retry with /jail-edit.",
-        ].join("\n"),
-        { applied: false, label, selection: target, error: message },
-      );
-    }
+    const details = viewDetails();
+    const applied = [
+      `Applied (${label}) to this session.`,
+      viaYes ? "--yes skipped the confirm turn." : "Confirmed by reply.",
+      "",
+      renderViewText(details),
+    ].join("\n");
+    sendJailMessage("jail-edit-applied", applied, { applied: true, viaYes, label, view: details });
   }
 
   async function presentDiff(targetRaw: string[], label: string, ctx: any, opts: { dryRun: boolean; yes: boolean; undo?: boolean }): Promise<void> {
@@ -886,27 +912,26 @@ export default function jailTools(pi: ExtensionAPI): void {
     activeSelection = [...restored];
     activeSource = restoredSource;
     if (jail && restored.join(",") !== [...jail.permissions.selection].join(",")) {
+      // Start the restored jail before shutting the old one down. On
+      // failure the old jail keeps running and stays the active selection.
       const old = jail;
-      jail = null;
-      startError = null;
-      starting = null;
-      await old.shutdown();
-      activeSelection = [...restored];
-      activeSource = restoredSource;
       try {
         const created = await startJail(localCwd, ctx, false, { selection: restored, source: restoredSource });
         jail = created;
         activeSelection = [...created.permissions.selection];
         activeSource = created.permissions.source;
         setFooter(ctx, created);
-      } catch (error) {
-        startError = error instanceof Error ? error : new Error(String(error));
-        ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
+        await old.shutdown();
+      } catch {
+        jail = old;
+        activeSelection = [...old.permissions.selection];
+        activeSource = old.permissions.source;
+        startError = null;
       }
     } else if (!jail && startError) {
-      // A prior edit restart failed and left no jail. The restored
-      // selection is runnable, so clear the stale error and start
-      // through the normal ensureJail path instead of staying failed.
+      // No jail is running and startup already failed once. The restored
+      // selection may differ, so retry through the normal ensureJail path
+      // instead of staying failed.
       startError = null;
       starting = null;
       try {

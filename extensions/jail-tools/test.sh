@@ -606,11 +606,14 @@ OUT="$TMP/failrestart.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
 has "$OUT" "agent mode at start: shared-fallback" && pass "failrestart starts on shared fallback" || fail "failrestart start" "$(cat "$OUT")"
 has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart after tightening edit is reported" || fail "failed restart block" "$(grep -m1 'failed restart block' "$OUT")"
-has "$OUT" "bash after failed restart: jail-tools: confinement error" && pass "failed restart leaves no old jail running" || fail "failed restart old jail" "$(grep -m1 'bash after failed' "$OUT")"
-has "$OUT" "requested dedicated, running none (jail failed)" && pass "/jail shows the stored dedicated selection after failed restart" || fail "failed restart view" "$(grep -m1 'view agent after' "$OUT")"
-has "$OUT" "bash after undo recovery: BACK" && pass "undo recovers a jail after a failed restart" || fail "undo recovery" "$(grep -m1 'bash after undo' "$OUT")"
+has "$OUT" "previous jail is still running" && pass "failed restart keeps the old jail running" || fail "failed restart kept" "$(grep -m1 'failed restart block' "$OUT")"
+has "$OUT" "bash after failed restart: BACK" && pass "old jail still serves tools after a failed restart" || fail "failed restart bash" "$(grep -m1 'bash after failed' "$OUT")"
+has "$OUT" "entries after failed restart: 0" && pass "failed restart stores no state entry" || fail "failed restart entries" "$(grep -m1 'entries after failed' "$OUT")"
+has "$OUT" "requested dedicated+shared, running shared-fallback" && pass "/jail shows the old selection after a failed restart" || fail "failed restart view" "$(grep -m1 'view agent after' "$OUT")"
 has "$OUT" "old daemon pid found before tightening: true" && pass "harness isolates the old node daemon pid before tightening" || fail "old daemon pid" "$(grep -m1 'old daemon pid' "$OUT")"
-has "$OUT" "old daemon gone after failed restart: true" && pass "failed restart kills the old jail daemon process" || fail "old jail process" "$(grep -m1 'old daemon gone' "$OUT")"
+has "$OUT" "old daemon still running after failed restart: true" && pass "failed restart leaves the old daemon process running" || fail "old daemon kept" "$(grep -m1 'old daemon still' "$OUT")"
+has "$OUT" "bash after successful edit: BACK" && pass "a later successful edit serves tools on the new jail" || fail "successful edit bash" "$(grep -m1 'bash after successful' "$OUT")"
+has "$OUT" "old daemon gone after successful edit: true" && pass "successful edit stops the old jail daemon" || fail "old daemon gone" "$(grep -m1 'old daemon gone' "$OUT")"
 
 NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/widen.out"
@@ -639,8 +642,8 @@ has "$OUT" "second instance source: env" && pass "second instance still reports 
 
 OUT="$TMP/treefail.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
-has "$OUT" "bash while failed: jail-tools: confinement error" && pass "treefail setup leaves tools failing after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
-has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node restarts the restored jail" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
+has "$OUT" "bash while old jail kept: BACK" && pass "treefail setup keeps tools working after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
+has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node keeps the running jail serving" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
 has "$OUT" "view after tree restore: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail shows the restored default selection after tree restore" || fail "treefail view" "$(grep -m1 'view after tree' "$OUT")"
 has "$OUT" "source after tree restore: env" && pass "tree restore reports the env source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
 
