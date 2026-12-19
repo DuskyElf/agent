@@ -103,6 +103,10 @@ export interface ResolveFacts {
   /** Guest paths that get an empty tmpfs mount in the same late step,
    * for git hooks dirs the host repo does not have. */
   protectedGitTmpfs: string[];
+  /** Host path of a symlinked workspace .git entry, or null. A symlinked
+   * entry cannot be its own mountpoint, so selectionPermission refuses
+   * startup for it when workspace-rw is selected. */
+  gitSymlinkEntry: string | null;
 }
 
 export interface ExtraArgs {
@@ -568,15 +572,18 @@ export function selectionPermission(facts: ResolveFacts, selection: readonly str
   // git dir binds. Missing hooks dirs get a guest tmpfs in the same step
   // so guest writes never reach the host.
   if (units.includes("workspace-rw")) {
-    parts.push(
-      asUnit(
-        "workspace-rw",
-        compose(
-          ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
-          ...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)),
-        ),
-      ),
-    );
+    if (facts.gitSymlinkEntry !== null) {
+      throw policyError(
+        `symlinked .git entry at ${facts.gitSymlinkEntry} in workspace ${facts.localCwd} cannot be protected as a mountpoint; refusing to start the jail`,
+      );
+    }
+    const late: Permission[] = [];
+    if (!units.includes("git-rw")) {
+      late.push(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
+    }
+    late.push(...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)));
+    late.push(...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)));
+    parts.push(asUnit("workspace-rw", compose(...late)));
   }
   return compose(...parts);
 }

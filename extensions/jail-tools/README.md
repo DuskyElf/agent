@@ -59,8 +59,9 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
 2. A linked worktree resolves its workspace-root `.git` entry to the
    per-worktree git dir and the common git dir named by `commondir`. The
    jail binds both at their exact host paths read-write, so `git status`
-   and commits work inside the jail. This covers a symlinked `.git`, a
-   relative symlink target, and a relative gitfile target. The jail also
+   and commits work inside the jail. This covers a relative gitfile
+   target. A symlinked `.git` entry refuses startup instead, as below.
+   The jail also
    binds those targets at the guest path git resolves from `/workspace`.
    A gitfile or commondir that does not point at a real git dir (a HEAD
    file, plus objects and refs on the common dir) gets a policy error that
@@ -71,7 +72,7 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    A submodule workspace gets a policy error instead. Its git dir sets
    `core.worktree` to a path that does not land on `/workspace` inside the
    jail, so git would fail with a raw chdir error there. One limit
-   remains. A gitfile or a symlinked `.git` that points at a different
+   remains. A gitfile that points at a different
    repo's main git dir (no commondir file, so no back-pointer to check)
    still binds that git dir read-write. The marker checks stop a crafted
    entry from binding a private directory that is not a git dir, such as
@@ -84,9 +85,14 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    git executes later. A repo with no config file at its common dir
    refuses jail startup. A repo with no hooks dir gets an empty guest
    tmpfs at the hooks path, so guest writes never reach the host. One
-   limit remains for a symlinked `.git` entry. Bubblewrap cannot mount on
-   a symlink destination, so the symlink itself stays replaceable inside
-   the workspace while its target gitdir config and hooks stay protected.
+   A symlinked `.git` entry refuses jail startup with a policy error
+   naming the entry and the worktree. Bubblewrap cannot mount on a
+   symlink destination, so the entry cannot be its own mountpoint and a
+   guest could otherwise replace it. Absent `commondir`,
+   `config.worktree`, and `gitdir` files get read-only placeholder binds
+   from the jail runtime dir, so the guest cannot create metadata that
+   host git later reads. A normal `.git` directory binds as an explicit
+   mountpoint at `/workspace/.git`, so the guest cannot rename it.
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension
    never reads a private key. The shared agent socket binds only when

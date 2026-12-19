@@ -177,6 +177,8 @@ if (MODE === "worktree") {
   console.log(`worktree hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
   const gitfileWrite = await call("bash", { command: "echo evil > /workspace/.git" });
   console.log(`worktree gitfile write: ${text(gitfileWrite).trim().replace(/\n/g, ",")}`);
+  const mvGitfile = await call("bash", { command: "mv /workspace/.git /workspace/.git2" });
+  console.log(`worktree gitfile mv: ${text(mvGitfile).trim().replace(/\n/g, ",")}`);
   const commondirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "commondir"))}` });
   console.log(`worktree commondir write: ${text(commondirWrite).trim().replace(/\n/g, ",")}`);
   const gitdirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "gitdir"))}` });
@@ -217,6 +219,12 @@ if (MODE === "gitprotect") {
   console.log(`normal repo commit: ${text(changed).trim().replace(/\n/g, ",")}`);
   const configWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config" });
   console.log(`normal config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
+  const mvGit = await call("bash", { command: "mv /workspace/.git /workspace/.git2" });
+  console.log(`normal gitdir mv: ${text(mvGit).trim().replace(/\n/g, ",")}`);
+  const commondirCreate = await call("bash", { command: "printf '/workspace/evilcommon\\n' > /workspace/.git/commondir" });
+  console.log(`normal commondir create: ${text(commondirCreate).trim().replace(/\n/g, ",")}`);
+  const worktreeCreate = await call("bash", { command: "printf 'evil\\n' > /workspace/.git/config.worktree" });
+  console.log(`normal config.worktree create: ${text(worktreeCreate).trim().replace(/\n/g, ",")}`);
   const hookWrite = await call("bash", { command: "echo evil > /workspace/.git/hooks/evil-hook" });
   console.log(`normal hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
   const hookAppend = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/hooks/pre-commit" });

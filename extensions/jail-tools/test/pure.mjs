@@ -108,6 +108,7 @@ const facts = {
   ],
   protectedGitBinds: [],
   protectedGitTmpfs: [],
+  gitSymlinkEntry: null,
 };
 
 // Leaf token output.

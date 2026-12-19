@@ -189,27 +189,30 @@ interface GitDirs {
 }
 
 /** Resolve the workspace .git entry to its git dir, common dir, and bind
- * pairs. A normal checkout has a .git directory inside the workspace bind
- * and needs no extra bind pairs, so pairs carry only the guest base the
- * protected binds use. A linked entry resolves through the validated
- * gitfile or symlink path below. */
+ * pairs. A normal checkout binds its .git directory as an explicit
+ * mountpoint at /workspace/.git, so the guest cannot rename or replace
+ * the entry inside the workspace bind. A linked entry resolves through
+ * the validated gitfile or symlink path below. */
 function resolveGitDirs(localCwd: string): GitDirs | null {
   const found = findGitEntry(localCwd);
   if (!found) return null;
   const { entry: gitEntry, st } = found;
   if (st.isDirectory()) {
     const gitDir = gitEntry;
-    let commonDir = gitDir;
-    try {
-      const resolvedCommon = resolveCommonDir(gitDir, `.git dir ${gitEntry}`);
-      if (resolvedCommon) commonDir = resolvedCommon.commonDir;
-    } catch {
-      commonDir = gitDir;
-    }
+    const resolvedCommon = resolveCommonDir(gitDir, `.git dir ${gitEntry}`);
+    const commonDir = resolvedCommon ? resolvedCommon.commonDir : gitDir;
     const guestGitDir = path.join(GUEST_WORKSPACE, ".git");
     const pairs: GitBindPair[] = [{ host: gitDir, guest: guestGitDir }];
     const canonicalGitDir = canonical(gitDir);
     if (canonicalGitDir !== gitDir) pairs.push({ host: canonicalGitDir, guest: guestGitDir });
+    if (resolvedCommon) {
+      pairs.push({ host: commonDir, guest: commonDir });
+      const canonicalCommon = canonical(commonDir);
+      if (canonicalCommon !== commonDir) pairs.push({ host: canonicalCommon, guest: canonicalCommon });
+      if (!path.isAbsolute(resolvedCommon.raw)) {
+        pairs.push({ host: commonDir, guest: path.resolve(guestGitDir, resolvedCommon.raw) });
+      }
+    }
     return { entry: gitEntry, gitDir, commonDir, isDirectory: true, entryIsSymlink: false, pairs };
   }
 
@@ -313,7 +316,24 @@ function isFile(p: string): boolean {
   }
 }
 
-function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitBinds {
+/** Placeholder file contents for absent optional git metadata. A missing
+ * commondir placeholder holds a single dot, which git reads as a no-op
+ * common dir pointing at the gitdir itself. The other placeholders are
+ * empty files. Host placeholder files live in the jail runtime dir. */
+function placeholderFile(runtimeDir: string, sub: string): string {
+  const dir = path.join(runtimeDir, "protected-git");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, sub);
+  const content = sub === "commondir" ? ".\n" : "";
+  try {
+    if (fs.readFileSync(file, "utf8") !== content) fs.writeFileSync(file, content);
+  } catch {
+    fs.writeFileSync(file, content);
+  }
+  return file;
+}
+
+function buildProtectedBinds(resolved: GitDirs, localCwd: string, runtimeDir: string): ProtectedGitBinds {
   const binds: GitBindPair[] = [];
   const tmpfs: string[] = [];
   const addBind = (host: string, guest: string) => {
@@ -324,10 +344,9 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
     if (!tmpfs.includes(guest)) tmpfs.push(guest);
   };
   // A regular gitfile binds read-only at /workspace/.git. A symlinked
-  // .git entry cannot take a mount (bwrap refuses symlink destinations),
-  // so its target gitdir config and hooks stay protected below while the
-  // symlink itself remains replaceable inside the workspace. README
-  // states that limit.
+  // .git entry takes no mount here because bwrap refuses symlink
+  // destinations. selectionPermission refuses startup for it instead,
+  // through the symlinkEntry fact.
   if (!resolved.isDirectory && !resolved.entryIsSymlink) {
     addBind(resolved.entry, path.join(GUEST_WORKSPACE, ".git"));
   }
@@ -352,6 +371,7 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
       for (const sub of ["config.worktree", "commondir", "gitdir"]) {
         const hostPath = path.join(base.host, sub);
         if (isFile(hostPath)) addBind(hostPath, path.join(base.guest, sub));
+        else addBind(placeholderFile(runtimeDir, sub), path.join(base.guest, sub));
       }
       const hostHooks = path.join(base.host, "hooks");
       if (isDir(hostHooks)) addBind(hostHooks, path.join(base.guest, "hooks"));
@@ -363,17 +383,19 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
 
 /** Both git bind lists from one resolution of the .git entry, so the
  * read-write binds and the protected binds always agree on the git dirs. */
-export function resolveGitBinds(localCwd: string): {
+export function resolveGitBinds(localCwd: string, runtimeDir: string): {
   linked: GitBindPair[];
   protectedBinds: GitBindPair[];
   protectedTmpfs: string[];
+  symlinkEntry: string | null;
 } {
   const resolved = resolveGitDirs(localCwd);
-  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [] };
-  const protectedBinds = buildProtectedBinds(resolved, localCwd);
+  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [], symlinkEntry: null };
+  const protectedBinds = buildProtectedBinds(resolved, localCwd, runtimeDir);
   return {
-    linked: resolved.isDirectory ? [] : resolved.pairs,
+    linked: resolved.pairs,
     protectedBinds: protectedBinds.binds,
     protectedTmpfs: protectedBinds.tmpfs,
+    symlinkEntry: resolved.entryIsSymlink ? resolved.entry : null,
   };
 }

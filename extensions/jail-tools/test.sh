@@ -303,6 +303,7 @@ has "$OUT" "worktree gitfile write:" && has "$OUT" "Read-only file system" && pa
 has "$OUT" "worktree commondir write:" && pass "linked worktree commondir is read-only in the jail" || fail "worktree commondir protected" "$(grep -m1 'worktree commondir write' "$OUT")"
 has "$OUT" "worktree gitdir write:" && pass "linked worktree gitdir pointer is read-only in the jail" || fail "worktree gitdir protected" "$(grep -m1 'worktree gitdir write' "$OUT")"
 has "$OUT" "worktree config.worktree write:" && pass "linked worktree config.worktree is read-only in the jail" || fail "worktree config.worktree protected" "$(grep -m1 'worktree config.worktree write' "$OUT")"
+has "$OUT" "worktree gitfile mv:" && pass "linked worktree gitfile is its own mountpoint" || fail "worktree gitfile mv" "$(grep -m1 'worktree gitfile mv' "$OUT")"
 if ! grep -q "PROTECTED_MARKER" "$JT_COMMON_DIR/config"; then pass "worktree config marker never landed on the host"; else fail "worktree config marker" "marker in host config"; fi
 has "$OUT" "common dir read: [core]" && pass "common dir is readable through the path mapper" || fail "common dir read" "$(grep -m1 'common dir read' "$OUT")"
 has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "files outside the binds stay blocked" || fail "worktree outside" "$(grep -m1 'outside marker' "$OUT")"
@@ -336,34 +337,23 @@ OUT="$TMP/worktree-blanklines.out"
 ( cd "$TMP/linked" && JT_GIT_DIR="$JT_GIT_DIR" JT_COMMON_DIR="$JT_COMMON_DIR" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
 has "$OUT" "worktree change: M f" && pass "git works through a gitfile with trailing blank lines" || fail "blank lines gitfile status" "$(grep -m1 'worktree change' "$OUT")"
 
-# A symlinked .git entry resolves to its git dir and its commondir, and git
-# runs there. Replace a real linked worktree gitfile with a symlink to its
-# per-worktree git dir, which carries a commondir file.
+# A symlinked .git entry fails closed. Bubblewrap cannot mount on a
+# symlink destination, so the entry cannot be its own mountpoint and the
+# guest could replace it. Startup refuses and names the entry.
 git -C "$TMP/mainwork" worktree add -q "$TMP/linked2" -b linked2
 rm "$TMP/linked2/.git"
 ln -sfn "$TMP/gitlink/worktrees/linked2" "$TMP/linked2/.git"
 OUT="$TMP/symlink-git.out"
 ( cd "$TMP/linked2" && JT_GIT_DIR="$TMP/gitlink/worktrees/linked2" JT_COMMON_DIR="$JT_COMMON_DIR" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
-has "$OUT" "agent mode: dedicated" && pass "symlinked .git starts a jail" || fail "symlink .git start" "$(cat "$OUT")"
-has "$OUT" "git dir binds: BOUND $TMP/gitlink/worktrees/linked2,BOUND $JT_COMMON_DIR" && pass "symlinked .git and common dir are bound" || fail "symlink .git binds" "$(grep -m1 'git dir binds' "$OUT")"
-has "$OUT" "worktree change: M f" && pass "git status works through a symlinked .git" || fail "symlink .git status" "$(grep -m1 'worktree change' "$OUT")"
-has "$OUT" "worktree commit: [linked2" && pass "commit works through a symlinked .git" || fail "symlink .git commit" "$(grep -m1 'worktree commit' "$OUT")"
-has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "symlinked .git keeps outside blocked" || fail "symlink .git outside" "$(grep -m1 'outside marker' "$OUT")"
+has "$OUT" "symlinked .git entry at" && has "$OUT" "refusing to start the jail" && pass "symlinked .git entry refuses jail startup" || fail "symlink .git refusal" "$(cat "$OUT")"
 
-# A relative symlink target resolves from /workspace inside the jail, like a
-# relative gitfile target. Its guest path is /mainwork/.git/worktrees/linked3.
+# A relative symlink target refuses the same way.
 git -C "$TMP/mainwork" worktree add -q "$TMP/linked3" -b linked3
 rm "$TMP/linked3/.git"
 ln -sfn ../mainwork/.git/worktrees/linked3 "$TMP/linked3/.git"
 OUT="$TMP/symlink-relative.out"
-( cd "$TMP/linked3" && JT_GIT_DIR="/mainwork/.git/worktrees/linked3" JT_COMMON_DIR="$JT_COMMON_DIR" JT_GUEST_GIT_DIR="/mainwork/.git/worktrees/linked3" JT_GUEST_COMMON_DIR="/mainwork/.git" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
-has "$OUT" "guest git read: ref: refs/heads/linked3" && pass "guest git path reads through the daemon with a relative symlink" || fail "relative symlink guest read" "$(grep -m1 'guest git read' "$OUT")"
-has "$OUT" "guest common read: [core]" && pass "guest common path reads through the daemon with a relative symlink" || fail "relative symlink guest common read" "$(grep -m1 'guest common read' "$OUT")"
-has "$OUT" "git dir binds: BOUND /mainwork/.git/worktrees/linked3,BOUND $JT_COMMON_DIR" && pass "relative symlink target is bound at its guest path" || fail "relative symlink binds" "$(grep -m1 'git dir binds' "$OUT")"
-has "$OUT" "worktree change: M f" && pass "git works through a relative symlinked .git" || fail "relative symlink status" "$(grep -m1 'worktree change' "$OUT")"
-has "$OUT" "worktree commit: [linked3" && pass "commit works through a relative symlinked .git" || fail "relative symlink commit" "$(grep -m1 'worktree commit' "$OUT")"
-has "$OUT" "common dir read: [core]" && pass "common dir reads through the mapper with a relative symlink" || fail "relative symlink common read" "$(grep -m1 'common dir read' "$OUT")"
-has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "relative symlinked .git keeps outside blocked" || fail "relative symlink outside" "$(grep -m1 'outside marker' "$OUT")"
+( cd "$TMP/linked3" && JT_GIT_DIR="/mainwork/.git/worktrees/linked3" JT_COMMON_DIR="$JT_COMMON_DIR" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
+has "$OUT" "symlinked .git entry at" && pass "relative symlinked .git entry refuses jail startup" || fail "relative symlink refusal" "$(cat "$OUT")"
 
 # A crafted gitfile cannot bind a directory that is not a git dir.
 mkdir -p "$TMP/fake-ssh" "$TMP/evilwork"
@@ -622,6 +612,16 @@ has "$OUT" "normal hook append:" && pass "normal repo hook file is read-only in 
 if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/config" && [ ! -e "$TMP/scratch/.git/hooks/evil-hook" ]; then pass "normal repo protected markers never landed on the host"; else fail "normal repo markers" "marker landed on host"; fi
 if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/hooks/pre-commit"; then pass "normal repo hook marker never landed on the host"; else fail "normal hook marker" "marker in host hook"; fi
 has "$OUT" "normal config.worktree write:" && pass "normal repo config.worktree is read-only in the jail" || fail "normal config.worktree protected" "$(grep -m1 'normal config.worktree write' "$OUT")"
+has "$OUT" "normal gitdir mv:" && has "$OUT" "Device or resource busy" && pass "normal repo .git directory is its own mountpoint" || fail "normal gitdir mv" "$(grep -m1 'normal gitdir mv' "$OUT")"
+has "$OUT" "normal commondir create:" && has "$OUT" "Read-only file system" && pass "guest cannot create commondir in a normal repo" || fail "normal commondir create" "$(grep -m1 'normal commondir create' "$OUT")"
+has "$OUT" "normal config.worktree create:" && pass "guest cannot create config.worktree in a normal repo" || fail "normal config.worktree create" "$(grep -m1 'normal config.worktree create' "$OUT")"
+mkdir -p "$TMP/scratch/evilcommon"
+printf '#!/bin/sh\ntouch "%s/fsmonitor-ran"\n' "$TMP" > "$TMP/scratch/evilcommon/fsmonitor.sh"
+chmod +x "$TMP/scratch/evilcommon/fsmonitor.sh"
+printf '[core]\n\tfsmonitor = %s\n' "$TMP/scratch/evilcommon/fsmonitor.sh" > "$TMP/scratch/evilcommon/config"
+if [ ! -e "$TMP/scratch/.git/commondir" ]; then pass "guest commondir creation never landed on the host"; else fail "commondir landed" "host commondir exists"; fi
+git -C "$TMP/scratch" status --porcelain >/dev/null 2>&1
+if [ ! -e "$TMP/fsmonitor-ran" ]; then pass "host git status never executes the crafted fsmonitor"; else fail "fsmonitor ran" "marker exists"; fi
 OUT="$TMP/gitprotect-nogit.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel" node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
 has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "normal repo config stays protected with git-rw off" || fail "nogit config protected" "$(grep -m1 'normal config write' "$OUT")"

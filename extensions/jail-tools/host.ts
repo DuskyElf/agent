@@ -390,7 +390,7 @@ export interface AgentFact {
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
 export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
-  const gitBinds = resolveGitBinds(localCwd);
+  const gitBinds = resolveGitBinds(localCwd, runtimeDir);
   return {
     localCwd: canonical(localCwd),
     runtimeDir,
@@ -404,6 +404,7 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     linkedGitBinds: gitBinds.linked,
     protectedGitBinds: gitBinds.protectedBinds,
     protectedGitTmpfs: gitBinds.protectedTmpfs,
+    gitSymlinkEntry: gitBinds.symlinkEntry,
   };
 }
 
