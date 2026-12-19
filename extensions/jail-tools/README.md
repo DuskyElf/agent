@@ -14,6 +14,8 @@ extensions/jail-tools/
 ├── config.ts       # per-identity profiles composed from the units
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
 ├── gitbinds.ts     # linked-worktree git bind and protected-bind resolution, host only
+├── worker-report.ts # host-side worker_report tool for structured workers
+├── tsconfig.json   # strict typecheck config, not a runtime file
 ├── daemon.ts       # in-jail daemon, run with node inside the jail
 ├── jail-path.ts    # path walker shared by the mapper and the daemon
 ├── test.sh         # full self-test, all artifacts in one mktemp dir
@@ -27,7 +29,7 @@ in every session without a project trust decision. Project-local
 `.pi/extensions` need trust, RPC cannot prompt, and the default ask setting
 skips project resources, so that layout never loads in a real Orca session.
 The suite proves the user layout by symlinking this directory into a temp agent
-dir and calling Pi's own `discoverAndLoadExtensions`. All seven TypeScript files
+dir and calling Pi's own `discoverAndLoadExtensions`. All eight TypeScript files
 run through Node type stripping, so there is no build step. The extension binds
 the daemon read-only into the jail.
 
@@ -90,8 +92,10 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    startup closed and names the passphrase limit.
 4. Superbot passthrough needs a token identity and the bot home. Identity is
    the configured launch token env var or Orca's `ORCA_BOT_TOOLS_TOKEN`. A
-   cwd under `/workspace` resolves through mountinfo back to its bind source
-   first, so a Superbot home resolves home while a worker workspace resolves
+   cwd under `/workspace` resolves through the `JAIL_TOOLS_HOST_CWD` fact
+   startJail sets from the canonical host cwd at launch, with mountinfo
+   only as a fallback when that fact is absent from the Pi host process
+   env, so a Superbot home resolves home while a worker workspace resolves
    to itself and stays jailed. No identity at the bot home path also stays
    jailed. A passthrough session runs with the one named unit
    `superbot-passthrough` and no other unit. That unit expands to no binds,
@@ -218,8 +222,8 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_BOT_TOKEN_ENV` | `ORCA_AGENT_LAUNCH_TOKEN` |
 | `JAIL_TOOLS_BOT_ID_ENV` | `ORCA_BOT_ID` |
 | `JAIL_TOOLS_MOUNTINFO` | `/proc/self/mountinfo` |
-| `JAIL_TOOLS_PASSTHROUGH_CWD` | `/home/duskyelf/.orca/bots/superbot` |
-| `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
+| `JAIL_TOOLS_PASSTHROUGH_CWD` | `<host home>/.orca/bots/superbot` |
+| `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | resolved from the Nix profile bin dirs, no pinned fallback |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
@@ -238,7 +242,7 @@ error. `tsconfig.json` sets `strict`, `noEmit`, `skipLibCheck`, and
 `allowImportingTsExtensions` with ESNext modules, so the check needs no
 build step and no package.json. `test.sh` resolves tsc from
 `JAIL_TOOLS_TSC` when set, otherwise the newest typescript 5.x `bin/tsc`
-under `/nix/store` by version sort, and it runs tsc in the same temp layout
+under `/nix/store` by extracted typescript version, and it runs tsc in the same temp layout
 the runtime suite uses, with the pi types symlink and a `@types/node`
 link from the pi store package. To typecheck alone, copy the `.ts` files
 and `tsconfig.json` into a temp dir with `node_modules` symlinks for

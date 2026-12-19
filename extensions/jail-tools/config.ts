@@ -7,19 +7,9 @@
  * The bot kind gets its own jailed selection below. Worker gets the
  * default selection.
  */
-import {
-  NO_JAIL_UNIT,
-  defaultSelection,
-  selectionPermission,
-  superbotPassthrough,
-  type IdentityKind,
-  type Permission,
-  type ResolveFacts,
-} from "./permissions.ts";
+import { NO_JAIL_UNIT, defaultSelection, type IdentityKind } from "./permissions.ts";
 
 export type ProfileName = "superbot" | "bot" | "worker";
-
-export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker"];
 
 /** Unit selections for the three wired identities. Only superbot is the
  * passthrough selection alone. worker is the built-in default selection,
@@ -69,19 +59,3 @@ export function profileForIdentity(identity: IdentityKind): string[] {
   }
 }
 
-/** The composed permission for one profile. Facts come from host.ts through
- * ResolveFacts, as for a unit selection. */
-export function profilePermission(name: ProfileName, facts: ResolveFacts): Permission {
-  switch (name) {
-    case "superbot":
-      return superbotPassthrough;
-    case "bot":
-      return selectionPermission(facts, PROFILE_UNITS.bot);
-    case "worker":
-      return selectionPermission(facts, PROFILE_UNITS.worker);
-    default: {
-      const exhaustive: never = name;
-      throw new Error(`jail-tools: unknown profile ${String(exhaustive)}`);
-    }
-  }
-}

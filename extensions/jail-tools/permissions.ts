@@ -2,7 +2,7 @@
  * Named, composable jail permission units for jail-tools.
  *
  * Layer 1 is a set of leaf combinators. A Permission folds over a JailState
- * that holds bwrap argv tokens, an env map, an includedOnce set, and a side
+ * that holds bwrap argv tokens, an env map, and a side
  * record of binds. The argv is the source for the bwrap spawn. The side
  * record exists because the daemon guard roots and the /jail view need host
  * and guest paths, which argv strings cannot feed. The side record only
@@ -79,8 +79,8 @@ export interface ResolvedBind {
   unit: string;
 }
 
-/** Facts host.ts knows about this host and this session. Each callback runs
- * at most once per resolveUnits call. */
+/** Facts host.ts knows about this host and this session. host.ts builds
+ * each list once per resolution and passes plain arrays. */
 export interface ResolveFacts {
   localCwd: string;
   runtimeDir: string;
@@ -138,7 +138,6 @@ function policyError(message: string): Error {
 export interface JailState {
   args: string[];
   env: Map<string, string>;
-  includedOnce: Set<string>;
   binds: ResolvedBind[];
   unit: string;
   extraArgsByUnit: MutableExtraArgs[];
@@ -152,7 +151,6 @@ export function reset(): JailState {
   return {
     args: [],
     env: new Map(),
-    includedOnce: new Set(),
     binds: [],
     unit: "",
     extraArgsByUnit: [],
@@ -188,16 +186,6 @@ export function rwBind(from: string, to: string): Permission {
   return (state) => pushBind(state, "--bind", from, to, "rw");
 }
 
-export function tryRoBind(from: string, to: string): Permission {
-  return (state) => pushBind(state, "--ro-bind-try", from, to, "ro");
-}
-
-/** bwrap has no --rw-bind-try flag. The try form for a read-write bind is
- * --bind-try, which ignores a missing source the same way. */
-export function tryRwBind(from: string, to: string): Permission {
-  return (state) => pushBind(state, "--bind-try", from, to, "rw");
-}
-
 /** Mount a tmpfs at p. When sizeBytes is given, emit --size before the
  * --tmpfs token, which sets the size of the next tmpfs mount. */
 export function tmpfs(p: string, sizeBytes?: number): Permission {
@@ -218,21 +206,6 @@ export const shareNet: Permission = (state) => pushArgs(state, ["--share-net"]);
  * Later --setenv pairs from finalizeArgs still apply after it. */
 export const clearEnv: Permission = (state) => pushArgs(state, ["--clearenv"]);
 
-/** Record one env var. finalizeArgs emits it as a --setenv pair. */
-export function setEnv(name: string, value: string): Permission {
-  return (state) => {
-    state.env.set(name, value);
-  };
-}
-
-/** Prepend one directory to env PATH, as jail.nix addPath does. */
-export function addPath(p: string): Permission {
-  return (state) => {
-    const current = state.env.get("PATH");
-    state.env.set("PATH", current ? `${p}:${current}` : p);
-  };
-}
-
 /** Tag a permission with a unit name for the duration of its fold. Binds
  * recorded while it runs carry that name, and non-bind tokens land in
  * that unit's extra args bucket. */
@@ -252,16 +225,6 @@ export function asUnit(name: string, permission: Permission): Permission {
 export function compose(...permissions: Permission[]): Permission {
   return (state) => {
     for (const permission of permissions) permission(state);
-  };
-}
-
-/** Apply a permission only the first time per resolution. Later folds with
- * the same key add nothing. */
-export function includeOnce(key: string, permission: Permission): Permission {
-  return (state) => {
-    if (state.includedOnce.has(key)) return;
-    state.includedOnce.add(key);
-    permission(state);
   };
 }
 
@@ -521,10 +484,6 @@ export const LOCKED_UNITS: string[] = UNIT_CATALOG.filter(
 
 export function unitDef(name: string): UnitDef | null {
   return UNIT_CATALOG.find((unit) => unit.name === name) ?? null;
-}
-
-export function isLockedUnit(name: string): boolean {
-  return unitDef(name)?.locked ?? false;
 }
 
 /** The built-in default selection. Every unit except the no-jail unit and

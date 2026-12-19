@@ -43,12 +43,22 @@ if [ -e "$PI/node_modules/@types/node" ]; then
 fi
 
 # Strict typecheck first. JAIL_TOOLS_TSC overrides the binary. Otherwise
-# the newest typescript 5.x tsc in /nix/store by version sort wins. The
+# the newest typescript 5.x tsc in /nix/store wins, compared by the
+# extracted typescript version segment, not the store hash prefix. The
 # RUN layout gives tsc the same pi types symlink the runtime suite uses,
 # plus the @types/node copy that lives inside the pi store package.
 TSC_BIN="${JAIL_TOOLS_TSC:-}"
 if [ -z "$TSC_BIN" ]; then
-  TSC_BIN=$(ls -d /nix/store/*typescript-5*/bin/tsc 2>/dev/null | sort -V | tail -1)
+  TSC_VER=""
+  for cand in /nix/store/*typescript-5*/bin/tsc; do
+    [ -x "$cand" ] || continue
+    ver=$(printf '%s' "$cand" | sed -n 's|.*/[^/]*typescript-\([0-9][0-9.]*\)/bin/tsc|\1|p')
+    [ -n "$ver" ] || continue
+    if [ -z "$TSC_VER" ] || [ "$(printf '%s\n%s\n' "$TSC_VER" "$ver" | sort -V | tail -1)" = "$ver" ]; then
+      TSC_VER="$ver"
+      TSC_BIN="$cand"
+    fi
+  done
 fi
 if [ -z "$TSC_BIN" ] || [ ! -x "$TSC_BIN" ]; then
   echo "FAIL typecheck: no tsc found (set JAIL_TOOLS_TSC or install typescript 5.x in /nix/store)" >&2

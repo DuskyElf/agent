@@ -298,8 +298,8 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   // The effective unit set is what actually ran. Agent units come from
-  // jail.agent.mode, not the requested selection preserved in
-  // finalResolved. Every view, menu, and edit path reads this one set.
+  // jail.agent.mode, not the requested selection the jail resolved.
+  // Every view, menu, and edit path reads this one set.
   function effectiveUnits(): string[] {
     if (!jail) return currentUnitsFallback();
     const units = new Set(jail.permissions.selection.filter((name) => !AGENT_UNITS.includes(name)));

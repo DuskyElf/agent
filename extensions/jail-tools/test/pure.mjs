@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
-  addPath,
   clearEnv,
   compose,
   daemonGuardRoots,
@@ -17,7 +16,6 @@ import {
   finalizeArgs,
   hostHomeDir,
   hostUsername,
-  includeOnce,
   proc,
   rawArgs,
   reset,
@@ -25,14 +23,11 @@ import {
   resolveUnits,
   roBind,
   rwBind,
-  setEnv,
   shareNet,
   tmpfs,
-  tryRoBind,
-  tryRwBind,
   validateSelection,
 } from "../permissions.ts";
-import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
+import { PROFILE_UNITS, profileForIdentity } from "../config.ts";
 import { detectImageMime, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -124,16 +119,6 @@ check("rwBind appends --bind and records mode rw", () => {
   eq(finalizeArgs(state), ["--bind", "/a", "/b"]);
   eq(state.binds[0].mode, "rw");
 });
-check("tryRoBind appends --ro-bind-try", () => {
-  const state = apply(tryRoBind("/a", "/b"));
-  eq(finalizeArgs(state), ["--ro-bind-try", "/a", "/b"]);
-  eq(state.binds[0].mode, "ro");
-});
-check("tryRwBind appends --bind-try, the bwrap try form for rw binds", () => {
-  const state = apply(tryRwBind("/a", "/b"));
-  eq(finalizeArgs(state), ["--bind-try", "/a", "/b"]);
-  eq(state.binds[0].mode, "rw");
-});
 check("bind leaves record the current unit", () => {
   const state = reset();
   state.unit = "mine";
@@ -153,44 +138,33 @@ check("clearEnv appends --clearenv at its fold point", () =>
     "/tmp",
   ]));
 
-// Compose, includeOnce, reset.
+// Compose and reset.
 check("compose folds in order", () =>
   eq(finalizeArgs(apply(compose(rawArgs("a"), rawArgs("b"), roBind("/h", "/g")))), ["a", "b", "--ro-bind", "/h", "/g"]));
-check("includeOnce applies a permission only once per resolution", () => {
-  const state = apply(compose(includeOnce("k", roBind("/h", "/g")), includeOnce("k", roBind("/h2", "/g2"))));
-  eq(finalizeArgs(state), ["--ro-bind", "/h", "/g"]);
-  eq(state.binds.length, 1);
-});
-check("includeOnce with a new key applies again", () => {
-  const state = apply(compose(includeOnce("k", rawArgs("a")), includeOnce("j", rawArgs("b"))));
-  eq(finalizeArgs(state), ["a", "b"]);
-});
 check("reset returns a fresh empty state and leaves the old one alone", () => {
-  const state = apply(compose(roBind("/h", "/g"), setEnv("A", "1")));
+  const state = reset();
+  state.env.set("A", "1");
+  roBind("/h", "/g")(state);
   const fresh = reset();
   eq(fresh.args, []);
   eq([...fresh.env.entries()], []);
-  eq([...fresh.includedOnce], []);
   eq(fresh.binds, []);
   eq(finalizeArgs(state), ["--ro-bind", "/h", "/g", "--setenv", "A", "1"]);
 });
 
-// Env finalize.
-check("setEnv finalizes to --setenv pairs in set order", () =>
-  eq(envArgs(apply(compose(setEnv("B", "2"), setEnv("A", "1")))), ["--setenv", "B", "2", "--setenv", "A", "1"]));
-check("addPath prepends to PATH and finalizes in place", () =>
-  eq(envArgs(apply(compose(setEnv("PATH", "/bin"), addPath("/opt"), setEnv("Z", "9")))), [
-    "--setenv",
-    "PATH",
-    "/opt:/bin",
-    "--setenv",
-    "Z",
-    "9",
-  ]));
-check("addPath on an unset PATH sets it, and a second addPath prepends again", () =>
-  eq(envArgs(apply(compose(addPath("/opt"), addPath("/usr/local")))), ["--setenv", "PATH", "/usr/local:/opt"]));
-check("finalizeArgs puts env pairs after leaf tokens", () =>
-  eq(finalizeArgs(apply(compose(setEnv("A", "1"), rawArgs("--x")))), ["--x", "--setenv", "A", "1"]));
+// Env finalize. The env map is resolution state, set directly here.
+check("envArgs returns --setenv pairs in insertion order", () => {
+  const state = reset();
+  state.env.set("B", "2");
+  state.env.set("A", "1");
+  eq(envArgs(state), ["--setenv", "B", "2", "--setenv", "A", "1"]);
+});
+check("finalizeArgs puts env pairs after leaf tokens", () => {
+  const state = reset();
+  state.env.set("A", "1");
+  rawArgs("--x")(state);
+  eq(finalizeArgs(state), ["--x", "--setenv", "A", "1"]);
+});
 
 // Golden argv per profile.
 const BASE = [
@@ -244,9 +218,7 @@ const BOT = [
   ...CHANNEL,
 ];
 function profileArgv(name) {
-  const state = reset();
-  profilePermission(name, facts)(state);
-  return finalizeArgs(state);
+  return [...resolveUnits(PROFILE_UNITS[name], facts).argv];
 }
 
 check("golden argv for the superbot profile is empty", () => eq(profileArgv("superbot"), []));
@@ -321,8 +293,6 @@ check("PROFILE_UNITS superbot is passthrough alone, bot is jailed, and worker is
   ]);
   eq([...PROFILE_UNITS.worker], defaultSelection());
 });
-check("PROFILE_NAMES lists all three profiles", () =>
-  eq(PROFILE_NAMES, ["superbot", "bot", "worker"]));
 check("validateSelection still refuses dns-resolv-try without network", () =>
   assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
 check("detectImageMime matches magic bytes and rejects other content", () => {
