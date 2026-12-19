@@ -90,6 +90,7 @@ const facts = {
     { host: "/gd", guest: "/gd" },
     { host: "/common", guest: "/common" },
   ],
+  protectedGitBinds: [],
 };
 
 // Leaf token output.
@@ -253,6 +254,21 @@ check("resolveUnits on the default selection matches the worker golden", () =>
   eq([...resolveUnits(defaultSelection(), facts).argv], WORKER));
 
 // Whole-store bind and guard roots.
+check("protected git binds mount read-only after the read-write git binds", () => {
+  const protectedFacts = {
+    ...facts,
+    protectedGitBinds: [
+      { host: "/common/config", guest: "/common/config" },
+      { host: "/common/hooks", guest: "/common/hooks" },
+    ],
+  };
+  const argv = [...resolveUnits(defaultSelection(), protectedFacts).argv];
+  const rwAt = argv.indexOf("/common");
+  const roAt = argv.indexOf("/common/config");
+  assert.ok(rwAt >= 0 && roAt > rwAt, `rw at ${rwAt}, ro at ${roAt}`);
+  eq(argv[roAt - 1], "--ro-bind");
+  eq(countTriple(argv, "--ro-bind", "/common/hooks", "/common/hooks"), 1);
+});
 check("the whole-store bind appears exactly once in worker argv and binds", () => {
   const resolved = resolveUnits(profileForIdentity("worker"), facts);
   eq(countTriple([...resolved.argv], "--ro-bind", "/nix/store", "/nix/store"), 1);

@@ -35,7 +35,7 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
 
 export JAIL_TOOLS_BWRAP="$BWRAP"
@@ -253,6 +253,9 @@ has "$OUT" "git dir binds: BOUND $JT_GIT_DIR,BOUND $JT_COMMON_DIR" && pass "per-
 has "$OUT" "worktree change: M f" && pass "git status works in the linked worktree" || fail "worktree status" "$(grep -m1 'worktree change' "$OUT")"
 has "$OUT" "worktree commit: [linked" && pass "commit works in the linked worktree" || fail "worktree commit" "$(grep -m1 'worktree commit' "$OUT")"
 has "$OUT" "worktree log: jailed" && pass "the jailed commit is visible in git log" || fail "worktree log" "$(grep -m1 'worktree log' "$OUT")"
+has "$OUT" "worktree config write:" && has "$OUT" "Read-only file system" && pass "linked worktree common config is read-only in the jail" || fail "worktree config protected" "$(grep -m1 'worktree config write' "$OUT")"
+has "$OUT" "worktree hook write:" && pass "linked worktree hooks are read-only in the jail" || fail "worktree hook protected" "$(grep -m1 'worktree hook write' "$OUT")"
+if ! grep -q "PROTECTED_MARKER" "$JT_COMMON_DIR/config"; then pass "worktree config marker never landed on the host"; else fail "worktree config marker" "marker in host config"; fi
 has "$OUT" "common dir read: [core]" && pass "common dir is readable through the path mapper" || fail "common dir read" "$(grep -m1 'common dir read' "$OUT")"
 has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "files outside the binds stay blocked" || fail "worktree outside" "$(grep -m1 'outside marker' "$OUT")"
 has "$OUT" "outside grep: jail-tools: confinement error in jail" && pass "grep outside the binds stays blocked" || fail "worktree outside grep" "$(grep -m1 'outside grep' "$OUT")"
@@ -492,6 +495,18 @@ if [ -n "$LANG" ]; then
   has "$OUT" "guest lang: $LANG" && pass "guest LANG passes through from the host env" || fail "guest lang" "$(grep -m1 'guest lang' "$OUT")"
 fi
 if ! grep -rn "/home/duskyelf" "$HERE"/*.ts >/dev/null && ! grep -rn '"duskyelf"' "$HERE"/*.ts >/dev/null; then pass "no pinned home or username literal in the TypeScript sources"; else fail "pinned literal remains" "$(grep -rn duskyelf "$HERE"/*.ts | head -3)"; fi
+if ! grep -q "gitbinds" "$HERE/daemon.ts"; then pass "the daemon does not import gitbinds"; else fail "daemon imports gitbinds" "gitbinds in daemon.ts"; fi
+
+# --- normal repo git config and hooks stay protected ------------------------
+printf '#!/bin/sh\nexit 0\n' > "$TMP/scratch/.git/hooks/pre-commit"
+OUT="$TMP/gitprotect.out"
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
+has "$OUT" "normal repo commit: [" && pass "git commit works in a normal repo inside the jail" || fail "normal repo commit" "$(grep -m1 'normal repo commit' "$OUT")"
+has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "normal repo config is read-only in the jail" || fail "normal config protected" "$(grep -m1 'normal config write' "$OUT")"
+has "$OUT" "normal hook write:" && pass "normal repo hooks dir is read-only in the jail" || fail "normal hook protected" "$(grep -m1 'normal hook write' "$OUT")"
+has "$OUT" "normal hook append:" && pass "normal repo hook file is read-only in the jail" || fail "normal hook append protected" "$(grep -m1 'normal hook append' "$OUT")"
+if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/config" && [ ! -e "$TMP/scratch/.git/hooks/evil-hook" ]; then pass "normal repo protected markers never landed on the host"; else fail "normal repo markers" "marker landed on host"; fi
+if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/hooks/pre-commit"; then pass "normal repo hook marker never landed on the host"; else fail "normal hook marker" "marker in host hook"; fi
 
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"

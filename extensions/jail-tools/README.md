@@ -73,7 +73,11 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    still binds that git dir read-write. The marker checks stop a crafted
    entry from binding a private directory that is not a git dir, such as
    an ssh dir. They do not stop it from binding a real git dir that
-   belongs to another repo.
+   belongs to another repo. The `git-rw` unit binds git config files and
+   hooks directories read-only on top of the read-write binds, for a
+   normal checkout and for a linked worktree, so a jailed worker cannot
+   rewrite config or hooks that host git executes later. Protection rides
+   with the `git-rw` unit.
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension
    never reads a private key. The shared agent socket binds only when

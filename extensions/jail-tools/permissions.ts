@@ -96,6 +96,9 @@ export interface ResolveFacts {
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
   linkedGitBinds: RawBind[];
+  /** Read-only binds over git config and hooks. The git-rw unit emits
+   * them after its read-write binds, so they mount on top. */
+  protectedGitBinds: RawBind[];
 }
 
 export interface ExtraArgs {
@@ -332,7 +335,10 @@ export function workspaceRw(facts: ResolveFacts): Permission {
 }
 
 export function gitRw(facts: ResolveFacts): Permission {
-  return compose(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
+  return compose(
+    ...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)),
+    ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
+  );
 }
 
 export function skillsRo(facts: ResolveFacts): Permission {
@@ -437,7 +443,7 @@ export const UNIT_CATALOG: UnitDef[] = [
   },
   {
     name: "git-rw",
-    description: "read-write binds for linked-worktree git dirs",
+    description: "read-write binds for git dirs, with git config and hooks bound read-only on top",
     locked: false,
     rwBinds: true,
     build: gitRw,

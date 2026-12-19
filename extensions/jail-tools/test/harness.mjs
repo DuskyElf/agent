@@ -166,6 +166,10 @@ if (MODE === "worktree") {
   console.log(`worktree commit: ${text(commit).trim().replace(/\n/g, ",")}`);
   const log = await call("bash", { command: "git -C /workspace log -1 --pretty=%s" });
   console.log(`worktree log: ${text(log).trim()}`);
+  const configWrite = await call("bash", { command: `echo PROTECTED_MARKER >> ${JSON.stringify(path.join(commonDir, "config"))}` });
+  console.log(`worktree config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
+  const hookWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(commonDir, "hooks", "evil-hook"))}` });
+  console.log(`worktree hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
   const commonConfig = await call("read", { path: path.join(commonDir, "config") });
   console.log(`common dir read: ${text(commonConfig).trim().split("\n")[0]}`);
   const guestGitDir = process.env.JT_GUEST_GIT_DIR || "";
@@ -188,6 +192,22 @@ if (MODE === "worktree") {
   }
   await expectReject("outside marker", () => call("read", { path: MARKER }));
   await expectReject("outside grep", () => call("grep", { pattern: "OUTSIDE_SENTINEL", path: OUTSIDE }));
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "gitprotect") {
+  console.log("=== normal repo git config and hooks stay protected ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const changed = await call("bash", { command: "printf 'protected\\n' > /workspace/g.txt && git -C /workspace add g.txt && git -C /workspace -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -m protected && git -C /workspace log -1 --pretty=%s && git -C /workspace status --short" });
+  console.log(`normal repo commit: ${text(changed).trim().replace(/\n/g, ",")}`);
+  const configWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config" });
+  console.log(`normal config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
+  const hookWrite = await call("bash", { command: "echo evil > /workspace/.git/hooks/evil-hook" });
+  console.log(`normal hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
+  const hookAppend = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/hooks/pre-commit" });
+  console.log(`normal hook append: ${text(hookAppend).trim().replace(/\n/g, ",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }
