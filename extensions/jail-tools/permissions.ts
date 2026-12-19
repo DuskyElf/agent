@@ -96,9 +96,13 @@ export interface ResolveFacts {
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
   linkedGitBinds: RawBind[];
-  /** Read-only binds over git config and hooks. The git-rw unit emits
-   * them after its read-write binds, so they mount on top. */
+  /** Read-only binds over git metadata. selectionPermission emits them
+   * after every unit whenever workspace-rw is selected, so they mount on
+   * top of all read-write binds. */
   protectedGitBinds: RawBind[];
+  /** Guest paths that get an empty tmpfs mount in the same late step,
+   * for git hooks dirs the host repo does not have. */
+  protectedGitTmpfs: string[];
 }
 
 export interface ExtraArgs {
@@ -342,10 +346,7 @@ export function workspaceRw(facts: ResolveFacts): Permission {
 }
 
 export function gitRw(facts: ResolveFacts): Permission {
-  return compose(
-    ...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)),
-    ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
-  );
+  return compose(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
 }
 
 export function skillsRo(facts: ResolveFacts): Permission {
@@ -601,6 +602,22 @@ export function selectionPermission(facts: ResolveFacts, selection: readonly str
   for (const unit of UNIT_CATALOG) {
     if (!units.includes(unit.name)) continue;
     parts.push(asUnit(unit.name, unit.build(facts)));
+  }
+  // Protected git metadata binds last, after every read-write bind, and
+  // whenever workspace-rw is selected, whether or not git-rw is selected.
+  // That ordering mounts the read-only binds on top of the workspace and
+  // git dir binds. Missing hooks dirs get a guest tmpfs in the same step
+  // so guest writes never reach the host.
+  if (units.includes("workspace-rw")) {
+    parts.push(
+      asUnit(
+        "workspace-rw",
+        compose(
+          ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
+          ...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)),
+        ),
+      ),
+    );
   }
   return compose(...parts);
 }

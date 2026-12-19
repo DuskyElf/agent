@@ -172,6 +172,14 @@ if (MODE === "worktree") {
   console.log(`worktree config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
   const hookWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(commonDir, "hooks", "evil-hook"))}` });
   console.log(`worktree hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
+  const gitfileWrite = await call("bash", { command: "echo evil > /workspace/.git" });
+  console.log(`worktree gitfile write: ${text(gitfileWrite).trim().replace(/\n/g, ",")}`);
+  const commondirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "commondir"))}` });
+  console.log(`worktree commondir write: ${text(commondirWrite).trim().replace(/\n/g, ",")}`);
+  const gitdirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "gitdir"))}` });
+  console.log(`worktree gitdir write: ${text(gitdirWrite).trim().replace(/\n/g, ",")}`);
+  const worktreeConfigWrite = await call("bash", { command: `echo PROTECTED_MARKER >> ${JSON.stringify(path.join(commonDir, "config.worktree"))}` });
+  console.log(`worktree config.worktree write: ${text(worktreeConfigWrite).trim().replace(/\n/g, ",")}`);
   const commonConfig = await call("read", { path: path.join(commonDir, "config") });
   console.log(`common dir read: ${text(commonConfig).trim().split("\n")[0]}`);
   const guestGitDir = process.env.JT_GUEST_GIT_DIR || "";
@@ -210,6 +218,8 @@ if (MODE === "gitprotect") {
   console.log(`normal hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
   const hookAppend = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/hooks/pre-commit" });
   console.log(`normal hook append: ${text(hookAppend).trim().replace(/\n/g, ",")}`);
+  const worktreeConfigWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config.worktree" });
+  console.log(`normal config.worktree write: ${text(worktreeConfigWrite).trim().replace(/\n/g, ",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }

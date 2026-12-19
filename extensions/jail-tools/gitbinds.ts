@@ -180,6 +180,7 @@ function parseGitfile(contents: string, gitEntry: string): string {
 }
 
 interface GitDirs {
+  entry: string;
   gitDir: string;
   commonDir: string;
   isDirectory: boolean;
@@ -208,7 +209,7 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
     const pairs: GitBindPair[] = [{ host: gitDir, guest: guestGitDir }];
     const canonicalGitDir = canonical(gitDir);
     if (canonicalGitDir !== gitDir) pairs.push({ host: canonicalGitDir, guest: guestGitDir });
-    return { gitDir, commonDir, isDirectory: true, pairs };
+    return { entry: gitEntry, gitDir, commonDir, isDirectory: true, pairs };
   }
 
   let gitDir: string;
@@ -274,7 +275,7 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
   // Shallow guest paths first, so a common dir bound at a parent guest path
   // does not hide a per-worktree git dir bound below it.
   pairs.sort((a, b) => a.guest.split("/").length - b.guest.split("/").length);
-  return { gitDir, commonDir, isDirectory: false, pairs };
+  return { entry: gitEntry, gitDir, commonDir, isDirectory: false, pairs };
 }
 
 /** Resolve a linked worktree's .git entry to the bind pairs git needs
@@ -287,39 +288,86 @@ export function linkedGitBinds(localCwd: string): GitBindPair[] {
   return resolved.pairs;
 }
 
-/** Read-only binds over the git config file and hooks directories, for
- * every guest base the git dirs bind at. The git-rw unit emits these
- * after its read-write binds, so they mount on top and a jailed worker
- * cannot rewrite config or hooks that host git executes later. A missing
- * config file or hooks dir is skipped. */
-export function protectedGitBinds(localCwd: string): GitBindPair[] {
-  const resolved = resolveGitDirs(localCwd);
-  if (!resolved) return [];
-  const dirs = new Set([
-    resolved.gitDir,
-    resolved.commonDir,
-    canonical(resolved.gitDir),
-    canonical(resolved.commonDir),
-  ]);
-  const out: GitBindPair[] = [];
-  const add = (host: string, guest: string) => {
+/** Read-only binds over git metadata, plus guest tmpfs paths for hooks
+ * dirs the host repo does not have. The protected binds cover the config
+ * file at the common dir (required, see below), config.worktree, the
+ * commondir and gitdir pointer files, and the hooks directories, at every
+ * guest base the git dirs bind at. For a non-directory .git entry the
+ * gitfile itself binds read-only at /workspace/.git, so the guest cannot
+ * rewrite it to point at a crafted gitdir. A missing config file at the
+ * common dir refuses with a policy error naming the repo, because a git
+ * repo without config is already broken and an empty guest config would
+ * silently change identity. A missing hooks dir gets a guest tmpfs mount
+ * instead, so guest writes land in the guest and never reach the host. */
+export interface ProtectedGitBinds {
+  binds: GitBindPair[];
+  tmpfs: string[];
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitBinds {
+  const binds: GitBindPair[] = [];
+  const tmpfs: string[] = [];
+  const addBind = (host: string, guest: string) => {
     if (guest === "/") return;
-    if (!out.some((b) => b.host === host && b.guest === guest)) out.push({ host, guest });
+    if (!binds.some((b) => b.host === host && b.guest === guest)) binds.push({ host, guest });
   };
-  for (const base of resolved.pairs) {
-    if (!dirs.has(base.host)) continue;
-    for (const sub of ["config", "hooks"]) {
-      const hostPath = path.join(base.host, sub);
-      let st: fs.Stats;
-      try {
-        st = fs.statSync(hostPath);
-      } catch {
-        continue;
+  const addTmpfs = (guest: string) => {
+    if (!tmpfs.includes(guest)) tmpfs.push(guest);
+  };
+  if (!resolved.isDirectory) {
+    addBind(resolved.entry, path.join(GUEST_WORKSPACE, ".git"));
+  }
+  const dirs: { dir: string; requiredConfig: boolean }[] = [
+    { dir: resolved.commonDir, requiredConfig: true },
+  ];
+  if (resolved.gitDir !== resolved.commonDir) dirs.push({ dir: resolved.gitDir, requiredConfig: false });
+  for (const { dir, requiredConfig } of dirs) {
+    const bases = resolved.pairs.filter((pair) => pair.host === dir || pair.host === canonical(dir));
+    for (const base of bases) {
+      const hostConfig = path.join(base.host, "config");
+      if (requiredConfig) {
+        if (!isFile(hostConfig)) {
+          throw policyError(
+            `git repo at ${localCwd} has no config file at ${hostConfig}; refusing to start the jail in a broken repo`,
+          );
+        }
+        addBind(hostConfig, path.join(base.guest, "config"));
+      } else if (isFile(hostConfig)) {
+        addBind(hostConfig, path.join(base.guest, "config"));
       }
-      if (sub === "config" && !st.isFile()) continue;
-      if (sub === "hooks" && !st.isDirectory()) continue;
-      add(hostPath, path.join(base.guest, sub));
+      for (const sub of ["config.worktree", "commondir", "gitdir"]) {
+        const hostPath = path.join(base.host, sub);
+        if (isFile(hostPath)) addBind(hostPath, path.join(base.guest, sub));
+      }
+      const hostHooks = path.join(base.host, "hooks");
+      if (isDir(hostHooks)) addBind(hostHooks, path.join(base.guest, "hooks"));
+      else addTmpfs(path.join(base.guest, "hooks"));
     }
   }
-  return out;
+  return { binds, tmpfs };
+}
+
+/** Both git bind lists from one resolution of the .git entry, so the
+ * read-write binds and the protected binds always agree on the git dirs. */
+export function resolveGitBinds(localCwd: string): {
+  linked: GitBindPair[];
+  protectedBinds: GitBindPair[];
+  protectedTmpfs: string[];
+} {
+  const resolved = resolveGitDirs(localCwd);
+  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [] };
+  const protectedBinds = buildProtectedBinds(resolved, localCwd);
+  return {
+    linked: resolved.isDirectory ? [] : resolved.pairs,
+    protectedBinds: protectedBinds.binds,
+    protectedTmpfs: protectedBinds.tmpfs,
+  };
 }

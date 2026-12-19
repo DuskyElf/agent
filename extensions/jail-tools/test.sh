@@ -274,6 +274,7 @@ git -C "$TMP/mainwork" add f && git -C "$TMP/mainwork" commit -q -m init
 git -C "$TMP/mainwork" worktree add -q "$TMP/linked" -b linked
 JT_GIT_DIR="$TMP/mainwork/.git/worktrees/linked"
 JT_COMMON_DIR="$TMP/mainwork/.git"
+printf '[core]\n\tworktreeConfig = true\n' > "$JT_COMMON_DIR/config.worktree"
 OUT="$TMP/worktree.out"
 ( cd "$TMP/linked" && JT_GIT_DIR="$JT_GIT_DIR" JT_COMMON_DIR="$JT_COMMON_DIR" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
 has "$OUT" "agent mode: dedicated" && pass "linked worktree starts a jail" || fail "worktree start" "$(cat "$OUT")"
@@ -283,6 +284,10 @@ has "$OUT" "worktree commit: [linked" && pass "commit works in the linked worktr
 has "$OUT" "worktree log: jailed" && pass "the jailed commit is visible in git log" || fail "worktree log" "$(grep -m1 'worktree log' "$OUT")"
 has "$OUT" "worktree config write:" && has "$OUT" "Read-only file system" && pass "linked worktree common config is read-only in the jail" || fail "worktree config protected" "$(grep -m1 'worktree config write' "$OUT")"
 has "$OUT" "worktree hook write:" && pass "linked worktree hooks are read-only in the jail" || fail "worktree hook protected" "$(grep -m1 'worktree hook write' "$OUT")"
+has "$OUT" "worktree gitfile write:" && has "$OUT" "Read-only file system" && pass "linked worktree gitfile is read-only in the jail" || fail "worktree gitfile protected" "$(grep -m1 'worktree gitfile write' "$OUT")"
+has "$OUT" "worktree commondir write:" && pass "linked worktree commondir is read-only in the jail" || fail "worktree commondir protected" "$(grep -m1 'worktree commondir write' "$OUT")"
+has "$OUT" "worktree gitdir write:" && pass "linked worktree gitdir pointer is read-only in the jail" || fail "worktree gitdir protected" "$(grep -m1 'worktree gitdir write' "$OUT")"
+has "$OUT" "worktree config.worktree write:" && pass "linked worktree config.worktree is read-only in the jail" || fail "worktree config.worktree protected" "$(grep -m1 'worktree config.worktree write' "$OUT")"
 if ! grep -q "PROTECTED_MARKER" "$JT_COMMON_DIR/config"; then pass "worktree config marker never landed on the host"; else fail "worktree config marker" "marker in host config"; fi
 has "$OUT" "common dir read: [core]" && pass "common dir is readable through the path mapper" || fail "common dir read" "$(grep -m1 'common dir read' "$OUT")"
 has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "files outside the binds stay blocked" || fail "worktree outside" "$(grep -m1 'outside marker' "$OUT")"
@@ -567,6 +572,7 @@ if ! grep -q "sameBotHomeTail" "$HERE/host.ts"; then pass "bot home tail heurist
 
 # --- normal repo git config and hooks stay protected ------------------------
 printf '#!/bin/sh\nexit 0\n' > "$TMP/scratch/.git/hooks/pre-commit"
+printf '[core]\n\tworktreeConfig = true\n' > "$TMP/scratch/.git/config.worktree"
 OUT="$TMP/gitprotect.out"
 ( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
 has "$OUT" "normal repo commit:" && has "$OUT" "] protected" && pass "git commit works in a normal repo inside the jail" || fail "normal repo commit" "$(grep -m1 'normal repo commit' "$OUT")"
@@ -575,6 +581,21 @@ has "$OUT" "normal hook write:" && pass "normal repo hooks dir is read-only in t
 has "$OUT" "normal hook append:" && pass "normal repo hook file is read-only in the jail" || fail "normal hook append protected" "$(grep -m1 'normal hook append' "$OUT")"
 if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/config" && [ ! -e "$TMP/scratch/.git/hooks/evil-hook" ]; then pass "normal repo protected markers never landed on the host"; else fail "normal repo markers" "marker landed on host"; fi
 if ! grep -q "PROTECTED_MARKER" "$TMP/scratch/.git/hooks/pre-commit"; then pass "normal repo hook marker never landed on the host"; else fail "normal hook marker" "marker in host hook"; fi
+has "$OUT" "normal config.worktree write:" && pass "normal repo config.worktree is read-only in the jail" || fail "normal config.worktree protected" "$(grep -m1 'normal config.worktree write' "$OUT")"
+OUT="$TMP/gitprotect-nogit.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel" node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
+has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "normal repo config stays protected with git-rw off" || fail "nogit config protected" "$(grep -m1 'normal config write' "$OUT")"
+has "$OUT" "normal hook write:" && pass "normal repo hooks stay protected with git-rw off" || fail "nogit hook protected" "$(grep -m1 'normal hook write' "$OUT")"
+mkdir -p "$TMP/nohooks"
+git init -q "$TMP/nohooks"
+printf 'x\n' > "$TMP/nohooks/f"
+git -C "$TMP/nohooks" add f && git -C "$TMP/nohooks" -c user.name=Test -c user.email=test@example.invalid commit -q -m init
+rm -rf "$TMP/nohooks/.git/hooks"
+OUT="$TMP/gitprotect-nohooks.out"
+( cd "$TMP/nohooks" && node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
+has "$OUT" "] protected" && pass "git commit works when the host repo has no hooks dir" || fail "nohooks commit" "$(grep -m1 'normal repo commit' "$OUT")"
+has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "nohooks repo config is read-only in the jail" || fail "nohooks config" "$(grep -m1 'normal config write' "$OUT")"
+if [ ! -e "$TMP/nohooks/.git/hooks" ]; then pass "guest hook writes land in the guest tmpfs, never on the host"; else fail "nohooks tmpfs" "host hooks dir appeared"; fi
 
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"

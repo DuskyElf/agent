@@ -10,7 +10,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
-import { canonical, linkedGitBinds, protectedGitBinds } from "./gitbinds.ts";
+import { canonical, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
 
 export { canonical };
 import {
@@ -380,6 +380,7 @@ export interface AgentFact {
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
 export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
+  const gitBinds = resolveGitBinds(localCwd);
   return {
     localCwd: canonical(localCwd),
     runtimeDir,
@@ -390,8 +391,9 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),
-    linkedGitBinds: linkedGitBinds(localCwd),
-    protectedGitBinds: protectedGitBinds(localCwd),
+    linkedGitBinds: gitBinds.linked,
+    protectedGitBinds: gitBinds.protectedBinds,
+    protectedGitTmpfs: gitBinds.protectedTmpfs,
   };
 }
 

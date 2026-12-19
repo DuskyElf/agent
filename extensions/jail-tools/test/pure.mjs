@@ -107,6 +107,7 @@ const facts = {
     { host: "/common", guest: "/common" },
   ],
   protectedGitBinds: [],
+  protectedGitTmpfs: [],
 };
 
 // Leaf token output.
