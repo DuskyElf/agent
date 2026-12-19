@@ -339,9 +339,6 @@ export function buildProfilePermission({
   return compose(...parts);
 }
 
-/** The default passthrough home on this host, derived from the host
- * home. host.ts may override it with an env var for tests, in the
- * DEFAULT_PASSTHROUGH_HOME const below. */
 /** Validate a grant label set for one profile and return it in grant
  * order. Every failure is a policy error. Unknown labels fail closed
  * naming the valid grants. An empty set, a jailed set without the
@@ -384,6 +381,8 @@ export function normalizeLabels(profile: ProfileDef, labels: readonly string[]):
   return validateLabels(profile, labels);
 }
 
+/** The default passthrough home on this host, derived from the host
+ * home. host.ts may override it with an env var for tests. */
 export const DEFAULT_PASSTHROUGH_HOME = path.join(hostHomeDir(), ".orca", "bots", "superbot");
 export const PROFILE_ENV_VAR = "JAIL_TOOLS_PROFILE";
 

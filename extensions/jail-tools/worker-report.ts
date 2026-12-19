@@ -1,11 +1,13 @@
 /**
  * Host-side worker_report tool for structured worker sessions.
  *
- * A jailed worker cannot reach the Orca runtime from inside the guest, so
- * this module runs in the Pi process on the host and calls the Orca CLI
- * with execFile and an argument array. The guest never receives a token,
- * a runtime file, or a socket for this. index.ts registers the tool only
- * when isStructuredWorkerEnv passes on the host process env.
+ * This module runs in the Pi process on the host and calls the Orca CLI
+ * with execFile and an argument array. The orca-runtime grant separately
+ * binds the runtime metadata file and socket into jailed worker and bot
+ * guests, so guest processes can reach the runtime through the CLI. This
+ * tool does not use those guest binds. index.ts registers the tool only
+ * when isStructuredWorkerEnv passes on the host process env and the
+ * classified profile is report eligible.
  */
 import { execFile } from "node:child_process";
 import fs from "node:fs";

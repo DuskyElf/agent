@@ -200,9 +200,18 @@ shows the grant count next to the agent mode.
 The `orca-runtime` grant is a worker and bot default. Host launch reads
 the Orca runtime metadata file at jail start and binds that single file
 read-only plus the unix socket it names, each at its host path in the
-guest, so the `orca-ide` CLI works inside the jail.
+guest. The daemon chmods the two guest socket parent directories to
+0700 at startup, because the CLI requires both parents owned by the
+user with no group or other permission bits and bwrap `--dir`
+placeholders come out 0755. Missing, unreadable, or malformed runtime
+metadata, or a socket path that no longer exists, starts the jail with
+no runtime binds and no CLI access, fail-safe.
 The metadata file contains the runtime auth token, so any process in the jail can read it and call the runtime as the host user, and that tradeoff is accepted for worker and bot sessions.
 The binds capture the socket path at jail start, so after Orca restarts and publishes a new socket path the session needs a restart to pick it up.
+The suite tests bind placement, the private guest parent dir modes, and a
+raw socket connect against a fake server. It does not run the
+`orca-ide` CLI binary inside the guest, so CLI protocol behaviour
+against the real runtime stays unproven in the harness.
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
@@ -295,7 +304,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 339 assertions, including 68 pure assertions for the
+temp dir and deletes them on exit. It checks 357 assertions, including 76 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,
