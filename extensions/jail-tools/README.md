@@ -260,7 +260,11 @@ that worktree. Turning `nix-store-ro` off in a session whose node binary
 lives in the store stops the daemon from starting. The shared-agent case has
 the credential scope described above. The guest PATH is the bin dirs of the
 user and system Nix profiles, resolved host side to their store paths, user
-first. A profile that does not resolve or has no bin dir is skipped. This
+first. A profile at its default path must resolve under `/nix/store` or it
+is skipped like a missing profile. A profile from the
+`JAIL_TOOLS_USER_PROFILE` or `JAIL_TOOLS_SYSTEM_PROFILE` env overrides is
+exempt from that check as explicit host-owner config. A profile that does
+not resolve or has no bin dir is skipped. This
 stops working if the whole-store bind is replaced by a fixed closure set,
 unless that set includes both profiles. Guest `/tmp` is capped at 256 MiB.
 Daemon `readFile` refuses files over 10 MiB with a clear error, so Pi read

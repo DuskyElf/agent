@@ -33,7 +33,7 @@ import {
   validateSelection,
 } from "../permissions.ts";
 import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
-import { detectImageMime, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
   buildWorkerReportArgs,
@@ -397,6 +397,10 @@ check("a profile with no bin dir is skipped in the guest PATH", () =>
   ]));
 check("two profiles resolving to the same bin dir dedupe to one entry", () =>
   eq(resolveProfileBinDirs(userProfileLink, userProfileLink), [path.join(fs.realpathSync(userStore), "bin")]));
+check("a confined profile resolving outside the store is skipped", () =>
+  eq(resolveProfileBin(userProfileLink, true), null));
+check("an env override profile outside the store stays exempt and resolves", () =>
+  eq(resolveProfileBin(userProfileLink, false), path.join(fs.realpathSync(userStore), "bin")));
 check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
 fs.rmSync(profileTmp, { recursive: true, force: true });

@@ -106,27 +106,45 @@ const BOT_ID_ENV = process.env.JAIL_TOOLS_BOT_ID_ENV || DEFAULT_BOT_ID_ENV;
 const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
 const MOUNTINFO_PATH = process.env.JAIL_TOOLS_MOUNTINFO || "/proc/self/mountinfo";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
-const USER_PROFILE = process.env.JAIL_TOOLS_USER_PROFILE || path.join(HOST_HOME, ".nix-profile");
-const SYSTEM_PROFILE = process.env.JAIL_TOOLS_SYSTEM_PROFILE || "/run/current-system/sw";
+const DEFAULT_USER_PROFILE = path.join(HOST_HOME, ".nix-profile");
+const DEFAULT_SYSTEM_PROFILE = "/run/current-system/sw";
+const USER_PROFILE = process.env.JAIL_TOOLS_USER_PROFILE || DEFAULT_USER_PROFILE;
+const SYSTEM_PROFILE = process.env.JAIL_TOOLS_SYSTEM_PROFILE || DEFAULT_SYSTEM_PROFILE;
 
-/** The bin dirs of the two Nix profiles, user first then system, each
- * resolved host side through its symlinks to the store path. A profile
- * that does not resolve or has no bin dir is skipped. The resolved store
- * paths go into the guest PATH because the whole /nix/store is bound
- * read-only into the guest, while the symlink paths such as
- * ~/.nix-profile and /run/current-system/sw are not bound. This stops
- * working if the whole-store bind is replaced by a fixed closure set,
- * unless that set includes both profiles. */
+/** One profile bin dir, resolved through the profile symlink and then
+ * through the bin symlink itself. When confine is set, the resolved bin
+ * dir must sit under /nix/store, because a default profile resolving
+ * outside the store would put an unbound host path into the guest PATH.
+ * A confined profile outside the store returns null and is skipped like
+ * a missing profile. Env override profiles pass confine false and stay
+ * exempt as explicit host-owner config. */
+export function resolveProfileBin(profile: string, confine: boolean): string | null {
+  try {
+    const bin = fs.realpathSync(path.join(fs.realpathSync(profile), "bin"));
+    if (!fs.statSync(bin).isDirectory()) return null;
+    if (confine && bin !== "/nix/store" && !bin.startsWith("/nix/store/")) return null;
+    return bin;
+  } catch {
+    return null;
+  }
+}
+
+/** The bin dirs of the two Nix profiles, user first then system. A
+ * profile at its default path is confined to /nix/store. A profile whose
+ * path came from the env override is exempt. The resolved store paths go
+ * into the guest PATH because the whole /nix/store is bound read-only
+ * into the guest, while the symlink paths such as ~/.nix-profile and
+ * /run/current-system/sw are not bound. This stops working if the
+ * whole-store bind is replaced by a fixed closure set, unless that set
+ * includes both profiles. */
 export function resolveProfileBinDirs(userProfile: string, systemProfile: string): string[] {
   const dirs: string[] = [];
-  for (const profile of [userProfile, systemProfile]) {
-    try {
-      const bin = path.join(fs.realpathSync(profile), "bin");
-      if (!fs.statSync(bin).isDirectory()) continue;
-      if (!dirs.includes(bin)) dirs.push(bin);
-    } catch {
-      continue;
-    }
+  const resolved = [
+    resolveProfileBin(userProfile, userProfile === DEFAULT_USER_PROFILE),
+    resolveProfileBin(systemProfile, systemProfile === DEFAULT_SYSTEM_PROFILE),
+  ];
+  for (const bin of resolved) {
+    if (bin !== null && !dirs.includes(bin)) dirs.push(bin);
   }
   return dirs;
 }
