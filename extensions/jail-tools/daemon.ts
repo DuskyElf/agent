@@ -355,13 +355,14 @@ const server = net.createServer((sock) => {
     while ((nl = buf.indexOf("\n")) !== -1) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
-      let msg: any;
+      let msg: unknown;
       try {
         msg = JSON.parse(line);
       } catch {
         continue;
       }
-      const { id, op, args = {} } = msg;
+      if (typeof msg !== "object" || msg === null) continue;
+      const { id, op, args = {} } = msg as { id: number; op: string; args?: Record<string, any> };
       if (op === "bash") {
         try {
           opBash(sock, id, args);

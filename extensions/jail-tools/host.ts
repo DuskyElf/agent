@@ -10,7 +10,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
-import { canonical, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
+import { canonical, isDir, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
 
 export { canonical };
 import {
@@ -285,14 +285,6 @@ export function isPassthrough(cwd: string): boolean {
  * gitbinds.ts throws a policy error for a crafted gitfile. */
 export function validateGitBinds(localCwd: string): void {
   linkedGitBinds(localCwd);
-}
-
-function isDir(p: string): boolean {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
 }
 
 /** One host path bound at one guest path. The bwrap argv and the path
@@ -671,16 +663,18 @@ export class Jail {
         while ((nl = buf.indexOf("\n")) !== -1) {
           const line = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
-          let msg: any;
+          let msg: unknown;
           try {
             msg = JSON.parse(line);
           } catch {
             continue;
           }
-          if (msg.id !== id) continue;
-          if (msg.type === "data") onData?.(Buffer.from(msg.text, "utf8"));
-          else if (msg.type === "result") done(resolve, msg.value);
-          else if (msg.type === "error") done(reject, new Error(msg.message));
+          if (typeof msg !== "object" || msg === null) continue;
+          if ((msg as { id?: unknown }).id !== id) continue;
+          const typed = msg as { type?: unknown; text?: unknown; value?: unknown; message?: unknown };
+          if (typed.type === "data") onData?.(Buffer.from(String(typed.text ?? ""), "utf8"));
+          else if (typed.type === "result") done(resolve, typed.value);
+          else if (typed.type === "error") done(reject, new Error(String(typed.message ?? "daemon error")));
         }
       });
       sock.on("error", (error) => done(reject, error));
@@ -693,8 +687,8 @@ export class Jail {
   /** One daemon request with a 30 second timeout, so a hung daemon fails
    * the tool call instead of hanging it. Bash streaming calls go through
    * send directly and keep no fixed timeout beyond the caller timeout. */
-  request(op: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    return this.send(this.nextId(), op, args, undefined, 30_000);
+  request(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<unknown> {
+    return this.send(this.nextId(), op, args, undefined, timeoutMs);
   }
 
   /** Typed sibling for the daemon readFile op, which returns base64 text.

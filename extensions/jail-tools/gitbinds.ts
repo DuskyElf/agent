@@ -58,7 +58,7 @@ function findGitEntry(cwd: string): { entry: string; st: fs.Stats } | null {
   }
 }
 
-function isDir(p: string): boolean {
+export function isDir(p: string): boolean {
   try {
     return fs.statSync(p).isDirectory();
   } catch {
