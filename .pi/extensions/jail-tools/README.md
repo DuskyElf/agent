@@ -20,7 +20,7 @@ commit `3f8d2d0` (`DuskyElf/spike-jail-tools-pi`). Nothing here installs into
 
 Pi discovers `.pi/extensions/*/index.ts` for a project-local extension. The
 test suite proves this by calling Pi's own `discoverAndLoadExtensions` against
-the repo root. All three TypeScript files run through Node type stripping, so
+the repo root. All four TypeScript files run through Node type stripping, so
 there is no build step. The extension binds the daemon read-only into the jail.
 
 ## What it does
@@ -90,7 +90,7 @@ bash .pi/extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 47 assertions, including Pi
+temp dir and deletes them on exit. It checks 48 assertions, including Pi
 discovery, the six fixes, the SSH dry-run push, and cleanup. The full agent
 suite is `cd custom-tooling && npm test` (241 assertions).
 

@@ -83,7 +83,6 @@ function makeBashOps(jail: Jail) {
             command,
             cwd: jail.mapPath(cwd),
             timeout: timeout && timeout > 0 ? timeout : 0,
-            extraEnv: {},
           },
           onData,
         )) as { exitCode?: number };

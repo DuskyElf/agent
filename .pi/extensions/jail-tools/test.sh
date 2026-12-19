@@ -164,6 +164,7 @@ OUT="$TMP/worktree.out"
 ( cd "$TMP/linked" && node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
 has "$OUT" "jail-tools: confinement error in jail" && pass "worktree refused with policy error" || fail "worktree policy" "$(cat "$OUT")"
 has "$OUT" "linked git worktree at" && pass "worktree names the problem" || fail "worktree detail" "$(cat "$OUT")"
+has "$OUT" "common git dir $TMP/mainwork/.git outside" && pass "worktree names the common dir" || fail "worktree common dir" "$(cat "$OUT")"
 if ! has "$OUT" "gitfile does not point"; then pass "no broken gitfile error"; else fail "gitfile error" "$(cat "$OUT")"; fi
 
 # --- passphrase fallback ----------------------------------------------------

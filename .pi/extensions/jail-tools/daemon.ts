@@ -209,7 +209,6 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
     SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK || "",
     TERM: process.env.TERM || "dumb",
     LANG: process.env.LANG || "C.UTF-8",
-    ...(args.extraEnv || {}),
   };
   const child = spawn(BASH, ["-c", args.command], {
     cwd,

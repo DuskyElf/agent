@@ -92,8 +92,9 @@ function findGitEntry(cwd: string): string | null {
   }
 }
 
-/** Reject a linked git worktree. Its .git gitfile points at a common git dir
- * outside the single workspace bind, so a stale gitfile error would leak.
+/** Reject a linked git worktree. Its .git gitfile points at the per-worktree
+ * git dir, whose commondir file names the common git dir outside the single
+ * workspace bind, so a stale gitfile error would leak.
  * This extension refuses with a clear policy error instead. */
 function assertNoLinkedWorktree(cwd: string): void {
   const gitEntry = findGitEntry(cwd);
@@ -113,8 +114,17 @@ function assertNoLinkedWorktree(cwd: string): void {
   }
   const match = /^gitdir:\s*(.+)\s*$/m.exec(contents);
   if (!match) return;
+  const gitDirRaw = match[1].trim();
+  const gitDir = path.isAbsolute(gitDirRaw) ? gitDirRaw : path.resolve(path.dirname(gitEntry), gitDirRaw);
+  let commonDir = gitDir;
+  try {
+    const common = fs.readFileSync(path.join(gitDir, "commondir"), "utf8").trim();
+    if (common) commonDir = path.isAbsolute(common) ? common : path.resolve(gitDir, common);
+  } catch {
+    /* no commondir file, so the gitfile target is the dir to name */
+  }
   throw policyError(
-    `linked git worktree at ${cwd} needs common git dir ${match[1].trim()} outside the jail; use a standalone checkout or disable jail-tools`,
+    `linked git worktree at ${cwd} needs common git dir ${commonDir} outside the jail; use a standalone checkout or disable jail-tools`,
   );
 }
 
