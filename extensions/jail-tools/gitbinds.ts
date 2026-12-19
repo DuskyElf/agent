@@ -103,9 +103,10 @@ function resolveCommonDir(gitDir: string, label: string): { raw: string; commonD
   } catch {
     throw policyError(`cannot read commondir ${commonFile}`);
   }
-  // An empty commondir reads as absent. Placeholder binds create empty
-  // mountpoint files in the host repo while a jail runs, and host git
-  // resolution during that window must not choke on our own artifact.
+  // An empty commondir reads as absent. Our commondir placeholder holds
+  // a dot and newline, never empty, so an empty file here is a leftover
+  // 0-byte mountpoint from an older scheme or a broken repo, and host git
+  // resolution must not choke on it while a jail runs.
   if (!common) return null;
   const commonDir = path.isAbsolute(common) ? common : path.resolve(gitDir, common);
   assertCommonDir(commonDir, `${label} commondir ${commonFile} points to`);
@@ -212,8 +213,10 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
       // repo read-write. Real linked worktrees reach their git dir
       // through a gitfile, so no legitimate shape needs a foreign
       // commondir on a directory .git. A commondir resolving to the git
-      // dir itself, including our own dot placeholder, counts as absent:
-      // no extra pairs and no validation run for it.
+      // dir itself, including our own dot placeholder, counts as absent
+      // for pair emission: resolveCommonDir above still validates the
+      // common dir through assertCommonDir, while no extra pairs and no
+      // foreign validation run for it.
       throw policyError(
         `.git dir ${gitEntry} in workspace ${localCwd} has a commondir pointing at a foreign common dir ${commonDir}; refusing to start the jail`,
       );
