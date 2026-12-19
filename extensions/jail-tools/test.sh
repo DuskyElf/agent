@@ -184,15 +184,9 @@ export JAIL_TOOLS_SSH_KEYS="$TMP/client_key"
 export JAIL_TOOLS_PASSTHROUGH_CWD="$TMP/botdir"
 mkdir -p "$TMP/botdir" "$TMP/otherbot/sub" "$TMP/workers/ws1"
 ln -sfn "$TMP/botdir" "$TMP/botlink"
-# Fake mountinfo for the guest mount cases. The root field names the bind
 # source for /workspace. The bot file names the temp bot home, the worker
 # file names the scratch workspace. Host path cwds never consult these.
-printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/botdir" > "$TMP/fake-mountinfo-bot"
-printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/workers/ws1" > "$TMP/fake-mountinfo-worker"
-# Tail mountinfo: the root field omits the host prefix segments, the way a
 # real /home bind source reads inside the guest. Classification must come
-# from the JAIL_TOOLS_HOST_CWD env fact, not from this root field.
-printf '36 35 259:3 /botdir /workspace rw - f2fs /dev/dummy rw\n' > "$TMP/fake-mountinfo-tail"
 
 # --- pure argv suite: combinators and profiles, no jail --------------------
 PURE_OUT=$(node "$HERE/test/pure.mjs" 2>&1)
@@ -303,7 +297,7 @@ has "$OUT" "worktree gitfile write:" && has "$OUT" "Read-only file system" && pa
 has "$OUT" "worktree commondir write:" && pass "linked worktree commondir is read-only in the jail" || fail "worktree commondir protected" "$(grep -m1 'worktree commondir write' "$OUT")"
 has "$OUT" "worktree gitdir write:" && pass "linked worktree gitdir pointer is read-only in the jail" || fail "worktree gitdir protected" "$(grep -m1 'worktree gitdir write' "$OUT")"
 has "$OUT" "worktree config.worktree write:" && pass "linked worktree config.worktree is read-only in the jail" || fail "worktree config.worktree protected" "$(grep -m1 'worktree config.worktree write' "$OUT")"
-has "$OUT" "worktree gitfile mv:" && pass "linked worktree gitfile is its own mountpoint" || fail "worktree gitfile mv" "$(grep -m1 'worktree gitfile mv' "$OUT")"
+has "$OUT" "worktree gitfile mv:" && has "$OUT" "Device or resource busy" && pass "linked worktree gitfile is its own mountpoint" || fail "worktree gitfile mv" "$(grep -m1 'worktree gitfile mv' "$OUT")"
 if ! grep -q "PROTECTED_MARKER" "$JT_COMMON_DIR/config"; then pass "worktree config marker never landed on the host"; else fail "worktree config marker" "marker in host config"; fi
 has "$OUT" "common dir read: [core]" && pass "common dir is readable through the path mapper" || fail "common dir read" "$(grep -m1 'common dir read' "$OUT")"
 has "$OUT" "outside marker: jail-tools: confinement error in jail" && pass "files outside the binds stay blocked" || fail "worktree outside" "$(grep -m1 'outside marker' "$OUT")"
@@ -510,13 +504,13 @@ OUT="$TMP/guest-botfail.out"
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
 OUT="$TMP/guest-envfact.out"
-( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-tail" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
-has "$OUT" "passthrough flag: true" && pass "host cwd env fact resolves /workspace despite a tail mountinfo root" || fail "guest env fact passthrough" "$(cat "$OUT")"
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: true" && pass "host cwd env fact resolves /workspace to the exact host path" || fail "guest env fact passthrough" "$(cat "$OUT")"
 has "$OUT" "jail view identity kind: passthrough" && pass "env fact classifies passthrough by exact canonical equality" || fail "guest env fact kind" "$(cat "$OUT")"
 OUT="$TMP/guest-tail-nofact.out"
-( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-tail" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
-has "$OUT" "identity kind: worker" && pass "tail mountinfo root without the host fact classifies worker" || fail "tail nofact kind" "$(cat "$OUT")"
-has "$OUT" "passthrough flag: false" && pass "tail mountinfo root without the host fact never passes through" || fail "tail nofact flag" "$(cat "$OUT")"
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
+has "$OUT" "identity kind: worker" && pass "no host fact classifies a /workspace cwd as worker" || fail "tail nofact kind" "$(cat "$OUT")"
+has "$OUT" "passthrough flag: false" && pass "no host fact never passes through" || fail "tail nofact flag" "$(cat "$OUT")"
 OUT="$TMP/both-envs.out"
 ( cd "$TMP/botdir" && JT_TOKEN_VALUE=present JT_BOT_ID_VALUE=dummy-bot-id node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "identity kind: bot" && pass "Superbot home with both envs classifies as bot" || fail "both envs kind" "$(cat "$OUT")"

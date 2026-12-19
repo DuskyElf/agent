@@ -61,8 +61,8 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    jail binds both at their exact host paths read-write, so `git status`
    and commits work inside the jail. This covers a relative gitfile
    target. A symlinked `.git` entry refuses startup instead, as below.
-   The jail also
-   binds those targets at the guest path git resolves from `/workspace`.
+   The jail also binds those targets at the guest path git resolves from
+   `/workspace`.
    A gitfile or commondir that does not point at a real git dir (a HEAD
    file, plus objects and refs on the common dir) gets a policy error that
    names the jail, never a stale gitfile error. A per-worktree git dir must
@@ -84,7 +84,7 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    directories, so a jailed worker cannot rewrite config or hooks that host
    git executes later. A repo with no config file at its common dir
    refuses jail startup. A repo with no hooks dir gets an empty guest
-   tmpfs at the hooks path, so guest writes never reach the host. One
+   tmpfs at the hooks path, so guest writes never reach the host.
    A symlinked `.git` entry refuses jail startup with a policy error
    naming the entry and the worktree. Bubblewrap cannot mount on a
    symlink destination, so the entry cannot be its own mountpoint and a
@@ -266,7 +266,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 319 assertions, including 58 pure assertions for the
+temp dir and deletes them on exit. It checks 329 assertions, including 61 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
