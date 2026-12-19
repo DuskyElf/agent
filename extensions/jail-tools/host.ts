@@ -10,36 +10,52 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
+import { canonical, isDir, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
+import type { OwnedPlaceholder } from "./permissions.ts";
+
+export { canonical };
 import {
   AGENT_SOCKET_NAME,
   GUEST_HOME,
   GUEST_WORKSPACE,
   RUNTIME_GUEST,
-  consumeEnvSelection,
   daemonGuardRoots,
-  isNoJailSelection,
-  NO_JAIL_UNIT,
-  replaceBindTriples,
-  resolveUnits,
+  hostHomeDir,
+  hostUsername,
+  resolvePermission,
+  type AgentBindKind,
   type AgentChoice,
-  type IdentityKind,
+  type SelectionSource,
   type ResolvedBind,
   type ResolvedPermissions,
-  type SelectionSource,
 } from "./permissions.ts";
-import { profileForIdentity } from "./config.ts";
+import {
+  DEFAULT_PASSTHROUGH_HOME,
+  agentBindKindForMode,
+  agentChoiceForLabels,
+  buildProfilePermission,
+  classifySession,
+  consumeEnvProfile,
+  profileByKey,
+  type Classification,
+  type ProfileDef,
+} from "./config.ts";
 
-export type { IdentityKind };
+export type { Classification };
 
 export { GUEST_WORKSPACE };
 export type { ResolvedBind, ResolvedPermissions };
 export const JAIL_NAME = "jail-tools";
 const SOCKET_NAME = "jail.sock";
-const HOST_HOME = "/home/duskyelf";
-const DEFAULT_PASSTHROUGH_CWD = "/home/duskyelf/.orca/bots/superbot";
+const HOST_HOME = hostHomeDir();
+const DEFAULT_PASSTHROUGH_CWD = DEFAULT_PASSTHROUGH_HOME;
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
 const DEFAULT_BOT_ID_ENV = "ORCA_BOT_ID";
-const DEFAULT_SHARED_AGENT = "/run/user/1000/gcr/ssh";
+function currentUid(): number {
+  return typeof process.getuid === "function" ? process.getuid() : 0;
+}
+
+const DEFAULT_SHARED_AGENT = `/run/user/${currentUid()}/gcr/ssh`;
 
 function realBin(cmd: string): string | null {
   for (const dir of (process.env.PATH || "").split(":")) {
@@ -56,14 +72,35 @@ function realBin(cmd: string): string | null {
   return null;
 }
 
-const BWRAP =
-  process.env.JAIL_TOOLS_BWRAP ||
-  realBin("bwrap") ||
-  "/nix/store/6ilvnj7fp3gpgsigkxa23bnvxnxbl0d9-bubblewrap-0.13.1/bin/bwrap";
-const NODE =
-  process.env.JAIL_TOOLS_NODE ||
-  realBin("node") ||
-  "/nix/store/7phivgbpbdd1dd1ckg21gyyxqy6dyjgq-nodejs-slim-24.22.3/bin/node";
+function profileToolBin(cmd: string): string | null {
+  for (const dir of resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE)) {
+    const candidate = path.join(dir, cmd);
+    try {
+      const st = fs.statSync(candidate);
+      if (!st.isFile() || (st.mode & 0o111) === 0) continue;
+      return fs.realpathSync(candidate);
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function bwrapBin(): string {
+  const override = process.env.JAIL_TOOLS_BWRAP;
+  if (override) return override;
+  const found = profileToolBin("bwrap");
+  if (found) return found;
+  throw policyError("bwrap binary not found in the Nix profile bin dirs and JAIL_TOOLS_BWRAP is unset");
+}
+
+function nodeBin(): string {
+  const override = process.env.JAIL_TOOLS_NODE;
+  if (override) return override;
+  const found = profileToolBin("node");
+  if (found) return found;
+  throw policyError("node binary not found in the Nix profile bin dirs and JAIL_TOOLS_NODE is unset");
+}
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
 const BOT_TOKEN_ENV = process.env.JAIL_TOOLS_BOT_TOKEN_ENV || DEFAULT_BOT_TOKEN_ENV;
@@ -73,23 +110,52 @@ const BOT_ID_ENV = process.env.JAIL_TOOLS_BOT_ID_ENV || DEFAULT_BOT_ID_ENV;
 // The decision runs in the Pi process before any jail starts, so either name
 // is visible there even though the jailed guest env is cleared.
 const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
-const MOUNTINFO_PATH = process.env.JAIL_TOOLS_MOUNTINFO || "/proc/self/mountinfo";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
+const DEFAULT_USER_PROFILE = path.join(HOST_HOME, ".nix-profile");
+const DEFAULT_SYSTEM_PROFILE = "/run/current-system/sw";
+const USER_PROFILE = process.env.JAIL_TOOLS_USER_PROFILE || DEFAULT_USER_PROFILE;
+const SYSTEM_PROFILE = process.env.JAIL_TOOLS_SYSTEM_PROFILE || DEFAULT_SYSTEM_PROFILE;
 
-function jailPath(): string {
-  const cmds = [
-    "bash", "git", "ssh", "ssh-add", "ssh-keygen", "cat", "ls", "mkdir", "sleep",
-    "sed", "grep", "find", "node", "cp", "mv", "rm", "touch", "head", "tail",
-    "tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc",
-  ];
-  const dirs: string[] = [];
-  for (const cmd of cmds) {
-    const bin = realBin(cmd);
-    if (!bin) continue;
-    const dir = path.dirname(bin);
-    if (!dirs.includes(dir)) dirs.push(dir);
+/** One profile bin dir, resolved through the profile symlink and then
+ * through the bin symlink itself. When confine is set, the resolved bin
+ * dir must sit under /nix/store, because a default profile resolving
+ * outside the store would put an unbound host path into the guest PATH.
+ * A confined profile outside the store returns null and is skipped like
+ * a missing profile. Env override profiles pass confine false and stay
+ * exempt as explicit host-owner config. */
+export function resolveProfileBin(profile: string, confine: boolean): string | null {
+  try {
+    const bin = fs.realpathSync(path.join(fs.realpathSync(profile), "bin"));
+    if (!fs.statSync(bin).isDirectory()) return null;
+    if (confine && bin !== "/nix/store" && !bin.startsWith("/nix/store/")) return null;
+    return bin;
+  } catch {
+    return null;
   }
-  return dirs.join(":");
+}
+
+/** The bin dirs of the two Nix profiles, user first then system. A
+ * profile at its default path is confined to /nix/store. A profile whose
+ * path came from the env override is exempt. The resolved store paths go
+ * into the guest PATH because the whole /nix/store is bound read-only
+ * into the guest, while the symlink paths such as ~/.nix-profile and
+ * /run/current-system/sw are not bound. This stops working if the
+ * whole-store bind is replaced by a fixed closure set, unless that set
+ * includes both profiles. */
+export function resolveProfileBinDirs(userProfile: string, systemProfile: string): string[] {
+  const dirs: string[] = [];
+  const resolved = [
+    resolveProfileBin(userProfile, userProfile === DEFAULT_USER_PROFILE),
+    resolveProfileBin(systemProfile, systemProfile === DEFAULT_SYSTEM_PROFILE),
+  ];
+  for (const bin of resolved) {
+    if (bin !== null && !dirs.includes(bin)) dirs.push(bin);
+  }
+  return dirs;
+}
+
+export function jailPath(): string {
+  return resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(":");
 }
 
 /** A clear policy error that names the jail, never a raw ENOENT. */
@@ -97,114 +163,29 @@ function policyError(message: string): Error {
   return new Error(`jail-tools: confinement error in jail "${JAIL_NAME}": ${message}`);
 }
 
-export function canonical(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
-
-interface MountEntry {
-  root: string;
-  mountpoint: string;
-}
-
-function decodeMountField(field: string): string {
-  return field.replace(/\\([0-7]{3})/g, (_m, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
-}
-
-/** Mounts from mountinfo. The root field is the bind source path inside its
- * source filesystem, and the mountpoint is where the guest sees it. A missing
- * or unreadable file gives no mounts, so callers fail closed. */
-function readMounts(): MountEntry[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(MOUNTINFO_PATH, "utf8");
-  } catch {
-    return [];
-  }
-  const mounts: MountEntry[] = [];
-  for (const line of text.split("\n")) {
-    const fields = line.split(" ");
-    if (fields.length < 6) continue;
-    mounts.push({ root: decodeMountField(fields[3]), mountpoint: decodeMountField(fields[4]) });
-  }
-  return mounts;
-}
-
-function segments(p: string): string[] {
-  return p.split("/").filter(Boolean);
-}
-
-/** True when one path is a suffix of the other at a segment boundary, with
- * at least two segments in the shorter path. A bind root inside a guest can
- * drop the host prefix that mounted the source filesystem, so the root for
- * the bot home can read /duskyelf/.orca/bots/superbot while the host path
- * reads /home/duskyelf/.orca/bots/superbot. The longer tail still names the
- * same directory. A one segment tail such as /superbot is too weak to trust. */
-function sameBotHomeTail(a: string, b: string): boolean {
-  const as = segments(a);
-  const bs = segments(b);
-  const pair = as.length <= bs.length ? [as, bs] : [bs, as];
-  const short = pair[0];
-  const long = pair[1];
-  if (short.length < 2) return false;
-  return long.slice(long.length - short.length).join("/") === short.join("/");
-}
-
 /** Resolve a cwd under the guest workspace mount back to its bind source.
- * A Pi process inside a bound guest reports /workspace, and the host bot home
- * path never appears there as a string. The mountinfo root for /workspace
- * names the source directory, so a Superbot home resolves to the bot home
- * and a worker workspace resolves to the worker directory. A cwd outside
- * /workspace resolves to itself. A cwd under /workspace with no matching
- * mount resolves to itself and then fails the bot home comparison. */
+ * A Pi process inside a bound guest reports /workspace, and the host
+ * home path never appears there as a string. The source is the
+ * JAIL_TOOLS_HOST_CWD env fact startJail sets from the canonical host cwd
+ * at jail launch, joined with the remainder under /workspace. When the
+ * fact is absent, a cwd under /workspace resolves to itself and fails the
+ * home comparison and classifies by default profile. Fail closed with no
+ * mountinfo reconstruction, because a mountinfo root field drops the host
+ * mount prefix and cannot name the host path exactly. A cwd outside
+ * /workspace resolves to itself. */
 function resolveGuestCwd(cwd: string): string {
   const absolute = path.resolve(cwd);
   if (absolute !== GUEST_WORKSPACE && !absolute.startsWith(GUEST_WORKSPACE + "/")) return absolute;
-  let best: MountEntry | null = null;
-  for (const mount of readMounts()) {
-    const mp = mount.mountpoint;
-    if ((absolute === mp || absolute.startsWith(mp + "/")) && (!best || mp.length > best.mountpoint.length)) {
-      best = mount;
-    }
-  }
-  if (!best) return absolute;
-  const rel = path.relative(best.mountpoint, absolute);
-  return rel ? path.join(best.root, rel) : best.root;
+  const hostCwd = process.env.JAIL_TOOLS_HOST_CWD;
+  if (!hostCwd) return absolute;
+  const rel = path.relative(GUEST_WORKSPACE, absolute);
+  const base = path.resolve(hostCwd);
+  return rel ? path.join(base, rel) : base;
 }
 
-/** The session identity decision. One function owns the label, the cwd match,
- * and the jail or passthrough outcome, so /jail and startup cannot drift.
- * Passthrough needs the bot home (resolved through /workspace first) plus bot
- * identity. The configured launch token and ORCA_BOT_TOOLS_TOKEN classify as
- * passthrough. The bot id env alone classifies as bot and also passes
- * through, as it did before the permissions rewrite. Every other session,
- * including one with bot identity in a worker workspace and one with no
- * identity at the bot home, is a jailed worker. Env values never leave this
- * function. Only the name of a present var is reported. */
-export interface SessionIdentity {
-  kind: IdentityKind;
-  cwdMatch: boolean;
-  resolvedCwd: string;
-  identityEnvVar: string | null;
-}
-
-const IDENTITY_LABELS: Record<IdentityKind, string> = {
-  passthrough: "superbot passthrough (no jail)",
-  bot: "bot passthrough (no jail)",
-  worker: "worker (jailed)",
-};
-
-export function identityLabel(kind: IdentityKind): string {
-  return IDENTITY_LABELS[kind];
-}
-
-export function isNoJailIdentity(identity: SessionIdentity): boolean {
-  return identity.kind !== "worker";
-}
-
+/** The session identity decision lives in config.ts classifySession.
+ * This wrapper only gathers plain inputs: the canonical guest-resolved
+ * cwd, the canonical passthrough home, and env presence names. */
 function presentEnvVar(names: readonly string[]): string | null {
   for (const name of names) {
     if ((process.env[name] || "").trim().length > 0) return name;
@@ -212,29 +193,24 @@ function presentEnvVar(names: readonly string[]): string | null {
   return null;
 }
 
-export function classifyIdentity(cwd: string): SessionIdentity {
-  const resolvedCwd = resolveGuestCwd(cwd);
-  const botHome = canonical(PASSTHROUGH_CWD);
-  const cwdMatch = canonical(resolvedCwd) === botHome || sameBotHomeTail(resolvedCwd, PASSTHROUGH_CWD);
-  const tokenEnvVar = presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]);
-  const botIdEnvVar = presentEnvVar([BOT_ID_ENV]);
-  let kind: IdentityKind = "worker";
-  if (cwdMatch && tokenEnvVar) kind = "passthrough";
-  else if (cwdMatch && botIdEnvVar) kind = "bot";
-  return {
-    kind,
-    cwdMatch,
-    resolvedCwd,
-    identityEnvVar: cwdMatch ? tokenEnvVar ?? botIdEnvVar : null,
-  };
+/** Classify this session through config.ts with plain inputs: the
+ * canonical guest-resolved cwd, the canonical passthrough home, and env
+ * presence names only. */
+export function classifyIdentity(cwd: string): Classification {
+  return classifySession({
+    resolvedCwd: canonical(resolveGuestCwd(cwd)),
+    superbotHome: canonical(PASSTHROUGH_CWD),
+    tokenEnvVar: presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]),
+    botIdEnvVar: presentEnvVar([BOT_ID_ENV]),
+  });
 }
 
 export function isPassthrough(cwd: string): boolean {
-  return isNoJailIdentity(classifyIdentity(cwd));
+  return classifyIdentity(cwd).passthrough;
 }
 
-/** Git validation from host.ts, run when git-rw is in a selection. The
- * linked-worktree resolver throws a policy error for a crafted gitfile. */
+/** Git validation, run when the git grant is in a label set. The resolver in
+ * gitbinds.ts throws a policy error for a crafted gitfile. */
 export function validateGitBinds(localCwd: string): void {
   linkedGitBinds(localCwd);
 }
@@ -244,222 +220,6 @@ export function validateGitBinds(localCwd: string): void {
 interface BindPair {
   host: string;
   guest: string;
-}
-
-/** The workspace .git entry, at the workspace root only. The jail binds
- * localCwd at /workspace, so a .git entry in an ancestor directory sits
- * outside the jail entirely. Binding its git dirs read-write would widen
- * confinement without making git work inside. The lstat result travels
- * with the path, so callers do not stat the same entry twice. */
-function findGitEntry(cwd: string): { entry: string; st: fs.Stats } | null {
-  const entry = path.join(cwd, ".git");
-  try {
-    return { entry, st: fs.lstatSync(entry) };
-  } catch {
-    return null;
-  }
-}
-
-function isDir(p: string): boolean {
-  try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function hasCommonDir(dir: string): boolean {
-  return fs.existsSync(path.join(dir, "commondir"));
-}
-
-/** Validate one git dir. A gitfile can name any host directory, so a bare
- * directory check would let a crafted workspace bind a private dir such as
- * an ssh dir read-write. A real git dir carries a HEAD file, plus either its
- * own objects dir or a commondir file for a per-worktree git dir. The common
- * dir must carry objects and refs, which only a real common dir does. */
-function assertGitDir(dir: string, label: string): void {
-  if (!isDir(dir)) throw policyError(`${label} ${dir} is missing or is not a directory`);
-  if (!fs.existsSync(path.join(dir, "HEAD"))) {
-    throw policyError(`${label} ${dir} is not a git directory (no HEAD file)`);
-  }
-  if (!isDir(path.join(dir, "objects")) && !hasCommonDir(dir)) {
-    throw policyError(`${label} ${dir} is not a git directory (no objects dir or commondir file)`);
-  }
-}
-
-function assertCommonDir(dir: string, label: string): void {
-  assertGitDir(dir, label);
-  if (!isDir(path.join(dir, "objects")) || !isDir(path.join(dir, "refs"))) {
-    throw policyError(`${label} ${dir} is not a common git directory (no objects and refs dirs)`);
-  }
-}
-
-/** Resolve the commondir file inside one concrete git dir, if it has one.
- * Returns the raw file content and the host common dir it points to. */
-function resolveCommonDir(gitDir: string, label: string): { raw: string; commonDir: string } | null {
-  if (!hasCommonDir(gitDir)) return null;
-  const commonFile = path.join(gitDir, "commondir");
-  let common: string;
-  try {
-    common = fs.readFileSync(commonFile, "utf8").trim();
-  } catch {
-    throw policyError(`cannot read commondir ${commonFile}`);
-  }
-  if (!common) throw policyError(`commondir ${commonFile} is empty`);
-  const commonDir = path.isAbsolute(common) ? common : path.resolve(gitDir, common);
-  assertCommonDir(commonDir, `${label} commondir ${commonFile} points to`);
-  return { raw: common, commonDir };
-}
-
-/** Provenance for a per-worktree git dir. A real per-worktree git dir holds
- * a gitdir file that points back at its worktree .git entry. A crafted
- * gitfile that names another worktree's git dir fails this check, so the
- * jail binds only the git dir that belongs to this workspace. A git dir
- * with no commondir file (a main repo .git, or a submodule git dir reached
- * the same way) has no back-pointer to check. The README states the limit
- * that remains for that case. */
-function assertGitdirBackPointer(gitDir: string, gitEntry: string): void {
-  if (!hasCommonDir(gitDir)) return;
-  const backFile = path.join(gitDir, "gitdir");
-  let back: string;
-  try {
-    back = fs.readFileSync(backFile, "utf8").trim();
-  } catch {
-    throw policyError(`per-worktree git dir ${gitDir} has no readable gitdir back-pointer`);
-  }
-  if (!back) throw policyError(`per-worktree git dir ${gitDir} has an empty gitdir back-pointer`);
-  const resolved = path.isAbsolute(back) ? back : path.resolve(gitDir, back);
-  if (!sameEntryPath(resolved, gitEntry)) {
-    throw policyError(`gitfile ${gitEntry} points to per-worktree git dir ${gitDir} that belongs to ${resolved}`);
-  }
-}
-
-/** Compare two paths to a .git entry without following the entry itself.
- * Canonicalizing the full path follows a symlinked .git to its git dir on
- * both sides, which would make any per-worktree dir pass for a symlinked
- * entry. Canonicalizing only the parent directory resolves symlinked
- * components above the entry and leaves the entry name in place. */
-function sameEntryPath(a: string, b: string): boolean {
-  const norm = (p: string) => path.join(canonical(path.dirname(p)), path.basename(p));
-  return norm(a) === norm(b);
-}
-
-/** Raw core.worktree from a git dir config, or null. A submodule git dir
- * sets it to the submodule checkout, relative to the git dir. On the host
- * that resolves to the submodule workspace, but inside the jail the git
- * dir sits at a different guest path, so the same relative target does
- * not land on /workspace and git fails with a raw chdir error. The caller
- * resolves the raw value from the guest git dir and fails closed when it
- * does not land on /workspace. A per-worktree git dir has no config file,
- * so it returns null here. */
-function readCoreWorktree(gitDir: string): string | null {
-  if (hasCommonDir(gitDir)) return null;
-  const git = realBin("git") || "git";
-  try {
-    const out = execFileSync(git, ["config", "--file", path.join(gitDir, "config"), "--get", "core.worktree"], {
-      encoding: "utf8",
-    });
-    return out.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-/** Parse a .git file the way git does. Git requires the literal prefix
- * "gitdir: " (one space), then the path, and strips every trailing CR or
- * LF. Trailing spaces and tabs stay part of the path in git, so git
- * rejects them only when that path does not exist. This parser rejects
- * them outright, which stays fail closed. Anything looser (a tab after
- * the colon, a second space, an extra nonblank line) makes a path git
- * rejects, so the host must fail closed with a policy error instead of
- * binding dirs and letting git fail raw inside the jail. */
-function parseGitfile(contents: string, gitEntry: string): string {
-  if (!contents.startsWith("gitdir: ")) throw policyError(`gitfile ${gitEntry} has no gitdir line`);
-  const line = contents.slice("gitdir: ".length).replace(/[\r\n]+$/, "");
-  if (/[\r\n]/.test(line)) throw policyError(`gitfile ${gitEntry} has extra lines after its gitdir line`);
-  if (/[ \t]$/.test(line)) throw policyError(`gitfile ${gitEntry} has trailing whitespace in its gitdir line`);
-  if (!line) throw policyError(`gitfile ${gitEntry} has an empty gitdir line`);
-  return line;
-}
-
-/** Resolve a linked worktree's .git entry to the bind pairs git needs
- * inside the jail, for both entry kinds. A .git file (gitfile) names its
- * git dir in a gitdir line. A symlinked .git names it by its link target.
- * Both resolve to one concrete git dir, then share the commondir
- * resolution above, so neither kind skips the common dir. A normal
- * checkout has a .git directory and needs no bind. Anything that cannot
- * be resolved to a real git dir gets a policy error, never a raw git
- * error. */
-function linkedGitBinds(localCwd: string): BindPair[] {
-  const found = findGitEntry(localCwd);
-  if (!found) return [];
-  const { entry: gitEntry, st } = found;
-  if (st.isDirectory()) return [];
-
-  let gitDir: string;
-  let rawTarget: string | null = null;
-  if (st.isSymbolicLink()) {
-    try {
-      rawTarget = fs.readlinkSync(gitEntry);
-    } catch {
-      throw policyError(`cannot read symlink target of ${gitEntry}`);
-    }
-    gitDir = canonical(gitEntry);
-    assertGitDir(gitDir, `gitfile symlink ${gitEntry} points to`);
-  } else {
-    let contents: string;
-    try {
-      contents = fs.readFileSync(gitEntry, "utf8");
-    } catch {
-      throw policyError(`cannot read gitfile ${gitEntry}`);
-    }
-    rawTarget = parseGitfile(contents, gitEntry);
-    gitDir = path.isAbsolute(rawTarget) ? rawTarget : path.resolve(path.dirname(gitEntry), rawTarget);
-    assertGitDir(gitDir, `gitfile ${gitEntry} points to`);
-  }
-  assertGitdirBackPointer(gitDir, gitEntry);
-
-  const resolved = resolveCommonDir(gitDir, `gitfile ${gitEntry}`);
-  const commonDir = resolved ? resolved.commonDir : gitDir;
-  if (!resolved) assertCommonDir(commonDir, `gitfile ${gitEntry} points to`);
-
-  // Bind pairs. Every dir is bound at its exact host path and at its resolved
-  // form, for targets written through symlinked components. Git inside the
-  // jail also resolves a relative target from the guest .git path at
-  // /workspace/.git, and an absolute symlink target verbatim, so both
-  // entry kinds need that guest-resolved pair too. The commondir guest
-  // path follows from the guest git dir the same way.
-  const pairs: BindPair[] = [];
-  const add = (host: string, guest: string) => {
-    if (guest === "/") return;
-    if (!pairs.some((b) => b.host === host && b.guest === guest)) pairs.push({ host, guest });
-  };
-  add(commonDir, commonDir);
-  add(gitDir, gitDir);
-  add(canonical(commonDir), canonical(commonDir));
-  add(canonical(gitDir), canonical(gitDir));
-  const guestEntry = path.join(GUEST_WORKSPACE, ".git");
-  let guestGitDir: string | null = null;
-  if (rawTarget) {
-    guestGitDir = path.isAbsolute(rawTarget) ? rawTarget : path.resolve(path.dirname(guestEntry), rawTarget);
-    add(gitDir, guestGitDir);
-  }
-  if (guestGitDir && resolved && !path.isAbsolute(resolved.raw)) {
-    add(commonDir, path.resolve(guestGitDir, resolved.raw));
-  }
-  const coreWorktree = readCoreWorktree(gitDir);
-  if (coreWorktree && guestGitDir) {
-    const guestWorktree = path.isAbsolute(coreWorktree) ? coreWorktree : path.resolve(guestGitDir, coreWorktree);
-    if (guestWorktree !== GUEST_WORKSPACE) {
-      throw policyError(
-        `git dir ${gitDir} sets core.worktree to ${guestWorktree} inside the jail, not ${GUEST_WORKSPACE}; submodule workspaces are not supported, use a standalone checkout or disable jail-tools`,
-      );
-    }
-  }
-  // Shallow guest paths first, so a common dir bound at a parent guest path
-  // does not hide a per-worktree git dir bound below it.
-  pairs.sort((a, b) => a.guest.split("/").length - b.guest.split("/").length);
-  return pairs;
 }
 
 function configuredKeys(): string[] {
@@ -504,7 +264,7 @@ function boundFiles(): BindPair[] {
   const add = (host: string, guest: string, ownedOnly = false) => {
     try {
       const st = fs.statSync(host);
-      if (ownedOnly && (st.uid !== process.getuid() || (st.mode & 0o022) !== 0)) return;
+      if (ownedOnly && (st.uid !== currentUid() || (st.mode & 0o022) !== 0)) return;
       files.push({ host, guest });
     } catch {
       /* not present on this host */
@@ -524,7 +284,10 @@ function boundFiles(): BindPair[] {
  * /etc/resolv.conf joins only when the host has it as a regular file. The
  * host path resolves through any symlink, so the guest file holds the target
  * content. JAIL_TOOLS_RESOLV_CONF overrides the host source, for tests with a
- * dummy file. A missing host file skips the bind instead of failing startup. */
+ * dummy file. The CA bundle at /etc/ssl/certs/ca-certificates.crt joins
+ * the same way, with JAIL_TOOLS_CA_CERTS as its test override, and rides
+ * in the etc-ro unit. A missing host file skips the bind instead of
+ * failing startup. */
 function fixedBinds(): BindPair[] {
   const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
     host: p,
@@ -536,31 +299,117 @@ function fixedBinds(): BindPair[] {
   } catch {
     /* absent on this host, so the jail starts without name resolution */
   }
+  const caHost = process.env.JAIL_TOOLS_CA_CERTS || "/etc/ssl/certs/ca-certificates.crt";
+  try {
+    if (fs.statSync(caHost).isFile())
+      binds.push({ host: canonical(caHost), guest: "/etc/ssl/certs/ca-certificates.crt" });
+  } catch {
+    /* absent on this host, so the jail starts without the CA bundle bind */
+  }
   return binds;
 }
 
-/** Facts for resolveUnits. Each callback runs at most once per resolve. */
-export function resolveFacts(localCwd: string, runtimeDir: string) {
+export interface AgentFact {
+  socket: string;
+  bind: AgentBindKind | null;
+}
+
+export interface OrcaRuntimeFact {
+  runtimeFile: string;
+  socket: string;
+}
+
+interface UnixTransport {
+  kind: "unix";
+  endpoint: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** One named guard for the unix transport shape in the runtime metadata.
+ * It checks both fields the caller reads, kind and endpoint. */
+function isUnixTransport(value: unknown): value is UnixTransport {
+  return isRecord(value) && value.kind === "unix" && typeof value.endpoint === "string" && value.endpoint !== "";
+}
+
+/** The host paths of the Orca runtime metadata file and the unix socket
+ * it names, read at jail start. The metadata path follows the CLI: the
+ * JAIL_TOOLS_ORCA_RUNTIME_FILE test override first, then the
+ * ORCA_USER_DATA_PATH env var, then XDG_CONFIG_HOME or ~/.config plus
+ * /orca, with orca-runtime.json inside. A missing file, bad JSON, a
+ * metadata file with no unix transport, or a named socket that no
+ * longer exists yields empty paths, so the jail starts with no runtime
+ * binds instead of failing on a doomed socket bind. */
+export function readOrcaRuntimeFact(): OrcaRuntimeFact {
+  const empty: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
+  const userData =
+    process.env.ORCA_USER_DATA_PATH ||
+    path.join(process.env.XDG_CONFIG_HOME || path.join(HOST_HOME, ".config"), "orca");
+  const runtimeFile = process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE || path.join(userData, "orca-runtime.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(runtimeFile, "utf8")) as unknown;
+  } catch {
+    return empty;
+  }
+  if (!isRecord(parsed)) return empty;
+  const candidates: unknown[] = [];
+  if (Array.isArray(parsed.transports)) candidates.push(...parsed.transports);
+  if (isRecord(parsed.transport)) candidates.push(parsed.transport);
+  for (const candidate of candidates) {
+    if (!isUnixTransport(candidate)) continue;
+    try {
+      if (!fs.statSync(candidate.endpoint).isSocket()) continue;
+    } catch {
+      continue;
+    }
+    return { runtimeFile, socket: candidate.endpoint };
+  }
+  return empty;
+}
+
+/** The two guest parent directories the Orca CLI checks on the socket
+ * path. The CLI requires both parents owned by the user with no group
+ * or other permission bits set. Guest placeholder dirs from bwrap
+ * --dir come out 0755, so the daemon chmods these two dirs to 0700 at
+ * startup. Root and /tmp itself are never on the list. */
+export function orcaSocketParentDirs(socket: string): string[] {
+  if (!socket) return [];
+  const parent = path.dirname(socket);
+  const dirs = [parent, path.dirname(parent)].filter((dir) => dir !== "/" && dir !== "/tmp");
+  return [...new Set(dirs)];
+}
+
+/** Facts for resolution. The list fields are plain arrays built once
+ * here, and the agent fields name the socket and unit that actually run,
+ * because startJail sets the agent up before it resolves. */
+export function resolveFacts(
+  localCwd: string,
+  runtimeDir: string,
+  agent: AgentFact = { socket: "", bind: null },
+  orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" },
+) {
+  const gitBinds = resolveGitBinds(localCwd);
   return {
     localCwd: canonical(localCwd),
     runtimeDir,
     daemonFile: DAEMON,
     daemonSiblingFile: path.join(path.dirname(DAEMON), "jail-path.ts"),
-    sharedAgentSocket: SHARED_AGENT,
-    boundFiles: () => boundFiles(),
-    fixedBinds: () => fixedBinds(),
-    skillsBinds: () => skillsBinds(),
-    linkedGitBinds: () => linkedGitBinds(localCwd),
+    agentSocket: agent.socket,
+    agentBind: agent.bind,
+    orcaRuntimeFile: orca.runtimeFile,
+    orcaSocket: orca.socket,
+    boundFiles: boundFiles(),
+    fixedBinds: fixedBinds(),
+    skillsBinds: skillsBinds(),
+    linkedGitBinds: gitBinds.linked,
+    protectedGitBinds: gitBinds.protectedBinds,
+    protectedGitTmpfs: gitBinds.protectedTmpfs,
+    gitSymlinkEntry: gitBinds.symlinkEntry,
+    ownedArtifacts: gitBinds.ownedArtifacts,
   };
-}
-
-export function resolveForSelection(
-  localCwd: string,
-  runtimeDir: string,
-  selection: readonly string[],
-  source: SelectionSource = "default",
-): ResolvedPermissions {
-  return resolveUnits(selection, resolveFacts(localCwd, runtimeDir), source);
 }
 
 interface AgentSetup {
@@ -597,13 +446,47 @@ function exitStatus(cmd: string, args: string[]): number | null {
 
 class DedicatedAgentError extends Error {}
 
+/** Image type from magic bytes, for the read tool image path. Returns
+ * null for anything that is not PNG, JPEG, GIF, or WebP. */
+export function detectImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes.length >= 4 && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return "image/gif";
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  )
+    return "image/webp";
+  return null;
+}
+
+// Per-process cache for the ssh-keygen passphrase probe, keyed by key path
+// plus file size and mtime, so repeated jail starts in one Pi process do
+// not re-run ssh-keygen for every key. A changed key file re-probes.
+const keyProbeCache = new Map<string, { size: number; mtimeMs: number; ok: boolean }>();
+
+function keyProbeOk(key: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.statSync(key);
+  } catch {
+    return false;
+  }
+  const cached = keyProbeCache.get(key);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.ok;
+  const ok = exitStatus("ssh-keygen", ["-y", "-P", "", "-f", key]) === 0;
+  keyProbeCache.set(key, { size: stat.size, mtimeMs: stat.mtimeMs, ok });
+  return ok;
+}
+
 /** Start a dedicated per-session ssh-agent holding only the configured keys.
  * ssh-add loads the keys host-side, so no key contents pass through this process.
  * A passphrase-protected key cannot load without a prompt, so the exact limit
  * is reported. The caller decides whether a shared fallback is allowed. */
 async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   const keys = configuredKeys().filter((key) => fs.existsSync(key));
-  const protectedKeys = keys.filter((key) => exitStatus("ssh-keygen", ["-y", "-P", "", "-f", key]) !== 0);
+  const protectedKeys = keys.filter((key) => !keyProbeOk(key));
   if (keys.length === 0 || protectedKeys.length > 0) {
     const reason = protectedKeys.length
       ? `a dedicated agent cannot load the passphrase-protected key ${path.basename(protectedKeys[0])} without a prompt (ssh-keygen -y -P '' was refused)`
@@ -640,8 +523,8 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
 }
 
 /** Set up the ssh-agent the selection asked for. No silent fallback: the
- * shared socket runs only when ssh-agent-shared is in the selection. */
-async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<AgentSetup> {
+ * shared socket runs only when the shared grant is in the label set. */
+async function setupAgent(runtimeDir: string, requested: AgentChoice, dedicatedLabel: string | null): Promise<AgentSetup> {
   if (requested === "off") {
     return { socket: "", guestSocket: "", mode: "off", warning: null, child: null };
   }
@@ -651,7 +534,7 @@ async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<A
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (requested === "dedicated") {
-      throw policyError(`${reason}; ssh-agent-dedicated only selection forbids the shared ssh-agent socket`);
+      throw policyError(`${reason}; ${dedicatedLabel ?? "dedicated"} only selection forbids the shared ssh-agent socket`);
     }
     return sharedFallback(reason);
   }
@@ -723,8 +606,30 @@ function makeMapper(localCwd: string, bindList: readonly ResolvedBind[]): GuestM
   };
 }
 
+export function removeOwnedArtifacts(owned: readonly OwnedPlaceholder[]): void {
+  for (const artifact of owned) {
+    try {
+      const st = fs.lstatSync(artifact.path);
+      if (st.dev !== artifact.dev || st.ino !== artifact.ino || st.ctimeMs !== artifact.ctimeMs) continue;
+      if (artifact.kind === "file") {
+        if (!st.isFile() || st.isSymbolicLink()) continue;
+        if (fs.readFileSync(artifact.path, "utf8") !== artifact.content) continue;
+        fs.rmSync(artifact.path, { force: true });
+      } else {
+        if (!st.isDirectory() || st.isSymbolicLink()) continue;
+        if (fs.readdirSync(artifact.path).length > 0) continue;
+        fs.rmdirSync(artifact.path);
+      }
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
 export class Jail {
   seq = 0;
+  ownedArtifacts: OwnedPlaceholder[] = [];
+  labels: readonly string[] = [];
   socketPath: string;
   child: ChildProcess;
   runtimeDir: string;
@@ -752,17 +657,22 @@ export class Jail {
     return ++this.seq;
   }
 
-  send(id: number, op: string, args: Record<string, unknown>, onData?: (chunk: Buffer) => void): Promise<unknown> {
+  send(id: number, op: string, args: Record<string, unknown>, onData?: (chunk: Buffer) => void, timeoutMs?: number): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const sock = net.createConnection({ path: this.socketPath });
       let buf = "";
       let settled = false;
+      let timer: NodeJS.Timeout | undefined;
       const done = (fn: (value: unknown) => void, value: unknown) => {
         if (settled) return;
         settled = true;
+        if (timer) clearTimeout(timer);
         sock.destroy();
         fn(value);
       };
+      if (timeoutMs !== undefined) {
+        timer = setTimeout(() => done(reject, new Error(`jail-tools: daemon request ${op} timed out after ${timeoutMs}ms`)), timeoutMs);
+      }
       sock.on("connect", () => sock.write(JSON.stringify({ id, op, args }) + "\n"));
       sock.on("data", (chunk) => {
         buf += chunk.toString("utf8");
@@ -770,16 +680,18 @@ export class Jail {
         while ((nl = buf.indexOf("\n")) !== -1) {
           const line = buf.slice(0, nl);
           buf = buf.slice(nl + 1);
-          let msg: any;
+          let msg: unknown;
           try {
             msg = JSON.parse(line);
           } catch {
             continue;
           }
-          if (msg.id !== id) continue;
-          if (msg.type === "data") onData?.(Buffer.from(msg.text, "utf8"));
-          else if (msg.type === "result") done(resolve, msg.value);
-          else if (msg.type === "error") done(reject, new Error(msg.message));
+          if (typeof msg !== "object" || msg === null) continue;
+          if (!("id" in msg) || msg.id !== id) continue;
+          const type = "type" in msg ? msg.type : undefined;
+          if (type === "data") onData?.(Buffer.from(String("text" in msg ? (msg.text ?? "") : ""), "utf8"));
+          else if (type === "result") done(resolve, "value" in msg ? msg.value : undefined);
+          else if (type === "error") done(reject, new Error(String("message" in msg ? (msg.message ?? "daemon error") : "daemon error")));
         }
       });
       sock.on("error", (error) => done(reject, error));
@@ -789,8 +701,21 @@ export class Jail {
     });
   }
 
-  request(op: string, args: Record<string, unknown> = {}): Promise<unknown> {
-    return this.send(this.nextId(), op, args);
+  /** One daemon request with a 30 second timeout, so a hung daemon fails
+   * the tool call instead of hanging it. Bash streaming calls go through
+   * send directly and keep no fixed timeout beyond the caller timeout. */
+  request(op: string, args: Record<string, unknown> = {}, timeoutMs = 30_000): Promise<unknown> {
+    return this.send(this.nextId(), op, args, undefined, timeoutMs);
+  }
+
+  /** Typed sibling for the daemon readFile op, which returns base64 text.
+   * The runtime shape check keeps the cast at this one boundary. */
+  async readFileBase64(guestPath: string): Promise<string> {
+    const result = await this.request("readFile", { path: guestPath });
+    if (typeof result !== "string") {
+      throw new Error("jail-tools: daemon readFile returned a non-text result");
+    }
+    return result;
   }
 
   async shutdown(): Promise<void> {
@@ -814,6 +739,7 @@ export class Jail {
       await new Promise((rest) => setTimeout(rest, 150));
       if (child.exitCode === null) child.kill("SIGKILL");
     }
+    removeOwnedArtifacts(this.ownedArtifacts);
     try {
       fs.rmSync(this.runtimeDir, { recursive: true, force: true });
     } catch {
@@ -823,15 +749,18 @@ export class Jail {
 }
 
 export interface StartJailOptions {
-  resolved?: ResolvedPermissions;
-  runtimeDir?: string;
-  selection?: readonly string[];
+  profile?: ProfileDef;
+  labels?: readonly string[];
   source?: SelectionSource;
+  runtimeDir?: string;
 }
 
-/** Start one jail from one frozen ResolvedPermissions. Every failure removes
- * the runtime dir and stops the agent. The same bind list feeds bwrap argv,
- * the path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
+/** Start one jail for one config profile and grant label set. The
+ * ssh-agent runs before resolution, and the running socket and unit
+ * pass through the facts, so the resolved argv and binds record the
+ * agent bind that runs in one pass. Every failure removes the runtime
+ * dir and stops the agent. The same bind list feeds bwrap argv, the
+ * path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
 export async function startJail(
   localCwd: string,
   ctx?: ExtensionContext,
@@ -839,88 +768,80 @@ export async function startJail(
   options: StartJailOptions = {},
 ): Promise<Jail> {
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
-  const requested = options.resolved?.selection ?? options.selection;
-  if (requested && isNoJailSelection(requested) && !isPassthrough(localCwd)) {
-    throw policyError(
-      `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with bot identity; this session is a jailed worker`,
-    );
+  let profile = options.profile;
+  let source = options.source;
+  if (!profile) {
+    const envName = consumeEnvProfile();
+    if (envName !== null) {
+      profile = profileByKey(envName);
+      source ??= "env";
+    } else {
+      const classification = classifyIdentity(localCwd);
+      profile = profileByKey(classification.profileKey);
+      source ??= classification.profileKey === "worker" ? "default" : "identity";
+    }
+  }
+  const labels: readonly string[] = options.labels ?? profile.defaultLabels;
+  if (profile.passthrough && !isPassthrough(localCwd)) {
+    throw policyError(`profile ${profile.key} runs with no jail and needs a passthrough session; this session is jailed`);
+  }
+  if (profile.passthrough) {
+    throw policyError(`profile ${profile.key} runs with no jail and must not start a jail`);
   }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
-  let resolved: ResolvedPermissions;
-  try {
-    if (options.resolved) {
-      resolved = options.resolved;
-    } else if (options.selection) {
-      resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
-    } else {
-      const envSelection = consumeEnvSelection();
-      resolved = resolveForSelection(
-        localCwd,
-        runtimeDir,
-        envSelection ?? profileForIdentity("worker"),
-        envSelection ? "env" : "default",
-      );
-    }
-  } catch (error) {
-    fs.rmSync(runtimeDir, { recursive: true, force: true });
-    throw error;
-  }
   let agent: AgentSetup;
+  let orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
+  let resolved: ResolvedPermissions;
+  let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
-    agent = await setupAgent(runtimeDir, resolved.agentRequested);
+    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null);
+    orca = readOrcaRuntimeFact();
+    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca);
+    // Assign ownership immediately: resolveFacts already pre-created
+    // placeholder files, and building the profile permission can still
+    // throw (for example the symlinked .git refusal). The catch below
+    // must clean exactly the tracked artifacts on that failure path too.
+    ownedArtifacts = facts.ownedArtifacts;
+    resolved = resolvePermission(buildProfilePermission({ profile, labels, facts }), facts, {
+      source: source ?? "default",
+      agentRequested: agentChoiceForLabels(profile, labels),
+    });
   } catch (error) {
+    if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+    removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
   }
-  // The resolved list holds the requested agent binds. The bind that runs
-  // follows the agent setup outcome: a dedicated bind whose socket never
-  // started must not reach bwrap, and a shared fallback bind replaces it.
-  const agentUnit = agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
-  const agentBinds = resolved.binds.filter((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared");
-  const finalBinds: ResolvedBind[] = resolved.binds.filter(
-    (bind) => bind.unit !== "ssh-agent-dedicated" && bind.unit !== "ssh-agent-shared",
-  );
-  let finalAgentBind: ResolvedBind | null = null;
-  if (agentUnit && agent.socket) {
-    const at = agentBinds.length > 0 ? Math.max(0, resolved.binds.indexOf(agentBinds[0])) : finalBinds.length;
-    const bind: ResolvedBind = { host: agent.socket, guest: agent.guestSocket, mode: "rw", unit: agentUnit };
-    finalAgentBind = Object.freeze(bind);
-    finalBinds.splice(at, 0, finalAgentBind);
-  }
-  // The resolved argv holds the requested agent binds at the positions
-  // recorded during resolution. Remove exactly those triples and put the
-  // bind that runs at the first recorded spot. A dedicated bind whose
-  // socket never started must not reach bwrap, and a shared fallback bind
-  // replaces it there.
-  const replaced = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, finalAgentBind);
-  const finalResolved: ResolvedPermissions = Object.freeze({
-    ...resolved,
-    binds: Object.freeze(finalBinds),
-    argv: Object.freeze(replaced.argv),
-    agentBindArgvIndices: Object.freeze(finalAgentBind && replaced.bindIndex >= 0 ? [replaced.bindIndex] : []),
-  });
   let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
-    const args: string[] = [...replaced.argv];
+    const args: string[] = [...resolved.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
-      "--setenv", "USER", "duskyelf",
+      "--setenv", "JAIL_TOOLS_HOST_CWD", canonical(localCwd),
+      "--setenv", "USER", hostUsername(),
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
-      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(finalResolved).join(":"),
+      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
+      ...(process.env.LANG ? ["--setenv", "LANG", process.env.LANG] : []),
+      ...(orca.runtimeFile && resolved.binds.some((bind) => bind.host === orca.socket)
+        ? [
+            "--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile),
+            "--setenv", "JAIL_SOCKET_PARENT_DIRS", orcaSocketParentDirs(orca.socket).join(":"),
+          ]
+        : []),
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
-      NODE, "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),
+      nodeBin(), "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),
     );
 
     let log = "";
     let spawnError: Error | null = null;
-    child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(bwrapBin(), args, { stdio: ["ignore", "pipe", "pipe"] });
     child.on("error", (error) => { spawnError = error; });
-    child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
-    child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
+    if (child.stdout) child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
+    if (child.stderr) child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       if (spawnError) throw spawnError;
@@ -930,7 +851,9 @@ export async function startJail(
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, finalResolved.binds), finalResolved);
+    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, resolved.binds), resolved);
+    created.ownedArtifacts = ownedArtifacts;
+    created.labels = [...labels];
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
@@ -946,6 +869,7 @@ export async function startJail(
   } catch (error) {
     if (child && child.exitCode === null) child.kill("SIGKILL");
     if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+    removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`jail startup failed: ${detail}`);

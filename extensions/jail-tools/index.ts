@@ -23,41 +23,43 @@ import {
   GUEST_WORKSPACE,
   canonical,
   classifyIdentity,
-  identityLabel,
-  isNoJailIdentity,
+  detectImageMime,
   isPassthrough,
-  resolveForSelection,
   startJail,
   validateGitBinds,
   type Jail,
 } from "./host.ts";
 import {
-  LOCKED_UNITS,
-  UNIT_CATALOG,
-  UNIT_NAMES,
-  agentChoiceOf,
-  consumeEnvSelection,
-  isNoJailSelection,
-  NO_JAIL_UNIT,
-  unitDef,
-  validateSelection,
-  type IdentityKind,
-  type SelectionSource,
-} from "./permissions.ts";
-import { profileForIdentity } from "./config.ts";
+  agentChoiceForLabels,
+  consumeEnvProfile,
+  isLockedForProfile,
+  lockedLabelsFor,
+  normalizeLabels,
+  profileByKey,
+  type Classification,
+  type ProfileDef,
+} from "./config.ts";
+import type { SelectionSource } from "./permissions.ts";
+import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_REPORT_MAX_CHARS, type OwnTaskLookup } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
-const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
 const EDIT_VERBS = ["toggle", "enable", "disable", "set", "undo", "reset", "menu"];
 const EDIT_FLAGS = ["--dry-run", "--yes", "--persist"];
 
 function makeReadOps(jail: Jail) {
   return {
-    readFile: async (p: string) => Buffer.from(await jail.request("readFile", { path: jail.mapPath(p) }), "base64"),
+    readFile: async (p: string) => Buffer.from(await jail.readFileBase64(jail.mapPath(p)), "base64"),
     access: async (p: string) => {
       await jail.request("access", { path: jail.mapPath(p) });
     },
-    detectImageMimeType: async () => null,
+    detectImageMimeType: async (p: string) => {
+      try {
+        const data = await jail.readFileBase64(jail.mapPath(p));
+        return detectImageMime(Buffer.from(data, "base64"));
+      } catch {
+        return null;
+      }
+    },
   };
 }
 
@@ -80,20 +82,25 @@ function makeEditOps(jail: Jail) {
 
 function makeLsOps(jail: Jail) {
   return {
-    exists: async (p: string) => jail.request("exists", { path: jail.mapPath(p) }),
+    exists: async (p: string) => Boolean(await jail.request("exists", { path: jail.mapPath(p) })),
     stat: async (p: string) => {
       const st = await jail.request("stat", { path: jail.mapPath(p) });
       return { isDirectory: () => Boolean((st as { isDirectory?: boolean }).isDirectory) };
     },
-    readdir: async (p: string) => jail.request("readdir", { path: jail.mapPath(p) }),
+    readdir: async (p: string) => {
+      const result = await jail.request("readdir", { path: jail.mapPath(p) });
+      return Array.isArray(result) ? result.filter((entry): entry is string => typeof entry === "string") : [];
+    },
   };
 }
 
 function makeFindOps(jail: Jail) {
   return {
-    exists: async (p: string) => jail.request("exists", { path: jail.mapPath(p) }),
-    glob: async (pattern: string, cwd: string, options: { limit?: number }) =>
-      jail.request("glob", { pattern, cwd: jail.mapPath(cwd), limit: options.limit }),
+    exists: async (p: string) => Boolean(await jail.request("exists", { path: jail.mapPath(p) })),
+    glob: async (pattern: string, cwd: string, options: { limit?: number }) => {
+      const result = await jail.request("glob", { pattern, cwd: jail.mapPath(cwd), limit: options.limit });
+      return Array.isArray(result) ? result.filter((entry): entry is string => typeof entry === "string") : [];
+    },
   };
 }
 
@@ -143,7 +150,7 @@ async function executeJailedGrep(jail: Jail, params: any) {
   })) as { lines: string[]; matchLimitReached: boolean; linesTruncated: boolean; limit: number };
 
   if (result.lines.length === 0) {
-    return { content: [{ type: "text", text: "No matches found" }], details: undefined };
+    return { content: [{ type: "text" as const, text: "No matches found" }], details: undefined };
   }
   const details: Record<string, unknown> = {};
   const notices: string[] = [];
@@ -162,7 +169,7 @@ async function executeJailedGrep(jail: Jail, params: any) {
     notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
   }
   if (notices.length) output += `\n\n[${notices.join(". ")}]`;
-  return { content: [{ type: "text", text: output }], details: Object.keys(details).length ? details : undefined };
+  return { content: [{ type: "text" as const, text: output }], details: Object.keys(details).length ? details : undefined };
 }
 
 export default function jailTools(pi: ExtensionAPI): void {
@@ -179,32 +186,34 @@ export default function jailTools(pi: ExtensionAPI): void {
   let starting: Promise<Jail> | null = null;
   let startError: Error | null = null;
   let passthrough = false;
-  let initialSelection: string[] | null = null;
+  let currentProfile: ProfileDef | null = null;
+  let initialLabels: string[] | null = null;
   let initialSource: SelectionSource = "default";
-  let activeSelection: string[] | null = null;
+  let activeLabels: string[] | null = null;
   let activeSource: SelectionSource = "default";
   let lastChange = "none yet";
   let historyEntries: string[][] = [];
   let historyCursor = -1;
   let envRead = false;
-  let envSelectionAtStart: string[] | null = null;
+  let envProfileAtStart: string | null = null;
   let pendingConfirm: { target: string[]; label: string; undo: boolean } | null = null;
   let pendingMenu: { scratch: Set<string> } | null = null;
 
   function setFooter(ctx: any, created: Jail): void {
-    ctx?.ui?.setStatus?.(JAIL_NAME, `jail: up agent=${created.agent.mode} units=${created.permissions.selection.length}`);
+    ctx?.ui?.setStatus?.(JAIL_NAME, `jail: up agent=${created.agent.mode} units=${created.labels.length}`);
   }
 
-  function readEnvOnce(): string[] | null {
+  function readEnvOnce(): string | null {
     if (!envRead) {
       envRead = true;
-      envSelectionAtStart = consumeEnvSelection();
+      envProfileAtStart = consumeEnvProfile();
     }
-    return envSelectionAtStart;
+    return envProfileAtStart;
   }
 
   interface BranchState {
     selection: string[];
+    profileKey: string | null;
     initial: string[] | null;
     history: string[][];
     cursor: number;
@@ -229,63 +238,87 @@ export default function jailTools(pi: ExtensionAPI): void {
       const historyRaw = Array.isArray(data?.history) ? data.history : null;
       const history = historyRaw?.map((item) => parseSelectionList(item)).filter((item) => item !== null) as string[][] | null;
       const cursor = typeof data?.cursor === "number" ? data.cursor : null;
+      const profileKey = typeof data?.profileKey === "string" ? data.profileKey : null;
       if (history && cursor !== null) {
-        last = { selection, initial: parseSelectionList(data?.initial), history, cursor };
+        last = { selection, profileKey, initial: parseSelectionList(data?.initial), history, cursor };
       }
     }
     if (last) return last;
     if (selections.length === 0) return null;
-    return { selection: selections[selections.length - 1], initial: null, history: selections, cursor: selections.length - 1 };
+    return { selection: selections[selections.length - 1], profileKey: null, initial: null, history: selections, cursor: selections.length - 1 };
   }
 
   function applyBranchState(state: BranchState): void {
     historyEntries = state.history.map((entry) => [...entry]);
     historyCursor = state.cursor;
-    if (state.initial) initialSelection = [...state.initial];
+    if (state.initial) initialLabels = [...state.initial];
+    if (state.profileKey) {
+      try {
+        currentProfile = profileByKey(state.profileKey);
+      } catch {
+        currentProfile = null;
+      }
+    }
+  }
+
+  // The jailed default labels for a cwd come from its classified profile.
+  // Passthrough sessions never reach this helper, because ensureJail
+  // returns first.
+  function defaultLabelsForCwd(cwd: string): string[] {
+    return [...profileByKey(classifyIdentity(cwd).profileKey).defaultLabels];
   }
 
   function initSelection(ctx?: any): void {
-    if (initialSelection) return;
+    if (initialLabels) return;
     readEnvOnce();
     const branch = branchState(ctx);
     if (branch) {
       applyBranchState(branch);
-      if (!initialSelection) initialSelection = [...branch.selection];
+      if (!initialLabels) initialLabels = [...branch.selection];
       initialSource = "session";
+      currentProfile ??= profileByKey(classifyIdentity(ctx?.cwd || localCwd).profileKey);
     } else {
-      const envSelection = readEnvOnce();
-      if (envSelection) {
-        initialSelection = envSelection;
+      const envName = readEnvOnce();
+      if (envName !== null) {
+        currentProfile = profileByKey(envName);
+        initialLabels = [...currentProfile.defaultLabels];
         initialSource = "env";
       } else {
-        initialSelection = profileForIdentity("worker");
-        initialSource = "default";
+        const classification = classifyIdentity(ctx?.cwd || localCwd);
+        currentProfile = profileByKey(classification.profileKey);
+        initialLabels = [...currentProfile.defaultLabels];
+        initialSource = classification.profileKey === "worker" ? "default" : "identity";
       }
     }
-    activeSelection = [...initialSelection];
+    activeLabels = [...initialLabels];
     activeSource = initialSource;
   }
 
-  function currentUnits(): string[] {
-    if (jail) return effectiveUnits();
-    if (activeSelection) return [...activeSelection];
-    return profileForIdentity("worker");
+  function currentLabels(): string[] {
+    if (jail) return effectiveLabels();
+    if (activeLabels) return [...activeLabels];
+    return passthrough ? [...(currentProfile?.defaultLabels ?? [])] : defaultLabelsForCwd(localCwd);
   }
 
-  // The effective unit set is what actually ran. Agent units come from
-  // jail.agent.mode, not the requested selection preserved in
-  // finalResolved. Every view, menu, and edit path reads this one set.
-  function effectiveUnits(): string[] {
-    if (!jail) return currentUnitsFallback();
-    const units = new Set(jail.permissions.selection.filter((name) => !AGENT_UNITS.includes(name)));
-    if (jail.agent.mode === "dedicated") units.add("ssh-agent-dedicated");
-    if (jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback") units.add("ssh-agent-shared");
-    return UNIT_NAMES.filter((name) => units.has(name));
+  // The effective label set is what actually ran. Agent labels come from
+  // jail.agent.mode, not the requested labels the jail resolved. Every
+  // view, menu, and edit path reads this one set.
+  function effectiveLabels(): string[] {
+    if (!jail) return currentLabelsFallback();
+    const profile = currentProfile;
+    const agentLabels = new Set(profile?.agentLabels ? [profile.agentLabels.dedicated, profile.agentLabels.shared] : []);
+    const labels = new Set(jail.labels.filter((name) => !agentLabels.has(name)));
+    if (profile?.agentLabels) {
+      if (jail.agent.mode === "dedicated") labels.add(profile.agentLabels.dedicated);
+      if (jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback") labels.add(profile.agentLabels.shared);
+    }
+    const order = profile ? profile.grants.map((grant) => grant.label) : [...labels];
+    return order.filter((name) => labels.has(name));
   }
 
-  function currentUnitsFallback(): string[] {
-    if (activeSelection) return [...activeSelection];
-    return profileForIdentity("worker");
+  function currentLabelsFallback(): string[] {
+    if (activeLabels) return [...activeLabels];
+    return defaultLabelsForCwd(localCwd);
   }
 
   function jailedExecute(localTool: any, makeTool: (j: Jail) => any) {
@@ -296,30 +329,23 @@ export default function jailTools(pi: ExtensionAPI): void {
     };
   }
 
-  // A Superbot passthrough session runs with the named no-jail unit and no
-  // other unit. /jail and /jail-edit read and refuse edits from this one
-  // selection, so the Superbot config stays in the same named commands.
-  function initPassthroughSelection(kind: IdentityKind): void {
+  // A passthrough session runs with its profile passthrough data and no
+  // jail. /jail and /jail-edit read and refuse edits from this one label
+  // set, so the profile stays in the same named commands.
+  function initPassthroughProfile(classification: Classification): void {
     readEnvOnce();
-    if (isNoJailSelection(initialSelection ?? [])) return;
-    initialSelection = profileForIdentity(kind);
+    if (initialLabels && currentProfile?.passthrough) return;
+    currentProfile = profileByKey(classification.profileKey);
+    initialLabels = [...currentProfile.defaultLabels];
     initialSource = "identity";
-    activeSelection = profileForIdentity(kind);
+    activeLabels = [...currentProfile.defaultLabels];
     activeSource = "identity";
-  }
-
-  // The derived identity kind for a cwd, narrowed to the no-jail kinds the
-  // passthrough selection serves. A session already flagged passthrough
-  // keeps the passthrough kind if a later cwd classifies as worker.
-  function passthroughKind(cwd: string): IdentityKind {
-    const identity = classifyIdentity(cwd);
-    return isNoJailIdentity(identity) ? identity.kind : "passthrough";
   }
 
   async function ensureJail(ctx?: ExtensionContext): Promise<Jail | null> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
+      initPassthroughProfile(classifyIdentity(ctx?.cwd || localCwd));
       return null;
     }
     if (startError) throw startError;
@@ -328,13 +354,14 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (!starting) {
       const forced = process.env.JAIL_TOOLS_FORCE_START_FAILURE === "1";
       starting = startJail(localCwd, ctx, forced, {
-        selection: activeSelection ?? profileForIdentity("worker"),
+        profile: currentProfile ?? profileByKey(classifyIdentity(ctx?.cwd || localCwd).profileKey),
+        labels: activeLabels ?? defaultLabelsForCwd(ctx?.cwd || localCwd),
         source: activeSource,
       }).then(
         (created) => {
           jail = created;
           starting = null;
-          activeSelection = [...created.permissions.selection];
+          activeLabels = [...created.labels];
           activeSource = created.permissions.source;
           setFooter(ctx, created);
           return created;
@@ -356,50 +383,58 @@ export default function jailTools(pi: ExtensionAPI): void {
     );
   }
 
-  function sourceLabel(source: SelectionSource): string {
-    if (source === "env") return "env units (JAIL_TOOLS_PROFILE_UNITS)";
+  function sourceLabel(source: SelectionSource, profile: ProfileDef | null): string {
+    if (source === "env") return "env profile (JAIL_TOOLS_PROFILE)";
     if (source === "session") return "session edit";
-    if (source === "identity") return `bot home identity (${NO_JAIL_UNIT})`;
+    if (source === "identity") return profile ? profile.identitySourceLabel : "identity profile";
     return "built-in default";
   }
 
+  function viewProfile(cwd: string): ProfileDef {
+    return currentProfile ?? profileByKey(classifyIdentity(cwd).profileKey);
+  }
+
   function viewDetails(cwd: string = localCwd): Record<string, unknown> {
-    const identity = classifyIdentity(cwd);
-    const noJail = isNoJailIdentity(identity);
+    const classification = classifyIdentity(cwd);
+    const profile = viewProfile(cwd);
+    const noJail = classification.passthrough;
     const resolved = noJail ? null : jail?.permissions ?? null;
-    const units = noJail ? profileForIdentity(identity.kind) : currentUnits();
-    const source = noJail ? "identity" : resolved?.source ?? activeSource;
-    // Agent unit rows report what ran, not what was requested. A shared
+    const labels = noJail ? [...profile.defaultLabels] : currentLabels();
+    const source = noJail ? "identity" : (resolved?.source ?? activeSource);
+    // Agent rows report what ran, not what was requested. A shared
     // fallback shows dedicated off and shared on. A dedicated run shows
-    // shared off. The final resolved binds carry the same truth.
+    // shared off. The resolved binds carry the same truth.
     const agentUnitState = (name: string): string => {
-      if (!jail) return units.includes(name) ? "on" : "off";
-      if (name === "ssh-agent-dedicated") return jail.agent.mode === "dedicated" ? "on" : "off";
-      if (name === "ssh-agent-shared") return jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback" ? "on" : "off";
-      return units.includes(name) ? "on" : "off";
+      if (!jail) return labels.includes(name) ? "on" : "off";
+      if (profile.agentLabels && name === profile.agentLabels.dedicated)
+        return jail.agent.mode === "dedicated" ? "on" : "off";
+      if (profile.agentLabels && name === profile.agentLabels.shared)
+        return jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback" ? "on" : "off";
+      return labels.includes(name) ? "on" : "off";
     };
+    const networkGrant = profile.grants.find((grant) => grant.kind === "network");
     return {
       passthrough: noJail,
-      identityKind: identity.kind,
-      identityLabel: identityLabel(identity.kind),
-      identityEnvVar: identity.identityEnvVar,
-      cwdMatch: identity.cwdMatch,
-      resolvedCwd: identity.resolvedCwd,
+      identityKind: classification.profileKey,
+      identityLabel: classification.label,
+      identityEnvVar: classification.identityEnvVar,
+      cwdMatch: classification.cwdMatch,
+      resolvedCwd: classification.resolvedCwd,
       scope: "session",
       workspace: { host: localCwd, guest: noJail ? null : GUEST_WORKSPACE },
       source,
-      sourceLabel: sourceLabel(source),
-      network: noJail ? false : resolved ? resolved.network : units.includes("network"),
-      agentRequested: noJail ? "off" : resolved?.agentRequested ?? agentChoiceOf(units),
+      sourceLabel: sourceLabel(source, profile),
+      network: noJail ? false : resolved ? resolved.network : networkGrant ? labels.includes(networkGrant.label) : false,
+      agentRequested: noJail ? "off" : (resolved?.agentRequested ?? agentChoiceForLabels(profile, labels)),
       agentRunning: noJail ? "none" : jail ? jail.agent.mode : startError ? "none (jail failed)" : "none",
-      selection: units,
-      units: UNIT_CATALOG.map((unit) => ({
-        name: unit.name,
-        state: agentUnitState(unit.name),
-        locked: unit.locked,
-        description: unit.description,
+      selection: labels,
+      units: profile.grants.map((grant) => ({
+        name: grant.label,
+        state: agentUnitState(grant.label),
+        locked: isLockedForProfile(profile, grant),
+        description: grant.description,
       })),
-      lockedUnits: [...LOCKED_UNITS],
+      lockedUnits: lockedLabelsFor(profile),
       lastChange,
       binds: noJail ? [] : (resolved?.binds ?? []).map((bind) => ({
         host: bind.host,
@@ -436,7 +471,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   async function ensureViewState(ctx: any): Promise<boolean> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
+      initPassthroughProfile(classifyIdentity(ctx?.cwd || localCwd));
       return false;
     }
     if (!jail && !startError) {
@@ -450,25 +485,28 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   function validateTarget(target: string[]): string | null {
-    const initialSel = initialSelection ?? currentUnits();
-    if (isNoJailSelection(initialSel)) {
-      if (target.length > 0 && target.every((name) => name === NO_JAIL_UNIT)) return null;
-      return `unit ${NO_JAIL_UNIT} is locked on for this session; no jail unit can turn on`;
+    const profile = currentProfile ?? viewProfile(localCwd);
+    const initial = initialLabels ?? currentLabels();
+    if (profile.passthrough) {
+      const lockedLabel = profile.defaultLabels[0] ?? "";
+      if (target.length > 0 && target.every((name) => name === lockedLabel)) return null;
+      return `unit ${lockedLabel} is locked on for this session; no jail unit can turn on`;
     }
     let normalized: string[];
     try {
-      normalized = validateSelection(target);
+      normalized = normalizeLabels(profile, target);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    const initial = initialSel;
-    const lockedOff = LOCKED_UNITS.filter((name) => !normalized.includes(name));
+    const lockedOff = lockedLabelsFor(profile).filter((label) => initial.includes(label) && !normalized.includes(label));
     if (lockedOff.length > 0) return `locked unit${lockedOff.length > 1 ? "s" : ""} ${lockedOff.join(", ")} cannot turn off in v1`;
-    const widened = normalized.filter((name) => !initial.includes(name) && !AGENT_UNITS.includes(name));
+    const agentLabels = new Set(profile.agentLabels ? [profile.agentLabels.dedicated, profile.agentLabels.shared] : []);
+    const widened = normalized.filter((name) => !initial.includes(name) && !agentLabels.has(name));
     if (widened.length > 0) {
       return `sessions may only narrow themselves in v1; ${widened.join(", ")} was not in the session-start selection`;
     }
-    if (normalized.includes("git-rw")) {
+    const gitGrant = profile.grants.find((grant) => grant.validateGit);
+    if (gitGrant && normalized.includes(gitGrant.label)) {
       try {
         validateGitBinds(localCwd);
       } catch (error) {
@@ -479,6 +517,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   function diffInfo(current: string[], target: string[]): { added: string[]; removed: string[]; lines: string[] } {
+    const profile = currentProfile ?? viewProfile(localCwd);
     const added = target.filter((name) => !current.includes(name));
     const removed = current.filter((name) => !target.includes(name));
     const effect = added.length && removed.length ? "mixed" : added.length ? "widening" : removed.length ? "narrowing" : "no change";
@@ -489,18 +528,67 @@ export default function jailTools(pi: ExtensionAPI): void {
       ...added.map((name) => `+ ${name}`),
       ...removed.map((name) => `- ${name}`),
     ];
-    const rwUnits = new Set(UNIT_CATALOG.filter((unit) => unit.rwBinds).map((unit) => unit.name));
-    if ([...added, ...removed].some((name) => rwUnits.has(name))) {
+    const rwLabels = new Set(profile.grants.filter((grant) => grant.rwBinds).map((grant) => grant.label));
+    if ([...added, ...removed].some((name) => rwLabels.has(name))) {
       lines.push("Warning: this change alters read-write binds in the jail.");
     }
-    if (added.includes("ssh-agent-shared")) {
-      lines.push("Warning: ssh-agent-shared binds the shared host ssh-agent socket; any process in the jail can ask that agent to sign.");
+    if (profile.agentLabels && added.includes(profile.agentLabels.shared)) {
+      lines.push(`Warning: ${profile.agentLabels.shared} binds the shared host ssh-agent socket; any process in the jail can ask that agent to sign.`);
     }
     return { added, removed, lines };
   }
 
   async function applySelection(targetRaw: string[], label: string, ctx: any, viaYes: boolean, undo = false): Promise<void> {
-    const target = validateSelection(targetRaw);
+    const profile = currentProfile ?? viewProfile(localCwd);
+    const target = normalizeLabels(profile, targetRaw);
+    const old = jail;
+    const previousSelection = activeLabels ? [...activeLabels] : null;
+    const previousSource = activeSource;
+    await ctx?.waitForIdle?.();
+    // Start the new jail before shutting the old one down. On failure the
+    // old jail keeps running and the session stays usable. History and
+    // the stored state entry commit only after the new jail runs.
+    let runtimeDir: string | null = null;
+    let created: Jail;
+    try {
+      runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
+      created = await startJail(localCwd, ctx, false, { profile, labels: target, source: "session", runtimeDir });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastChange = label;
+      try {
+        if (runtimeDir) fs.rmSync(runtimeDir, { recursive: true, force: true });
+      } catch {
+        /* startJail may already have removed it */
+      }
+      if (old) {
+        jail = old;
+        activeLabels = previousSelection ?? [...old.labels];
+        activeSource = previousSource;
+        sendJailMessage(
+          "jail-edit-failed",
+          [
+            `Restart failed (${label}): ${message}`,
+            "The previous jail is still running. No state was stored for the failed selection.",
+            "Fix the selection and retry with /jail-edit.",
+          ].join("\n"),
+          { applied: false, label, selection: target, error: message },
+        );
+      } else {
+        startError = error instanceof Error ? error : new Error(message);
+        jail = null;
+        ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
+        sendJailMessage(
+          "jail-edit-failed",
+          [
+            `Restart failed (${label}): ${message}`,
+            "No jail is running. Run /jail-edit undo or fix the selection and retry with /jail-edit.",
+          ].join("\n"),
+          { applied: false, label, selection: target, error: message },
+        );
+      }
+      return;
+    }
     if (undo) {
       historyCursor = Math.max(-1, historyCursor - 1);
     } else {
@@ -510,58 +598,28 @@ export default function jailTools(pi: ExtensionAPI): void {
     }
     pi.appendEntry(STATE_TYPE, {
       selection: target,
+      profileKey: profile.key,
       source: "session",
-      initial: initialSelection ? [...initialSelection] : [...target],
+      initial: initialLabels ? [...initialLabels] : [...target],
       history: historyEntries.map((entry) => [...entry]),
       cursor: historyCursor,
     });
-    activeSelection = [...target];
+    activeLabels = [...target];
     activeSource = "session";
-    await ctx?.waitForIdle?.();
-    const old = jail;
-    jail = null;
+    jail = created;
     startError = null;
     starting = null;
+    lastChange = label;
+    setFooter(ctx, created);
     if (old) await old.shutdown();
-    let runtimeDir: string | null = null;
-    try {
-      runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
-      const resolved = resolveForSelection(localCwd, runtimeDir, target, "session");
-      const created = await startJail(localCwd, ctx, false, { resolved, runtimeDir });
-      jail = created;
-      lastChange = label;
-      setFooter(ctx, created);
-      const details = viewDetails();
-      const applied = [
-        `Applied (${label}) to this session.`,
-        viaYes ? "--yes skipped the confirm turn." : "Confirmed by reply.",
-        "",
-        renderViewText(details),
-      ].join("\n");
-      sendJailMessage("jail-edit-applied", applied, { applied: true, viaYes, label, view: details });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      startError = error instanceof Error ? error : new Error(message);
-      jail = null;
-      lastChange = label;
-      if (runtimeDir && !jail) {
-        try {
-          fs.rmSync(runtimeDir, { recursive: true, force: true });
-        } catch {
-          /* startJail may already have removed it */
-        }
-      }
-      ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
-      sendJailMessage(
-        "jail-edit-failed",
-        [
-          `Restart failed (${label}): ${message}`,
-          "The stored selection holds the new state.",
-          "Run /jail-edit undo or fix the selection and retry with /jail-edit.",
-        ].join("\n"),
-        { applied: false, label, selection: target, error: message },
-      );
-    }
+    const details = viewDetails();
+    const applied = [
+      `Applied (${label}) to this session.`,
+      viaYes ? "--yes skipped the confirm turn." : "Confirmed by reply.",
+      "",
+      renderViewText(details),
+    ].join("\n");
+    sendJailMessage("jail-edit-applied", applied, { applied: true, viaYes, label, view: details });
   }
 
   async function presentDiff(targetRaw: string[], label: string, ctx: any, opts: { dryRun: boolean; yes: boolean; undo?: boolean }): Promise<void> {
@@ -570,8 +628,8 @@ export default function jailTools(pi: ExtensionAPI): void {
       sendJailMessage("jail-edit-error", `Cannot apply (${label}): ${error}`, { error, label });
       return;
     }
-    const target = validateSelection(targetRaw);
-    const current = currentUnits();
+    const target = normalizeLabels(currentProfile ?? viewProfile(localCwd), targetRaw);
+    const current = currentLabels();
     if (target.join(",") === current.join(",")) {
       sendJailMessage("jail-edit-nochange", `No change (${label}). The selection is unchanged.`, { label, selection: target });
       return;
@@ -597,9 +655,10 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   function menuText(scratch: Set<string>): string {
-    const lines = UNIT_CATALOG.map((unit, index) => {
-      const state = scratch.has(unit.name) ? "on" : "off";
-      return `${index + 1}. ${unit.name} | ${state} | ${unit.description}${unit.locked ? " | locked" : ""}`;
+    const profile = currentProfile ?? viewProfile(localCwd);
+    const lines = profile.grants.map((grant, index) => {
+      const state = scratch.has(grant.label) ? "on" : "off";
+      return `${index + 1}. ${grant.label} | ${state} | ${grant.description}${isLockedForProfile(profile, grant) ? " | locked" : ""}`;
     });
     return [
       "Jail edit menu (session scope only)",
@@ -637,17 +696,80 @@ export default function jailTools(pi: ExtensionAPI): void {
     ...localGrep,
     description: "Search file contents inside the jail. Does not read .gitignore; globs support * and ?.",
     promptSnippet: "Search file contents inside the jail, with * and ? globs",
-    async execute(id, params, signal, onUpdate, ctx) {
-      const active = await ensureJail(ctx);
-      if (!active) return localGrep.execute(id, params, signal, onUpdate, ctx);
+    async execute(id, params, signal, onUpdate) {
+      const active = await ensureJail();
+      if (!active) return localGrep.execute(id, params, signal, onUpdate);
       return executeJailedGrep(active, params);
     },
   });
 
+  // worker_report runs host side in this Pi process. It registers only
+  // in a structured worker session, and never for a bot or passthrough
+  // identity kind. Coordinator and bot home sessions never see it. The
+  // own task id resolves through the worker-list lookup at first use.
+  // Only a non-null result caches, so a transient CLI failure clears the
+  // promise and the next call retries the lookup.
+  let ownTaskIdCache: string | null = null;
+  let ownLookupPromise: Promise<OwnTaskLookup> | null = null;
+  const resolveOwnTaskId = (): Promise<OwnTaskLookup> => {
+    if (ownTaskIdCache !== null) return Promise.resolve({ kind: "found", taskId: ownTaskIdCache });
+    ownLookupPromise ??= lookupOwnTaskId(process.env).then((lookup) => {
+      if (lookup.kind === "found") ownTaskIdCache = lookup.taskId;
+      else ownLookupPromise = null;
+      return lookup;
+    });
+    return ownLookupPromise;
+  };
+  if (shouldRegisterWorkerReport(process.env, classifyIdentity(localCwd).reportEligible)) {
+    pi.registerTool({
+      name: "worker_report",
+      label: "Worker report",
+      description:
+        "Report the outcome of this structured worker task to Orca on the host. Call it once when the task is completed, blocked, or failed.",
+      promptSnippet: "Report a structured worker task outcome to Orca",
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", description: "Task id from the dispatch, shaped task_<id>." },
+          status: {
+            type: "string",
+            enum: ["completed", "blocked", "failed"],
+            description: "Task outcome. Blocked maps to the Orca task-update blocked status.",
+          },
+          report: {
+            type: "string",
+            description: `Report text for the task result, non-empty, at most ${WORKER_REPORT_MAX_CHARS} characters.`,
+          },
+        },
+        required: ["task_id", "status", "report"],
+        additionalProperties: false,
+      },
+      async execute(_id: string, params: any) {
+        const lookup = await resolveOwnTaskId();
+        let ownTaskId: string;
+        switch (lookup.kind) {
+          case "found":
+            ownTaskId = lookup.taskId;
+            break;
+          case "truncated":
+            throw new Error("worker_report: own task lookup truncated past the page cap; retry may succeed");
+          case "not-found":
+            throw new Error("worker_report: own task could not be resolved for this structured worker terminal");
+          default: {
+            const exhaustive: never = lookup;
+            throw new Error(`worker_report: unknown lookup result ${String(exhaustive)}`);
+          }
+        }
+        const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
+        return { content: [{ type: "text", text }], details: { ok: true } };
+      },
+    });
+  }
+
   pi.registerCommand("jail", {
     description: "Show jail permissions for this session",
     getArgumentCompletions: (prefix: string) => {
-      const values = ["json", ...UNIT_NAMES];
+      const values = ["json", ...viewProfile(localCwd).grants.map((grant) => grant.label)];
       const items = values.filter((value) => value.startsWith(prefix)).map((value) => ({ value, label: value }));
       return items.length > 0 ? items : null;
     },
@@ -662,24 +784,26 @@ export default function jailTools(pi: ExtensionAPI): void {
       }
       if (trimmed) {
         const name = trimmed.split(/\s+/)[0];
-        const def = unitDef(name);
+        const unitProfile = viewProfile(cwd);
+        const def = unitProfile.grants.find((grant) => grant.label === name);
         if (!def) {
-          sendJailMessage("jail-view-error", `Unknown unit ${name}. Valid units: ${UNIT_NAMES.join(", ")}`, {
+          const valid = unitProfile.grants.map((grant) => grant.label);
+          sendJailMessage("jail-view-error", `Unknown unit ${name}. Valid units: ${valid.join(", ")}`, {
             error: `unknown unit ${name}`,
-            validUnits: [...UNIT_NAMES],
+            validUnits: valid,
           });
           return;
         }
         const details = viewDetails(cwd);
         const binds = (details.binds as Array<Record<string, unknown>>).filter((bind) => bind.unit === name);
-        const on = currentUnits().includes(name);
+        const on = currentLabels().includes(name);
         const content = [
           `Unit ${name}`,
-          `State: ${on ? "on" : "off"}${def.locked ? " (locked)" : ""}`,
+          `State: ${on ? "on" : "off"}${isLockedForProfile(unitProfile, def) ? " (locked)" : ""}`,
           `Effect: ${def.description}`,
           `Binds (${binds.length}): ${binds.map((bind) => `${bind.host} -> ${bind.guest as string} (${bind.mode as string})`).join("; ") || "none"}`,
         ].join("\n");
-        sendJailMessage("jail-unit", content, { unit: name, state: on ? "on" : "off", locked: def.locked, description: def.description, binds });
+        sendJailMessage("jail-unit", content, { unit: name, state: on ? "on" : "off", locked: isLockedForProfile(unitProfile, def), description: def.description, binds });
         return;
       }
       const details = viewDetails(cwd);
@@ -695,7 +819,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       const last = parts[parts.length - 1] || "";
       let values: string[] = [];
       if (parts.length <= 1) values = [...EDIT_VERBS, ...EDIT_FLAGS];
-      else if (["toggle", "enable", "disable"].includes(parts[0]) && parts.length === 2) values = [...UNIT_NAMES, ...EDIT_FLAGS];
+      else if (["toggle", "enable", "disable"].includes(parts[0]) && parts.length === 2) values = [...viewProfile(localCwd).grants.map((g) => g.label), ...EDIT_FLAGS];
       else if (parts[0] === "set" && parts.length === 2) values = ["ssh-agent"];
       else if (parts[0] === "set" && parts.length === 3) values = ["dedicated", "shared", "off"];
       else values = EDIT_FLAGS;
@@ -722,7 +846,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       const dryRun = flags.includes("--dry-run");
       const yes = flags.includes("--yes");
       const words = tokens.filter((token) => !token.startsWith("--"));
-      const current = currentUnits();
+      const current = currentLabels();
       if (words.length === 0 || words[0] === "menu") {
         pendingMenu = { scratch: new Set(current) };
         pendingConfirm = null;
@@ -737,7 +861,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (verb === "undo") {
         let target: string[] | null = null;
         if (historyCursor > 0) target = historyEntries[historyCursor - 1];
-        else if (historyCursor === 0) target = initialSelection;
+        else if (historyCursor === 0) target = initialLabels;
         if (!target || target.join(",") === current.join(",")) {
           sendJailMessage("jail-edit-nochange", "Nothing to undo. No earlier selection is stored for this session.", {});
           return;
@@ -746,7 +870,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         return;
       }
       if (verb === "reset") {
-        const target = initialSelection ?? profileForIdentity("worker");
+        const target = initialLabels ?? defaultLabelsForCwd((ctx as any)?.cwd || localCwd);
         await presentDiff([...target], "reset", ctx, { dryRun, yes });
         return;
       }
@@ -755,23 +879,27 @@ export default function jailTools(pi: ExtensionAPI): void {
           sendJailMessage("jail-edit-error", "Use: /jail-edit set ssh-agent dedicated|shared|off", { error: "bad set form" });
           return;
         }
-        const scratch = new Set(current.filter((name) => !AGENT_UNITS.includes(name)));
-        if (words[2] === "dedicated") scratch.add("ssh-agent-dedicated");
-        if (words[2] === "shared") scratch.add("ssh-agent-shared");
-        const target = UNIT_NAMES.filter((name) => scratch.has(name));
-        await presentDiff(target, `set ssh-agent ${words[2]}`, ctx, { dryRun, yes });
+        const profile = currentProfile ?? viewProfile(localCwd);
+        const agentLabels = new Set(profile.agentLabels ? [profile.agentLabels.dedicated, profile.agentLabels.shared] : []);
+        const scratch = new Set(current.filter((name) => !agentLabels.has(name)));
+        if (profile.agentLabels && words[2] === "dedicated") scratch.add(profile.agentLabels.dedicated);
+        if (profile.agentLabels && words[2] === "shared") scratch.add(profile.agentLabels.shared);
+        await presentDiff([...scratch], `set ssh-agent ${words[2]}`, ctx, { dryRun, yes });
         return;
       }
       const unit = words[1];
-      if (!unit || !unitDef(unit)) {
-        sendJailMessage("jail-edit-error", `Unknown unit ${unit ?? ""}. Valid units: ${UNIT_NAMES.join(", ")}`, {
+      const profile = currentProfile ?? viewProfile(localCwd);
+      const grant = unit ? profile.grants.find((entry) => entry.label === unit) : undefined;
+      if (!unit || !grant) {
+        const valid = profile.grants.map((entry) => entry.label);
+        sendJailMessage("jail-edit-error", `Unknown unit ${unit ?? ""}. Valid units: ${valid.join(", ")}`, {
           error: `unknown unit ${unit ?? ""}`,
-          validUnits: [...UNIT_NAMES],
+          validUnits: valid,
         });
         return;
       }
-      if (LOCKED_UNITS.includes(unit) && verb !== "enable") {
-        const why = unit === "workspace-rw" ? "workspace-rw cannot turn off in a jailed session" : `${unit} is locked on in v1`;
+      if (lockedLabelsFor(profile).includes(unit) && verb !== "enable") {
+        const why = grant.lockedWhy ?? `${unit} is locked on in v1`;
         sendJailMessage("jail-edit-error", `Cannot ${verb} ${unit}: ${why}.`, { error: why, unit });
         return;
       }
@@ -781,8 +909,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         else scratch.add(unit);
       } else if (verb === "enable") scratch.add(unit);
       else scratch.delete(unit);
-      const target = UNIT_NAMES.filter((name) => scratch.has(name));
-      await presentDiff(target, `${verb} ${unit}`, ctx, { dryRun, yes });
+      await presentDiff([...scratch], `${verb} ${unit}`, ctx, { dryRun, yes });
     },
   });
 
@@ -810,19 +937,18 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (lower === "done") {
         const scratch = pendingMenu.scratch;
         pendingMenu = null;
-        const target = UNIT_NAMES.filter((name) => scratch.has(name));
-        await presentDiff(target, "menu edit", ctx, { dryRun: false, yes: false });
+        await presentDiff([...scratch], "menu edit", ctx, { dryRun: false, yes: false });
         return { action: "handled" };
       }
       if (/^\d+$/.test(text)) {
         const index = Number.parseInt(text, 10) - 1;
-        const unit = UNIT_CATALOG[index];
-        if (unit) {
-          if (unit.locked) {
-            sendJailMessage("jail-edit-menu", `${menuText(pendingMenu.scratch)}\n\n${unit.name} is locked and cannot toggle.`, { selection: [...pendingMenu.scratch] });
+        const grant = (currentProfile ?? viewProfile(localCwd)).grants[index];
+        if (grant) {
+          if (lockedLabelsFor(currentProfile ?? viewProfile(localCwd)).includes(grant.label)) {
+            sendJailMessage("jail-edit-menu", `${menuText(pendingMenu.scratch)}\n\n${grant.label} is locked and cannot toggle.`, { selection: [...pendingMenu.scratch] });
           } else {
-            if (pendingMenu.scratch.has(unit.name)) pendingMenu.scratch.delete(unit.name);
-            else pendingMenu.scratch.add(unit.name);
+            if (pendingMenu.scratch.has(grant.label)) pendingMenu.scratch.delete(grant.label);
+            else pendingMenu.scratch.add(grant.label);
             sendJailMessage("jail-edit-menu", menuText(pendingMenu.scratch), { selection: [...pendingMenu.scratch] });
           }
           return { action: "handled" };
@@ -845,7 +971,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     readEnvOnce();
     passthrough = isPassthrough(ctx?.cwd || localCwd);
     if (passthrough) {
-      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
+      initPassthroughProfile(classifyIdentity(ctx?.cwd || localCwd));
       ctx?.ui?.setStatus?.(JAIL_NAME, "passthrough");
       return;
     }
@@ -868,34 +994,33 @@ export default function jailTools(pi: ExtensionAPI): void {
       // session-start selection and clear undo history.
       historyEntries = [];
       historyCursor = -1;
-      if (!initialSelection) return;
-      restored = [...initialSelection];
+      if (!initialLabels) return;
+      restored = [...initialLabels];
       restoredSource = initialSource;
     }
-    activeSelection = [...restored];
+    activeLabels = [...restored];
     activeSource = restoredSource;
-    if (jail && restored.join(",") !== [...jail.permissions.selection].join(",")) {
+    if (jail && restored.join(",") !== [...jail.labels].join(",")) {
+      // Start the restored jail before shutting the old one down. On
+      // failure the old jail keeps running and stays the active selection.
       const old = jail;
-      jail = null;
-      startError = null;
-      starting = null;
-      await old.shutdown();
-      activeSelection = [...restored];
-      activeSource = restoredSource;
       try {
-        const created = await startJail(localCwd, ctx, false, { selection: restored, source: restoredSource });
+        const created = await startJail(localCwd, ctx, false, { profile: currentProfile ?? viewProfile(localCwd), labels: restored, source: restoredSource });
         jail = created;
-        activeSelection = [...created.permissions.selection];
+        activeLabels = [...created.labels];
         activeSource = created.permissions.source;
         setFooter(ctx, created);
-      } catch (error) {
-        startError = error instanceof Error ? error : new Error(String(error));
-        ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
+        await old.shutdown();
+      } catch {
+        jail = old;
+        activeLabels = [...old.labels];
+        activeSource = old.permissions.source;
+        startError = null;
       }
     } else if (!jail && startError) {
-      // A prior edit restart failed and left no jail. The restored
-      // selection is runnable, so clear the stale error and start
-      // through the normal ensureJail path instead of staying failed.
+      // No jail is running and startup already failed once. The restored
+      // selection may differ, so retry through the normal ensureJail path
+      // instead of staying failed.
       startError = null;
       starting = null;
       try {

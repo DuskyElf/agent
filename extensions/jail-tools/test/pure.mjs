@@ -1,38 +1,71 @@
 // Pure argv tests for the jail combinators in permissions.ts and config.ts.
 // No bubblewrap, no live jail, no real secret file. Dummy facts only.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import {
-  addPath,
   clearEnv,
   compose,
   daemonGuardRoots,
-  defaultSelection,
+  GUEST_HOME,
   dev,
   dir,
   envArgs,
   finalizeArgs,
-  includeOnce,
+  hostHomeDir,
+  hostUsername,
   proc,
   rawArgs,
-  replaceBindTriples,
   reset,
-  resolveUnits,
+  resolvePermission,
   roBind,
   rwBind,
-  setEnv,
   shareNet,
   tmpfs,
-  tryRoBind,
-  tryRwBind,
-  validateSelection,
 } from "../permissions.ts";
-import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
+import {
+  PROFILES,
+  agentChoiceForLabels,
+  buildProfilePermission,
+  classifySession,
+  isLockedForProfile,
+  lockedLabelsFor,
+  normalizeLabels,
+  profileByKey,
+  validateLabels,
+} from "../config.ts";
+import { detectImageMime, orcaSocketParentDirs, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { resolveGitBinds } from "../gitbinds.ts";
+import {
+  WORKER_REPORT_MAX_CHARS,
+  buildWorkerReportArgs,
+  isStructuredWorkerEnv,
+  lookupOwnTaskId,
+  parseWorkerListNextCursor,
+  parseWorkerListOwnTask,
+  runWorkerReport,
+  shouldRegisterWorkerReport,
+  structuredWorkerOwnTaskId,
+  validateWorkerReport,
+} from "../worker-report.ts";
 
 let pass = 0;
 let fail = 0;
+const pendingChecks = [];
 function check(name, fn) {
   try {
-    fn();
+    const result = fn();
+    if (result && typeof result.then === "function") {
+      pendingChecks.push(
+        result.then(
+          () => { pass += 1; console.log(`ok ${name}`); },
+          (error) => { fail += 1; console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`); },
+        ),
+      );
+      return;
+    }
     pass += 1;
     console.log(`ok ${name}`);
   } catch (error) {
@@ -61,26 +94,34 @@ const facts = {
   runtimeDir: "/rt",
   daemonFile: "/ext/daemon.ts",
   daemonSiblingFile: "/ext/jail-path.ts",
-  sharedAgentSocket: "/run/user/1000/gcr/ssh",
-  boundFiles: () => [
+  agentSocket: "/rt/agent.sock",
+  agentBind: "dedicated",
+  orcaRuntimeFile: "/home/duskyelf/.config/orca/orca-runtime.json",
+  orcaSocket: "/tmp/orca-test/runtime.sock",
+  boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
     { host: "/h/.ssh/known_hosts", guest: "/home/duskyelf/.ssh/known_hosts" },
     { host: "/h/.ssh/id.pub", guest: "/home/duskyelf/.ssh/id.pub" },
   ],
-  fixedBinds: () => [
+  fixedBinds: [
     { host: "/nix/store", guest: "/nix/store" },
     { host: "/etc/passwd", guest: "/etc/passwd" },
     { host: "/etc/group", guest: "/etc/group" },
     { host: "/etc/nsswitch.conf", guest: "/etc/nsswitch.conf" },
     { host: "/etc/hosts", guest: "/etc/hosts" },
     { host: "/resolv.conf", guest: "/etc/resolv.conf" },
+    { host: "/ca-certificates.crt", guest: "/etc/ssl/certs/ca-certificates.crt" },
   ],
-  skillsBinds: () => [{ host: "/skills", guest: "/skills" }],
-  linkedGitBinds: () => [
+  skillsBinds: [{ host: "/skills", guest: "/skills" }],
+  linkedGitBinds: [
     { host: "/gd", guest: "/gd" },
     { host: "/common", guest: "/common" },
   ],
+  protectedGitBinds: [],
+  protectedGitTmpfs: [],
+  gitSymlinkEntry: null,
+  ownedArtifacts: [],
 };
 
 // Leaf token output.
@@ -93,16 +134,6 @@ check("roBind appends --ro-bind and records the bind", () => {
 check("rwBind appends --bind and records mode rw", () => {
   const state = apply(rwBind("/a", "/b"));
   eq(finalizeArgs(state), ["--bind", "/a", "/b"]);
-  eq(state.binds[0].mode, "rw");
-});
-check("tryRoBind appends --ro-bind-try", () => {
-  const state = apply(tryRoBind("/a", "/b"));
-  eq(finalizeArgs(state), ["--ro-bind-try", "/a", "/b"]);
-  eq(state.binds[0].mode, "ro");
-});
-check("tryRwBind appends --bind-try, the bwrap try form for rw binds", () => {
-  const state = apply(tryRwBind("/a", "/b"));
-  eq(finalizeArgs(state), ["--bind-try", "/a", "/b"]);
   eq(state.binds[0].mode, "rw");
 });
 check("bind leaves record the current unit", () => {
@@ -124,49 +155,38 @@ check("clearEnv appends --clearenv at its fold point", () =>
     "/tmp",
   ]));
 
-// Compose, includeOnce, reset.
+// Compose and reset.
 check("compose folds in order", () =>
   eq(finalizeArgs(apply(compose(rawArgs("a"), rawArgs("b"), roBind("/h", "/g")))), ["a", "b", "--ro-bind", "/h", "/g"]));
-check("includeOnce applies a permission only once per resolution", () => {
-  const state = apply(compose(includeOnce("k", roBind("/h", "/g")), includeOnce("k", roBind("/h2", "/g2"))));
-  eq(finalizeArgs(state), ["--ro-bind", "/h", "/g"]);
-  eq(state.binds.length, 1);
-});
-check("includeOnce with a new key applies again", () => {
-  const state = apply(compose(includeOnce("k", rawArgs("a")), includeOnce("j", rawArgs("b"))));
-  eq(finalizeArgs(state), ["a", "b"]);
-});
 check("reset returns a fresh empty state and leaves the old one alone", () => {
-  const state = apply(compose(roBind("/h", "/g"), setEnv("A", "1")));
+  const state = reset();
+  state.env.set("A", "1");
+  roBind("/h", "/g")(state);
   const fresh = reset();
   eq(fresh.args, []);
   eq([...fresh.env.entries()], []);
-  eq([...fresh.includedOnce], []);
   eq(fresh.binds, []);
   eq(finalizeArgs(state), ["--ro-bind", "/h", "/g", "--setenv", "A", "1"]);
 });
 
-// Env finalize.
-check("setEnv finalizes to --setenv pairs in set order", () =>
-  eq(envArgs(apply(compose(setEnv("B", "2"), setEnv("A", "1")))), ["--setenv", "B", "2", "--setenv", "A", "1"]));
-check("addPath prepends to PATH and finalizes in place", () =>
-  eq(envArgs(apply(compose(setEnv("PATH", "/bin"), addPath("/opt"), setEnv("Z", "9")))), [
-    "--setenv",
-    "PATH",
-    "/opt:/bin",
-    "--setenv",
-    "Z",
-    "9",
-  ]));
-check("addPath on an unset PATH sets it, and a second addPath prepends again", () =>
-  eq(envArgs(apply(compose(addPath("/opt"), addPath("/usr/local")))), ["--setenv", "PATH", "/usr/local:/opt"]));
-check("finalizeArgs puts env pairs after leaf tokens", () =>
-  eq(finalizeArgs(apply(compose(setEnv("A", "1"), rawArgs("--x")))), ["--x", "--setenv", "A", "1"]));
+// Env finalize. The env map is resolution state, set directly here.
+check("envArgs returns --setenv pairs in insertion order", () => {
+  const state = reset();
+  state.env.set("B", "2");
+  state.env.set("A", "1");
+  eq(envArgs(state), ["--setenv", "B", "2", "--setenv", "A", "1"]);
+});
+check("finalizeArgs puts env pairs after leaf tokens", () => {
+  const state = reset();
+  state.env.set("A", "1");
+  rawArgs("--x")(state);
+  eq(finalizeArgs(state), ["--x", "--setenv", "A", "1"]);
+});
 
-// Golden argv per profile.
+// Golden argv per profile, built through config composition.
 const BASE = [
   "--unshare-all", "--clearenv", "--die-with-parent",
-  "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
+  "--size", "268435456", "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
   "--tmpfs", "/home/duskyelf",
   "--dir", "/home/duskyelf/.ssh",
   "--dir", "/home/duskyelf/.config",
@@ -181,236 +201,601 @@ const ETC = [
   "--ro-bind", "/etc/hosts", "/etc/hosts",
 ];
 const NIX = ["--ro-bind", "/nix/store", "/nix/store"];
+const NETWORK = [
+  "--share-net",
+  "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
+  "--ro-bind", "/ca-certificates.crt", "/etc/ssl/certs/ca-certificates.crt",
+];
 const GIT_RW = ["--bind", "/gd", "/gd", "--bind", "/common", "/common"];
-const GIT_RO = ["--ro-bind", "/gd", "/gd", "--ro-bind", "/common", "/common"];
+const WORKSPACE = ["--dir", "/workspace", "--bind", "/ws", "/workspace"];
 const SKILLS = ["--ro-bind", "/skills", "/skills"];
+const SSH_FILES = [
+  "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config",
+  "--ro-bind", "/h/.ssh/known_hosts", "/home/duskyelf/.ssh/known_hosts",
+  "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
+];
+const GIT_CONFIG = ["--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config"];
 const CHANNEL = [
   "--dir", "/jail-tools",
   "--ro-bind", "/ext/daemon.ts", "/jail-tools/daemon.ts",
   "--ro-bind", "/ext/jail-path.ts", "/jail-tools/jail-path.ts",
 ];
+const ORCA = [
+  "--dir", "/home", "--dir", "/home/duskyelf", "--dir", "/home/duskyelf/.config", "--dir", "/home/duskyelf/.config/orca",
+  "--ro-bind", "/home/duskyelf/.config/orca/orca-runtime.json", "/home/duskyelf/.config/orca/orca-runtime.json",
+  "--dir", "/tmp", "--dir", "/tmp/orca-test",
+  "--bind", "/tmp/orca-test/runtime.sock", "/tmp/orca-test/runtime.sock",
+];
 const WORKER = [
-  ...BASE, ...ETC, ...NIX,
-  "--share-net",
-  "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
-  "--dir", "/workspace", "--bind", "/ws", "/workspace",
-  ...GIT_RW, ...SKILLS,
-  "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config",
-  "--ro-bind", "/h/.ssh/known_hosts", "/home/duskyelf/.ssh/known_hosts",
-  "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
-  "--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config",
+  ...BASE, ...ETC, ...NIX, ...NETWORK, ...GIT_RW, ...WORKSPACE, ...SKILLS, ...SSH_FILES, ...GIT_CONFIG,
   "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
-  "--dir", "/run/user", "--dir", "/run/user/1000", "--dir", "/run/user/1000/gcr",
-  "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh",
-  ...CHANNEL,
+  ...CHANNEL, ...ORCA,
 ];
-const REVIEWER = [
-  ...BASE, ...ETC, ...NIX,
-  "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
-  ...GIT_RO, ...SKILLS, ...CHANNEL,
-];
-const PROBE = [
-  ...BASE, ...ETC, ...NIX,
-  "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
-  ...CHANNEL,
+const BOT = [
+  ...BASE, ...ETC, ...NIX, ...NETWORK, ...GIT_RW, ...WORKSPACE, ...SKILLS, ...SSH_FILES, ...GIT_CONFIG,
+  ...CHANNEL, ...ORCA,
 ];
 
+function resolvedProfile(name, useFacts, labels) {
+  const profile = PROFILES[name];
+  return resolvePermission(buildProfilePermission({ profile, labels: labels ?? profile.defaultLabels, facts: useFacts ?? facts }), useFacts ?? facts, {});
+}
 function profileArgv(name) {
-  const state = reset();
-  profilePermission(name, facts)(state);
-  return finalizeArgs(state);
+  return [...resolvedProfile(name).argv];
 }
 
-check("golden argv for the superbot profile is empty", () => eq(profileArgv("superbot"), []));
-check("golden argv for the bot profile is empty, the passthrough selection", () => eq(profileArgv("bot"), []));
+check("passthrough profile emits no argv and no binds", () => {
+  const resolved = resolvedProfile("superbot");
+  eq([...resolved.argv], []);
+  eq(resolved.binds.length, 0);
+  eq(PROFILES.superbot.passthrough, true);
+});
+check("golden argv for the bot profile", () => eq(profileArgv("bot"), BOT));
 check("golden argv for the worker profile", () => eq(profileArgv("worker"), WORKER));
-check("golden argv for the reviewer profile", () => eq(profileArgv("reviewer"), REVIEWER));
-check("golden argv for the probe profile", () => eq(profileArgv("probe"), PROBE));
-check("resolveUnits on the default selection matches the worker golden", () =>
-  eq([...resolveUnits(defaultSelection(), facts).argv], WORKER));
-check("reviewer argv differs from worker argv", () => assert.notDeepEqual(profileArgv("reviewer"), profileArgv("worker")));
-check("reviewer has no network, dns, or ssh binds", () => {
-  const argv = profileArgv("reviewer");
-  assert.ok(!argv.includes("--share-net"));
-  assert.ok(!argv.includes("/etc/resolv.conf"));
+check("bot profile is jailed data with the workspace bind, public ssh binds, and no agent binds", () => {
+  eq(PROFILES.bot.passthrough, false);
+  const argv = profileArgv("bot");
+  assert.ok(argv.length > 0);
+  eq(countTriple(argv, "--bind", "/ws", "/workspace"), 1);
+  eq(countTriple(argv, "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config"), 1);
   assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
   assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
 });
-check("reviewer workspace and git binds are read-only", () => {
-  const argv = profileArgv("reviewer");
-  eq(countTriple(argv, "--ro-bind", "/ws", "/workspace"), 1);
-  eq(countTriple(argv, "--bind", "/ws", "/workspace"), 0);
-  eq(countTriple(argv, "--ro-bind", "/gd", "/gd"), 1);
+check("base underlay binds appear exactly once per jailed profile", () => {
+  for (const name of ["bot", "worker"]) {
+    const argv = profileArgv(name);
+    eq(countTriple(argv, "--bind", "/rt", "/run/jail-tools"), 1);
+    eq(countTriple(argv, "--ro-bind", "/nix/store", "/nix/store"), 1);
+    eq(countTriple(argv, "--ro-bind", "/ext/daemon.ts", "/jail-tools/daemon.ts"), 1);
+  }
+});
+check("network composite carries namespace, resolv, and CA together, or none", () => {
+  const on = profileArgv("worker");
+  eq(countTriple(on, "--share-net", "", ""), 0);
+  assert.ok(on.includes("--share-net"));
+  eq(countTriple(on, "--ro-bind", "/resolv.conf", "/etc/resolv.conf"), 1);
+  eq(countTriple(on, "--ro-bind", "/ca-certificates.crt", "/etc/ssl/certs/ca-certificates.crt"), 1);
+  const off = [...resolvedProfile("worker", facts, PROFILES.worker.defaultLabels.filter((l) => l !== "network")).argv];
+  assert.ok(!off.includes("--share-net"));
+  assert.ok(!off.includes("/resolv.conf"));
+  assert.ok(!off.includes("/ca-certificates.crt"));
+});
+check("removing one grant removes exactly its subtree binds", () => {
+  const full = resolvedProfile("worker");
+  const withoutSkills = resolvedProfile(
+    "worker",
+    facts,
+    PROFILES.worker.defaultLabels.filter((l) => l !== "skills-ro"),
+  );
+  const removedGuests = full.binds.map((b) => b.guest).filter((g) => !withoutSkills.binds.some((b) => b.guest === g));
+  eq([...new Set(removedGuests)], ["/skills"]);
+});
+check("protected git binds mount read-only after the read-write git binds", () => {
+  const protectedFacts = {
+    ...facts,
+    protectedGitBinds: [
+      { host: "/common/config", guest: "/common/config" },
+      { host: "/common/hooks", guest: "/common/hooks" },
+    ],
+  };
+  const argv = [...resolvedProfile("worker", protectedFacts).argv];
+  const rwAt = argv.indexOf("/common");
+  const roAt = argv.indexOf("/common/config");
+  assert.ok(rwAt >= 0 && roAt > rwAt, `rw at ${rwAt}, ro at ${roAt}`);
+  eq(argv[roAt - 1], "--ro-bind");
+  eq(countTriple(argv, "--ro-bind", "/common/hooks", "/common/hooks"), 1);
+});
+check("with the git grant off only the workspace .git mountpoint pair binds read-write", () => {
+  const scopedFacts = {
+    ...facts,
+    linkedGitBinds: [
+      { host: "/ws/.git", guest: "/workspace/.git" },
+      { host: "/gd", guest: "/gd" },
+      { host: "/common", guest: "/common" },
+    ],
+  };
+  const labels = PROFILES.worker.defaultLabels.filter((l) => l !== "git-rw");
+  const argv = [...resolvedProfile("worker", scopedFacts, labels).argv];
+  eq(countTriple(argv, "--bind", "/ws/.git", "/workspace/.git"), 1);
   eq(countTriple(argv, "--bind", "/gd", "/gd"), 0);
+  eq(countTriple(argv, "--bind", "/common", "/common"), 0);
 });
-check("probe has exactly one nix store bind, and no skills or network", () => {
-  const argv = profileArgv("probe");
-  eq(countTriple(argv, "--ro-bind", "/nix/store", "/nix/store"), 1);
-  assert.ok(!argv.includes("/skills"));
-  assert.ok(!argv.includes("--share-net"));
-});
-
-// Whole-store bind and guard roots.
 check("the whole-store bind appears exactly once in worker argv and binds", () => {
-  const resolved = resolveUnits(profileForIdentity("worker"), facts);
+  const resolved = resolvedProfile("worker");
   eq(countTriple([...resolved.argv], "--ro-bind", "/nix/store", "/nix/store"), 1);
   eq(resolved.binds.filter((b) => b.guest === "/nix/store").length, 1);
 });
 check("guard roots come from the side record plus /tmp, /dev, /proc", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
-  const roots = daemonGuardRoots(resolved);
+  const roots = daemonGuardRoots(resolvedProfile("worker"));
   for (const expected of ["/tmp", "/dev", "/proc", "/workspace", "/skills", "/etc/passwd", "/run/jail-tools"]) {
     assert.ok(roots.includes(expected), `missing ${expected}`);
   }
   assert.ok(!roots.includes("/etc"));
   assert.ok(!roots.includes("/home/duskyelf"));
 });
-check("reviewer guard roots exclude resolv.conf, the shared socket, and the agent socket", () => {
-  const state = reset();
-  profilePermission("reviewer", facts)(state);
-  const roots = new Set(["/tmp", "/dev", "/proc", ...state.binds.map((b) => b.guest)]);
-  assert.ok(!roots.has("/etc/resolv.conf"));
-  assert.ok(!roots.has("/run/user/1000/gcr/ssh"));
-  assert.ok(!roots.has("/run/jail-tools/agent.sock"));
-  assert.ok(roots.has("/nix/store"));
-});
-
-// Identity wiring and preserved validation.
-check("profileForIdentity maps passthrough to superbot-passthrough alone", () =>
-  eq(profileForIdentity("passthrough"), ["superbot-passthrough"]));
-check("profileForIdentity maps the bot kind to the passthrough selection", () =>
-  eq(profileForIdentity("bot"), ["superbot-passthrough"]));
-check("profileForIdentity maps worker to the default selection", () =>
-  eq(profileForIdentity("worker"), defaultSelection()));
-check("PROFILE_UNITS bot is the passthrough selection and worker is the default", () => {
-  eq([...PROFILE_UNITS.bot], ["superbot-passthrough"]);
-  eq([...PROFILE_UNITS.worker], defaultSelection());
-});
-check("PROFILE_NAMES lists all five profiles", () =>
-  eq(PROFILE_NAMES, ["superbot", "bot", "worker", "reviewer", "probe"]));
-check("validateSelection still refuses dns-resolv-try without network", () =>
-  assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
-check("validateSelection still refuses passthrough combined with jail units", () =>
-  assert.throws(() => validateSelection(["superbot-passthrough", "base"]), /cannot combine/));
-check("each fact list runs at most once per resolveUnits call", () => {
-  const counts = { boundFiles: 0, fixedBinds: 0, skillsBinds: 0, linkedGitBinds: 0 };
-  const counted = {
-    ...facts,
-    boundFiles: () => { counts.boundFiles += 1; return facts.boundFiles(); },
-    fixedBinds: () => { counts.fixedBinds += 1; return facts.fixedBinds(); },
-    skillsBinds: () => { counts.skillsBinds += 1; return facts.skillsBinds(); },
-    linkedGitBinds: () => { counts.linkedGitBinds += 1; return facts.linkedGitBinds(); },
-  };
-  resolveUnits(defaultSelection(), counted);
-  eq(counts, { boundFiles: 1, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
-});
-check("resolved binds carry their unit names", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
-  const units = new Set(resolved.binds.map((b) => b.unit));
-  for (const expected of ["base", "etc-ro", "nix-store-ro", "dns-resolv-try", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel"]) {
+check("resolved binds carry grant labels as unit tags", () => {
+  const units = new Set(resolvedProfile("worker").binds.map((b) => b.unit));
+  for (const expected of ["base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", PROFILES.worker.agentLabels.dedicated, "jail-channel", "orca-runtime"]) {
     assert.ok(units.has(expected), `missing unit ${expected}`);
   }
 });
-check("resolved extraBwrapArgs still holds the non-bind unit tokens", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
+check("resolved extraBwrapArgs still holds the non-bind tokens", () => {
+  const resolved = resolvedProfile("worker");
   assert.ok(resolved.extraBwrapArgs.includes("--share-net"));
   assert.ok(resolved.extraBwrapArgs.includes("--unshare-all"));
   assert.ok(!resolved.extraBwrapArgs.includes("/nix/store"));
 });
+check("a symlinked git entry refuses profile builds that include the workspace grant", () => {
+  assert.throws(
+    () => resolvedProfile("worker", { ...facts, gitSymlinkEntry: "/ws/.git" }),
+    /symlinked .git entry/,
+  );
+});
 
-// Reviewer and probe resolution: cached facts and unit labels.
-function countingFacts() {
-  const counts = { boundFiles: 0, fixedBinds: 0, skillsBinds: 0, linkedGitBinds: 0 };
-  const counted = {
-    ...facts,
-    boundFiles: () => { counts.boundFiles += 1; return facts.boundFiles(); },
-    fixedBinds: () => { counts.fixedBinds += 1; return facts.fixedBinds(); },
-    skillsBinds: () => { counts.skillsBinds += 1; return facts.skillsBinds(); },
-    linkedGitBinds: () => { counts.linkedGitBinds += 1; return facts.linkedGitBinds(); },
-  };
-  return { counts, counted };
-}
-check("resolving reviewer runs each used fact list exactly once", () => {
-  const { counts, counted } = countingFacts();
-  const state = reset();
-  profilePermission("reviewer", counted)(state);
-  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
+// Profile data and classification in config.ts.
+check("only three profiles exist and bot takes no agent by default", () => {
+  eq(Object.keys(PROFILES), ["superbot", "bot", "worker"]);
+  eq([...PROFILES.bot.defaultLabels], [
+    "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw",
+    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime",
+  ]);
+  eq(agentChoiceForLabels(PROFILES.bot, PROFILES.bot.defaultLabels), "off");
 });
-check("resolving probe runs each used fact list exactly once", () => {
-  const { counts, counted } = countingFacts();
-  const state = reset();
-  profilePermission("probe", counted)(state);
-  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 0, linkedGitBinds: 0 });
+check("worker defaults keep dedicated and leave shared opt-in", () => {
+  eq(agentChoiceForLabels(PROFILES.worker, PROFILES.worker.defaultLabels), "dedicated");
+  eq(
+    agentChoiceForLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]),
+    "dedicated+shared",
+  );
+  assert.ok(!PROFILES.worker.defaultLabels.includes(PROFILES.worker.agentLabels.shared));
 });
-check("every reviewer bind carries a non-blank unit", () => {
-  const state = reset();
-  profilePermission("reviewer", facts)(state);
-  assert.ok(state.binds.length > 0);
-  for (const bind of state.binds) assert.ok(bind.unit.length > 0, JSON.stringify(bind));
-  eq([...new Set(state.binds.map((b) => b.unit))].sort(), [
-    "base", "etc-ro", "git-ro", "jail-channel", "nix-store-ro", "skills-ro", "workspace-ro",
+check("no grant label names dns separately from network", () => {
+  for (const profile of Object.values(PROFILES)) {
+    assert.ok(!profile.grants.some((grant) => grant.label === "dns-resolv-try"));
+  }
+  assert.throws(() => normalizeLabels(PROFILES.worker, ["bogus-grant"]), /confinement error in jail "jail-tools": unknown jail grant bogus-grant/);
+});
+check("classification maps homes and env presence to profiles", () => {
+  const home = "/home/x/.orca/bots/superbot";
+  const classify = (resolvedCwd, tokenEnvVar, botIdEnvVar) =>
+    classifySession({ resolvedCwd, superbotHome: home, tokenEnvVar, botIdEnvVar }).profileKey;
+  eq(classify(home, "TOK", null), "superbot");
+  eq(classify(home, "TOK", "BID"), "bot");
+  eq(classify(home, null, "BID"), "bot");
+  eq(classify("/home/x/.orca/bots/other", null, "BID"), "bot");
+  eq(classify("/home/x/.orca/bots/other", "TOK", null), "bot");
+  eq(classify("/home/x/work/ws", null, "BID"), "worker");
+  eq(classify("/home/x/.orca/bots/other/sub", null, "BID"), "worker");
+  eq(classify(home, null, null), "worker");
+});
+check("report eligibility rides on profile data, worker only", () => {
+  eq(PROFILES.superbot.reportEligible, false);
+  eq(PROFILES.bot.reportEligible, false);
+  eq(PROFILES.worker.reportEligible, true);
+  const classified = classifySession({
+    resolvedCwd: "/home/x/.orca/bots/superbot",
+    superbotHome: "/home/x/.orca/bots/superbot",
+    tokenEnvVar: "TOK",
+    botIdEnvVar: null,
+  });
+  eq(classified.reportEligible, false);
+  eq(classified.passthrough, true);
+});
+check("an unknown profile name fails closed naming the valid profiles", () => {
+  assert.throws(() => profileByKey("bogus-profile"), /confinement error in jail "jail-tools": unknown jail profile "bogus-profile"; valid profiles are superbot, bot, worker/);
+});
+check("inherited object keys are not profile keys", () => {
+  for (const key of ["toString", "constructor", "hasOwnProperty"]) {
+    assert.throws(() => profileByKey(key), new RegExp(`confinement error in jail "jail-tools": unknown jail profile "${key}"`));
+  }
+});
+check("locked labels for jailed profiles exclude the passthrough grant", () => {
+  eq(lockedLabelsFor(PROFILES.worker), ["base", "workspace-rw", "jail-channel"]);
+  eq(lockedLabelsFor(PROFILES.bot), ["base", "workspace-rw", "jail-channel"]);
+  eq(lockedLabelsFor(PROFILES.superbot), ["base", "workspace-rw", "jail-channel", "superbot-passthrough"]);
+  const passthroughGrant = (profile) => profile.grants.find((grant) => grant.label === "superbot-passthrough");
+  eq(isLockedForProfile(PROFILES.bot, passthroughGrant(PROFILES.bot)), false);
+  eq(isLockedForProfile(PROFILES.worker, passthroughGrant(PROFILES.worker)), false);
+  eq(isLockedForProfile(PROFILES.superbot, passthroughGrant(PROFILES.superbot)), true);
+  eq(isLockedForProfile(PROFILES.bot, PROFILES.bot.grants.find((grant) => grant.label === "base")), true);
+});
+check("selection invariants fail closed with policy errors", () => {
+  assert.throws(() => validateLabels(PROFILES.worker, []), /empty jail grant selection/);
+  assert.throws(() => validateLabels(PROFILES.superbot, []), /empty jail grant selection/);
+  const noBase = PROFILES.worker.defaultLabels.filter((label) => label !== "base");
+  assert.throws(() => validateLabels(PROFILES.worker, noBase), /unit base is required/);
+  const passthroughLabel = PROFILES.superbot.defaultLabels[0];
+  assert.throws(
+    () => validateLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, passthroughLabel]),
+    /cannot combine with jail units/,
+  );
+  assert.throws(() => validateLabels(PROFILES.superbot, ["base"]), /jail grants cannot combine/);
+  eq(validateLabels(PROFILES.superbot, [passthroughLabel]), [passthroughLabel]);
+  assert.throws(
+    () => buildProfilePermission({ profile: PROFILES.worker, labels: [], facts }),
+    /confinement error in jail "jail-tools": empty jail grant selection/,
+  );
+});
+check("agent choice maps a shared-only label set to shared", () => {
+  eq(agentChoiceForLabels(PROFILES.worker, [PROFILES.worker.agentLabels.shared]), "shared");
+  eq(agentChoiceForLabels(PROFILES.worker, []), "off");
+});
+check("a label set without the workspace grant resolves with no workspace bind", () => {
+  const labels = PROFILES.bot.defaultLabels.filter((l) => l !== "workspace-rw");
+  const resolved = resolvedProfile("bot", facts, labels);
+  assert.ok(!resolved.binds.some((bind) => bind.guest === "/workspace"));
+});
+check("detectImageMime matches magic bytes and rejects other content", () => {
+  eq(detectImageMime(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00])), "image/png");
+  eq(detectImageMime(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00])), "image/jpeg");
+  eq(detectImageMime(Buffer.from("GIF89a", "ascii")), "image/gif");
+  eq(detectImageMime(Buffer.concat([Buffer.from("RIFF", "ascii"), Buffer.from([0, 0, 0, 0]), Buffer.from("WEBP", "ascii")])), "image/webp");
+  eq(detectImageMime(Buffer.from("plain text", "utf8")), null);
+  eq(detectImageMime(Buffer.from([0x89, 0x50])), null);
+});
+check("host home and username derive from os.userInfo", () => {
+  eq(hostHomeDir(), os.userInfo().homedir);
+  eq(hostUsername(), os.userInfo().username);
+  eq(GUEST_HOME, hostHomeDir());
+});
+
+// Guest PATH from the two Nix profiles.
+const profileTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-path-test-"));
+const userStore = path.join(profileTmp, "user-store");
+const systemStore = path.join(profileTmp, "system-store");
+fs.mkdirSync(path.join(userStore, "bin"), { recursive: true });
+fs.mkdirSync(path.join(systemStore, "bin"), { recursive: true });
+const userProfileLink = path.join(profileTmp, "user-profile");
+const systemProfileLink = path.join(profileTmp, "system-profile");
+fs.symlinkSync(userStore, userProfileLink);
+fs.symlinkSync(systemStore, systemProfileLink);
+const noBinStore = path.join(profileTmp, "no-bin-store");
+fs.mkdirSync(noBinStore);
+const noBinProfileLink = path.join(profileTmp, "no-bin-profile");
+fs.symlinkSync(noBinStore, noBinProfileLink);
+check("guest PATH holds both resolved profile bin dirs, user first", () =>
+  eq(resolveProfileBinDirs(userProfileLink, systemProfileLink), [
+    path.join(fs.realpathSync(userStore), "bin"),
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("guest PATH uses resolved store paths, not the profile symlink paths", () => {
+  const dirs = resolveProfileBinDirs(userProfileLink, systemProfileLink);
+  assert.ok(dirs.every((dir) => dir !== userProfileLink && dir !== systemProfileLink));
+  assert.ok(dirs.every((dir) => dir !== path.join(userProfileLink, "bin") && dir !== path.join(systemProfileLink, "bin")));
+});
+check("a missing profile is skipped in the guest PATH", () =>
+  eq(resolveProfileBinDirs(path.join(profileTmp, "missing"), systemProfileLink), [
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("a profile with no bin dir is skipped in the guest PATH", () =>
+  eq(resolveProfileBinDirs(noBinProfileLink, systemProfileLink), [
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("two profiles resolving to the same bin dir dedupe to one entry", () =>
+  eq(resolveProfileBinDirs(userProfileLink, userProfileLink), [path.join(fs.realpathSync(userStore), "bin")]));
+check("a confined profile resolving outside the store is skipped", () =>
+  eq(resolveProfileBin(userProfileLink, true), null));
+check("an env override profile outside the store stays exempt and resolves", () =>
+  eq(resolveProfileBin(userProfileLink, false), path.join(fs.realpathSync(userStore), "bin")));
+check("no profiles resolve to an empty guest PATH instead of failing", () =>
+  eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
+fs.rmSync(profileTmp, { recursive: true, force: true });
+
+// worker_report validation, gate, and CLI call shape. The fake exec
+// records calls, so rejection paths prove the CLI was never reached.
+check("worker_report gate passes only for a structworker terminal handle", () => {
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "structworker_abc123" }), true);
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "term_abc123" }), false);
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "orca_session_id:x" }), false);
+  eq(isStructuredWorkerEnv({}), false);
+});
+check("worker_report rejects a bad task id", () => {
+  for (const task_id of ["", "task-", "task_", "nope", 123, null]) {
+    assert.throws(() => validateWorkerReport({ task_id, status: "completed", report: "done" }), /task_id/);
+  }
+});
+check("worker_report rejects a bad status", () => {
+  for (const status of ["done", "pending", "", 1]) {
+    assert.throws(() => validateWorkerReport({ task_id: "task_abc123", status, report: "done" }), /status/);
+  }
+});
+check("worker_report rejects an empty report", () => {
+  for (const report of ["", "   ", 42]) {
+    assert.throws(() => validateWorkerReport({ task_id: "task_abc123", status: "completed", report }), /non-empty/);
+  }
+});
+check("worker_report rejects an over-cap report and accepts one at the cap", () => {
+  assert.throws(
+    () =>
+      validateWorkerReport({
+        task_id: "task_abc123",
+        status: "completed",
+        report: "x".repeat(WORKER_REPORT_MAX_CHARS + 1),
+      }),
+    /12000/,
+  );
+  const ok = validateWorkerReport({
+    task_id: "task_abc123",
+    status: "blocked",
+    report: "x".repeat(WORKER_REPORT_MAX_CHARS),
+  });
+  eq(ok.report.length, WORKER_REPORT_MAX_CHARS);
+});
+check("worker_report validation failures never call the CLI", async () => {
+  let calls = 0;
+  const exec = async () => { calls++; return { code: 0, stdout: "", stderr: "" }; };
+  await assert.rejects(() => runWorkerReport({ task_id: "bad", status: "completed", report: "x" }, exec, "/fake/orca"), /task_id/);
+  await assert.rejects(() => runWorkerReport({ task_id: "task_a1", status: "nope", report: "x" }, exec, "/fake/orca"), /status/);
+  await assert.rejects(() => runWorkerReport({ task_id: "task_a1", status: "failed", report: "" }, exec, "/fake/orca"), /non-empty/);
+  eq(calls, 0);
+});
+check("worker_report calls task-update with an argv array and confirms", async () => {
+  const seen = [];
+  const exec = async (bin, args) => { seen.push({ bin, args }); return { code: 0, stdout: "ok", stderr: "" }; };
+  const text = await runWorkerReport({ task_id: "task_abc123", status: "blocked", report: "waiting on input" }, exec, "/fake/orca-ide");
+  eq(text, "worker_report: task task_abc123 marked blocked");
+  eq(seen, [{ bin: "/fake/orca-ide", args: ["orchestration", "task-update", "--id", "task_abc123", "--status", "blocked", "--result=waiting on input"] }]);
+});
+check("worker_report own task id needs handle plus dispatch env var", () => {
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a", JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), "task_abc123");
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a" }), null);
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a", JAIL_TOOLS_OWN_TASK_ID: "nope" }), null);
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "term_a", JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), null);
+  eq(structuredWorkerOwnTaskId({ JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), null);
+});
+check("worker_report refuses a task id that is not its own, before the CLI", async () => {
+  let calls = 0;
+  const exec = async () => { calls++; return { code: 0, stdout: "", stderr: "" }; };
+  await assert.rejects(
+    () => runWorkerReport({ task_id: "task_other999", status: "completed", report: "done" }, exec, "/fake/orca", "task_abc123"),
+    /does not match this worker's own task/,
+  );
+  eq(calls, 0);
+});
+check("worker_report argv carries a leading-dash report in one token", () => {
+  const report = validateWorkerReport({ task_id: "task_abc123", status: "completed", report: "--minustwo words" });
+  eq(buildWorkerReportArgs(report), [
+    "orchestration", "task-update", "--id", "task_abc123", "--status", "completed", "--result=--minustwo words",
   ]);
 });
-check("every probe bind carries a non-blank unit", () => {
-  const state = reset();
-  profilePermission("probe", facts)(state);
-  assert.ok(state.binds.length > 0);
-  for (const bind of state.binds) assert.ok(bind.unit.length > 0, JSON.stringify(bind));
+check("worker-list lookup names the own task by terminal handle", async () => {
+  const fixture = JSON.stringify({
+    ok: true,
+    result: {
+      workers: [
+        { dispatchId: "ctx_other", taskId: "task_other999", state: "dispatched", terminal: "structworker_other", workspace: "ws1" },
+        { dispatchId: "ctx_abc", taskId: "task_abc123", state: "dispatched", terminal: "structworker_abc", workspace: "ws2" },
+      ],
+      scope: { run: "run_1" },
+    },
+  });
+  eq(parseWorkerListOwnTask(fixture, "structworker_abc"), "task_abc123");
+  eq(parseWorkerListOwnTask(fixture, "structworker_missing"), null);
+  eq(parseWorkerListOwnTask(JSON.stringify({ workers: [{ taskId: "task_abc123", terminal: "structworker_abc" }] }), "structworker_abc"), null);
+  eq(parseWorkerListOwnTask("not json", "structworker_abc"), null);
+  eq(parseWorkerListOwnTask("null", "structworker_abc"), null);
+  const seen = [];
+  const exec = async (bin, args) => { seen.push(args); return { code: 0, stdout: fixture, stderr: "" }; };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), { kind: "found", taskId: "task_abc123" });
+  eq(seen, [["orchestration", "worker-list", "--json", "--terminal-state", "active"]]);
+});
+check("worker-list lookup follows nextCursor to page two with the active filter", async () => {
+  const calls = [];
+  const page = (workers, nextCursor) => JSON.stringify({ ok: true, result: { workers, nextCursor } });
+  const exec = async (bin, args) => {
+    calls.push(args);
+    if (args.includes("--cursor")) {
+      return { code: 0, stdout: page([{ dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_abc" }], null), stderr: "" };
+    }
+    return { code: 0, stdout: page([{ dispatchId: "ctx_other", taskId: "task_other999", terminal: "structworker_other" }], "cur1"), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), { kind: "found", taskId: "task_abc123" });
+  eq(calls.length, 2);
+  eq(calls[0], ["orchestration", "worker-list", "--json", "--terminal-state", "active"]);
+  eq(calls[1], ["orchestration", "worker-list", "--json", "--terminal-state", "active", "--cursor", "cur1"]);
+  eq(parseWorkerListNextCursor(page([], "cur9")), "cur9");
+  eq(parseWorkerListNextCursor(page([], null)), null);
+});
+check("worker-list lookup falls through to reclaimable for a settling worker", async () => {
+  const filters = [];
+  const exec = async (bin, args) => {
+    const state = args[args.indexOf("--terminal-state") + 1];
+    filters.push(state);
+    if (state === "reclaimable") {
+      return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [{ dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_abc" }], nextCursor: null } }), stderr: "" };
+    }
+    return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [], nextCursor: null } }), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), { kind: "found", taskId: "task_abc123" });
+  eq(filters, ["active", "reclaimable"]);
+});
+check("worker-list lookup stops on any repeated cursor and reports truncation at the cap", async () => {
+  let cycleCalls = 0;
+  const cycleExec = async (bin, args) => {
+    cycleCalls++;
+    const cursor = args.includes("--cursor") ? args[args.indexOf("--cursor") + 1] : null;
+    const nextCursor = cursor === null ? "curA" : cursor === "curA" ? "curB" : "curA";
+    return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [], nextCursor } }), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, cycleExec, "/fake/orca"), { kind: "not-found" });
+  eq(cycleCalls, 6);
+  let capCalls = 0;
+  const capExec = async () => {
+    capCalls++;
+    return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [], nextCursor: "cur" + capCalls } }), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, capExec, "/fake/orca"), { kind: "truncated" });
+  eq(capCalls, 40);
+});
+check("worker_report registration needs handle plus worker kind", () => {
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, true), true);
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, false), false);
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, false), false);
+  eq(shouldRegisterWorkerReport({}, true), false);
+});
+check("worker_report surfaces CLI failure text", async () => {
+  const exec = async () => ({ code: 1, stdout: "", stderr: "runtime unavailable" });
+  await assert.rejects(() => runWorkerReport({ task_id: "task_abc123", status: "completed", report: "done" }, exec, "/fake/orca"), /runtime unavailable/);
 });
 
-// Recorded agent bind positions.
-check("resolution records the agent bind triples at their argv indices", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
-  eq(resolved.agentBindArgvIndices.length, 2);
-  for (const at of resolved.agentBindArgvIndices) {
-    eq(resolved.argv[at], "--bind");
+// Directory .git commondir provenance.
+function makeGitDirFixture(withCommondir) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jail-gitdir-test-"));
+  const gitDir = path.join(root, "repo", ".git");
+  fs.mkdirSync(path.join(gitDir, "objects"), { recursive: true });
+  fs.mkdirSync(path.join(gitDir, "refs"), { recursive: true });
+  fs.writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  fs.writeFileSync(path.join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n");
+  if (withCommondir !== null) fs.writeFileSync(path.join(gitDir, "commondir"), withCommondir);
+  return { root, repo: path.join(root, "repo"), gitDir };
+}
+check("a self-referencing commondir counts as absent and emits no extra pairs", () => {
+  const fixture = makeGitDirFixture(".\n");
+  try {
+    const resolved = resolveGitBinds(fixture.repo, fixture.root);
+    eq(resolved.linked.map((pair) => pair.guest), ["/workspace/.git"]);
+    eq(resolved.symlinkEntry, null);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
   }
+});
+check("owned cleanup removes only the exact created file, not a same-content replacement", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jail-owned-test-"));
+  try {
+    const target = path.join(root, "commondir");
+    fs.writeFileSync(target, ".\n");
+    const st = fs.lstatSync(target);
+    const record = { path: target, kind: "file", content: ".\n", dev: st.dev, ino: st.ino, ctimeMs: st.ctimeMs };
+    fs.rmSync(target);
+    fs.writeFileSync(target, ".\n");
+    removeOwnedArtifacts([record]);
+    eq(fs.existsSync(target), true);
+    const st2 = fs.lstatSync(target);
+    removeOwnedArtifacts([{ ...record, dev: st2.dev, ino: st2.ino, ctimeMs: st2.ctimeMs }]);
+    eq(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+check("a foreign commondir on a directory .git refuses resolution", () => {
+  const victim = makeGitDirFixture(null);
+  const crafted = makeGitDirFixture(victim.gitDir + "\n");
+  fs.writeFileSync(path.join(crafted.gitDir, "gitdir"), ".\n");
+  try {
+    assert.throws(() => resolveGitBinds(crafted.repo, crafted.root), /foreign common dir/);
+  } finally {
+    fs.rmSync(victim.root, { recursive: true, force: true });
+    fs.rmSync(crafted.root, { recursive: true, force: true });
+  }
+});
+
+// Agent binds follow the bind kind the host set up before resolution.
+// The kind comes from config-owned data, never from a label string.
+check("resolution binds only the dedicated agent that runs", () => {
+  const resolved = resolvedProfile("worker", facts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
+  eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
+});
+check("resolution binds only the shared agent when shared runs", () => {
+  const sharedFacts = { ...facts, agentSocket: "/run/user/1000/gcr/ssh", agentBind: "shared" };
+  const resolved = resolvedProfile("worker", sharedFacts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
+  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 1);
 });
-check("replaceBindTriples through the resolution path leaves a duplicate triple untouched", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
-  const withDuplicate = [
-    ...resolved.argv,
-    "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
-  ];
-  const replaced = replaceBindTriples(withDuplicate, resolved.agentBindArgvIndices, {
-    host: "/new/agent.sock",
-    guest: "/run/jail-tools/agent.sock",
-  }).argv;
-  eq(countTriple(replaced, "--bind", "/new/agent.sock", "/run/jail-tools/agent.sock"), 1);
-  eq(countTriple(replaced, "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
-  // The appended duplicate survives. Only the recorded range was removed.
-  eq(countTriple(replaced, "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
-  eq(replaced.slice(-3), ["--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"]);
+check("resolution binds no agent when none runs", () => {
+  const offFacts = { ...facts, agentSocket: "", agentBind: null };
+  const resolved = resolvedProfile("worker", offFacts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
+  assert.ok(
+    !resolved.binds.some(
+      (bind) => bind.unit === PROFILES.worker.agentLabels.dedicated || bind.unit === PROFILES.worker.agentLabels.shared,
+    ),
+  );
 });
-check("replaceBindTriples with no recorded indices appends the replacement", () =>
-  eq(replaceBindTriples(["--dir", "/x"], [], { host: "/h", guest: "/g" }).argv, [
-    "--dir", "/x", "--bind", "/h", "/g",
-  ]));
-check("replaceBindTriples emits missing guest parent --dir tokens before the replacement bind", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
-  const { argv, bindIndex } = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, {
-    host: "/run/user/1000/gcr/ssh",
-    guest: "/run/user/1000/gcr/ssh",
-  });
-  eq(argv[bindIndex], "--bind");
-  eq(argv[bindIndex + 1], "/run/user/1000/gcr/ssh");
-  eq(argv[bindIndex + 2], "/run/user/1000/gcr/ssh");
-  eq(countTriple(argv, "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
-  for (const parent of ["/run", "/run/user", "/run/user/1000", "/run/user/1000/gcr"]) {
-    let found = false;
-    for (let i = 0; i + 1 < bindIndex; i++) {
-      if (argv[i] === "--dir" && argv[i + 1] === parent) found = true;
-    }
-    assert.ok(found, `no --dir token for ${parent} before the replacement bind`);
-  }
-});
-check("replaceBindTriples with a null replacement only removes and reports bindIndex -1", () => {
-  const result = replaceBindTriples(["--bind", "/h", "/g", "--dir", "/x"], [0], null);
-  eq(result.argv, ["--dir", "/x"]);
-  eq(result.bindIndex, -1);
+check("renaming the agent grant labels in profile data keeps the agent bind", () => {
+  const renamed = {
+    ...PROFILES.worker,
+    agentLabels: { dedicated: "renamed-dedicated", shared: "renamed-shared" },
+    grants: PROFILES.worker.grants.map((grant) => {
+      if (grant.label === PROFILES.worker.agentLabels.dedicated) return { ...grant, label: "renamed-dedicated" };
+      if (grant.label === PROFILES.worker.agentLabels.shared) return { ...grant, label: "renamed-shared" };
+      return grant;
+    }),
+    defaultLabels: PROFILES.worker.defaultLabels.map((label) =>
+      label === PROFILES.worker.agentLabels.dedicated ? "renamed-dedicated" : label,
+    ),
+  };
+  const resolved = resolvePermission(buildProfilePermission({ profile: renamed, labels: renamed.defaultLabels, facts }), facts, {});
+  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
+  assert.ok(resolved.binds.some((bind) => bind.unit === "renamed-dedicated" && bind.guest === "/run/jail-tools/agent.sock"));
 });
 
+check("orca runtime grant is a worker and bot default and binds file and socket at their host paths", () => {
+  assert.ok(PROFILES.worker.defaultLabels.includes("orca-runtime"));
+  assert.ok(PROFILES.bot.defaultLabels.includes("orca-runtime"));
+  const resolved = resolvedProfile("worker");
+  const binds = resolved.binds.filter((bind) => bind.unit === "orca-runtime");
+  eq(binds.length, 2);
+  assert.ok(binds.some((bind) => bind.host === facts.orcaRuntimeFile && bind.guest === facts.orcaRuntimeFile && bind.mode === "ro"));
+  assert.ok(binds.some((bind) => bind.host === facts.orcaSocket && bind.guest === facts.orcaSocket && bind.mode === "rw"));
+  eq(countTriple([...resolved.argv], "--ro-bind", facts.orcaRuntimeFile, facts.orcaRuntimeFile), 1);
+  eq(countTriple([...resolved.argv], "--bind", facts.orcaSocket, facts.orcaSocket), 1);
+});
+check("orca runtime grant emits nothing when host facts are empty", () => {
+  const emptyFacts = { ...facts, orcaRuntimeFile: "", orcaSocket: "" };
+  const resolved = resolvePermission(buildProfilePermission({ profile: PROFILES.worker, labels: PROFILES.worker.defaultLabels, facts: emptyFacts }), emptyFacts, {});
+  assert.ok(!resolved.binds.some((bind) => bind.unit === "orca-runtime"));
+});
+check("host reads the orca runtime fact from metadata transports", async () => {
+  const { readOrcaRuntimeFact } = await import("../host.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca-meta-"));
+  const sockPath = path.join(dir, "fake.sock");
+  const server = net.createServer(() => {});
+  await new Promise((resolve) => server.listen(sockPath, resolve));
+  try {
+    const meta = path.join(dir, "orca-runtime.json");
+    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "\\.\\pipe\\x" }, { kind: "unix", endpoint: sockPath }], authToken: "t" }));
+    const prev = process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE;
+    process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
+    try {
+      eq(readOrcaRuntimeFact(), { runtimeFile: meta, socket: sockPath });
+      fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "unix", endpoint: path.join(dir, "stale.sock") }] }));
+      eq(readOrcaRuntimeFact(), { runtimeFile: "", socket: "" });
+      fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "x" }] }));
+      eq(readOrcaRuntimeFact(), { runtimeFile: "", socket: "" });
+    } finally {
+      if (prev === undefined) delete process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE; else process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = prev;
+    }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("orca socket parent dirs are the two parents above the socket, never root or tmp", () => {
+  eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
+  eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);
+  eq(orcaSocketParentDirs(""), []);
+});
+
+await Promise.all(pendingChecks);
 console.log(`pure pass=${pass} fail=${fail} assertions=${pass + fail}`);
 process.exit(fail === 0 ? 0 : 1);

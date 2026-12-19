@@ -1,108 +1,456 @@
 /**
- * Per-identity jail profiles for jail-tools.
+ * Profiles for jail-tools: the only module that knows profile names,
+ * identity classification, and session-edit grants.
  *
- * A profile is a composed list of permissions from permissions.ts.
- * profileForIdentity maps each identity kind host.ts derives to its unit
- * selection. Passthrough and bot kinds get the passthrough selection.
- * Worker gets the default selection. Reviewer and probe are permission
- * compositions, not unit selections, because they bind the workspace
- * read-only and validateSelection requires the workspace-rw unit. No
- * identity classification selects them. Tests prove them by resolving
- * their argv.
+ * permissions.ts is the generic engine. This file composes profiles
+ * from its combinators, classifies a session into a profile from plain
+ * inputs host.ts passes in, and defines the labeled grants /jail and
+ * /jail-edit consume. Labels are display and session state only.
+ * Nothing in permissions.ts resolves by label.
  */
+import path from "node:path";
 import {
-  NO_JAIL_UNIT,
+  GUEST_WORKSPACE,
   asUnit,
   base,
-  bashExec,
-  cachedFacts,
   compose,
-  defaultSelection,
   etcRo,
-  gitRo,
+  gitConfigRo,
+  hostHomeDir,
   jailChannel,
+  network,
   nixStoreRo,
-  selectionPermission,
+  orcaRuntime,
+  roBind,
+  rwBind,
   skillsRo,
-  superbotPassthrough,
-  workspaceRo,
-  type IdentityKind,
+  policyError,
+  sshAgentDedicated,
+  sshAgentShared,
+  sshFilesRo,
+  workspaceRw,
+  type AgentBindKind,
+  type AgentChoice,
   type Permission,
   type ResolveFacts,
 } from "./permissions.ts";
 
-export type ProfileName = "superbot" | "bot" | "worker" | "reviewer" | "probe";
+export type ProfileKey = "superbot" | "bot" | "worker";
 
-export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker", "reviewer", "probe"];
+export interface GrantDef {
+  label: string;
+  description: string;
+  locked: boolean;
+  rwBinds: boolean;
+  kind?: "network";
+  validateGit?: boolean;
+  lockedWhy?: string;
+  /** The grant a jailed selection must include to start a jail. */
+  required?: boolean;
+  /** The grant that runs with no jail at all. It appears in every
+   * profile grant list so /jail can show it, but a jailed selection
+   * must never include it next to jail grants. */
+  noJail?: boolean;
+  build(facts: ResolveFacts): Permission;
+}
 
-/** Unit selections for the three wired identities. host.ts classifies both
- * the passthrough kind and the bot kind as no-jail identities, so superbot
- * and bot are the passthrough selection alone. worker is the built-in
- * default selection, every unit except superbot-passthrough. */
-export const PROFILE_UNITS: Record<Exclude<ProfileName, "reviewer" | "probe">, readonly string[]> = Object.freeze({
-  superbot: Object.freeze([NO_JAIL_UNIT]),
-  bot: Object.freeze([NO_JAIL_UNIT]),
-  worker: Object.freeze(defaultSelection()),
-});
+/** One named session profile. Passthrough is data here, not a unit name
+ * anywhere else. basePieces underlay every jailed profile as grants. */
+export interface ProfileDef {
+  key: ProfileKey;
+  label: string;
+  passthrough: boolean;
+  reportEligible: boolean;
+  identitySourceLabel: string;
+  grants: GrantDef[];
+  defaultLabels: readonly string[];
+  agentLabels: { dedicated: string; shared: string } | null;
+}
 
-/** The unit selection for one derived identity. The passthrough and bot
- * kinds run with no jail. The worker kind runs jailed. */
-export function profileForIdentity(identity: IdentityKind): string[] {
-  switch (identity) {
-    case "passthrough":
-      return [...PROFILE_UNITS.superbot];
-    case "bot":
-      return [...PROFILE_UNITS.bot];
-    case "worker":
-      return [...PROFILE_UNITS.worker];
-    default: {
-      const exhaustive: never = identity;
-      throw new Error(`jail-tools: unknown identity kind ${String(exhaustive)}`);
-    }
+const AGENT_LABELS = { dedicated: "ssh-agent-dedicated", shared: "ssh-agent-shared" } as const;
+
+const BASE_GRANTS: GrantDef[] = [
+  {
+    label: "base",
+    required: true,
+    description: "tmpfs /tmp, /dev, /proc, guest home dirs, and the runtime bind",
+    locked: true,
+    rwBinds: true,
+    build: (facts) => base(facts),
+  },
+  {
+    label: "etc-ro",
+    description: "read-only /etc/passwd, group, nsswitch.conf, and hosts",
+    locked: false,
+    rwBinds: false,
+    build: (facts) => etcRo(facts),
+  },
+  {
+    label: "nix-store-ro",
+    description: "read-only host nix store",
+    locked: false,
+    rwBinds: false,
+    build: (facts) => nixStoreRo(facts),
+  },
+];
+
+const NETWORK_GRANT: GrantDef = {
+  label: "network",
+  kind: "network",
+  description: "shared host network namespace, bind host resolv.conf, and CA bundle",
+  locked: false,
+  rwBinds: false,
+  build: (facts) => network(facts),
+};
+
+const WORKSPACE_GRANT: GrantDef = {
+  label: "workspace-rw",
+  lockedWhy: "workspace-rw cannot turn off in a jailed session",
+  description: "read-write bind of the workspace at /workspace, with git metadata protected read-only on top",
+  locked: true,
+  rwBinds: true,
+  build: (facts) => workspaceRw(facts),
+};
+
+const GIT_GRANT: GrantDef = {
+  label: "git-rw",
+  description: "read-write binds for git dirs outside the workspace entry",
+  locked: false,
+  rwBinds: true,
+  validateGit: true,
+  build: (facts) =>
+    compose(
+      ...facts.linkedGitBinds
+        .filter((bind) => bind.guest !== "/workspace/.git")
+        .map((bind) => rwBind(bind.host, bind.guest)),
+    ),
+};
+
+const SKILLS_GRANT: GrantDef = {
+  label: "skills-ro",
+  description: "read-only bind of the agent skills directory",
+  locked: false,
+  rwBinds: false,
+  build: (facts) => skillsRo(facts),
+};
+
+const SSH_FILES_GRANT: GrantDef = {
+  label: "ssh-files-ro",
+  description: "read-only ssh config, known_hosts, and public keys",
+  locked: false,
+  rwBinds: false,
+  build: (facts) => sshFilesRo(facts),
+};
+
+const GIT_CONFIG_GRANT: GrantDef = {
+  label: "git-config-ro",
+  description: "read-only host git config",
+  locked: false,
+  rwBinds: false,
+  build: (facts) => gitConfigRo(facts),
+};
+
+const AGENT_DEDICATED_GRANT: GrantDef = {
+  label: AGENT_LABELS.dedicated,
+  description:
+    "per-session ssh-agent holding only the configured keys; falls back to the shared agent only when ssh-agent-shared is also selected",
+  locked: false,
+  rwBinds: true,
+  build: (facts) => sshAgentDedicated(facts),
+};
+
+const AGENT_SHARED_GRANT: GrantDef = {
+  label: AGENT_LABELS.shared,
+  description:
+    "bind the shared host ssh-agent socket explicitly; also the fallback when both agent grants are selected and the dedicated agent cannot load its keys",
+  locked: false,
+  rwBinds: true,
+  build: (facts) => sshAgentShared(facts),
+};
+
+const JAIL_CHANNEL_GRANT: GrantDef = {
+  label: "jail-channel",
+  description: "daemon files and the runtime socket channel",
+  locked: true,
+  rwBinds: false,
+  build: (facts) => jailChannel(facts),
+};
+
+const ORCA_RUNTIME_GRANT: GrantDef = {
+  label: "orca-runtime",
+  description:
+    "exposes the Orca runtime metadata file read-only and its unix socket at their host paths to the guest CLI",
+  locked: false,
+  rwBinds: true,
+  build: (facts) => orcaRuntime(facts),
+};
+
+const PASSTHROUGH_GRANT: GrantDef = {
+  label: "superbot-passthrough",
+  noJail: true,
+  description: "no jail for the Superbot home session; tools run on the host",
+  locked: true,
+  rwBinds: false,
+  build: () => compose(),
+};
+
+/** Every jailed grant in composition and display order. The git grant
+ * composes before the workspace grant so protected metadata binds from
+ * the workspace grant mount over the git read-write binds. */
+const JAILED_GRANTS: GrantDef[] = [
+  ...BASE_GRANTS,
+  NETWORK_GRANT,
+  GIT_GRANT,
+  WORKSPACE_GRANT,
+  SKILLS_GRANT,
+  SSH_FILES_GRANT,
+  GIT_CONFIG_GRANT,
+  AGENT_DEDICATED_GRANT,
+  AGENT_SHARED_GRANT,
+  JAIL_CHANNEL_GRANT,
+  ORCA_RUNTIME_GRANT,
+  PASSTHROUGH_GRANT,
+];
+
+
+
+const BOT_DEFAULT_LABELS: readonly string[] = [
+  "base",
+  "etc-ro",
+  "nix-store-ro",
+  "network",
+  "git-rw",
+  "workspace-rw",
+  "skills-ro",
+  "ssh-files-ro",
+  "git-config-ro",
+  "jail-channel",
+  "orca-runtime",
+];
+
+const WORKER_DEFAULT_LABELS: readonly string[] = [
+  "base",
+  "etc-ro",
+  "nix-store-ro",
+  "network",
+  "git-rw",
+  "workspace-rw",
+  "skills-ro",
+  "ssh-files-ro",
+  "git-config-ro",
+  AGENT_LABELS.dedicated,
+  "jail-channel",
+  "orca-runtime",
+];
+
+export const PROFILES: Record<ProfileKey, ProfileDef> = {
+  superbot: {
+    key: "superbot",
+    label: "superbot passthrough (no jail)",
+    passthrough: true,
+    reportEligible: false,
+    identitySourceLabel: "bot home identity (superbot-passthrough)",
+    grants: JAILED_GRANTS,
+    defaultLabels: [PASSTHROUGH_GRANT.label],
+    agentLabels: null,
+  },
+  bot: {
+    key: "bot",
+    label: "bot (jailed)",
+    passthrough: false,
+    reportEligible: false,
+    identitySourceLabel: "bot identity profile",
+    grants: JAILED_GRANTS,
+    defaultLabels: BOT_DEFAULT_LABELS,
+    agentLabels: AGENT_LABELS,
+  },
+  worker: {
+    key: "worker",
+    label: "worker (jailed)",
+    passthrough: false,
+    reportEligible: true,
+    identitySourceLabel: "worker identity profile",
+    grants: JAILED_GRANTS,
+    defaultLabels: WORKER_DEFAULT_LABELS,
+    agentLabels: AGENT_LABELS,
+  },
+};
+
+function isProfileKey(key: string): key is ProfileKey {
+  return Object.hasOwn(PROFILES, key);
+}
+
+export function profileByKey(key: string): ProfileDef {
+  if (!isProfileKey(key)) {
+    throw policyError(
+      `unknown jail profile "${key}"; valid profiles are ${Object.keys(PROFILES).join(", ")}`,
+    );
   }
+  return PROFILES[key];
 }
 
-/** The read-only base both test-only profiles share. The nix store bind is
- * in it because the node daemon binary lives there and a jail without it
- * cannot start. */
-function readOnlyBase(facts: ResolveFacts): Permission {
-  return compose(
-    asUnit("base", base(facts)),
-    asUnit("etc-ro", etcRo(facts)),
-    asUnit("nix-store-ro", nixStoreRo(facts)),
-    asUnit("workspace-ro", workspaceRo(facts)),
-  );
+/** Whether a grant counts as locked in a profile session. The
+ * passthrough profile counts its locked passthrough grant. Jailed
+ * profiles exclude the no-jail grant, so only their jail grants lock
+ * here. Display code and locked lists use this one check. */
+export function isLockedForProfile(profile: ProfileDef, grant: GrantDef): boolean {
+  if (profile.passthrough) return grant.locked;
+  return grant.locked && !grant.noJail;
 }
 
-/** The composed permission for one profile. Facts come from host.ts through
- * ResolveFacts, as for a unit selection. Reviewer and probe build from the
- * cached facts wrapper, so each fact list runs at most once per resolution,
- * and every part carries a unit label for the bind side record. */
-export function profilePermission(name: ProfileName, facts: ResolveFacts): Permission {
-  switch (name) {
-    case "superbot":
-      return superbotPassthrough;
-    case "bot":
-      return selectionPermission(facts, PROFILE_UNITS.bot);
-    case "worker":
-      return selectionPermission(facts, PROFILE_UNITS.worker);
-    case "reviewer": {
-      const cached = cachedFacts(facts);
-      return compose(
-        readOnlyBase(cached),
-        asUnit("git-ro", gitRo(cached)),
-        asUnit("skills-ro", skillsRo(cached)),
-        asUnit("jail-channel", jailChannel(cached)),
-        bashExec,
+export function lockedLabelsFor(profile: ProfileDef): string[] {
+  return profile.grants.filter((grant) => isLockedForProfile(profile, grant)).map((grant) => grant.label);
+}
+
+/** The agent bind kind for a running agent mode, from config-owned
+ * grant data. Label strings never take part in this decision. */
+export function agentBindKindForMode(mode: string): AgentBindKind | null {
+  if (mode === "dedicated") return "dedicated";
+  if (mode === "shared" || mode === "shared-fallback") return "shared";
+  return null;
+}
+
+/** The agent choice a label set requests, from the profile agent grants. */
+export function agentChoiceForLabels(profile: ProfileDef, labels: readonly string[]): AgentChoice {
+  if (!profile.agentLabels) return "off";
+  const dedicated = labels.includes(profile.agentLabels.dedicated);
+  const shared = labels.includes(profile.agentLabels.shared);
+  if (dedicated && shared) return "dedicated+shared";
+  if (dedicated) return "dedicated";
+  if (shared) return "shared";
+  return "off";
+}
+
+/** Compose one profile permission from a grant label set, in grant
+ * order, each grant tagged with its label for the bind side record.
+ * The label set must pass validateLabels first. */
+export function buildProfilePermission({
+  profile,
+  labels,
+  facts,
+}: {
+  profile: ProfileDef;
+  labels: readonly string[];
+  facts: ResolveFacts;
+}): Permission {
+  const normalized = validateLabels(profile, labels);
+  if (profile.passthrough) return compose();
+  const chosen = new Set(normalized);
+  const parts: Permission[] = [];
+  for (const grant of profile.grants) {
+    if (!chosen.has(grant.label)) continue;
+    parts.push(asUnit(grant.label, grant.build(facts)));
+  }
+  return compose(...parts);
+}
+
+/** Validate a grant label set for one profile and return it in grant
+ * order. Every failure is a policy error. Unknown labels fail closed
+ * naming the valid grants. An empty set, a jailed set without the
+ * required grant, the no-jail grant next to jail grants, and known
+ * jail grants on the passthrough profile all fail closed too. */
+export function validateLabels(profile: ProfileDef, labels: readonly string[]): string[] {
+  const known = new Set(profile.grants.map((grant) => grant.label));
+  const unknown = labels.filter((label) => !known.has(label));
+  if (unknown.length > 0) {
+    throw policyError(
+      `unknown jail grant${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} for profile ${profile.key}; valid grants are ${profile.grants.map((g) => g.label).join(", ")}`,
+    );
+  }
+  if (labels.length === 0) {
+    throw policyError(`empty jail grant selection for profile ${profile.key}; select at least one grant`);
+  }
+  const chosen = new Set(labels);
+  const noJailGrant = profile.grants.find((grant) => grant.noJail);
+  if (profile.passthrough) {
+    if (!noJailGrant || chosen.size !== 1 || !chosen.has(noJailGrant.label)) {
+      throw policyError(
+        `profile ${profile.key} accepts only the no-jail grant${noJailGrant ? ` ${noJailGrant.label}` : ""}; jail grants cannot combine with it`,
       );
     }
-    case "probe": {
-      const cached = cachedFacts(facts);
-      return compose(readOnlyBase(cached), asUnit("jail-channel", jailChannel(cached)), bashExec);
-    }
-    default: {
-      const exhaustive: never = name;
-      throw new Error(`jail-tools: unknown profile ${String(exhaustive)}`);
+    return [noJailGrant.label];
+  }
+  if (noJailGrant && chosen.has(noJailGrant.label)) {
+    throw policyError(
+      `unit ${noJailGrant.label} runs with no jail at all and cannot combine with jail units; use it on its own`,
+    );
+  }
+  const requiredGrant = profile.grants.find((grant) => grant.required);
+  if (requiredGrant && !chosen.has(requiredGrant.label)) {
+    throw policyError(`unit ${requiredGrant.label} is required; it holds the tmpfs mounts and the runtime bind`);
+  }
+  return profile.grants.filter((grant) => chosen.has(grant.label)).map((grant) => grant.label);
+}
+
+export function normalizeLabels(profile: ProfileDef, labels: readonly string[]): string[] {
+  return validateLabels(profile, labels);
+}
+
+/** The default passthrough home on this host, derived from the host
+ * home. host.ts may override it with an env var for tests. */
+export const DEFAULT_PASSTHROUGH_HOME = path.join(hostHomeDir(), ".orca", "bots", "superbot");
+export const PROFILE_ENV_VAR = "JAIL_TOOLS_PROFILE";
+
+let envProfileCache: { read: boolean; name: string | null } = { read: false, name: null };
+
+/** Read JAIL_TOOLS_PROFILE once per process and delete it from the
+ * process env so no child inherits the selection text. Pi creates fresh
+ * extension instances in the same process for /new, /resume, /fork, and
+ * reload, and a later instance must reuse the launch profile instead of
+ * rereading a deleted env var. Returns null when unset at first read. */
+export function consumeEnvProfile(): string | null {
+  if (!envProfileCache.read) {
+    envProfileCache.read = true;
+    if (PROFILE_ENV_VAR in process.env) {
+      const raw = (process.env[PROFILE_ENV_VAR] ?? "").trim();
+      delete process.env[PROFILE_ENV_VAR];
+      envProfileCache.name = raw ? raw : null;
     }
   }
+  return envProfileCache.name;
+}
+
+export interface ClassificationInput {
+  resolvedCwd: string;
+  superbotHome: string;
+  tokenEnvVar: string | null;
+  botIdEnvVar: string | null;
+}
+
+export interface Classification {
+  profileKey: ProfileKey;
+  label: string;
+  passthrough: boolean;
+  reportEligible: boolean;
+  cwdMatch: boolean;
+  resolvedCwd: string;
+  identityEnvVar: string | null;
+}
+
+/** The session identity decision. Passthrough is the exact Superbot home
+ * with a token present and no bot id. Bot is any other bot home exactly
+ * one level under the bots root, which is the parent of the Superbot
+ * home, with a bot id or a token present, and also the Superbot home
+ * with a bot id present even when a token is present too. Worker is
+ * everything else. Inputs are plain canonical paths and env presence
+ * names only. Env values never enter this function. */
+export function classifySession(input: ClassificationInput): Classification {
+  const botsRoot = path.dirname(input.superbotHome);
+  const isSuperbotHome = input.resolvedCwd === input.superbotHome;
+  const isOtherBotHome = !isSuperbotHome && path.dirname(input.resolvedCwd) === botsRoot;
+  let key: ProfileKey = "worker";
+  if (isSuperbotHome && input.tokenEnvVar && !input.botIdEnvVar) key = "superbot";
+  else if (isSuperbotHome && input.botIdEnvVar) key = "bot";
+  else if (isOtherBotHome && (input.botIdEnvVar || input.tokenEnvVar)) key = "bot";
+  const profile = PROFILES[key];
+  const cwdMatch = isSuperbotHome || isOtherBotHome;
+  return {
+    profileKey: key,
+    label: profile.label,
+    passthrough: profile.passthrough,
+    reportEligible: profile.reportEligible,
+    cwdMatch,
+    resolvedCwd: input.resolvedCwd,
+    identityEnvVar: cwdMatch ? (input.tokenEnvVar ?? input.botIdEnvVar) : null,
+  };
 }

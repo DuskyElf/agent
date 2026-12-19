@@ -4,6 +4,7 @@
  * way Pi would. Each mode covers one scenario; test.sh asserts the output.
  */
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 const RUN_DIR = process.env.JT_RUN_DIR;
@@ -25,6 +26,10 @@ const BOT_ID_VALUE = process.env.JT_BOT_ID_VALUE || "";
 if (BOT_ID_VALUE) process.env[BOT_ID_ENV] = BOT_ID_VALUE;
 const ORCA_BOT_TOKEN_VALUE = process.env.JT_ORCA_BOT_TOKEN_VALUE || "";
 if (ORCA_BOT_TOKEN_VALUE) process.env.ORCA_BOT_TOOLS_TOKEN = ORCA_BOT_TOKEN_VALUE;
+const TERMINAL_HANDLE_VALUE = process.env.JT_TERMINAL_HANDLE || "";
+if (TERMINAL_HANDLE_VALUE) process.env.ORCA_TERMINAL_HANDLE = TERMINAL_HANDLE_VALUE;
+const OWN_TASK_VALUE = process.env.JT_OWN_TASK_ID || "";
+if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
 
 const tools = new Map();
 const commands = new Map();
@@ -56,6 +61,17 @@ const pi = {
   ui,
 };
 let branchOverride = null;
+const jtConfig = await import(path.join(RUN_DIR, "config.ts"));
+const WORKER_BOTH_AGENT_LABELS = [
+  ...jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "jail-channel"),
+  jtConfig.PROFILES.worker.agentLabels.shared,
+  "jail-channel",
+];
+function presetBranch(labels, profileKey = "worker") {
+  // Branch override, not an appended entry, so entry counts in the
+  // failrestart and widen modes still measure only real edits.
+  branchOverride = [{ type: "custom", customType: "jail-perms-state", data: { selection: labels, profileKey } }];
+}
 const ctx = {
   cwd: process.env.JT_CTX_CWD || process.cwd(),
   ui,
@@ -166,6 +182,20 @@ if (MODE === "worktree") {
   console.log(`worktree commit: ${text(commit).trim().replace(/\n/g, ",")}`);
   const log = await call("bash", { command: "git -C /workspace log -1 --pretty=%s" });
   console.log(`worktree log: ${text(log).trim()}`);
+  const configWrite = await call("bash", { command: `echo PROTECTED_MARKER >> ${JSON.stringify(path.join(commonDir, "config"))}` });
+  console.log(`worktree config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
+  const hookWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(commonDir, "hooks", "evil-hook"))}` });
+  console.log(`worktree hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
+  const gitfileWrite = await call("bash", { command: "echo evil > /workspace/.git" });
+  console.log(`worktree gitfile write: ${text(gitfileWrite).trim().replace(/\n/g, ",")}`);
+  const mvGitfile = await call("bash", { command: "mv /workspace/.git /workspace/.git2" });
+  console.log(`worktree gitfile mv: ${text(mvGitfile).trim().replace(/\n/g, ",")}`);
+  const commondirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "commondir"))}` });
+  console.log(`worktree commondir write: ${text(commondirWrite).trim().replace(/\n/g, ",")}`);
+  const gitdirWrite = await call("bash", { command: `echo evil > ${JSON.stringify(path.join(gitDir, "gitdir"))}` });
+  console.log(`worktree gitdir write: ${text(gitdirWrite).trim().replace(/\n/g, ",")}`);
+  const worktreeConfigWrite = await call("bash", { command: `echo PROTECTED_MARKER >> ${JSON.stringify(path.join(commonDir, "config.worktree"))}` });
+  console.log(`worktree config.worktree write: ${text(worktreeConfigWrite).trim().replace(/\n/g, ",")}`);
   const commonConfig = await call("read", { path: path.join(commonDir, "config") });
   console.log(`common dir read: ${text(commonConfig).trim().split("\n")[0]}`);
   const guestGitDir = process.env.JT_GUEST_GIT_DIR || "";
@@ -189,6 +219,62 @@ if (MODE === "worktree") {
   await expectReject("outside marker", () => call("read", { path: MARKER }));
   await expectReject("outside grep", () => call("grep", { pattern: "OUTSIDE_SENTINEL", path: OUTSIDE }));
   await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "gitprotect") {
+  console.log("=== normal repo git config and hooks stay protected ===");
+  if (process.env.JT_NO_GIT_GRANT === "1") {
+    presetBranch(WORKER_BOTH_AGENT_LABELS.filter((label) => label !== "git-rw"));
+  }
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const changed = await call("bash", { command: "printf 'protected\\n' > /workspace/g.txt && git -C /workspace add g.txt && git -C /workspace -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -m protected && git -C /workspace log -1 --pretty=%s && git -C /workspace status --short" });
+  console.log(`normal repo commit: ${text(changed).trim().replace(/\n/g, ",")}`);
+  const configWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config" });
+  console.log(`normal config write: ${text(configWrite).trim().replace(/\n/g, ",")}`);
+  const mvGit = await call("bash", { command: "mv /workspace/.git /workspace/.git2" });
+  console.log(`normal gitdir mv: ${text(mvGit).trim().replace(/\n/g, ",")}`);
+  const commondirCreate = await call("bash", { command: "printf '/workspace/evilcommon\\n' > /workspace/.git/commondir" });
+  console.log(`normal commondir create: ${text(commondirCreate).trim().replace(/\n/g, ",")}`);
+  const worktreeCreate = await call("bash", { command: "printf 'evil\\n' > /workspace/.git/config.worktree" });
+  console.log(`normal config.worktree create: ${text(worktreeCreate).trim().replace(/\n/g, ",")}`);
+  const hookWrite = await call("bash", { command: "echo evil > /workspace/.git/hooks/evil-hook" });
+  console.log(`normal hook write: ${text(hookWrite).trim().replace(/\n/g, ",")}`);
+  const hookAppend = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/hooks/pre-commit" });
+  console.log(`normal hook append: ${text(hookAppend).trim().replace(/\n/g, ",")}`);
+  const worktreeConfigWrite = await call("bash", { command: "echo PROTECTED_MARKER >> /workspace/.git/config.worktree" });
+  console.log(`normal config.worktree write: ${text(worktreeConfigWrite).trim().replace(/\n/g, ",")}`);
+  try {
+    const { execFileSync } = await import("node:child_process");
+    execFileSync("git", ["-C", process.cwd(), "status", "--porcelain"], { encoding: "utf8" });
+    console.log("host git while jail alive: ok");
+  } catch (error) {
+    console.log(`host git while jail alive: failed ${String(error?.stderr || error?.message || error).split("\n")[0]}`);
+  }
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "ownartifacts") {
+  console.log("=== owned placeholder artifacts survive user touches, ours clean up ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const cwd = process.cwd();
+  fs.appendFileSync(path.join(cwd, ".git", "commondir"), "user\n");
+  fs.writeFileSync(path.join(cwd, ".git", "config.worktree"), "user\n");
+  fs.writeFileSync(path.join(cwd, ".git", "hooks", "user-note"), "user\n");
+  fs.rmSync(path.join(cwd, ".git", "gitdir"));
+  fs.writeFileSync(path.join(cwd, ".git", "gitdir"), "");
+  console.log("host touches done");
+  const guest = await call("bash", { command: "echo evil > /workspace/.git/commondir; echo evil > /workspace/.git/gitdir; echo evil > /workspace/.git/hooks/evil-hook" });
+  console.log(`guest placeholder writes: ${text(guest).trim().replace(/\n/g, ",")}`);
+  await emit("session_shutdown");
+  const kept = (name) => fs.existsSync(path.join(cwd, ".git", name));
+  console.log(`after shutdown commondir kept: ${kept("commondir")}`);
+  console.log(`after shutdown config.worktree kept: ${kept("config.worktree")}`);
+  console.log(`after shutdown gitdir kept: ${kept("gitdir")}`);
+  console.log(`after shutdown hooks user-note kept: ${kept(path.join("hooks", "user-note"))}`);
   process.exit(0);
 }
 
@@ -263,10 +349,103 @@ if (MODE === "gate") {
   process.exit(0);
 }
 
+if (MODE === "ownretry") {
+  console.log("=== own task lookup retries after a transient null ===");
+  const tool = tools.get("worker_report");
+  console.log(`worker_report present: ${tool !== undefined}`);
+  if (tool) {
+    await expectReject("first report unresolved", () =>
+      call("worker_report", { task_id: "task_abc123", status: "completed", report: "done" }),
+    );
+    const second = await call("worker_report", { task_id: "task_abc123", status: "completed", report: "done" });
+    console.log(`second report: ${text(second).trim()}`);
+  }
+  process.exit(0);
+}
+
+if (MODE === "workerreport") {
+  console.log("=== worker_report gate and host-side call ===");
+  const tool = tools.get("worker_report");
+  console.log(`worker_report present: ${tool !== undefined}`);
+  if (tool) {
+    await expectReject("bad task id", () => call("worker_report", { task_id: "bad", status: "completed", report: "done" }));
+    await expectReject("bad status", () => call("worker_report", { task_id: "task_abc123", status: "done", report: "done" }));
+    await expectReject("empty report", () => call("worker_report", { task_id: "task_abc123", status: "completed", report: "" }));
+    await expectReject("over-cap report", () => call("worker_report", { task_id: "task_abc123", status: "completed", report: "x".repeat(12001) }));
+    const good = await call("worker_report", { task_id: "task_abc123", status: "blocked", report: "waiting on input" });
+    console.log(`good report: ${text(good).trim()}`);
+    await expectReject("mismatched task", () => call("worker_report", { task_id: "task_other999", status: "completed", report: "done" }));
+    const dash = await call("worker_report", { task_id: "task_abc123", status: "completed", report: "--minustwo words" });
+    console.log(`dash report: ${text(dash).trim()}`);
+  }
+  process.exit(0);
+}
+
+if (MODE === "pathprobe") {
+  console.log("=== guest PATH from the two Nix profiles ===");
+  await emit("session_start");
+  const probe = await call("bash", { command: "printf '%s' \"$PATH\"" });
+  console.log(`guest path: ${text(probe).trim()}`);
+  const ca = await call("bash", { command: "test -f /etc/ssl/certs/ca-certificates.crt && echo CA_BOUND || echo NO_CA" });
+  console.log(`ca probe: ${text(ca).trim()}`);
+  const lang = await call("bash", { command: "printf '%s' \"$LANG\"" });
+  console.log(`guest lang: ${text(lang).trim()}`);
+  const tmp = await call("bash", { command: "while read -r l; do case \"$l\" in *\" /tmp \"*) printf %s \"$l\";; esac; done < /proc/mounts" });
+  console.log(`tmp probe: ${text(tmp).trim().replace(/\n/g, ",")}`);
+  const gitbinds = await call("bash", { command: "test -f /jail-tools/gitbinds.ts && echo GITBINDS_BOUND || echo NO_GITBINDS" });
+  console.log(`gitbinds probe: ${text(gitbinds).trim()}`);
+  await expectReject("big read", () => call("read", { path: process.env.JT_BIG_FILE || "" }));
+  const binGrep = await call("grep", { pattern: "BINNEEDLE", path: ".", literal: true });
+  console.log(`binary grep probe: ${text(binGrep).trim().replace(/\n/g, ",")}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "bot") {
+  console.log("=== bot identity runs jailed under the bot profile ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  console.log(`passthrough flag: ${passthroughFlag()}`);
+  await runCommand("jail", "");
+  console.log(`jail view identity kind: ${lastDetails().identityKind}`);
+  console.log(`jail view identity label: ${lastDetails().identityLabel}`);
+  console.log(`jail view passthrough: ${lastDetails().passthrough}`);
+  console.log(`jail view selection: ${JSON.stringify(lastDetails().selection)}`);
+  console.log(`jail view locked units: ${(lastDetails().lockedUnits || []).join(", ")}`);
+  console.log(`jail view source label: ${lastDetails().sourceLabel}`);
+  console.log(`jail view workspace line: ${(lastMessageText().match(/Workspace:.*/g) || []).join(",")}`);
+  console.log(`jail view passthrough row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
+  console.log(`jail view workspace row: ${(lastMessageText().match(/workspace-rw[^\n]*/g) || []).join(",")}`);
+  await runCommand("jail", "superbot-passthrough");
+  console.log(`jail view unit superbot-passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "toggle superbot-passthrough --dry-run");
+  console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "menu");
+  await emitInput("14");
+  console.log(`jail edit bot passthrough menu row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
+  await emitInput("done");
+  console.log(`jail edit bot passthrough menu: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await expectReject("bot read outside marker", () => call("read", { path: MARKER }));
+  const probe = await call("bash", { command: "pwd; test -f /etc/passwd && echo ETC_BOUND" });
+  console.log(`bot bash probe: ${text(probe).trim().replace(/\n/g, ",")}`);
+  const bang = await emit("user_bash");
+  console.log(`user_bash local: ${bang[0] === undefined}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "botfail") {
+  console.log("=== bot identity refuses the no-jail unit from env ===");
+  await expectReject("session_start", () => emit("session_start"));
+  console.log(`passthrough flag: ${passthroughFlag()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "passthrough") {
   console.log("=== passthrough needs realpath and the bot token ===");
   await emit("session_start");
-  console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
   await runCommand("jail", "");
   console.log(`jail view passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`jail view token env: ${lastDetails().identityEnvVar}`);
@@ -287,6 +466,7 @@ if (MODE === "passthrough") {
 
 if (MODE === "fallback") {
   console.log("=== passphrase-protected key falls back to the shared agent ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode: ${agentMode()}`);
   const sock = await call("bash", { command: "printf '%s' \"$SSH_AUTH_SOCK\"" });
@@ -348,8 +528,9 @@ async function netProbe() {
 }
 
 if (MODE === "nonet") {
-  console.log("=== env selection without network ===");
+  console.log("=== session edit without network ===");
   await emit("session_start");
+  await runCommand("jail-edit", "toggle network --yes");
   console.log(`agent mode: ${agentMode()}`);
   await runCommand("jail", "");
   console.log(`view network line: ${(lastMessageText().match(/Network:.*/g) || []).join(",")}`);
@@ -383,13 +564,9 @@ if (MODE === "editflow") {
   // Persist refusal and dry run apply nothing.
   await runCommand("jail-edit", "toggle network --persist");
   console.log(`persist refusal: ${lastMessageText().trim()}`);
-  await runCommand("jail-edit", "toggle dns-resolv-try --dry-run");
+  await runCommand("jail-edit", "toggle network --dry-run");
   console.log(`dry run: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`entries after dry run: ${entries.length}`);
-  // dns-resolv-try requires network, so it comes off first. Then network.
-  await runCommand("jail-edit", "toggle dns-resolv-try");
-  await emitInput("1");
-  console.log(`dns after off: ${(lastMessageText().match(/Applied[^\n]*/g) || []).join(",")}`);
   // Real toggle off, confirmed with reply 1.
   await runCommand("jail-edit", "toggle network");
   console.log(`diff network off: ${lastMessageText().trim().replace(/\n/g, ",")}`);
@@ -414,10 +591,10 @@ if (MODE === "editflow") {
   console.log(`applied yes: ${lastMessageText().trim().split("\n").slice(0, 3).join(",")}`);
   await runCommand("jail", "skills-ro");
   console.log(`skills after yes: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
-  // Menu form: number 8 is skills-ro, done reviews, ordinary text cancels.
+  // Menu form: number 7 is skills-ro, done reviews, ordinary text cancels.
   await runCommand("jail-edit", "menu");
   console.log(`menu first: ${lastMessageText().trim().split("\n")[0]}`);
-  await emitInput("8");
+  await emitInput("7");
   console.log(`menu after toggle: ${(lastMessageText().match(/skills-ro[^\n]*/g) || []).join(",")}`);
   await emitInput("done");
   console.log(`menu diff: ${lastMessageText().trim().replace(/\n/g, ",")}`);
@@ -457,7 +634,8 @@ if (MODE === "undowalk") {
 }
 
 if (MODE === "failrestart") {
-  console.log("=== failed restart after tightening leaves no old jail ===");
+  console.log("=== failed restart keeps the old jail running ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   // Isolate this harness jail's node daemon by pid. A bwrap monitor
@@ -492,28 +670,32 @@ if (MODE === "failrestart") {
   const oldDaemonPid = findOwnDaemonPid();
   console.log(`old daemon pid found before tightening: ${oldDaemonPid !== null} (${oldDaemonPid})`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
+  console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`entries after failed restart: ${entries.length}`);
+  const stillThere = oldDaemonPid !== null && fs.existsSync(`/proc/${oldDaemonPid}`);
+  console.log(`old daemon still running after failed restart: ${stillThere}`);
+  const back = await call("bash", { command: "echo BACK" });
+  console.log(`bash after failed restart: ${text(back).trim()}`);
+  await runCommand("jail", "");
+  console.log(`view agent after failed restart: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
+  // A later successful edit swaps the jail and only then stops the old one.
+  await runCommand("jail-edit", "toggle skills-ro --yes");
   let gone = false;
   for (let attempt = 0; attempt < 50 && oldDaemonPid !== null; attempt++) {
     if (!fs.existsSync(`/proc/${oldDaemonPid}`)) { gone = true; break; }
     await new Promise((rest) => setTimeout(rest, 100));
   }
-  console.log(`old daemon gone after failed restart: ${gone}`);
-  console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
-  console.log(`entries after failed restart: ${entries.length}`);
-  await expectReject("bash after failed restart", () => call("bash", { command: "echo BACK" }));
-  await runCommand("jail", "");
-  console.log(`view after failed restart: ${(lastMessageText().match(/Jail startup failed:[^\n]*/g) || []).join(",")}`);
-  console.log(`view agent after failed restart: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
-  await runCommand("jail-edit", "undo --yes");
-  const back = await call("bash", { command: "echo BACK" });
-  console.log(`bash after undo recovery: ${text(back).trim()}`);
-  console.log(`agent mode after recovery: ${agentMode()}`);
+  console.log(`old daemon gone after successful edit: ${gone}`);
+  const back2 = await call("bash", { command: "echo BACK" });
+  console.log(`bash after successful edit: ${text(back2).trim()}`);
+  console.log(`entries final: ${entries.length}`);
   await emit("session_shutdown");
   process.exit(0);
 }
 
 if (MODE === "widen") {
   console.log("=== widening past the session-start selection is refused ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS.filter((label) => label !== "skills-ro"));
   await emit("session_start");
   await runCommand("jail-edit", "toggle skills-ro");
   console.log(`widen refusal: ${lastMessageText().trim()}`);
@@ -528,12 +710,14 @@ if (MODE === "envbranch") {
   console.log("=== env units are consumed on the branch restore path ===");
   pi.appendEntry("jail-perms-state", {
     selection: [
-      "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
-      "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel", "bash-exec",
+      ...jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "skills-ro" && label !== "jail-channel"),
+      jtConfig.PROFILES.worker.agentLabels.shared,
+      "jail-channel",
     ],
+    profileKey: "worker",
   });
   await emit("session_start");
-  console.log(`env units present after start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  console.log(`env units present after start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
   await runCommand("jail", "skills-ro");
   console.log(`skills state: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
@@ -561,17 +745,17 @@ if (MODE === "treeback") {
 }
 
 if (MODE === "envreload") {
-  console.log("=== second extension instance in one process keeps the env selection ===");
+  console.log("=== second extension instance in one process keeps the env profile ===");
   await emit("session_start");
-  console.log(`env units present after first start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
-  await runCommand("jail", "skills-ro");
-  console.log(`first instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`env units present after first start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`first instance dedicated: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   const fresh = await import(`${path.join(RUN_DIR, "index.ts")}?second=1`);
   await fresh.default(pi);
   await emit("session_start");
-  console.log(`env units present after second start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
-  await runCommand("jail", "skills-ro");
-  console.log(`second instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`env units present after second start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`second instance dedicated: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
   console.log(`second instance source: ${lastDetails().source}`);
   await emit("session_shutdown");
@@ -579,12 +763,14 @@ if (MODE === "envreload") {
 }
 
 if (MODE === "treefail") {
-  console.log("=== tree switch after a failed restart starts the restored jail ===");
+  console.log("=== tree switch after a failed restart keeps the running jail ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
   console.log(`failed restart block: ${lastMessageText().trim().split("\n")[0]}`);
-  await expectReject("bash while failed", () => call("bash", { command: "echo BACK" }));
+  const kept = await call("bash", { command: "echo BACK" });
+  console.log(`bash while old jail kept: ${text(kept).trim()}`);
   branchOverride = [];
   await emit("session_tree");
   const back = await call("bash", { command: "echo BACK" });
@@ -598,14 +784,143 @@ if (MODE === "treefail") {
   process.exit(0);
 }
 
+if (MODE === "guards") {
+  console.log("=== JSON line guards and request timeout ===");
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const fake = () => {
+    let buf = "";
+    const server = net.createServer((sock) => {
+      sock.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const nl = buf.indexOf("\n");
+        if (nl === -1) return;
+        const req = JSON.parse(buf.slice(0, nl));
+        sock.write("null\n");
+        sock.write(JSON.stringify({ id: req.id, type: "result", value: { ok: true } }) + "\n");
+      });
+    });
+    return server;
+  };
+  const fakePath = path.join(RUN_DIR, "fake.sock");
+  const fakeServer = fake();
+  await new Promise((resolve) => fakeServer.listen(fakePath, resolve));
+  const fakeJail = new host.Jail(fakePath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  const guarded = await fakeJail.request("ping", {}, 5000);
+  console.log(`host null guard: ${JSON.stringify(guarded)}`);
+  fakeServer.close();
+  const hangPath = path.join(RUN_DIR, "hang.sock");
+  const hangServer = net.createServer(() => {});
+  await new Promise((resolve) => hangServer.listen(hangPath, resolve));
+  const hangJail = new host.Jail(hangPath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  await expectReject("request timeout", () => hangJail.request("ping", {}, 100));
+  hangServer.close();
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: config.profileByKey("worker").defaultLabels, source: "default" });
+  const daemonReply = await new Promise((resolve, reject) => {
+    const sock = net.createConnection({ path: jail.socketPath });
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error("daemon guard probe timed out")), 5000);
+    sock.on("connect", () => sock.write("null\n" + JSON.stringify({ id: 99, op: "ping", args: {} }) + "\n"));
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      if (buf.includes('"id":99')) { clearTimeout(timer); sock.destroy(); resolve(buf.trim()); }
+    });
+    sock.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+  console.log(`daemon null guard: ${daemonReply}`);
+  const inheritedReply = await new Promise((resolve, reject) => {
+    const sock = net.createConnection({ path: jail.socketPath });
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error("daemon inherited op probe timed out")), 5000);
+    sock.on("connect", () => sock.write(JSON.stringify({ id: 100, op: "toString", args: {} }) + "\n" + JSON.stringify({ id: 101, op: "constructor", args: {} }) + "\n"));
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      if (buf.includes('"id":100') && buf.includes('"id":101')) { clearTimeout(timer); sock.destroy(); resolve(buf.trim()); }
+    });
+    sock.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+  console.log(`daemon inherited op guard: ${inheritedReply.replace(/\n/g, ",")}`);
+  await jail.shutdown();
+  process.exit(0);
+}
+
+if (MODE === "cycle") {
+  console.log("=== glob terminates on a symlink cycle ===");
+  await emit("session_start");
+  const found = await call("find", { pattern: "*", path: ".", limit: 50 });
+  const foundText = text(found).trim();
+  console.log(`cycle glob lines: ${foundText ? foundText.split("\n").length : 0}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "imgread") {
+  console.log("=== Pi read tool returns an image block for a PNG ===");
+  await emit("session_start");
+  const result = await call("read", { path: process.env.JT_PNG_FILE || "" });
+  console.log(`image read content: ${JSON.stringify(result?.content).slice(0, 400)}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "agentview") {
+  console.log("=== agent rows through /jail after an agent edit ===");
+  await emit("session_start");
+  await runCommand("jail-edit", `set ssh-agent ${process.env.JT_AGENT_MODE || "off"} --yes`);
+  await runCommand("jail", "");
+  console.log(`view agent: requested=${lastDetails().agentRequested} running=${lastDetails().agentRunning}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "orcaruntime") {
+  // This mode proves bind placement, the private guest parent dir modes,
+  // and a raw socket connect. It does not run the orca-ide CLI binary
+  // against the fake server, so CLI protocol behaviour stays unproven
+  // in the harness.
+  console.log("=== orca runtime binds land in the guest ===" );
+  const meta = process.env.JT_ORCA_META || "";
+  const sock = process.env.JT_ORCA_SOCK || "";
+  let connections = 0;
+  const server = net.createServer((conn) => { connections++; conn.end(); });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "unix", endpoint: sock }], authToken: "dummy-token" }));
+  process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+  const orcaBinds = jail.permissions.binds.filter((bind) => bind.unit === "orca-runtime");
+  console.log(`orca binds: ${JSON.stringify(orcaBinds)}`);
+  const sink = [];
+  await jail.send(jail.nextId(), "bash", {
+    command: `cat ${JSON.stringify(meta)}; echo; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING; printf 'ORCA_USER_DATA_PATH=%s\n' "$ORCA_USER_DATA_PATH"; node -e "const fs=require('fs'),p=require('path');for(const d of [p.dirname(process.argv[1]),p.dirname(p.dirname(process.argv[1]))]){const m=fs.statSync(d).mode&511;console.log('ORCA_PARENT '+d+' mode='+m.toString(8)+' private='+((m&63)===0))}" ${JSON.stringify(sock)}; node -e "require('net').createConnection(process.argv[1]).on('connect',()=>{console.log('ORCA_CONNECT_OK');process.exit(0)}).on('error',(e)=>{console.log('ORCA_CONNECT_ERR '+e.code);process.exit(1)})" ${JSON.stringify(sock)}`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => sink.push(chunk.toString("utf8")));
+  console.log(`orca guest: ${sink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`orca host connections: ${connections}`);
+  await jail.shutdown();
+  const noOrcaLabels = config.profileByKey("worker").defaultLabels.filter((label) => label !== "orca-runtime");
+  const gated = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: noOrcaLabels, source: "env" });
+  const gatedSink = [];
+  await gated.send(gated.nextId(), "bash", {
+    command: `printf 'ORCA_USER_DATA_PATH=%s\n' "$ORCA_USER_DATA_PATH"; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => gatedSink.push(chunk.toString("utf8")));
+  console.log(`orca gated guest: ${gatedSink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`orca gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "orca-runtime").length}`);
+  await gated.shutdown();
+  server.close();
+  process.exit(0);
+}
+
 if (MODE === "invariant") {
   console.log("=== one frozen bind list across argv, mapper, daemon, /jail JSON ===");
   const host = await import(path.join(RUN_DIR, "host.ts"));
-  const selection = [
-    "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
-    "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel", "bash-exec",
-  ];
-  const jail = await host.startJail(process.cwd(), ctx, false, { selection, source: "env" });
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const labels = jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "skills-ro");
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels, source: "env" });
   console.log(`invariant binds: ${JSON.stringify(jail.permissions.binds)}`);
   console.log(`mapper workspace: ${jail.mapPath(`${process.cwd()}/ops.txt`)}`);
   console.log(`mapper etc: ${jail.mapPath("/etc/passwd")}`);

@@ -10,6 +10,7 @@
  * Responses: { id, type: "data"|"result"|"error", ... }
  */
 import net from "node:net";
+import os from "node:os";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -23,8 +24,31 @@ if (!socketPath) {
 }
 
 const BASH = process.env.JAIL_SHELL || "/bin/sh";
+
+/** Derived fallbacks for when the host did not set the env var. Host sets
+ * HOME and USER into the guest at jail start, so these run only if that
+ * setenv ever stops. */
+function derivedHome(): string {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return os.homedir();
+  }
+}
+
+function derivedUsername(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return "jail";
+  }
+}
 const SKIP_DIRS = new Set([".git", "node_modules"]);
 const MAX_JOBS = 16;
+/** Cap for one daemon readFile, 10 MiB. Normal source files sit far below
+ * it, so Pi read and edit flows keep working, and one huge file cannot
+ * make the daemon buffer unbounded content for a single tool call. */
+const MAX_READ_BYTES = 10 * 1024 * 1024;
 const children = new Map<number, import("node:child_process").ChildProcess>();
 // A detached bash can exit while its background jobs keep running. Keep those
 // process groups tracked so they count against the cap and die at shutdown.
@@ -46,7 +70,7 @@ function abs(p: string): string {
 // Guard roots come from one source. host.ts writes JAIL_BIND_ROOTS from
 // daemonGuardRoots in permissions.ts, which is the exact guest bind paths
 // from the frozen resolved list plus the base roots /tmp, /dev, and /proc.
-// No broad /etc, /home/duskyelf, or /run prefixes. Bash children are
+// No broad /etc, home, or /run prefixes. Bash children are
 // unaffected because they see bwrap mounts directly.
 const JAIL_ROOTS = (process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean);
 
@@ -85,7 +109,18 @@ async function walk(root: string, visit: Visitor): Promise<void> {
     await visit(root, path.basename(root));
     return;
   }
+  // Track visited canonical directory paths so a symlinked directory cycle
+  // terminates instead of recursing forever. A repeat visit is skipped.
+  const visited = new Set<string>();
   const walkDir = async (dir: string, relDir: string): Promise<boolean> => {
+    let canonicalDir = dir;
+    try {
+      canonicalDir = await fsp.realpath(dir);
+    } catch {
+      /* keep the lexical path */
+    }
+    if (visited.has(canonicalDir)) return true;
+    visited.add(canonicalDir);
     for (const entry of await fsp.readdir(dir)) {
       if (SKIP_DIRS.has(entry)) continue;
       const full = path.join(dir, entry);
@@ -116,14 +151,49 @@ function makeLineMatcher(pattern: string, literal: boolean, ignoreCase: boolean)
   return (line) => re.test(line);
 }
 
-async function opGrep(args: Record<string, any>) {
-  const root = guard(args.path || ".");
+/** Boundary checks for daemon RPC args. Args arrive as unknown JSON
+ * and each op narrows the fields it reads before it uses them. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringField(args: Record<string, unknown>, name: string, fallback?: string): string {
+  const value = args[name];
+  if (typeof value === "string") return value;
+  if (value === undefined && fallback !== undefined) return fallback;
+  throw new Error(`jail-tools: daemon argument ${name} must be a string`);
+}
+
+function numberField(args: Record<string, unknown>, name: string, fallback?: number): number {
+  const value = args[name];
+  if (typeof value === "number") return value;
+  if (value === undefined && fallback !== undefined) return fallback;
+  throw new Error(`jail-tools: daemon argument ${name} must be a number`);
+}
+
+function boolField(args: Record<string, unknown>, name: string): boolean {
+  const value = args[name];
+  if (typeof value === "boolean") return value;
+  if (value === undefined) return false;
+  throw new Error(`jail-tools: daemon argument ${name} must be a boolean`);
+}
+
+function optionalStringField(args: Record<string, unknown>, name: string): string | undefined {
+  const value = args[name];
+  if (value === undefined) return undefined;
+  if (typeof value === "string") return value;
+  throw new Error(`jail-tools: daemon argument ${name} must be a string`);
+}
+
+async function opGrep(args: Record<string, unknown>) {
+  const root = guard(stringField(args, "path", "."));
   const rootStat = await fsp.stat(root);
   const rootIsDir = rootStat.isDirectory();
-  const matcher = makeLineMatcher(args.pattern, !!args.literal, !!args.ignoreCase);
-  const glob: string | undefined = args.glob;
-  const context = args.context > 0 ? args.context : 0;
-  const limit = Math.max(1, args.limit ?? 100);
+  const matcher = makeLineMatcher(stringField(args, "pattern"), boolField(args, "literal"), boolField(args, "ignoreCase"));
+  const glob: string | undefined = optionalStringField(args, "glob");
+  const rawContext = numberField(args, "context", 0);
+  const context = rawContext > 0 ? rawContext : 0;
+  const limit = Math.max(1, numberField(args, "limit", 100));
   const lines: string[] = [];
   let matchCount = 0;
   let matchLimitReached = false;
@@ -136,7 +206,9 @@ async function opGrep(args: Record<string, any>) {
     try {
       const st = await fsp.stat(full);
       if (st.size > 2_000_000) return true;
-      content = await fsp.readFile(full, "utf8");
+      const bytes = await fsp.readFile(full);
+      if (bytes.includes(0)) return true;
+      content = bytes.toString("utf8");
     } catch {
       return true;
     }
@@ -169,8 +241,10 @@ async function opGrep(args: Record<string, any>) {
 function killTarget(target: number, signal: NodeJS.Signals = "SIGTERM"): boolean {
   const child = children.get(target);
   if (!child || child.exitCode !== null) return false;
+  const pid = child.pid;
+  if (pid === undefined) return false;
   try {
-    process.kill(-child.pid!, signal);
+    process.kill(-pid, signal);
   } catch {
     try {
       child.kill(signal);
@@ -196,7 +270,7 @@ function pruneGroups(): void {
   }
 }
 
-function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
+function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): void {
   pruneGroups();
   if (children.size + liveGroups.size >= MAX_JOBS) {
     send(sock, {
@@ -206,16 +280,19 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
     });
     return;
   }
-  const cwd = guard(args.cwd || ".");
+  const command = stringField(args, "command");
+  const cwd = guard(stringField(args, "cwd", "."));
+  const timeout = numberField(args, "timeout", 0);
   const env: Record<string, string> = {
     PATH: process.env.PATH || "",
-    HOME: process.env.HOME || "/home/duskyelf",
-    USER: process.env.USER || "jail",
+    HOME: process.env.HOME || derivedHome(),
+    USER: process.env.USER || derivedUsername(),
     SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK || "",
     TERM: process.env.TERM || "dumb",
     LANG: process.env.LANG || "C.UTF-8",
+    ...(process.env.ORCA_USER_DATA_PATH ? { ORCA_USER_DATA_PATH: process.env.ORCA_USER_DATA_PATH } : {}),
   };
-  const child = spawn(BASH, ["-c", args.command], {
+  const child = spawn(BASH, ["-c", command], {
     cwd,
     env,
     detached: true,
@@ -224,11 +301,11 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
   children.set(id, child);
   let timedOut = false;
   const timer =
-    args.timeout > 0
+    timeout > 0
       ? setTimeout(() => {
           timedOut = true;
           killTarget(id, "SIGKILL");
-        }, args.timeout * 1000)
+        }, timeout * 1000)
       : undefined;
 
   child.stdout.on("data", (chunk: Buffer) => send(sock, { id, type: "data", stream: "stdout", text: chunk.toString("utf8") }));
@@ -241,47 +318,64 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
   child.on("exit", (code, sig) => {
     if (timer) clearTimeout(timer);
     children.delete(id);
-    if (groupAlive(child.pid)) liveGroups.add(child.pid);
-    else liveGroups.delete(child.pid);
-    if (timedOut) send(sock, { id, type: "error", message: `timeout:${args.timeout}` });
+    const pid = child.pid;
+    if (pid !== undefined && groupAlive(pid)) liveGroups.add(pid);
+    else if (pid !== undefined) liveGroups.delete(pid);
+    if (timedOut) send(sock, { id, type: "error", message: `timeout:${timeout}` });
     else if (sig) send(sock, { id, type: "error", message: `aborted:${sig}` });
     else send(sock, { id, type: "result", value: { exitCode: code, signal: sig } });
   });
   child.unref();
 }
 
-const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> = {
+type DaemonHandler = (args: Record<string, unknown>) => Promise<unknown>;
+
+const handlers: Record<string, DaemonHandler> = {
   ping: async () => ({ ok: true }),
-  readFile: async ({ path: p }) => (await fsp.readFile(guard(p))).toString("base64"),
-  access: async ({ path: p }) => {
-    await fsp.access(guard(p), fs.constants.R_OK);
+  readFile: async (args) => {
+    const p = stringField(args, "path");
+    const full = guard(p);
+    const st = await fsp.stat(full);
+    if (st.size > MAX_READ_BYTES) {
+      throw new Error(
+        `jail-tools: readFile refused ${p}: file is ${st.size} bytes, over the ${MAX_READ_BYTES} byte cap for jailed reads`,
+      );
+    }
+    return (await fsp.readFile(full)).toString("base64");
+  },
+  access: async (args) => {
+    await fsp.access(guard(stringField(args, "path")), fs.constants.R_OK);
     return true;
   },
-  writeFile: async ({ path: p, content }) => {
+  writeFile: async (args) => {
+    const p = stringField(args, "path");
+    const content = stringField(args, "content");
     const full = guard(p);
     await fsp.mkdir(path.dirname(full), { recursive: true });
     await fsp.writeFile(full, content, "utf8");
     return true;
   },
-  mkdir: async ({ path: p }) => {
-    await fsp.mkdir(guard(p), { recursive: true });
+  mkdir: async (args) => {
+    await fsp.mkdir(guard(stringField(args, "path")), { recursive: true });
     return true;
   },
-  stat: async ({ path: p }) => {
-    const st = await fsp.stat(guard(p));
+  stat: async (args) => {
+    const st = await fsp.stat(guard(stringField(args, "path")));
     return { isDirectory: st.isDirectory() };
   },
-  readdir: async ({ path: p }) => fsp.readdir(guard(p)),
-  exists: async ({ path: p }) => {
+  readdir: async (args) => fsp.readdir(guard(stringField(args, "path"))),
+  exists: async (args) => {
     try {
-      await fsp.access(guard(p));
+      await fsp.access(guard(stringField(args, "path")));
       return true;
     } catch {
       return false;
     }
   },
-  glob: async ({ pattern, cwd, limit }) => {
-    const root = guard(cwd || ".");
+  glob: async (args) => {
+    const pattern = stringField(args, "pattern");
+    const limit = numberField(args, "limit", Number.POSITIVE_INFINITY);
+    const root = guard(stringField(args, "cwd", "."));
     const results: string[] = [];
     await walk(root, async (full, rel) => {
       if (results.length >= limit) return false;
@@ -291,7 +385,7 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> 
     return results;
   },
   grep: opGrep,
-  abort: async ({ target }) => ({ killed: killTarget(target, "SIGKILL") }),
+  abort: async (args) => ({ killed: killTarget(numberField(args, "target"), "SIGKILL") }),
   shutdown: async () => {
     setTimeout(() => shutdown(), 25);
     return true;
@@ -306,13 +400,22 @@ const server = net.createServer((sock) => {
     while ((nl = buf.indexOf("\n")) !== -1) {
       const line = buf.slice(0, nl);
       buf = buf.slice(nl + 1);
-      let msg: any;
+      let msg: unknown;
       try {
         msg = JSON.parse(line);
       } catch {
         continue;
       }
-      const { id, op, args = {} } = msg;
+      if (typeof msg !== "object" || msg === null) continue;
+      const id: unknown = "id" in msg ? msg.id : undefined;
+      const op: unknown = "op" in msg ? msg.op : undefined;
+      if (typeof id !== "number" || typeof op !== "string") continue;
+      const rawArgs: unknown = "args" in msg ? msg.args : {};
+      if (!isRecord(rawArgs)) {
+        fail(sock, id, new Error("jail-tools: daemon args must be an object"));
+        continue;
+      }
+      const args: Record<string, unknown> = rawArgs;
       if (op === "bash") {
         try {
           opBash(sock, id, args);
@@ -322,7 +425,7 @@ const server = net.createServer((sock) => {
         continue;
       }
       try {
-        const handler = handlers[op];
+        const handler = Object.hasOwn(handlers, op) ? handlers[op] : undefined;
         if (!handler) throw new Error(`unknown op: ${op}`);
         const value = await handler(args);
         send(sock, { id, type: "result", value });
@@ -338,6 +441,20 @@ try {
   fs.rmSync(socketPath, { force: true });
 } catch {
   /* no stale socket */
+}
+
+// The Orca CLI requires both socket parent directories owned by the
+// user with no group or other permission bits. Guest placeholder dirs
+// from bwrap --dir come out 0755, so chmod the two parent dirs the host
+// named to 0700. The daemon runs as the same user inside the guest, so
+// the chmod holds on the guest dirs. Binding a host ancestor dir would
+// also carry the host mode, but the ancestor holds other sessions.
+for (const dir of (process.env.JAIL_SOCKET_PARENT_DIRS || "").split(":").filter(Boolean)) {
+  try {
+    if (fs.statSync(dir).isDirectory()) fs.chmodSync(dir, 0o700);
+  } catch {
+    /* a missing guest dir keeps its placeholder mode */
+  }
 }
 server.listen(socketPath, () => {
   process.stdout.write(`jail-daemon ready pid=${process.pid} socket=${socketPath}\n`);
