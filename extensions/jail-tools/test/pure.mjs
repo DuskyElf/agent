@@ -9,11 +9,14 @@ import {
   clearEnv,
   compose,
   daemonGuardRoots,
+  GUEST_HOME,
   defaultSelection,
   dev,
   dir,
   envArgs,
   finalizeArgs,
+  hostHomeDir,
+  hostUsername,
   includeOnce,
   proc,
   rawArgs,
@@ -282,6 +285,11 @@ check("PROFILE_NAMES lists all three profiles", () =>
   eq(PROFILE_NAMES, ["superbot", "bot", "worker"]));
 check("validateSelection still refuses dns-resolv-try without network", () =>
   assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
+check("host home and username derive from os.userInfo", () => {
+  eq(hostHomeDir(), os.userInfo().homedir);
+  eq(hostUsername(), os.userInfo().username);
+  eq(GUEST_HOME, hostHomeDir());
+});
 check("default selection excludes shared and passthrough and keeps dedicated", () => {
   const selection = defaultSelection();
   assert.ok(!selection.includes("ssh-agent-shared"));

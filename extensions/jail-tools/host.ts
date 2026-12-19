@@ -17,6 +17,8 @@ import {
   RUNTIME_GUEST,
   consumeEnvSelection,
   daemonGuardRoots,
+  hostHomeDir,
+  hostUsername,
   isNoJailSelection,
   NO_JAIL_UNIT,
   replaceBindTriples,
@@ -35,11 +37,11 @@ export { GUEST_WORKSPACE };
 export type { ResolvedBind, ResolvedPermissions };
 export const JAIL_NAME = "jail-tools";
 const SOCKET_NAME = "jail.sock";
-const HOST_HOME = "/home/duskyelf";
-const DEFAULT_PASSTHROUGH_CWD = "/home/duskyelf/.orca/bots/superbot";
+const HOST_HOME = hostHomeDir();
+const DEFAULT_PASSTHROUGH_CWD = path.join(HOST_HOME, ".orca", "bots", "superbot");
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
 const DEFAULT_BOT_ID_ENV = "ORCA_BOT_ID";
-const DEFAULT_SHARED_AGENT = "/run/user/1000/gcr/ssh";
+const DEFAULT_SHARED_AGENT = `/run/user/${process.getuid()}/gcr/ssh`;
 
 function realBin(cmd: string): string | null {
   for (const dir of (process.env.PATH || "").split(":")) {
@@ -56,14 +58,35 @@ function realBin(cmd: string): string | null {
   return null;
 }
 
-const BWRAP =
-  process.env.JAIL_TOOLS_BWRAP ||
-  realBin("bwrap") ||
-  "/nix/store/6ilvnj7fp3gpgsigkxa23bnvxnxbl0d9-bubblewrap-0.13.1/bin/bwrap";
-const NODE =
-  process.env.JAIL_TOOLS_NODE ||
-  realBin("node") ||
-  "/nix/store/7phivgbpbdd1dd1ckg21gyyxqy6dyjgq-nodejs-slim-24.22.3/bin/node";
+function profileToolBin(cmd: string): string | null {
+  for (const dir of resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE)) {
+    const candidate = path.join(dir, cmd);
+    try {
+      const st = fs.statSync(candidate);
+      if (!st.isFile() || (st.mode & 0o111) === 0) continue;
+      return fs.realpathSync(candidate);
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+function bwrapBin(): string {
+  const override = process.env.JAIL_TOOLS_BWRAP;
+  if (override) return override;
+  const found = profileToolBin("bwrap");
+  if (found) return found;
+  throw policyError("bwrap binary not found in the Nix profile bin dirs and JAIL_TOOLS_BWRAP is unset");
+}
+
+function nodeBin(): string {
+  const override = process.env.JAIL_TOOLS_NODE;
+  if (override) return override;
+  const found = profileToolBin("node");
+  if (found) return found;
+  throw policyError("node binary not found in the Nix profile bin dirs and JAIL_TOOLS_NODE is unset");
+}
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
 const BOT_TOKEN_ENV = process.env.JAIL_TOOLS_BOT_TOKEN_ENV || DEFAULT_BOT_TOKEN_ENV;
@@ -152,8 +175,8 @@ function segments(p: string): string[] {
 /** True when one path is a suffix of the other at a segment boundary, with
  * at least two segments in the shorter path. A bind root inside a guest can
  * drop the host prefix that mounted the source filesystem, so the root for
- * the bot home can read /duskyelf/.orca/bots/superbot while the host path
- * reads /home/duskyelf/.orca/bots/superbot. The longer tail still names the
+ * the bot home can read a tail without the leading home segment while the
+ * host path reads the full home path. The longer tail still names the
  * same directory. A one segment tail such as /superbot is too weak to trust. */
 function sameBotHomeTail(a: string, b: string): boolean {
   const as = segments(a);
@@ -920,19 +943,19 @@ export async function startJail(
     const args: string[] = [...replaced.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
-      "--setenv", "USER", "duskyelf",
+      "--setenv", "USER", hostUsername(),
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
       "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(finalResolved).join(":"),
       "--setenv", "TERM", "dumb",
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
-      NODE, "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),
+      nodeBin(), "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),
     );
 
     let log = "";
     let spawnError: Error | null = null;
-    child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(bwrapBin(), args, { stdio: ["ignore", "pipe", "pipe"] });
     child.on("error", (error) => { spawnError = error; });
     child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
     child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });

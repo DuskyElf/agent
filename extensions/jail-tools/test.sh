@@ -483,6 +483,8 @@ OUT="$TMP/pathprobe-missing.out"
 has "$OUT" "guest path: $(readlink -f "$TMP/store-system")/bin" && pass "a missing profile is skipped in the guest PATH" || fail "guest PATH missing skip" "$(grep -m1 'guest path' "$OUT")"
 if ! grep -q 'const cmds' "$HERE/host.ts" && ! grep -q '"mkdir", "sleep"' "$HERE/host.ts" && ! grep -q '"tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc"' "$HERE/host.ts"; then pass "no hard-coded command list remains in host.ts"; else fail "command list remains" "$(grep -n 'const cmds' "$HERE/host.ts")"; fi
 
+if ! grep -rn "/home/duskyelf" "$HERE"/*.ts >/dev/null && ! grep -rn '"duskyelf"' "$HERE"/*.ts >/dev/null; then pass "no pinned home or username literal in the TypeScript sources"; else fail "pinned literal remains" "$(grep -rn duskyelf "$HERE"/*.ts | head -3)"; fi
+
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_FORCE_START_FAILURE=1 node "$HERE/test/harness.mjs" fail ) >"$OUT" 2>&1

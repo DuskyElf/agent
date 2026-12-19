@@ -10,6 +10,7 @@
  * Responses: { id, type: "data"|"result"|"error", ... }
  */
 import net from "node:net";
+import os from "node:os";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -23,6 +24,25 @@ if (!socketPath) {
 }
 
 const BASH = process.env.JAIL_SHELL || "/bin/sh";
+
+/** Derived fallbacks for when the host did not set the env var. Host sets
+ * HOME and USER into the guest at jail start, so these run only if that
+ * setenv ever stops. */
+function derivedHome(): string {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return os.homedir();
+  }
+}
+
+function derivedUsername(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return "jail";
+  }
+}
 const SKIP_DIRS = new Set([".git", "node_modules"]);
 const MAX_JOBS = 16;
 const children = new Map<number, import("node:child_process").ChildProcess>();
@@ -46,7 +66,7 @@ function abs(p: string): string {
 // Guard roots come from one source. host.ts writes JAIL_BIND_ROOTS from
 // daemonGuardRoots in permissions.ts, which is the exact guest bind paths
 // from the frozen resolved list plus the base roots /tmp, /dev, and /proc.
-// No broad /etc, /home/duskyelf, or /run prefixes. Bash children are
+// No broad /etc, home, or /run prefixes. Bash children are
 // unaffected because they see bwrap mounts directly.
 const JAIL_ROOTS = (process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean);
 
@@ -209,8 +229,8 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
   const cwd = guard(args.cwd || ".");
   const env: Record<string, string> = {
     PATH: process.env.PATH || "",
-    HOME: process.env.HOME || "/home/duskyelf",
-    USER: process.env.USER || "jail",
+    HOME: process.env.HOME || derivedHome(),
+    USER: process.env.USER || derivedUsername(),
     SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK || "",
     TERM: process.env.TERM || "dumb",
     LANG: process.env.LANG || "C.UTF-8",

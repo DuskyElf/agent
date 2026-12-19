@@ -18,10 +18,29 @@
  * the same resolved value or from validateSelection. config.ts holds the
  * per-identity profiles built on these units.
  */
+import os from "node:os";
 import path from "node:path";
 
+/** The host home directory, derived from the OS user database. */
+export function hostHomeDir(): string {
+  try {
+    return os.userInfo().homedir;
+  } catch {
+    return os.homedir();
+  }
+}
+
+/** The host username, derived from the OS user database. */
+export function hostUsername(): string {
+  try {
+    return os.userInfo().username;
+  } catch {
+    return process.env.USER || "jail";
+  }
+}
+
 export const GUEST_WORKSPACE = "/workspace";
-export const GUEST_HOME = "/home/duskyelf";
+export const GUEST_HOME = hostHomeDir();
 export const RUNTIME_GUEST = "/run/jail-tools";
 export const ENV_UNITS_VAR = "JAIL_TOOLS_PROFILE_UNITS";
 export const AGENT_SOCKET_NAME = "agent.sock";
