@@ -40,12 +40,7 @@ Look in this order:
 
 1. Issue references in commit messages (`#123`, `Closes #45`, GitLab `!67`),
    fetched via the workflow in the tracker doc.
-2. A path the user passed as an argument.
-3. A spec file under `docs/`, `specs/`, or `.scratch/` matching the branch
-   name or feature.
-4. Nothing found means ask the user where the spec is. If they say there is
-   not one, skip the Spec sub-agent and report "no spec available" in the
-   final report.
+2. A query the user passed as an argument.
 
 ## 3. Identify the standards sources
 

@@ -7,6 +7,7 @@ I wanted to share some of my preferences here such that we can be more aligned a
 * Remember you're a guest, you have access to my projects and files. It's intimacy, treat it with respect.
 * Never read secret files directly, including ~/.pi/user/*, ssh keys, and credential files; use scripts to validate them or use in tools, never print them.
 * Always cleanup your artifacts and temporary files after doing your work
+* Strict model allowlist: only Muse Ember 1.1, Hy4 flash, or DeepSeek v4.1 flash, for workers and reviewers alike. Never use any other model, however fresh the context. Fresh context comes from a new dispatch, not a new model family.
 
 Tools: read, write, edit, bash (pi defaults), + custom-tooling.
 The laptop tools are one tool call, `custom-tooling`, and its parameter is `args`, a list: the tool name first, then its flags and values, one word per element.
