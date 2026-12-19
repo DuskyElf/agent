@@ -7,14 +7,11 @@ import tseslint from "typescript-eslint";
 // debug statements, and similar.
 export default tseslint.config(
   {
-    // test/** holds golden.ts and the stubs in test/stubs/: node runs them
-    // directly with type stripping, like the service, so tsc outside this
-    // project is their type gate, not lint.
-    ignores: ["node_modules/**", "test/**"],
+    ignores: ["node_modules/**", "custom-tooling/node_modules/**"],
   },
   ...tseslint.configs.recommended,
   {
-    files: ["**/*.ts", "bin/custom-tooling"],
+    files: ["**/*.ts"],
     rules: {
       // Warn, not error, for now: this tree may carry pre-existing dead
       // definitions. Warnings keep them visible in every lint run without
@@ -23,6 +20,27 @@ export default tseslint.config(
         "warn",
         { varsIgnorePattern: "^_", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
+    },
+  },
+  {
+    // bin/custom-tooling has no extension. Lint it with the TypeScript
+    // parser, as the old custom-tooling config did. tsc cannot include it.
+    files: ["custom-tooling/bin/custom-tooling"],
+    languageOptions: { parser: tseslint.parser },
+    rules: {
+      "@typescript-eslint/no-unused-vars": [
+        "warn",
+        { varsIgnorePattern: "^_", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+      ],
+    },
+  },
+  {
+    // Orca-managed extensions call require() at runtime for Pi/OMP
+    // compatibility. Turning that rule back on belongs with typing those
+    // files, which is an owner decision listed in the phase 1 report.
+    files: ["extensions/orca-*.ts"],
+    rules: {
+      "@typescript-eslint/no-require-imports": "off",
     },
   },
 );

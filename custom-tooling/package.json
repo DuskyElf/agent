@@ -8,8 +8,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "lint": "eslint .",
-    "test": "sh -c 'STATE_DIR=$(mktemp -d); trap \"rm -rf $STATE_DIR\" EXIT; export TMPDIR=/tmp; if [ -n \"$1\" ]; then export CUSTOM_TOOLING_SKIP_BODY=\"${CUSTOM_TOOLING_SKIP_BODY:-1}\"; fi; CUSTOM_TOOLING_REPO=$(pwd)/.. CUSTOM_TOOLING_STATE_DIR=$STATE_DIR CUSTOM_TOOLING_SUITES=${1:-${CUSTOM_TOOLING_SUITES:-}} sh ./test.sh' sh"
+    "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"bin/custom-tooling\"",
+    "test": "npm --prefix .. run check && sh -c 'STATE_DIR=$(mktemp -d); trap \"rm -rf $STATE_DIR\" EXIT; export TMPDIR=/tmp; if [ -n \"$1\" ]; then export CUSTOM_TOOLING_SKIP_BODY=\"${CUSTOM_TOOLING_SKIP_BODY:-1}\"; fi; CUSTOM_TOOLING_REPO=$(pwd)/.. CUSTOM_TOOLING_STATE_DIR=$STATE_DIR CUSTOM_TOOLING_SUITES=${1:-${CUSTOM_TOOLING_SUITES:-}} sh ./test.sh' sh"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

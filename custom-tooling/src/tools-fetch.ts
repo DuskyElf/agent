@@ -73,8 +73,6 @@ type Sink = (text: string) => void;
 
 class FetchFailed extends Error {}
 
-class UsageFailure extends Error {}
-
 function now(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 }
@@ -546,7 +544,6 @@ function quoteLocation(location: string): string {
 function encodedUrl(url: string): string {
   const parts = splitUrl(url);
   let netloc = parts.netloc;
-  // eslint-disable-next-line no-control-regex
   if (/[^\x00-\x7f]/.test(netloc)) {
     const { host, port } = hostInfo(netloc);
     let asciiHost = host;

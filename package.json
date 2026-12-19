@@ -1,0 +1,23 @@
+{
+  "name": "agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc -p custom-tooling/tsconfig.json && tsc -p custom-tooling/test/tsconfig.json && tsc -p extensions/tsconfig.json && tsc -p extensions/tsconfig.orca.json",
+    "lint": "eslint \"custom-tooling/**/*.ts\" \"extensions/**/*.ts\" \"custom-tooling/bin/custom-tooling\"",
+    "check": "npm run typecheck && npm run lint",
+    "test": "npm --prefix custom-tooling test"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "24.19.5",
+    "eslint": "10.15.0",
+    "typebox": "1.4.10",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.75.0"
+  }
+}

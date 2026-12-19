@@ -39,3 +39,4 @@ id_ed25519*
 # npm ci fills this from the committed lockfile, and the nix service wrapper
 # copies the sources without it.
 custom-tooling/node_modules/
+node_modules/

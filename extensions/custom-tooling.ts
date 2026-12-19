@@ -255,17 +255,18 @@ export default function customTooling(pi: ExtensionAPI) {
       const requestJson = JSON.stringify(request);
       try {
         const reply = await sendOnce(requestJson, 60000);
-        return { content: replyContent(reply) };
+        return { content: replyContent(reply), details: undefined };
       } catch (firstError) {
         try {
           await startServiceOnce();
           const reply = await sendOnce(requestJson, 60000);
-          return { content: replyContent(reply) };
+          return { content: replyContent(reply), details: undefined };
         } catch (secondError) {
           const detail =
             secondError instanceof Error ? secondError.message : String(secondError ?? firstError);
           return {
             content: [{ type: "text", text: `custom-tooling: the service is not answering at ${socketPath()}: ${detail}` }],
+            details: undefined,
           };
         }
       }

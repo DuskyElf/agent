@@ -1,0 +1,9 @@
+{
+  // The orca-*.ts extensions are Orca-managed and written as untyped
+  // JavaScript in .ts files. They get a typecheck with implicit-any errors
+  // off, not the strict project above. Typing them properly is an owner
+  // decision, because Orca may overwrite these files.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "strict": false, "noImplicitAny": false },
+  "include": ["orca-*.ts"]
+}

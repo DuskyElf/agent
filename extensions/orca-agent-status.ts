@@ -443,7 +443,7 @@ function processName(value: unknown): string {
   return String(value || '').split(/[\\/]/).pop()?.toLowerCase() || ''
 }
 
-const CONFIGURED_HOOK_PATH = '/hook/pi'
+const CONFIGURED_HOOK_PATH: string = '/hook/pi'
 let cachedOmpRuntime: boolean | null = null
 
 function isOmpRuntime(): boolean {
