@@ -10,26 +10,43 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
+import {
+  AGENT_SOCKET_NAME,
+  GUEST_HOME,
+  GUEST_WORKSPACE,
+  RUNTIME_GUEST,
+  consumeEnvSelection,
+  defaultSelection,
+  daemonGuardRoots,
+  resolveUnits,
+  type AgentChoice,
+  type ResolvedBind,
+  type ResolvedPermissions,
+  type SelectionSource,
+} from "./permissions.ts";
 
+export { GUEST_WORKSPACE };
+export type { ResolvedBind, ResolvedPermissions };
 export const JAIL_NAME = "jail-tools";
-export const GUEST_WORKSPACE = "/workspace";
-const GUEST_HOME = "/home/duskyelf";
-const RUNTIME_GUEST = "/run/jail-tools";
 const SOCKET_NAME = "jail.sock";
-const AGENT_SOCKET_NAME = "agent.sock";
 const HOST_HOME = "/home/duskyelf";
 const DEFAULT_PASSTHROUGH_CWD = "/home/duskyelf/.orca/bots/superbot";
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
 const DEFAULT_SHARED_AGENT = "/run/user/1000/gcr/ssh";
 
 function realBin(cmd: string): string | null {
-  try {
-    const found = execFileSync("/bin/sh", ["-c", `command -v ${cmd}`], { encoding: "utf8" }).trim();
-    if (!found) return null;
-    return execFileSync("/bin/sh", ["-c", `readlink -f ${JSON.stringify(found)}`], { encoding: "utf8" }).trim() || null;
-  } catch {
-    return null;
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const candidate = path.join(dir, cmd);
+    try {
+      const st = fs.statSync(candidate);
+      if (!st.isFile() || (st.mode & 0o111) === 0) continue;
+      return fs.realpathSync(candidate);
+    } catch {
+      continue;
+    }
   }
+  return null;
 }
 
 const BWRAP =
@@ -77,6 +94,18 @@ export function canonical(p: string): string {
 export function isPassthrough(cwd: string): boolean {
   const token = (process.env[BOT_TOKEN_ENV] || "").trim();
   return canonical(cwd) === canonical(PASSTHROUGH_CWD) && token.length > 0;
+}
+
+/** Passthrough facts for /jail. Names the cwd match and the token env var
+ * name, never a token value. */
+export function passthroughInfo(cwd: string): { cwdMatch: boolean; tokenEnvVar: string } {
+  return { cwdMatch: canonical(cwd) === canonical(PASSTHROUGH_CWD), tokenEnvVar: BOT_TOKEN_ENV };
+}
+
+/** Git validation from host.ts, run when git-rw is in a selection. The
+ * linked-worktree resolver throws a policy error for a crafted gitfile. */
+export function validateGitBinds(localCwd: string): void {
+  linkedGitBinds(localCwd);
 }
 
 /** One host path bound at one guest path. The bwrap argv and the path
@@ -379,37 +408,47 @@ function fixedBinds(): BindPair[] {
   return binds;
 }
 
-/** Guest paths the tools may name through the roots loop: the workspace,
- * the bound files, and the fixed read-only mounts. Git dirs and skills
- * travel through the bind list instead and match in the loops above. */
-function allowedRoots(): string[] {
-  return [
-    GUEST_WORKSPACE,
-    RUNTIME_GUEST,
-    ...fixedBinds().map((bind) => bind.guest),
-    ...boundFiles().map((file) => file.guest),
-  ];
+/** Facts for resolveUnits. Each callback runs at most once per resolve. */
+export function resolveFacts(localCwd: string, runtimeDir: string) {
+  return {
+    localCwd: canonical(localCwd),
+    runtimeDir,
+    daemonFile: DAEMON,
+    daemonSiblingFile: path.join(path.dirname(DAEMON), "jail-path.ts"),
+    sharedAgentSocket: SHARED_AGENT,
+    boundFiles: () => boundFiles(),
+    fixedBinds: () => fixedBinds(),
+    skillsBinds: () => skillsBinds(),
+    linkedGitBinds: () => linkedGitBinds(localCwd),
+  };
+}
+
+export function resolveForSelection(
+  localCwd: string,
+  runtimeDir: string,
+  selection: readonly string[],
+  source: SelectionSource = "default",
+): ResolvedPermissions {
+  return resolveUnits(selection, resolveFacts(localCwd, runtimeDir), source);
 }
 
 interface AgentSetup {
   socket: string;
   guestSocket: string;
-  mode: "dedicated" | "shared-fallback";
+  mode: "dedicated" | "shared" | "shared-fallback" | "off";
   warning: string | null;
   child: ChildProcess | null;
 }
 
-function sharedFallback(reason: string): AgentSetup {
+function sharedAgent(mode: "shared" | "shared-fallback", warning: string | null): AgentSetup {
   if (!fs.existsSync(SHARED_AGENT)) {
     throw policyError(`shared ssh-agent socket ${SHARED_AGENT} is missing; cannot supply credentials without a fallback`);
   }
-  return {
-    socket: SHARED_AGENT,
-    guestSocket: SHARED_AGENT,
-    mode: "shared-fallback",
-    warning: `jail-tools: ${reason}; fell back to the shared ssh-agent at ${SHARED_AGENT}`,
-    child: null,
-  };
+  return { socket: SHARED_AGENT, guestSocket: SHARED_AGENT, mode, warning, child: null };
+}
+
+function sharedFallback(reason: string): AgentSetup {
+  return sharedAgent("shared-fallback", `jail-tools: ${reason}; fell back to the shared ssh-agent at ${SHARED_AGENT}`);
 }
 
 function exitStatus(cmd: string, args: string[]): number | null {
@@ -425,64 +464,66 @@ function exitStatus(cmd: string, args: string[]): number | null {
   }
 }
 
+class DedicatedAgentError extends Error {}
+
 /** Start a dedicated per-session ssh-agent holding only the configured keys.
  * ssh-add loads the keys host-side, so no key contents pass through this process.
  * A passphrase-protected key cannot load without a prompt, so the exact limit
- * is reported and the shared socket is used with a warning. */
-async function setupAgent(runtimeDir: string): Promise<AgentSetup> {
+ * is reported. The caller decides whether a shared fallback is allowed. */
+async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   const keys = configuredKeys().filter((key) => fs.existsSync(key));
   const protectedKeys = keys.filter((key) => exitStatus("ssh-keygen", ["-y", "-P", "", "-f", key]) !== 0);
-
-  if (keys.length > 0 && protectedKeys.length === 0) {
-    const socket = path.join(runtimeDir, AGENT_SOCKET_NAME);
-    const child = spawn("ssh-agent", ["-D", "-a", socket], { stdio: "ignore" });
-    try {
-      const deadline = Date.now() + 3000;
-      while (Date.now() < deadline && !fs.existsSync(socket)) {
-        await new Promise((rest) => setTimeout(rest, 25));
-      }
-      if (!fs.existsSync(socket)) throw new Error(`the dedicated agent did not create ${socket}`);
-      const env = { ...process.env, SSH_AUTH_SOCK: socket, SSH_ASKPASS_REQUIRE: "never" };
-      for (const key of keys) execFileSync("ssh-add", [key], { env, stdio: "ignore" });
-      return {
-        socket,
-        guestSocket: path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME),
-        mode: "dedicated",
-        warning: null,
-        child,
-      };
-    } catch (error) {
-      child.kill("SIGKILL");
-      try {
-        fs.rmSync(socket, { force: true });
-      } catch {
-        /* already gone */
-      }
-      const reason = error instanceof Error ? error.message : String(error);
-      return sharedFallback(`a dedicated agent could not load the keys (${reason})`);
-    }
+  if (keys.length === 0 || protectedKeys.length > 0) {
+    const reason = protectedKeys.length
+      ? `a dedicated agent cannot load the passphrase-protected key ${path.basename(protectedKeys[0])} without a prompt (ssh-keygen -y -P '' was refused)`
+      : "no private key is available for a dedicated agent";
+    throw new DedicatedAgentError(reason);
   }
-
-  const reason = protectedKeys.length
-    ? `a dedicated agent cannot load the passphrase-protected key ${path.basename(protectedKeys[0])} without a prompt (ssh-keygen -y -P '' was refused)`
-    : "no private key is available for a dedicated agent";
-  return sharedFallback(reason);
+  const socket = path.join(runtimeDir, AGENT_SOCKET_NAME);
+  const child = spawn("ssh-agent", ["-D", "-a", socket], { stdio: "ignore" });
+  try {
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && !fs.existsSync(socket)) {
+      await new Promise((rest) => setTimeout(rest, 25));
+    }
+    if (!fs.existsSync(socket)) throw new Error(`the dedicated agent did not create ${socket}`);
+    const env = { ...process.env, SSH_AUTH_SOCK: socket, SSH_ASKPASS_REQUIRE: "never" };
+    for (const key of keys) execFileSync("ssh-add", [key], { env, stdio: "ignore" });
+    return {
+      socket,
+      guestSocket: path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME),
+      mode: "dedicated",
+      warning: null,
+      child,
+    };
+  } catch (error) {
+    child.kill("SIGKILL");
+    try {
+      fs.rmSync(socket, { force: true });
+    } catch {
+      /* already gone */
+    }
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new DedicatedAgentError(`a dedicated agent could not load the keys (${reason})`);
+  }
 }
 
-/** Parent directories needed to bind an agent socket at its guest path. A
- * dedicated socket already sits inside the runtime dir bind. */
-function agentParentArgs(guestSocket: string): string[] {
-  if (guestSocket.startsWith(RUNTIME_GUEST + "/")) return [];
-  const parts = guestSocket.split("/").filter(Boolean);
-  parts.pop();
-  const args: string[] = [];
-  let current = "";
-  for (const part of parts) {
-    current += "/" + part;
-    if (current === "/run" || current === RUNTIME_GUEST) continue;
-    args.push("--dir", current);
+/** Set up the ssh-agent the selection asked for. No silent fallback: the
+ * shared socket runs only when ssh-agent-shared is in the selection. */
+async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<AgentSetup> {
+  if (requested === "off") {
+    return { socket: "", guestSocket: "", mode: "off", warning: null, child: null };
   }
-  return args;
+  if (requested === "shared") return sharedAgent("shared", null);
+  try {
+    return await tryDedicatedAgent(runtimeDir);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (requested === "dedicated") {
+      throw policyError(`${reason}; ssh-agent-dedicated only selection forbids the shared ssh-agent socket`);
+    }
+    return sharedFallback(reason);
+  }
 }
 
 type GuestMapper = (p: unknown) => string;
@@ -493,16 +534,15 @@ function isWithin(parent: string, child: string): boolean {
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
 
-function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
+function makeMapper(localCwd: string, bindList: readonly ResolvedBind[]): GuestMapper {
   const workspace = canonical(localCwd);
-  const roots = allowedRoots().map(canonical);
+  const roots = bindList.map((bind) => bind.guest).map(canonical);
   const binds = [...bindList].sort((a, b) => {
     if (b.host.length !== a.host.length) return b.host.length - a.host.length;
     const aExact = a.guest === a.host ? 0 : 1;
     const bExact = b.guest === b.host ? 0 : 1;
     return aExact - bExact || a.guest.length - b.guest.length;
   });
-  const files = boundFiles();
   const guestBinds = binds
     .filter((bind) => bind.guest !== "/")
     .sort((a, b) => b.guest.length - a.guest.length);
@@ -510,8 +550,6 @@ function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
     const trimmed = String(p ?? "").trim().replace(/^@/, "");
     if (!trimmed) return GUEST_WORKSPACE;
     const absolute = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(workspace, trimmed);
-    const bound = files.find((file) => file.host === absolute);
-    if (bound) return bound.guest;
     let candidate = absolute;
     if (candidate === GUEST_WORKSPACE || candidate.startsWith(GUEST_WORKSPACE + "/")) {
       const guestRel = path.relative(GUEST_WORKSPACE, candidate);
@@ -561,13 +599,22 @@ export class Jail {
   runtimeDir: string;
   agent: AgentSetup;
   mapPath: GuestMapper;
+  permissions: ResolvedPermissions;
 
-  constructor(socketPath: string, child: ChildProcess, runtimeDir: string, agent: AgentSetup, mapPath: GuestMapper) {
+  constructor(
+    socketPath: string,
+    child: ChildProcess,
+    runtimeDir: string,
+    agent: AgentSetup,
+    mapPath: GuestMapper,
+    permissions: ResolvedPermissions,
+  ) {
     this.socketPath = socketPath;
     this.child = child;
     this.runtimeDir = runtimeDir;
     this.agent = agent;
     this.mapPath = mapPath;
+    this.permissions = permissions;
   }
 
   nextId(): number {
@@ -616,6 +663,14 @@ export class Jail {
   }
 
   async shutdown(): Promise<void> {
+    try {
+      await Promise.race([
+        this.request("shutdown"),
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error("daemon shutdown timed out")), 800)),
+      ]);
+    } catch {
+      /* daemon already gone; the kills below still run */
+    }
     const agentChild = this.agent.child;
     if (agentChild && agentChild.exitCode === null) {
       agentChild.kill("SIGTERM");
@@ -636,51 +691,76 @@ export class Jail {
   }
 }
 
-/** Start one jail. Every failure removes the runtime dir and stops the agent. */
-export async function startJail(localCwd: string, ctx?: ExtensionContext, forced = false): Promise<Jail> {
+export interface StartJailOptions {
+  resolved?: ResolvedPermissions;
+  runtimeDir?: string;
+  selection?: readonly string[];
+  source?: SelectionSource;
+}
+
+/** Start one jail from one frozen ResolvedPermissions. Every failure removes
+ * the runtime dir and stops the agent. The same bind list feeds bwrap argv,
+ * the path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
+export async function startJail(
+  localCwd: string,
+  ctx?: ExtensionContext,
+  forced = false,
+  options: StartJailOptions = {},
+): Promise<Jail> {
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
-  const binds = linkedGitBinds(localCwd);
-  const skills = skillsBinds();
-  const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
-  let agent: AgentSetup;
+  const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
+  let resolved: ResolvedPermissions;
   try {
-    agent = await setupAgent(runtimeDir);
+    if (options.resolved) {
+      resolved = options.resolved;
+    } else if (options.selection) {
+      resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
+    } else {
+      const envSelection = consumeEnvSelection();
+      resolved = resolveForSelection(
+        localCwd,
+        runtimeDir,
+        envSelection ?? defaultSelection(),
+        envSelection ? "env" : "default",
+      );
+    }
   } catch (error) {
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
   }
+  let agent: AgentSetup;
+  try {
+    agent = await setupAgent(runtimeDir, resolved.agentRequested);
+  } catch (error) {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    throw error;
+  }
+  // The resolved list holds the requested agent binds. The bind that runs
+  // follows the agent setup outcome: a dedicated bind whose socket never
+  // started must not reach bwrap, and a shared fallback bind replaces it.
+  const agentUnit = agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
+  const agentBinds = resolved.binds.filter((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared");
+  const finalBinds: ResolvedBind[] = resolved.binds.filter(
+    (bind) => bind.unit !== "ssh-agent-dedicated" && bind.unit !== "ssh-agent-shared",
+  );
+  if (agentUnit && agent.socket) {
+    const at = agentBinds.length > 0 ? Math.max(0, resolved.binds.indexOf(agentBinds[0])) : finalBinds.length;
+    finalBinds.splice(at, 0, Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit }));
+  }
+  const finalResolved: ResolvedPermissions = Object.freeze({ ...resolved, binds: Object.freeze(finalBinds) });
+  let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
-    const args: string[] = [
-      "--unshare-all", "--share-net", "--clearenv", "--die-with-parent",
-      ...fixedBinds().flatMap((bind) => ["--ro-bind", bind.host, bind.guest]),
-      "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
-      "--tmpfs", GUEST_HOME,
-      "--dir", path.join(GUEST_HOME, ".ssh"),
-      "--dir", path.join(GUEST_HOME, ".config"),
-      "--dir", path.join(GUEST_HOME, ".config", "git"),
-      "--dir", "/run",
-      "--dir", RUNTIME_GUEST,
-      "--bind", runtimeDir, RUNTIME_GUEST,
-    ];
-    for (const file of boundFiles()) args.push("--ro-bind", file.host, file.guest);
-    for (const bind of skills) args.push("--ro-bind", bind.host, bind.guest);
-    args.push(...agentParentArgs(agent.guestSocket));
-    args.push("--bind", agent.socket, agent.guestSocket);
-    args.push(
-      "--dir", "/jail-tools",
-      "--ro-bind", DAEMON, "/jail-tools/daemon.ts",
-      "--ro-bind", path.join(path.dirname(DAEMON), "jail-path.ts"), "/jail-tools/jail-path.ts",
-      "--dir", GUEST_WORKSPACE,
-      "--bind", localCwd, GUEST_WORKSPACE,
-    );
-    for (const bind of binds) args.push("--bind", bind.host, bind.guest);
+    const args: string[] = [...resolved.extraBwrapArgs];
+    for (const bind of finalResolved.binds) {
+      args.push(bind.mode === "ro" ? "--ro-bind" : "--bind", bind.host, bind.guest);
+    }
     args.push(
       "--setenv", "HOME", GUEST_HOME,
       "--setenv", "USER", "duskyelf",
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
-      "--setenv", "JAIL_BIND_ROOTS", [...binds, ...skills].map((bind) => bind.guest).join(":"),
+      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(finalResolved).join(":"),
       "--setenv", "TERM", "dumb",
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
@@ -689,7 +769,7 @@ export async function startJail(localCwd: string, ctx?: ExtensionContext, forced
 
     let log = "";
     let spawnError: Error | null = null;
-    const child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
     child.on("error", (error) => { spawnError = error; });
     child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
     child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
@@ -702,7 +782,7 @@ export async function startJail(localCwd: string, ctx?: ExtensionContext, forced
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, [...binds, ...skills, ...fixedBinds()]));
+    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, finalResolved.binds), finalResolved);
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
@@ -716,6 +796,7 @@ export async function startJail(localCwd: string, ctx?: ExtensionContext, forced
     if (agent.warning) ctx?.ui?.notify?.(agent.warning, "warning");
     return created;
   } catch (error) {
+    if (child && child.exitCode === null) child.kill("SIGKILL");
     if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);

@@ -9,7 +9,8 @@ binds a live socket or starts a systemd unit.
 
 ```
 extensions/jail-tools/
-├── index.ts        # Pi extension entry, discovered by auto-discovery
+├── index.ts        # Pi extension entry, /jail and /jail-edit commands
+├── permissions.ts  # named units and the frozen resolved bind list
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
 ├── daemon.ts       # in-jail daemon, run with node inside the jail
 ├── jail-path.ts    # path walker shared by the mapper and the daemon
@@ -71,9 +72,12 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    entry from binding a private directory that is not a git dir, such as
    an ssh dir. They do not stop it from binding a real git dir that
    belongs to another repo.
-3. A dedicated `ssh-agent` runs per session. `ssh-add` loads the configured
-   keys host-side, so this extension never reads a private key. The extension
-   binds the shared agent socket only as a fallback.
+3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
+   selected. `ssh-add` loads the configured keys host-side, so this extension
+   never reads a private key. The shared agent socket binds only when
+   `ssh-agent-shared` is explicitly in the selection. There is no silent
+   fallback. A dedicated-only selection with a key it cannot load fails
+   startup closed and names the passphrase limit.
 4. Superbot passthrough compares `realpath(cwd)` to `realpath` of the bot home
    and also requires a bot token env var. A symlink to the home works; the
    same cwd without the token starts a jail.
@@ -104,16 +108,51 @@ serves a bare repo over localhost. `git push --dry-run` from inside the jail
 connects, authenticates with the dedicated agent, reports the new ref, and
 writes no remote refs.
 
-## Dedicated agent limit and fallback
+## Named units, /jail, and /jail-edit
+
+`permissions.ts` holds the unit catalog. `resolveUnits(selection, facts)`
+returns one frozen `ResolvedPermissions` value. Its ordered bind list drives
+bwrap argv, the host path mapper, the daemon guard roots, and the `/jail`
+view. The daemon guard allows the exact guest bind paths plus `/tmp`,
+`/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
+prefixes for tool operations. Bash children still see bwrap mounts directly.
+
+Selection comes from `JAIL_TOOLS_PROFILE_UNITS`, a comma list read at
+session start and deleted from the process env. No env var means the
+built-in default, which is the pre-unit unit set with `ssh-agent-shared`
+included explicitly. An unknown unit, `dns-resolv-try` without `network`,
+or a missing `workspace-rw` fails startup with a policy error. No repo
+local profile file influences selection.
+
+`/jail` prints the view as one custom message. `/jail json` prints the same
+state as JSON. `/jail <unit>` shows one unit. Locked units in v1 are `base`,
+`workspace-rw`, `jail-channel`, and `bash-exec`. The footer status shows the
+unit count next to the agent mode.
+
+`/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
+`disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
+`menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in plain
+words. The host-only bot store is a later phase. Typed edits print a diff
+and wait for a reply of `1` or `yes`. The menu form toggles numbered rows
+over chat turns. Applying persists the selection to session state with
+`pi.appendEntry`, shuts the old jail down, and starts a new one. A failed
+restart leaves no jail running. It reports that the stored selection holds
+the new state and tells the owner to run undo or fix and retry. Sessions may
+only narrow themselves in v1, apart from ssh-agent mode changes and undo or
+reset back toward the session-start selection. Nothing here registers a
+tool.
+
+## Dedicated agent limit
 
 The real signing key at `~/.ssh/id_ed25519_signing` is passphrase protected.
 `ssh-keygen -y -P '' -f <key>` reports "incorrect passphrase supplied to
 decrypt private key", so a dedicated agent cannot load it without a prompt.
-This extension reports that exact limit and falls back to the shared
-`/run/user/1000/gcr/ssh` socket with a warning. The fallback gives the jail a
-signing oracle for both loaded keys, which is narrower than a private key
-file but is not the dedicated-agent guarantee. A key without a passphrase uses
-the dedicated agent, as the suite proves with a throwaway key.
+The default selection names that limit, then uses the shared socket because
+`ssh-agent-shared` is explicitly selected, and it warns. A shared agent
+gives the jail a signing oracle for both loaded keys, which is narrower than
+a private key file but is not the dedicated-agent guarantee. A key without a
+passphrase uses the dedicated agent, as the suite proves with a throwaway
+key. A dedicated-only selection fails closed instead.
 
 ## Configuration
 
@@ -126,6 +165,7 @@ the dedicated agent, as the suite proves with a throwaway key.
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
+| `JAIL_TOOLS_PROFILE_UNITS` | built-in default selection |
 
 ## Tests
 
@@ -134,14 +174,20 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 91 assertions, including Pi user
-discovery, the six fixes, the linked worktree, the SSH dry-run push, and
-cleanup. The full agent suite is `cd custom-tooling && npm test` (241
-assertions).
+temp dir and deletes them on exit. It checks 177 assertions, including Pi
+user discovery, the six fixes, the linked worktree, the SSH dry-run push,
+/jail and /jail-edit flows, env unit selection, the dedicated-only failure,
+the daemon guard roots, and cleanup. The one-list invariant mode asserts
+one bind set across bwrap mounts, the mapper, daemon reads, and resolved
+binds. The network probe is a TCP connect from jailed bash to the harness
+sshd port on loopback. The full agent suite is `cd custom-tooling && npm
+test` (241 assertions).
 
 ## Known limits
 
 This jail does not isolate nix builds. It binds a read-only `/nix/store`, and
 a build that needs the nix daemon reaches the host store. A linked worktree
 binds its git dirs read-write, so a jailed process can change git state in
-that worktree. The fallback case has the credential scope described above.
+that worktree. Turning `nix-store-ro` off in a session whose node binary
+lives in the store stops the daemon from starting. The shared-agent case has
+the credential scope described above.
