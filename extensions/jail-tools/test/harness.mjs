@@ -4,6 +4,7 @@
  * way Pi would. Each mode covers one scenario; test.sh asserts the output.
  */
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 
 const RUN_DIR = process.env.JT_RUN_DIR;
@@ -324,6 +325,13 @@ if (MODE === "pathprobe") {
   console.log(`ca probe: ${text(ca).trim()}`);
   const lang = await call("bash", { command: "printf '%s' \"$LANG\"" });
   console.log(`guest lang: ${text(lang).trim()}`);
+  const tmp = await call("bash", { command: "while read -r l; do case \"$l\" in *\" /tmp \"*) printf %s \"$l\";; esac; done < /proc/mounts" });
+  console.log(`tmp probe: ${text(tmp).trim().replace(/\n/g, ",")}`);
+  const gitbinds = await call("bash", { command: "test -f /jail-tools/gitbinds.ts && echo GITBINDS_BOUND || echo NO_GITBINDS" });
+  console.log(`gitbinds probe: ${text(gitbinds).trim()}`);
+  await expectReject("big read", () => call("read", { path: process.env.JT_BIG_FILE || "" }));
+  const binGrep = await call("grep", { pattern: "BINNEEDLE", path: ".", literal: true });
+  console.log(`binary grep probe: ${text(binGrep).trim().replace(/\n/g, ",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -697,6 +705,73 @@ if (MODE === "treefail") {
   console.log(`view after tree restore: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
   console.log(`source after tree restore: ${lastDetails().source}`);
   branchOverride = null;
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "guards") {
+  console.log("=== JSON line guards and request timeout ===");
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const fake = () => {
+    let buf = "";
+    const server = net.createServer((sock) => {
+      sock.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const nl = buf.indexOf("\n");
+        if (nl === -1) return;
+        const req = JSON.parse(buf.slice(0, nl));
+        sock.write("null\n");
+        sock.write(JSON.stringify({ id: req.id, type: "result", value: { ok: true } }) + "\n");
+      });
+    });
+    return server;
+  };
+  const fakePath = path.join(RUN_DIR, "fake.sock");
+  const fakeServer = fake();
+  await new Promise((resolve) => fakeServer.listen(fakePath, resolve));
+  const fakeJail = new host.Jail(fakePath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  const guarded = await fakeJail.request("ping", {}, 5000);
+  console.log(`host null guard: ${JSON.stringify(guarded)}`);
+  fakeServer.close();
+  const hangPath = path.join(RUN_DIR, "hang.sock");
+  const hangServer = net.createServer(() => {});
+  await new Promise((resolve) => hangServer.listen(hangPath, resolve));
+  const hangJail = new host.Jail(hangPath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  await expectReject("request timeout", () => hangJail.request("ping", {}, 100));
+  hangServer.close();
+  const jail = await host.startJail(process.cwd(), ctx, false, { selection: config.profileForIdentity("worker"), source: "default" });
+  const daemonReply = await new Promise((resolve, reject) => {
+    const sock = net.createConnection({ path: jail.socketPath });
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error("daemon guard probe timed out")), 5000);
+    sock.on("connect", () => sock.write("null\n" + JSON.stringify({ id: 99, op: "ping", args: {} }) + "\n"));
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      if (buf.includes('"id":99')) { clearTimeout(timer); sock.destroy(); resolve(buf.trim()); }
+    });
+    sock.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+  console.log(`daemon null guard: ${daemonReply}`);
+  await jail.shutdown();
+  process.exit(0);
+}
+
+if (MODE === "cycle") {
+  console.log("=== glob terminates on a symlink cycle ===");
+  await emit("session_start");
+  const found = await call("find", { pattern: "*", path: ".", limit: 50 });
+  const foundText = text(found).trim();
+  console.log(`cycle glob lines: ${foundText ? foundText.split("\n").length : 0}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "imgread") {
+  console.log("=== Pi read tool returns an image block for a PNG ===");
+  await emit("session_start");
+  const result = await call("read", { path: process.env.JT_PNG_FILE || "" });
+  console.log(`image read content: ${JSON.stringify(result?.content).slice(0, 400)}`);
   await emit("session_shutdown");
   process.exit(0);
 }

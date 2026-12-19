@@ -83,7 +83,10 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    directories, so a jailed worker cannot rewrite config or hooks that host
    git executes later. A repo with no config file at its common dir
    refuses jail startup. A repo with no hooks dir gets an empty guest
-   tmpfs at the hooks path, so guest writes never reach the host.
+   tmpfs at the hooks path, so guest writes never reach the host. One
+   limit remains for a symlinked `.git` entry. Bubblewrap cannot mount on
+   a symlink destination, so the symlink itself stays replaceable inside
+   the workspace while its target gitdir config and hooks stay protected.
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension
    never reads a private key. The shared agent socket binds only when
@@ -250,7 +253,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 291 assertions, including 60 pure assertions for the
+temp dir and deletes them on exit. It checks 319 assertions, including 58 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,

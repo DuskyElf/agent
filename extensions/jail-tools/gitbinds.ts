@@ -184,6 +184,7 @@ interface GitDirs {
   gitDir: string;
   commonDir: string;
   isDirectory: boolean;
+  entryIsSymlink: boolean;
   pairs: GitBindPair[];
 }
 
@@ -209,7 +210,7 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
     const pairs: GitBindPair[] = [{ host: gitDir, guest: guestGitDir }];
     const canonicalGitDir = canonical(gitDir);
     if (canonicalGitDir !== gitDir) pairs.push({ host: canonicalGitDir, guest: guestGitDir });
-    return { entry: gitEntry, gitDir, commonDir, isDirectory: true, pairs };
+    return { entry: gitEntry, gitDir, commonDir, isDirectory: true, entryIsSymlink: false, pairs };
   }
 
   let gitDir: string;
@@ -275,7 +276,7 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
   // Shallow guest paths first, so a common dir bound at a parent guest path
   // does not hide a per-worktree git dir bound below it.
   pairs.sort((a, b) => a.guest.split("/").length - b.guest.split("/").length);
-  return { entry: gitEntry, gitDir, commonDir, isDirectory: false, pairs };
+  return { entry: gitEntry, gitDir, commonDir, isDirectory: false, entryIsSymlink: st.isSymbolicLink(), pairs };
 }
 
 /** Resolve a linked worktree's .git entry to the bind pairs git needs
@@ -322,7 +323,12 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
   const addTmpfs = (guest: string) => {
     if (!tmpfs.includes(guest)) tmpfs.push(guest);
   };
-  if (!resolved.isDirectory) {
+  // A regular gitfile binds read-only at /workspace/.git. A symlinked
+  // .git entry cannot take a mount (bwrap refuses symlink destinations),
+  // so its target gitdir config and hooks stay protected below while the
+  // symlink itself remains replaceable inside the workspace. README
+  // states that limit.
+  if (!resolved.isDirectory && !resolved.entryIsSymlink) {
     addBind(resolved.entry, path.join(GUEST_WORKSPACE, ".git"));
   }
   const dirs: { dir: string; requiredConfig: boolean }[] = [

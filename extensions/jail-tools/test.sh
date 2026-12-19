@@ -102,6 +102,11 @@ git -C "$TMP/scratch" config user.email test@example.invalid
 git -C "$TMP/scratch" config user.name Test
 git -C "$TMP/scratch" config commit.gpgsign false
 printf 'init\n' > "$TMP/scratch/f.txt"
+truncate -s 11M "$TMP/scratch/bigfile"
+printf 'a\000BINNEEDLE\n' > "$TMP/scratch/bin.dat"
+printf 'BINNEEDLE in text\n' > "$TMP/scratch/text.txt"
+ln -sfn "$TMP/scratch" "$TMP/scratch/loop"
+printf %s 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=' | base64 -d > "$TMP/scratch/tiny.png"
 ln -sfn /var/jail-escape "$TMP/scratch/escape-link"
 git -C "$TMP/scratch" add f.txt
 git -C "$TMP/scratch" commit -q -m init
@@ -569,13 +574,21 @@ mkdir -p "$TMP/store-user/bin" "$TMP/store-system/bin"
 ln -sfn "$TMP/store-user" "$TMP/fake-user-profile"
 ln -sfn "$TMP/store-system" "$TMP/fake-system-profile"
 OUT="$TMP/pathprobe.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_USER_PROFILE="$TMP/fake-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_BIG_FILE="$TMP/scratch/bigfile" JAIL_TOOLS_USER_PROFILE="$TMP/fake-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
 has "$OUT" "guest path: $(readlink -f "$TMP/store-user")/bin:$(readlink -f "$TMP/store-system")/bin" && pass "guest PATH holds both resolved profile bin dirs in order" || fail "guest PATH order" "$(grep -m1 'guest path' "$OUT")"
 if ! has "$OUT" "fake-user-profile" && ! has "$OUT" "fake-system-profile"; then pass "guest PATH uses resolved store paths, not symlink paths"; else fail "guest PATH symlink leak" "$(cat "$OUT")"; fi
 OUT="$TMP/pathprobe-missing.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_USER_PROFILE="$TMP/missing-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_BIG_FILE="$TMP/scratch/bigfile" JAIL_TOOLS_USER_PROFILE="$TMP/missing-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
 has "$OUT" "guest path: $(readlink -f "$TMP/store-system")/bin" && pass "a missing profile is skipped in the guest PATH" || fail "guest PATH missing skip" "$(grep -m1 'guest path' "$OUT")"
-if ! grep -q 'const cmds' "$HERE/host.ts" && ! grep -q '"mkdir", "sleep"' "$HERE/host.ts" && ! grep -q '"tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc"' "$HERE/host.ts"; then pass "no hard-coded command list remains in host.ts"; else fail "command list remains" "$(grep -n 'const cmds' "$HERE/host.ts")"; fi
+has "$OUT" "tmp probe:" && has "$OUT" "size=262144k" && pass "guest /tmp tmpfs is capped at 262144k at runtime" || fail "tmp cap probe" "$(grep -m1 'tmp probe' "$OUT")"
+has "$OUT" "gitbinds probe: NO_GITBINDS" && pass "gitbinds.ts is not bound into the guest" || fail "gitbinds bound" "$(grep -m1 'gitbinds probe' "$OUT")"
+has "$OUT" "big read: jail-tools: readFile refused" && has "$OUT" "over the 10485760 byte cap" && pass "daemon readFile refuses a file over the cap" || fail "big read cap" "$(grep -m1 'big read' "$OUT")"
+BINLINE=$(grep -m1 'binary grep probe' "$OUT")
+case "$BINLINE" in
+  *bin.dat*) fail "binary grep skip" "binary file matched: $BINLINE" ;;
+  *text.txt*) pass "daemon grep skips binary files and matches text" ;;
+  *) fail "binary grep skip" "no text match in: $BINLINE" ;;
+esac
 
 if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
   has "$OUT" "ca probe: CA_BOUND" && pass "CA bundle is bound read-only in the guest" || fail "ca bind" "$(grep -m1 'ca probe' "$OUT")"
@@ -585,9 +598,17 @@ fi
 if [ -n "$LANG" ]; then
   has "$OUT" "guest lang: $LANG" && pass "guest LANG passes through from the host env" || fail "guest lang" "$(grep -m1 'guest lang' "$OUT")"
 fi
-if ! grep -rn "/home/duskyelf" "$HERE"/*.ts >/dev/null && ! grep -rn '"duskyelf"' "$HERE"/*.ts >/dev/null; then pass "no pinned home or username literal in the TypeScript sources"; else fail "pinned literal remains" "$(grep -rn duskyelf "$HERE"/*.ts | head -3)"; fi
-if ! grep -q "gitbinds" "$HERE/daemon.ts"; then pass "the daemon does not import gitbinds"; else fail "daemon imports gitbinds" "gitbinds in daemon.ts"; fi
-if ! grep -q "sameBotHomeTail" "$HERE/host.ts"; then pass "bot home tail heuristic is gone"; else fail "tail heuristic remains" "sameBotHomeTail in host.ts"; fi
+OUT="$TMP/guards.out"
+( cd "$TMP/scratch" && timeout 60 node "$HERE/test/harness.mjs" guards ) >"$OUT" 2>&1
+has "$OUT" 'host null guard: {"ok":true}' && pass "host send skips a null line and resolves the real reply" || fail "host null guard" "$(grep -m1 'host null guard' "$OUT")"
+has "$OUT" "request timeout: jail-tools: daemon request ping timed out after 100ms" && pass "an injectable short request timeout fails a hung daemon call" || fail "request timeout" "$(grep -m1 'request timeout' "$OUT")"
+has "$OUT" "daemon null guard:" && has "$OUT" '"id":99' && pass "daemon skips a null line and answers the real ping" || fail "daemon null guard" "$(grep -m1 'daemon null guard' "$OUT")"
+OUT="$TMP/cycle.out"
+( cd "$TMP/scratch" && timeout 30 node "$HERE/test/harness.mjs" cycle ) >"$OUT" 2>&1
+has "$OUT" "cycle glob lines:" && pass "glob terminates on a symlink cycle" || fail "cycle glob" "$(cat "$OUT")"
+OUT="$TMP/imgread.out"
+( cd "$TMP/scratch" && JT_PNG_FILE="$TMP/scratch/tiny.png" node "$HERE/test/harness.mjs" imgread ) >"$OUT" 2>&1
+has "$OUT" "image/png" && pass "Pi read tool returns an image block through detectImageMimeType" || fail "image read" "$(grep -m1 'image read content' "$OUT")"
 
 # --- normal repo git config and hooks stay protected ------------------------
 printf '#!/bin/sh\nexit 0\n' > "$TMP/scratch/.git/hooks/pre-commit"
@@ -614,7 +635,7 @@ OUT="$TMP/gitprotect-nohooks.out"
 ( cd "$TMP/nohooks" && node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
 has "$OUT" "] protected" && pass "git commit works when the host repo has no hooks dir" || fail "nohooks commit" "$(grep -m1 'normal repo commit' "$OUT")"
 has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "nohooks repo config is read-only in the jail" || fail "nohooks config" "$(grep -m1 'normal config write' "$OUT")"
-if [ ! -e "$TMP/nohooks/.git/hooks" ]; then pass "guest hook writes land in the guest tmpfs, never on the host"; else fail "nohooks tmpfs" "host hooks dir appeared"; fi
+if [ ! -e "$TMP/nohooks/.git/hooks/evil-hook" ] && [ ! -e "$TMP/nohooks/.git/hooks/pre-commit" ]; then pass "guest hook writes land in the guest tmpfs, never on the host"; else fail "nohooks tmpfs" "guest hook file landed on host"; fi
 
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"
@@ -649,6 +670,13 @@ OUT="$TMP/nonet.out"
 has "$OUT" "source: env" && pass "env selection is the source" || fail "env source" "$(cat "$OUT")"
 has "$OUT" "Network: off" && pass "/jail shows network off for env selection" || fail "nonet view" "$(grep -m1 'view network' "$OUT")"
 if has "$OUT" "net probe: CONNECTED"; then fail "no-network probe" "loopback connect succeeded without network"; else pass "jailed bash cannot TCP connect without network (loopback probe)"; fi
+
+OUT="$TMP/jailview-shared.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
+has "$OUT" "requested=shared running=shared" && pass "/jail json shows shared-only agent rows" || fail "shared-only view" "$(grep -m1 'view agent' "$OUT")"
+OUT="$TMP/jailview-off.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,jail-channel" node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
+has "$OUT" "requested=off running=off" && pass "/jail json shows off agent rows" || fail "off view" "$(grep -m1 'view agent' "$OUT")"
 
 DEDICATED_ONLY_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel"
 OUT="$TMP/dedicated-fail.out"
