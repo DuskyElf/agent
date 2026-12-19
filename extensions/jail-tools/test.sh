@@ -536,12 +536,12 @@ OUT="$TMP/bot-subdir.out"
 has "$OUT" "identity kind: worker" && pass "bot home subdirectory classifies as worker" || fail "bot subdir kind" "$(cat "$OUT")"
 # --- worker_report registers only in structured worker sessions -------------
 mkdir -p "$TMP/fakebin"
-printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(process.argv.slice(2)) + "\n");' 'console.log("fake orca ok");' > "$TMP/fakebin/orca-ide"
+printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'const args = process.argv.slice(2);' 'if (args[1] === "worker-list") { console.log(JSON.stringify({ workers: [{ dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_test123" }] })); } else { fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(args) + "\n"); console.log("fake orca ok"); }' > "$TMP/fakebin/orca-ide"
 chmod +x "$TMP/fakebin/orca-ide"
 export JT_ORCA_LOG="$TMP/orca-calls.log"
 : > "$JT_ORCA_LOG"
 OUT="$TMP/workerreport.out"
-( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_OWN_TASK_ID="task_abc123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: true" && pass "worker_report registers for a structworker handle" || fail "worker_report gate on" "$(cat "$OUT")"
 has "$OUT" "bad task id: worker_report: task_id" && pass "worker_report rejects a bad task id" || fail "worker_report task id" "$(grep -m1 'bad task id' "$OUT")"
 has "$OUT" "bad status: worker_report: status" && pass "worker_report rejects a bad status" || fail "worker_report status" "$(grep -m1 'bad status' "$OUT")"
@@ -554,7 +554,7 @@ has "$OUT" "dash report: worker_report: task task_abc123 marked completed" && pa
 has "$JT_ORCA_LOG" '"--result=--minustwo words"' && pass "leading-dash report rides in one argv token" || fail "worker_report dash argv" "$(cat "$JT_ORCA_LOG")"
 OUT="$TMP/workerreport-nosignal.out"
 ( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
-has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without its own task signal" || fail "worker_report no signal" "$(cat "$OUT")"
+has "$OUT" "worker_report present: true" && pass "worker_report registers on the structworker handle alone" || fail "worker_report handle only" "$(cat "$OUT")"
 OUT="$TMP/workerreport-bothome.out"
 ( cd "$TMP/botdir" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_OWN_TASK_ID="task_abc123" JT_BOT_ID_VALUE=dummy-bot-id node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered at a bot home" || fail "worker_report bot home" "$(cat "$OUT")"

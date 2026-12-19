@@ -208,11 +208,14 @@ is a task id such as `task_<id>`. `status` is `completed`, `blocked`, or
 rejected instead of truncated. Registration gates on the host process env:
 the tool registers only when `ORCA_TERMINAL_HANDLE` starts with
 `structworker_`, the handle a dispatched structured worker terminal
-carries, and dispatch sets `JAIL_TOOLS_OWN_TASK_ID` to that worker's own
-task id. Installed Orca puts no own-task id in the worker Pi process env,
-so dispatch must set that var. Registration also refuses bot and
-passthrough identity kinds, and the tool refuses any task id other than
-its own. Coordinator and bot home sessions do not register it. The CLI
+carries, and the identity kind is worker. Installed Orca puts no own-task
+id in that env, so the tool resolves its own task host side at first use
+through `orchestration worker-list --json`, matching the row whose
+terminal handle equals its own. An explicit `JAIL_TOOLS_OWN_TASK_ID` env
+var, when a launcher sets it, overrides that lookup. Registration refuses
+bot and passthrough identity kinds, and the tool refuses any task id
+other than its own. Coordinator and bot home sessions do not register
+it. The CLI
 binary resolves at module load from the host PATH, trying
 `orca-ide` then `orca`, with a 15 second timeout.
 
@@ -224,6 +227,8 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_SHARED_AGENT_SOCKET` | `/run/user/1000/gcr/ssh` |
 | `JAIL_TOOLS_BOT_TOKEN_ENV` | `ORCA_AGENT_LAUNCH_TOKEN` |
 | `JAIL_TOOLS_BOT_ID_ENV` | `ORCA_BOT_ID` |
+| `ORCA_TERMINAL_HANDLE` | set by Orca at terminal spawn; `structworker_` prefix gates `worker_report` |
+| `JAIL_TOOLS_OWN_TASK_ID` | unset by default; explicit own-task override for `worker_report` |
 | `JAIL_TOOLS_MOUNTINFO` | `/proc/self/mountinfo` |
 | `JAIL_TOOLS_PASSTHROUGH_CWD` | `<host home>/.orca/bots/superbot` |
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | resolved from the Nix profile bin dirs, no pinned fallback |

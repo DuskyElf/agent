@@ -70,14 +70,14 @@ export function isStructuredWorkerEnv(env: { ORCA_TERMINAL_HANDLE?: string | und
   return typeof env.ORCA_TERMINAL_HANDLE === "string" && env.ORCA_TERMINAL_HANDLE.startsWith("structworker_");
 }
 
-/** This worker's own task id, from the explicit dispatch env var
- * JAIL_TOOLS_OWN_TASK_ID. Installed Orca puts no own-task signal in the
- * structured worker Pi process env: the bundle sets only
- * ORCA_TERMINAL_HANDLE, ORCA_STRUCTURED_SESSION=1, and
- * ORCA_AGENT_SESSION_ID there, and the own task id arrives only in the
- * dispatch preamble text. Dispatch must therefore set
- * JAIL_TOOLS_OWN_TASK_ID for the worker terminal. Registration refuses
- * without it, and the tool refuses any other task id. */
+/** This worker's own task id from the explicit env override
+ * JAIL_TOOLS_OWN_TASK_ID, when a launcher sets it. Installed Orca puts no
+ * own-task env var in the structured worker Pi process env: the bundle
+ * sets only ORCA_TERMINAL_HANDLE, ORCA_STRUCTURED_SESSION=1, and
+ * ORCA_AGENT_SESSION_ID there, and the own task id arrives in the dispatch
+ * preamble text. The primary resolution is the worker-list lookup below,
+ * keyed by the structworker_ terminal handle already in env. This env
+ * override stays available for a launcher that sets it explicitly. */
 export function structuredWorkerOwnTaskId(env: {
   ORCA_TERMINAL_HANDLE?: string | undefined;
   JAIL_TOOLS_OWN_TASK_ID?: string | undefined;
@@ -85,6 +85,30 @@ export function structuredWorkerOwnTaskId(env: {
   if (!isStructuredWorkerEnv(env)) return null;
   const id = env.JAIL_TOOLS_OWN_TASK_ID;
   return typeof id === "string" && TASK_ID_PATTERN.test(id) ? id : null;
+}
+
+/** Parse worker-list JSON output and return the task id for the row whose
+ * terminal handle equals this worker's handle. The installed CLI concise
+ * worker-list rows carry taskId and terminal (agentTerminalHandle) fields.
+ * Returns null for any other shape. */
+export function parseWorkerListOwnTask(stdout: string, terminalHandle: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const workers = (parsed as { workers?: unknown }).workers;
+  if (!Array.isArray(workers)) return null;
+  for (const row of workers) {
+    if (typeof row !== "object" || row === null) continue;
+    const candidate = row as { terminal?: unknown; taskId?: unknown };
+    if (candidate.terminal === terminalHandle && typeof candidate.taskId === "string" && TASK_ID_PATTERN.test(candidate.taskId)) {
+      return candidate.taskId;
+    }
+  }
+  return null;
 }
 
 function findCliBin(): string | null {
@@ -170,4 +194,38 @@ export async function runWorkerReport(
     throw new Error(text || `worker_report: orca CLI exited with code ${out.code}`);
   }
   return `worker_report: task ${report.taskId} marked ${report.status}`;
+}
+
+/** Resolve this worker's own task id host side. The explicit
+ * JAIL_TOOLS_OWN_TASK_ID override wins when set. Otherwise the CLI
+ * worker-list lookup keyed by the structworker_ terminal handle already
+ * in env names the task. Returns null when neither resolves, and the
+ * caller refuses the report instead of guessing. */
+export async function lookupOwnTaskId(
+  env: { ORCA_TERMINAL_HANDLE?: string | undefined; JAIL_TOOLS_OWN_TASK_ID?: string | undefined },
+  exec: CliExec = defaultExec,
+  bin: string | null = ORCA_CLI_BIN,
+): Promise<string | null> {
+  const fromEnv = structuredWorkerOwnTaskId(env);
+  if (fromEnv !== null) return fromEnv;
+  const handle = env.ORCA_TERMINAL_HANDLE;
+  if (!handle || !bin) return null;
+  let out: CliResult;
+  try {
+    out = await exec(bin, ["orchestration", "worker-list", "--json"]);
+  } catch {
+    return null;
+  }
+  if (out.code !== 0) return null;
+  return parseWorkerListOwnTask(out.stdout, handle);
+}
+
+/** Registration decision. A structworker_ terminal handle in the host
+ * process env plus a worker identity kind registers the tool. The own
+ * task id resolves lazily at first execution through lookupOwnTaskId. */
+export function shouldRegisterWorkerReport(
+  env: { ORCA_TERMINAL_HANDLE?: string | undefined },
+  identityKind: string,
+): boolean {
+  return isStructuredWorkerEnv(env) && identityKind === "worker";
 }

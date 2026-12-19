@@ -45,7 +45,7 @@ import {
   type SelectionSource,
 } from "./permissions.ts";
 import { profileForIdentity } from "./config.ts";
-import { structuredWorkerOwnTaskId, runWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
+import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -691,8 +691,10 @@ export default function jailTools(pi: ExtensionAPI): void {
   // in a structured worker session with its own task id from the dispatch
   // env var, and never for a bot or passthrough identity kind. Coordinator
   // and bot home sessions never see it.
-  const ownTaskId = structuredWorkerOwnTaskId(process.env);
-  if (ownTaskId !== null && classifyIdentity(localCwd).kind === "worker") {
+  let ownTaskIdPromise: Promise<string | null> | null = null;
+  const resolveOwnTaskId = () =>
+    (ownTaskIdPromise ??= lookupOwnTaskId(process.env));
+  if (shouldRegisterWorkerReport(process.env, classifyIdentity(localCwd).kind)) {
     pi.registerTool({
       name: "worker_report",
       label: "Worker report",
@@ -717,6 +719,10 @@ export default function jailTools(pi: ExtensionAPI): void {
         additionalProperties: false,
       },
       async execute(_id: string, params: any) {
+        const ownTaskId = await resolveOwnTaskId();
+        if (ownTaskId === null) {
+          throw new Error("worker_report: own task could not be resolved for this structured worker terminal");
+        }
         const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
         return { content: [{ type: "text", text }], details: { ok: true } };
       },

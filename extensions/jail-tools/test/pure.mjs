@@ -33,7 +33,10 @@ import {
   WORKER_REPORT_MAX_CHARS,
   buildWorkerReportArgs,
   isStructuredWorkerEnv,
+  lookupOwnTaskId,
+  parseWorkerListOwnTask,
   runWorkerReport,
+  shouldRegisterWorkerReport,
   structuredWorkerOwnTaskId,
   validateWorkerReport,
 } from "../worker-report.ts";
@@ -454,6 +457,28 @@ check("worker_report argv carries a leading-dash report in one token", () => {
   eq(buildWorkerReportArgs(report), [
     "orchestration", "task-update", "--id", "task_abc123", "--status", "completed", "--result=--minustwo words",
   ]);
+});
+check("worker-list lookup names the own task by terminal handle", async () => {
+  const fixture = JSON.stringify({
+    workers: [
+      { dispatchId: "ctx_other", taskId: "task_other999", terminal: "structworker_other" },
+      { dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_abc" },
+    ],
+  });
+  eq(parseWorkerListOwnTask(fixture, "structworker_abc"), "task_abc123");
+  eq(parseWorkerListOwnTask(fixture, "structworker_missing"), null);
+  eq(parseWorkerListOwnTask("not json", "structworker_abc"), null);
+  eq(parseWorkerListOwnTask("null", "structworker_abc"), null);
+  const seen = [];
+  const exec = async (bin, args) => { seen.push(args); return { code: 0, stdout: fixture, stderr: "" }; };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), "task_abc123");
+  eq(seen, [["orchestration", "worker-list", "--json"]]);
+});
+check("worker_report registration needs handle plus worker kind", () => {
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, "worker"), true);
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, "bot"), false);
+  eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, "passthrough"), false);
+  eq(shouldRegisterWorkerReport({}, "worker"), false);
 });
 check("worker_report surfaces CLI failure text", async () => {
   const exec = async () => ({ code: 1, stdout: "", stderr: "runtime unavailable" });
