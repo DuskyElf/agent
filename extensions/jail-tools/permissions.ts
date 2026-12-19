@@ -39,6 +39,10 @@ export const AGENT_SOCKET_NAME = "agent.sock";
 
 export type BindMode = "ro" | "rw";
 export type AgentChoice = "dedicated" | "shared" | "dedicated+shared" | "off";
+export type SelectionSource = "env" | "default" | "session" | "identity";
+/** Which agent socket bind runs, decided by config.ts from the running
+ * agent mode. The engine compares this kind, never a grant label. */
+export type AgentBindKind = "dedicated" | "shared";
 
 export interface RawBind {
   host: string;
@@ -64,21 +68,20 @@ export interface ResolveFacts {
    * and passes the running socket and unit through these two fields, so
    * the resolved argv records the bind that runs. */
   agentSocket: string;
-  agentUnit: string | null;
+  agentBind: AgentBindKind | null;
   boundFiles: RawBind[];
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
   linkedGitBinds: RawBind[];
-  /** Read-only binds over git metadata. selectionPermission emits them
-   * after every unit whenever workspace-rw is selected, so they mount on
-   * top of all read-write binds. */
+  /** Read-only binds over git metadata. The workspace grant emits them
+   * after its read-write binds, so they mount on top of all read-write binds. */
   protectedGitBinds: RawBind[];
   /** Guest paths that get an empty tmpfs mount in the same late step,
    * for git hooks dirs the host repo does not have. */
   protectedGitTmpfs: string[];
   /** Host path of a symlinked workspace .git entry, or null. A symlinked
-   * entry cannot be its own mountpoint, so selectionPermission refuses
-   * startup for it when workspace-rw is selected. */
+   * entry cannot be its own mountpoint, so the workspace grant refuses
+   * startup for it when that grant is selected. */
   gitSymlinkEntry: string | null;
   /** Host files and dirs gitbinds pre-created for placeholder binds,
    * with the exact content recorded. host.ts removes a tracked file at
@@ -105,7 +108,7 @@ export interface ExtraArgs {
   args: readonly string[];
 }
 
-/** Mutable bucket used while a resolution folds. resolveUnits freezes
+/** Mutable bucket used while a resolution folds. resolvePermission freezes
  * copies into the public ExtraArgs shape. */
 interface MutableExtraArgs {
   unit: string;
@@ -113,7 +116,7 @@ interface MutableExtraArgs {
 }
 
 export interface ResolvedPermissions {
-  source: string;
+  source: SelectionSource;
   binds: readonly ResolvedBind[];
   argv: readonly string[];
   env: readonly (readonly [string, string])[];
@@ -123,7 +126,7 @@ export interface ResolvedPermissions {
   agentRequested: AgentChoice;
 }
 
-function policyError(message: string): Error {
+export function policyError(message: string): Error {
   return new Error(`jail-tools: confinement error in jail "jail-tools": ${message}`);
 }
 
@@ -332,10 +335,6 @@ export function workspaceRw(facts: ResolveFacts): Permission {
   );
 }
 
-export function gitRw(facts: ResolveFacts): Permission {
-  return compose(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
-}
-
 export function skillsRo(facts: ResolveFacts): Permission {
   return compose(...facts.skillsBinds.map((bind) => roBind(bind.host, bind.guest)));
 }
@@ -361,12 +360,12 @@ export function gitConfigRo(facts: ResolveFacts): Permission {
 }
 
 export function sshAgentDedicated(facts: ResolveFacts): Permission {
-  if (facts.agentUnit !== "ssh-agent-dedicated" || !facts.agentSocket) return compose();
+  if (facts.agentBind !== "dedicated" || !facts.agentSocket) return compose();
   return rwBind(facts.agentSocket, path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME));
 }
 
 export function sshAgentShared(facts: ResolveFacts): Permission {
-  if (facts.agentUnit !== "ssh-agent-shared" || !facts.agentSocket) return compose();
+  if (facts.agentBind !== "shared" || !facts.agentSocket) return compose();
   return compose(
     ...agentParentDirs(facts.agentSocket).map((p) => dir(p)),
     rwBind(facts.agentSocket, facts.agentSocket),
@@ -383,7 +382,7 @@ export function jailChannel(facts: ResolveFacts): Permission {
 
 /** Options for resolvePermission. */
 export interface ResolveOptions {
-  source?: string;
+  source?: SelectionSource;
   agentRequested?: AgentChoice;
 }
 

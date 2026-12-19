@@ -151,7 +151,7 @@ writes no remote refs.
 Everything is made of combinators. `permissions.ts` is the generic
 engine. Its leaves emit raw argv tokens, binds, and env pairs over a
 jail state. Its composites (`base`, `etcRo`, `nixStoreRo`, `network`,
-`workspaceRw`, `gitRw`, `skillsRo`, `sshFilesRo`, `gitConfigRo`,
+`workspaceRw`, `skillsRo`, `sshFilesRo`, `gitConfigRo`,
 `sshAgentDedicated`, `sshAgentShared`, `jailChannel`) build only from
 leaves and `compose`. `resolvePermission(permission, facts)` folds one
 composed permission into the frozen resolved value. Its argv feeds the
@@ -170,7 +170,10 @@ Worker adds the dedicated agent grant. Superbot is passthrough data,
 not a permission: its build emits nothing and starts no jail. Session
 classification also lives in `config.ts`, called by host.ts with plain
 inputs. Grant labels are display and Pi session state only. Nothing in
-`permissions.ts` resolves by label. The daemon guard allows the exact
+`permissions.ts` resolves by label. Config turns the running agent
+mode into a bind kind in the resolve facts, and the agent composites
+compare that kind. Renaming an agent grant label in `config.ts` alone
+keeps the agent bind working. The daemon guard allows the exact
 guest bind paths plus `/tmp`, `/dev`, and `/proc`. It no longer allows
 broad `/etc`, home, or `/run` prefixes for tool operations. Bash
 children still see bwrap mounts directly.
@@ -189,7 +192,9 @@ local profile file influences selection.
 
 `/jail` prints the view as one custom message. `/jail json` prints the
 same state as JSON. `/jail <grant>` shows one grant. Locked grants in
-v1 are `base`, `workspace-rw`, and `jail-channel`. The footer status
+v1 are `base`, `workspace-rw`, and `jail-channel`. The passthrough
+grant does not appear in a jailed session locked list, and it cannot
+combine with jail grants in a jailed selection. The footer status
 shows the grant count next to the agent mode.
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
@@ -231,7 +236,8 @@ is a task id such as `task_<id>`. `status` is `completed`, `blocked`, or
 rejected instead of truncated. Registration gates on the host process env:
 the tool registers only when `ORCA_TERMINAL_HANDLE` starts with
 `structworker_`, the handle a dispatched structured worker terminal
-carries, and the identity kind is worker. Installed Orca puts no own-task
+carries, and the classified profile is report eligible, which is the
+worker profile. Installed Orca puts no own-task
 id in that env, so the tool resolves its own task host side at first use
 through `orchestration worker-list --json`, matching the row whose
 terminal handle equals its own. An explicit `JAIL_TOOLS_OWN_TASK_ID` env

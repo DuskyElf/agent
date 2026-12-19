@@ -23,12 +23,15 @@ import {
   hostHomeDir,
   hostUsername,
   resolvePermission,
+  type AgentBindKind,
   type AgentChoice,
+  type SelectionSource,
   type ResolvedBind,
   type ResolvedPermissions,
 } from "./permissions.ts";
 import {
   DEFAULT_PASSTHROUGH_HOME,
+  agentBindKindForMode,
   agentChoiceForLabels,
   buildProfilePermission,
   classifySession,
@@ -308,13 +311,13 @@ function fixedBinds(): BindPair[] {
 
 export interface AgentFact {
   socket: string;
-  unit: string | null;
+  bind: AgentBindKind | null;
 }
 
 /** Facts for resolution. The list fields are plain arrays built once
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
-export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
+export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", bind: null }) {
   const gitBinds = resolveGitBinds(localCwd);
   return {
     localCwd: canonical(localCwd),
@@ -322,7 +325,7 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     daemonFile: DAEMON,
     daemonSiblingFile: path.join(path.dirname(DAEMON), "jail-path.ts"),
     agentSocket: agent.socket,
-    agentUnit: agent.unit,
+    agentBind: agent.bind,
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),
@@ -446,7 +449,7 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
 
 /** Set up the ssh-agent the selection asked for. No silent fallback: the
  * shared socket runs only when the shared grant is in the label set. */
-async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<AgentSetup> {
+async function setupAgent(runtimeDir: string, requested: AgentChoice, dedicatedLabel: string | null): Promise<AgentSetup> {
   if (requested === "off") {
     return { socket: "", guestSocket: "", mode: "off", warning: null, child: null };
   }
@@ -456,7 +459,7 @@ async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<A
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (requested === "dedicated") {
-      throw policyError(`${reason}; ssh-agent-dedicated only selection forbids the shared ssh-agent socket`);
+      throw policyError(`${reason}; ${dedicatedLabel ?? "dedicated"} only selection forbids the shared ssh-agent socket`);
     }
     return sharedFallback(reason);
   }
@@ -673,7 +676,7 @@ export class Jail {
 export interface StartJailOptions {
   profile?: ProfileDef;
   labels?: readonly string[];
-  source?: string;
+  source?: SelectionSource;
   runtimeDir?: string;
 }
 
@@ -709,14 +712,8 @@ export async function startJail(
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
-    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels));
-    const agentUnit =
-      agent.mode === "dedicated"
-        ? profile.agentLabels?.dedicated ?? null
-        : agent.mode === "off"
-          ? null
-          : (profile.agentLabels?.shared ?? null);
-    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, unit: agentUnit });
+    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null);
+    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) });
     // Assign ownership immediately: resolveFacts already pre-created
     // placeholder files, and building the profile permission can still
     // throw (for example the symlinked .git refusal). The catch below

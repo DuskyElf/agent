@@ -29,8 +29,10 @@ import {
   agentChoiceForLabels,
   buildProfilePermission,
   classifySession,
+  lockedLabelsFor,
   normalizeLabels,
   profileByKey,
+  validateLabels,
 } from "../config.ts";
 import { detectImageMime, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
@@ -91,7 +93,7 @@ const facts = {
   daemonFile: "/ext/daemon.ts",
   daemonSiblingFile: "/ext/jail-path.ts",
   agentSocket: "/rt/agent.sock",
-  agentUnit: "ssh-agent-dedicated",
+  agentBind: "dedicated",
   boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
@@ -323,7 +325,7 @@ check("guard roots come from the side record plus /tmp, /dev, /proc", () => {
 });
 check("resolved binds carry grant labels as unit tags", () => {
   const units = new Set(resolvedProfile("worker").binds.map((b) => b.unit));
-  for (const expected of ["base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel"]) {
+  for (const expected of ["base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", PROFILES.worker.agentLabels.dedicated, "jail-channel"]) {
     assert.ok(units.has(expected), `missing unit ${expected}`);
   }
 });
@@ -352,16 +354,16 @@ check("only three profiles exist and bot takes no agent by default", () => {
 check("worker defaults keep dedicated and leave shared opt-in", () => {
   eq(agentChoiceForLabels(PROFILES.worker, PROFILES.worker.defaultLabels), "dedicated");
   eq(
-    agentChoiceForLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, "ssh-agent-shared"]),
+    agentChoiceForLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]),
     "dedicated+shared",
   );
-  assert.ok(!PROFILES.worker.defaultLabels.includes("ssh-agent-shared"));
+  assert.ok(!PROFILES.worker.defaultLabels.includes(PROFILES.worker.agentLabels.shared));
 });
 check("no grant label names dns separately from network", () => {
   for (const profile of Object.values(PROFILES)) {
     assert.ok(!profile.grants.some((grant) => grant.label === "dns-resolv-try"));
   }
-  assert.throws(() => normalizeLabels(PROFILES.worker, ["bogus-grant"]), /unknown jail grant/);
+  assert.throws(() => normalizeLabels(PROFILES.worker, ["bogus-grant"]), /confinement error in jail "jail-tools": unknown jail grant bogus-grant/);
 });
 check("classification maps homes and env presence to profiles", () => {
   const home = "/home/x/.orca/bots/superbot";
@@ -390,10 +392,37 @@ check("report eligibility rides on profile data, worker only", () => {
   eq(classified.passthrough, true);
 });
 check("an unknown profile name fails closed naming the valid profiles", () => {
-  assert.throws(() => profileByKey("bogus-profile"), /unknown jail profile "bogus-profile"; valid profiles are superbot, bot, worker/);
+  assert.throws(() => profileByKey("bogus-profile"), /confinement error in jail "jail-tools": unknown jail profile "bogus-profile"; valid profiles are superbot, bot, worker/);
+});
+check("inherited object keys are not profile keys", () => {
+  for (const key of ["toString", "constructor", "hasOwnProperty"]) {
+    assert.throws(() => profileByKey(key), new RegExp(`confinement error in jail "jail-tools": unknown jail profile "${key}"`));
+  }
+});
+check("locked labels for jailed profiles exclude the passthrough grant", () => {
+  eq(lockedLabelsFor(PROFILES.worker), ["base", "workspace-rw", "jail-channel"]);
+  eq(lockedLabelsFor(PROFILES.bot), ["base", "workspace-rw", "jail-channel"]);
+  eq(lockedLabelsFor(PROFILES.superbot), ["base", "workspace-rw", "jail-channel"]);
+});
+check("selection invariants fail closed with policy errors", () => {
+  assert.throws(() => validateLabels(PROFILES.worker, []), /empty jail grant selection/);
+  assert.throws(() => validateLabels(PROFILES.superbot, []), /empty jail grant selection/);
+  const noBase = PROFILES.worker.defaultLabels.filter((label) => label !== "base");
+  assert.throws(() => validateLabels(PROFILES.worker, noBase), /unit base is required/);
+  const passthroughLabel = PROFILES.superbot.defaultLabels[0];
+  assert.throws(
+    () => validateLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, passthroughLabel]),
+    /cannot combine with jail units/,
+  );
+  assert.throws(() => validateLabels(PROFILES.superbot, ["base"]), /jail grants cannot combine/);
+  eq(validateLabels(PROFILES.superbot, [passthroughLabel]), [passthroughLabel]);
+  assert.throws(
+    () => buildProfilePermission({ profile: PROFILES.worker, labels: [], facts }),
+    /confinement error in jail "jail-tools": empty jail grant selection/,
+  );
 });
 check("agent choice maps a shared-only label set to shared", () => {
-  eq(agentChoiceForLabels(PROFILES.worker, ["ssh-agent-shared"]), "shared");
+  eq(agentChoiceForLabels(PROFILES.worker, [PROFILES.worker.agentLabels.shared]), "shared");
   eq(agentChoiceForLabels(PROFILES.worker, []), "off");
 });
 check("a label set without the workspace grant resolves with no workspace bind", () => {
@@ -665,22 +694,44 @@ check("a foreign commondir on a directory .git refuses resolution", () => {
   }
 });
 
-// Agent binds follow the facts the host set up before resolution.
+// Agent binds follow the bind kind the host set up before resolution.
+// The kind comes from config-owned data, never from a label string.
 check("resolution binds only the dedicated agent that runs", () => {
-  const resolved = resolvedProfile("worker", facts, [...PROFILES.worker.defaultLabels, "ssh-agent-shared"]);
+  const resolved = resolvedProfile("worker", facts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
 });
 check("resolution binds only the shared agent when shared runs", () => {
-  const sharedFacts = { ...facts, agentSocket: "/run/user/1000/gcr/ssh", agentUnit: "ssh-agent-shared" };
-  const resolved = resolvedProfile("worker", sharedFacts, [...PROFILES.worker.defaultLabels, "ssh-agent-shared"]);
+  const sharedFacts = { ...facts, agentSocket: "/run/user/1000/gcr/ssh", agentBind: "shared" };
+  const resolved = resolvedProfile("worker", sharedFacts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 1);
 });
 check("resolution binds no agent when none runs", () => {
-  const offFacts = { ...facts, agentSocket: "", agentUnit: null };
-  const resolved = resolvedProfile("worker", offFacts, [...PROFILES.worker.defaultLabels, "ssh-agent-shared"]);
-  assert.ok(!resolved.binds.some((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared"));
+  const offFacts = { ...facts, agentSocket: "", agentBind: null };
+  const resolved = resolvedProfile("worker", offFacts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
+  assert.ok(
+    !resolved.binds.some(
+      (bind) => bind.unit === PROFILES.worker.agentLabels.dedicated || bind.unit === PROFILES.worker.agentLabels.shared,
+    ),
+  );
+});
+check("renaming the agent grant labels in profile data keeps the agent bind", () => {
+  const renamed = {
+    ...PROFILES.worker,
+    agentLabels: { dedicated: "renamed-dedicated", shared: "renamed-shared" },
+    grants: PROFILES.worker.grants.map((grant) => {
+      if (grant.label === PROFILES.worker.agentLabels.dedicated) return { ...grant, label: "renamed-dedicated" };
+      if (grant.label === PROFILES.worker.agentLabels.shared) return { ...grant, label: "renamed-shared" };
+      return grant;
+    }),
+    defaultLabels: PROFILES.worker.defaultLabels.map((label) =>
+      label === PROFILES.worker.agentLabels.dedicated ? "renamed-dedicated" : label,
+    ),
+  };
+  const resolved = resolvePermission(buildProfilePermission({ profile: renamed, labels: renamed.defaultLabels, facts }), facts, {});
+  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
+  assert.ok(resolved.binds.some((bind) => bind.unit === "renamed-dedicated" && bind.guest === "/run/jail-tools/agent.sock"));
 });
 
 await Promise.all(pendingChecks);

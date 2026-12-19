@@ -32,11 +32,13 @@ import {
 import {
   agentChoiceForLabels,
   consumeEnvProfile,
+  lockedLabelsFor,
   normalizeLabels,
   profileByKey,
   type Classification,
   type ProfileDef,
 } from "./config.ts";
+import type { SelectionSource } from "./permissions.ts";
 import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_REPORT_MAX_CHARS, type OwnTaskLookup } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
@@ -185,9 +187,9 @@ export default function jailTools(pi: ExtensionAPI): void {
   let passthrough = false;
   let currentProfile: ProfileDef | null = null;
   let initialLabels: string[] | null = null;
-  let initialSource = "default";
+  let initialSource: SelectionSource = "default";
   let activeLabels: string[] | null = null;
-  let activeSource = "default";
+  let activeSource: SelectionSource = "default";
   let lastChange = "none yet";
   let historyEntries: string[][] = [];
   let historyCursor = -1;
@@ -380,10 +382,10 @@ export default function jailTools(pi: ExtensionAPI): void {
     );
   }
 
-  function sourceLabel(source: string, profile: ProfileDef | null): string {
+  function sourceLabel(source: SelectionSource, profile: ProfileDef | null): string {
     if (source === "env") return "env profile (JAIL_TOOLS_PROFILE)";
     if (source === "session") return "session edit";
-    if (source === "identity") return profile ? `${profile.label} identity` : "identity profile";
+    if (source === "identity") return profile ? profile.identitySourceLabel : "identity profile";
     return "built-in default";
   }
 
@@ -431,7 +433,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         locked: grant.locked,
         description: grant.description,
       })),
-      lockedUnits: profile.grants.filter((grant) => grant.locked).map((grant) => grant.label),
+      lockedUnits: lockedLabelsFor(profile),
       lastChange,
       binds: noJail ? [] : (resolved?.binds ?? []).map((bind) => ({
         host: bind.host,
@@ -495,9 +497,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    const lockedOff = profile.grants
-      .filter((grant) => grant.locked && initial.includes(grant.label) && !normalized.includes(grant.label))
-      .map((g) => g.label);
+    const lockedOff = lockedLabelsFor(profile).filter((label) => initial.includes(label) && !normalized.includes(label));
     if (lockedOff.length > 0) return `locked unit${lockedOff.length > 1 ? "s" : ""} ${lockedOff.join(", ")} cannot turn off in v1`;
     const agentLabels = new Set(profile.agentLabels ? [profile.agentLabels.dedicated, profile.agentLabels.shared] : []);
     const widened = normalized.filter((name) => !initial.includes(name) && !agentLabels.has(name));
@@ -882,8 +882,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         const scratch = new Set(current.filter((name) => !agentLabels.has(name)));
         if (profile.agentLabels && words[2] === "dedicated") scratch.add(profile.agentLabels.dedicated);
         if (profile.agentLabels && words[2] === "shared") scratch.add(profile.agentLabels.shared);
-        const target = normalizeLabels(profile, [...scratch]);
-        await presentDiff(target, `set ssh-agent ${words[2]}`, ctx, { dryRun, yes });
+        await presentDiff([...scratch], `set ssh-agent ${words[2]}`, ctx, { dryRun, yes });
         return;
       }
       const unit = words[1];
@@ -897,7 +896,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         });
         return;
       }
-      if (grant.locked && verb !== "enable") {
+      if (lockedLabelsFor(profile).includes(unit) && verb !== "enable") {
         const why = grant.lockedWhy ?? `${unit} is locked on in v1`;
         sendJailMessage("jail-edit-error", `Cannot ${verb} ${unit}: ${why}.`, { error: why, unit });
         return;
@@ -908,8 +907,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         else scratch.add(unit);
       } else if (verb === "enable") scratch.add(unit);
       else scratch.delete(unit);
-      const target = normalizeLabels(profile, [...scratch]);
-      await presentDiff(target, `${verb} ${unit}`, ctx, { dryRun, yes });
+      await presentDiff([...scratch], `${verb} ${unit}`, ctx, { dryRun, yes });
     },
   });
 
@@ -937,8 +935,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (lower === "done") {
         const scratch = pendingMenu.scratch;
         pendingMenu = null;
-        const target = normalizeLabels(currentProfile ?? viewProfile(localCwd), [...scratch]);
-        await presentDiff(target, "menu edit", ctx, { dryRun: false, yes: false });
+        await presentDiff([...scratch], "menu edit", ctx, { dryRun: false, yes: false });
         return { action: "handled" };
       }
       if (/^\d+$/.test(text)) {
@@ -985,7 +982,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (passthrough || isPassthrough((ctx as any)?.cwd || localCwd)) return;
     const branch = branchState(ctx);
     let restored: string[];
-    let restoredSource: string;
+    let restoredSource: SelectionSource;
     if (branch) {
       applyBranchState(branch);
       restored = branch.selection;

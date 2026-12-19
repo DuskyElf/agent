@@ -503,7 +503,7 @@ has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as 
 has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
-has "$OUT" "is locked on in v1" && pass "/jail-edit refuses the no-jail grant for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
+has "$OUT" "cannot combine with jail units" && has "$OUT" "jail view locked units: base, workspace-rw, jail-channel" && pass "/jail-edit refuses the no-jail grant for a bot session with the cannot-combine policy error and lists only jailed locked units" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
 has "$OUT" "bot read outside marker: jail-tools: confinement error" && pass "bot session read outside the jail is refused" || fail "guest bot confinement" "$(cat "$OUT")"
 if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host files locally"; else fail "guest bot local read" "marker read locally"; fi
 has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"
@@ -714,7 +714,7 @@ has "$OUT" "bash after fail: jail-tools: confinement error" && pass "dedicated-o
 
 OUT="$TMP/unknown.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE="bogus-unit" node "$HERE/test/harness.mjs" unknown ) >"$OUT" 2>&1
-has "$OUT" "unknown jail profile" && pass "unknown env profile fails startup with a policy error" || fail "unknown profile" "$(cat "$OUT")"
+has "$OUT" 'jail-tools: confinement error in jail "jail-tools": unknown jail profile "bogus-unit"; valid profiles are superbot, bot, worker' && pass "unknown env profile fails startup with the full policy error text" || fail "unknown profile" "$(cat "$OUT")"
 
 # --- /jail-edit toggle, confirm, undo, cancel -------------------------------
 OUT="$TMP/editflow.out"
@@ -748,6 +748,7 @@ has "$OUT" "daemon etc read bytes: true" && pass "daemon reads a resolved guest 
 has "$OUT" "daemon unbound etc hostname: jail-tools: confinement error in jail" && pass "daemon refuses an unbound guest path" || fail "daemon guard" "$(grep -m1 'daemon unbound' "$OUT")"
 has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "daemon guard drops the broad /home prefix" || fail "daemon home" "$(grep -m1 'daemon home' "$OUT")"
 has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
+
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"

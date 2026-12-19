@@ -151,14 +151,49 @@ function makeLineMatcher(pattern: string, literal: boolean, ignoreCase: boolean)
   return (line) => re.test(line);
 }
 
-async function opGrep(args: Record<string, any>) {
-  const root = guard(args.path || ".");
+/** Boundary checks for daemon RPC args. Args arrive as unknown JSON
+ * and each op narrows the fields it reads before it uses them. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stringField(args: Record<string, unknown>, name: string, fallback?: string): string {
+  const value = args[name];
+  if (typeof value === "string") return value;
+  if (value === undefined && fallback !== undefined) return fallback;
+  throw new Error(`jail-tools: daemon argument ${name} must be a string`);
+}
+
+function numberField(args: Record<string, unknown>, name: string, fallback?: number): number {
+  const value = args[name];
+  if (typeof value === "number") return value;
+  if (value === undefined && fallback !== undefined) return fallback;
+  throw new Error(`jail-tools: daemon argument ${name} must be a number`);
+}
+
+function boolField(args: Record<string, unknown>, name: string): boolean {
+  const value = args[name];
+  if (typeof value === "boolean") return value;
+  if (value === undefined) return false;
+  throw new Error(`jail-tools: daemon argument ${name} must be a boolean`);
+}
+
+function optionalStringField(args: Record<string, unknown>, name: string): string | undefined {
+  const value = args[name];
+  if (value === undefined) return undefined;
+  if (typeof value === "string") return value;
+  throw new Error(`jail-tools: daemon argument ${name} must be a string`);
+}
+
+async function opGrep(args: Record<string, unknown>) {
+  const root = guard(stringField(args, "path", "."));
   const rootStat = await fsp.stat(root);
   const rootIsDir = rootStat.isDirectory();
-  const matcher = makeLineMatcher(args.pattern, !!args.literal, !!args.ignoreCase);
-  const glob: string | undefined = args.glob;
-  const context = args.context > 0 ? args.context : 0;
-  const limit = Math.max(1, args.limit ?? 100);
+  const matcher = makeLineMatcher(stringField(args, "pattern"), boolField(args, "literal"), boolField(args, "ignoreCase"));
+  const glob: string | undefined = optionalStringField(args, "glob");
+  const rawContext = numberField(args, "context", 0);
+  const context = rawContext > 0 ? rawContext : 0;
+  const limit = Math.max(1, numberField(args, "limit", 100));
   const lines: string[] = [];
   let matchCount = 0;
   let matchLimitReached = false;
@@ -235,7 +270,7 @@ function pruneGroups(): void {
   }
 }
 
-function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
+function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): void {
   pruneGroups();
   if (children.size + liveGroups.size >= MAX_JOBS) {
     send(sock, {
@@ -245,7 +280,9 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
     });
     return;
   }
-  const cwd = guard(args.cwd || ".");
+  const command = stringField(args, "command");
+  const cwd = guard(stringField(args, "cwd", "."));
+  const timeout = numberField(args, "timeout", 0);
   const env: Record<string, string> = {
     PATH: process.env.PATH || "",
     HOME: process.env.HOME || derivedHome(),
@@ -254,7 +291,7 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
     TERM: process.env.TERM || "dumb",
     LANG: process.env.LANG || "C.UTF-8",
   };
-  const child = spawn(BASH, ["-c", args.command], {
+  const child = spawn(BASH, ["-c", command], {
     cwd,
     env,
     detached: true,
@@ -263,11 +300,11 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
   children.set(id, child);
   let timedOut = false;
   const timer =
-    args.timeout > 0
+    timeout > 0
       ? setTimeout(() => {
           timedOut = true;
           killTarget(id, "SIGKILL");
-        }, args.timeout * 1000)
+        }, timeout * 1000)
       : undefined;
 
   child.stdout.on("data", (chunk: Buffer) => send(sock, { id, type: "data", stream: "stdout", text: chunk.toString("utf8") }));
@@ -283,16 +320,19 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
     const pid = child.pid;
     if (pid !== undefined && groupAlive(pid)) liveGroups.add(pid);
     else if (pid !== undefined) liveGroups.delete(pid);
-    if (timedOut) send(sock, { id, type: "error", message: `timeout:${args.timeout}` });
+    if (timedOut) send(sock, { id, type: "error", message: `timeout:${timeout}` });
     else if (sig) send(sock, { id, type: "error", message: `aborted:${sig}` });
     else send(sock, { id, type: "result", value: { exitCode: code, signal: sig } });
   });
   child.unref();
 }
 
-const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> = {
+type DaemonHandler = (args: Record<string, unknown>) => Promise<unknown>;
+
+const handlers: Record<string, DaemonHandler> = {
   ping: async () => ({ ok: true }),
-  readFile: async ({ path: p }) => {
+  readFile: async (args) => {
+    const p = stringField(args, "path");
     const full = guard(p);
     const st = await fsp.stat(full);
     if (st.size > MAX_READ_BYTES) {
@@ -302,35 +342,39 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> 
     }
     return (await fsp.readFile(full)).toString("base64");
   },
-  access: async ({ path: p }) => {
-    await fsp.access(guard(p), fs.constants.R_OK);
+  access: async (args) => {
+    await fsp.access(guard(stringField(args, "path")), fs.constants.R_OK);
     return true;
   },
-  writeFile: async ({ path: p, content }) => {
+  writeFile: async (args) => {
+    const p = stringField(args, "path");
+    const content = stringField(args, "content");
     const full = guard(p);
     await fsp.mkdir(path.dirname(full), { recursive: true });
     await fsp.writeFile(full, content, "utf8");
     return true;
   },
-  mkdir: async ({ path: p }) => {
-    await fsp.mkdir(guard(p), { recursive: true });
+  mkdir: async (args) => {
+    await fsp.mkdir(guard(stringField(args, "path")), { recursive: true });
     return true;
   },
-  stat: async ({ path: p }) => {
-    const st = await fsp.stat(guard(p));
+  stat: async (args) => {
+    const st = await fsp.stat(guard(stringField(args, "path")));
     return { isDirectory: st.isDirectory() };
   },
-  readdir: async ({ path: p }) => fsp.readdir(guard(p)),
-  exists: async ({ path: p }) => {
+  readdir: async (args) => fsp.readdir(guard(stringField(args, "path"))),
+  exists: async (args) => {
     try {
-      await fsp.access(guard(p));
+      await fsp.access(guard(stringField(args, "path")));
       return true;
     } catch {
       return false;
     }
   },
-  glob: async ({ pattern, cwd, limit }) => {
-    const root = guard(cwd || ".");
+  glob: async (args) => {
+    const pattern = stringField(args, "pattern");
+    const limit = numberField(args, "limit", Number.POSITIVE_INFINITY);
+    const root = guard(stringField(args, "cwd", "."));
     const results: string[] = [];
     await walk(root, async (full, rel) => {
       if (results.length >= limit) return false;
@@ -340,7 +384,7 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> 
     return results;
   },
   grep: opGrep,
-  abort: async ({ target }) => ({ killed: killTarget(target, "SIGKILL") }),
+  abort: async (args) => ({ killed: killTarget(numberField(args, "target"), "SIGKILL") }),
   shutdown: async () => {
     setTimeout(() => shutdown(), 25);
     return true;
@@ -365,10 +409,12 @@ const server = net.createServer((sock) => {
       const id: unknown = "id" in msg ? msg.id : undefined;
       const op: unknown = "op" in msg ? msg.op : undefined;
       if (typeof id !== "number" || typeof op !== "string") continue;
-      const args =
-        "args" in msg && typeof msg.args === "object" && msg.args !== null
-          ? (msg.args as Record<string, any>)
-          : {};
+      const rawArgs: unknown = "args" in msg ? msg.args : {};
+      if (!isRecord(rawArgs)) {
+        fail(sock, id, new Error("jail-tools: daemon args must be an object"));
+        continue;
+      }
+      const args: Record<string, unknown> = rawArgs;
       if (op === "bash") {
         try {
           opBash(sock, id, args);

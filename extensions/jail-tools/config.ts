@@ -16,7 +16,6 @@ import {
   compose,
   etcRo,
   gitConfigRo,
-  gitRw,
   hostHomeDir,
   jailChannel,
   network,
@@ -24,10 +23,12 @@ import {
   roBind,
   rwBind,
   skillsRo,
+  policyError,
   sshAgentDedicated,
   sshAgentShared,
   sshFilesRo,
   workspaceRw,
+  type AgentBindKind,
   type AgentChoice,
   type Permission,
   type ResolveFacts,
@@ -40,10 +41,16 @@ export interface GrantDef {
   description: string;
   locked: boolean;
   rwBinds: boolean;
-  kind?: "agent" | "network";
+  kind?: "network";
   validateGit?: boolean;
   lockedWhy?: string;
-  build(facts: ResolveFacts, labels: readonly string[]): Permission;
+  /** The grant a jailed selection must include to start a jail. */
+  required?: boolean;
+  /** The grant that runs with no jail at all. It appears in every
+   * profile grant list so /jail can show it, but a jailed selection
+   * must never include it next to jail grants. */
+  noJail?: boolean;
+  build(facts: ResolveFacts): Permission;
 }
 
 /** One named session profile. Passthrough is data here, not a unit name
@@ -53,14 +60,18 @@ export interface ProfileDef {
   label: string;
   passthrough: boolean;
   reportEligible: boolean;
+  identitySourceLabel: string;
   grants: GrantDef[];
   defaultLabels: readonly string[];
   agentLabels: { dedicated: string; shared: string } | null;
 }
 
+const AGENT_LABELS = { dedicated: "ssh-agent-dedicated", shared: "ssh-agent-shared" } as const;
+
 const BASE_GRANTS: GrantDef[] = [
   {
     label: "base",
+    required: true,
     description: "tmpfs /tmp, /dev, /proc, guest home dirs, and the runtime bind",
     locked: true,
     rwBinds: true,
@@ -139,22 +150,20 @@ const GIT_CONFIG_GRANT: GrantDef = {
 };
 
 const AGENT_DEDICATED_GRANT: GrantDef = {
-  label: "ssh-agent-dedicated",
+  label: AGENT_LABELS.dedicated,
   description:
     "per-session ssh-agent holding only the configured keys; falls back to the shared agent only when ssh-agent-shared is also selected",
   locked: false,
   rwBinds: true,
-  kind: "agent",
   build: (facts) => sshAgentDedicated(facts),
 };
 
 const AGENT_SHARED_GRANT: GrantDef = {
-  label: "ssh-agent-shared",
+  label: AGENT_LABELS.shared,
   description:
     "bind the shared host ssh-agent socket explicitly; also the fallback when both agent grants are selected and the dedicated agent cannot load its keys",
   locked: false,
   rwBinds: true,
-  kind: "agent",
   build: (facts) => sshAgentShared(facts),
 };
 
@@ -168,6 +177,7 @@ const JAIL_CHANNEL_GRANT: GrantDef = {
 
 const PASSTHROUGH_GRANT: GrantDef = {
   label: "superbot-passthrough",
+  noJail: true,
   description: "no jail for the Superbot home session; tools run on the host",
   locked: true,
   rwBinds: false,
@@ -216,11 +226,9 @@ const WORKER_DEFAULT_LABELS: readonly string[] = [
   "skills-ro",
   "ssh-files-ro",
   "git-config-ro",
-  "ssh-agent-dedicated",
+  AGENT_LABELS.dedicated,
   "jail-channel",
 ];
-
-const AGENT_LABELS = { dedicated: "ssh-agent-dedicated", shared: "ssh-agent-shared" } as const;
 
 export const PROFILES: Record<ProfileKey, ProfileDef> = {
   superbot: {
@@ -228,8 +236,9 @@ export const PROFILES: Record<ProfileKey, ProfileDef> = {
     label: "superbot passthrough (no jail)",
     passthrough: true,
     reportEligible: false,
+    identitySourceLabel: "bot home identity (superbot-passthrough)",
     grants: JAILED_GRANTS,
-    defaultLabels: ["superbot-passthrough"],
+    defaultLabels: [PASSTHROUGH_GRANT.label],
     agentLabels: null,
   },
   bot: {
@@ -237,6 +246,7 @@ export const PROFILES: Record<ProfileKey, ProfileDef> = {
     label: "bot (jailed)",
     passthrough: false,
     reportEligible: false,
+    identitySourceLabel: "bot identity profile",
     grants: JAILED_GRANTS,
     defaultLabels: BOT_DEFAULT_LABELS,
     agentLabels: AGENT_LABELS,
@@ -246,20 +256,39 @@ export const PROFILES: Record<ProfileKey, ProfileDef> = {
     label: "worker (jailed)",
     passthrough: false,
     reportEligible: true,
+    identitySourceLabel: "worker identity profile",
     grants: JAILED_GRANTS,
     defaultLabels: WORKER_DEFAULT_LABELS,
     agentLabels: AGENT_LABELS,
   },
 };
 
+function isProfileKey(key: string): key is ProfileKey {
+  return Object.hasOwn(PROFILES, key);
+}
+
 export function profileByKey(key: string): ProfileDef {
-  const profile = (PROFILES as Record<string, ProfileDef | undefined>)[key];
-  if (!profile) {
-    throw new Error(
-      `jail-tools: unknown jail profile "${key}"; valid profiles are ${Object.keys(PROFILES).join(", ")}`,
+  if (!isProfileKey(key)) {
+    throw policyError(
+      `unknown jail profile "${key}"; valid profiles are ${Object.keys(PROFILES).join(", ")}`,
     );
   }
-  return profile;
+  return PROFILES[key];
+}
+
+/** The locked grant labels for a profile session. The no-jail grant is
+ * locked in its own passthrough session, but it never locks a jailed
+ * session, so jailed profiles report only their jail grants here. */
+export function lockedLabelsFor(profile: ProfileDef): string[] {
+  return profile.grants.filter((grant) => grant.locked && !grant.noJail).map((grant) => grant.label);
+}
+
+/** The agent bind kind for a running agent mode, from config-owned
+ * grant data. Label strings never take part in this decision. */
+export function agentBindKindForMode(mode: string): AgentBindKind | null {
+  if (mode === "dedicated") return "dedicated";
+  if (mode === "shared" || mode === "shared-fallback") return "shared";
+  return null;
 }
 
 /** The agent choice a label set requests, from the profile agent grants. */
@@ -275,7 +304,7 @@ export function agentChoiceForLabels(profile: ProfileDef, labels: readonly strin
 
 /** Compose one profile permission from a grant label set, in grant
  * order, each grant tagged with its label for the bind side record.
- * Unknown labels fail closed naming the valid grants. */
+ * The label set must pass validateLabels first. */
 export function buildProfilePermission({
   profile,
   labels,
@@ -285,37 +314,60 @@ export function buildProfilePermission({
   labels: readonly string[];
   facts: ResolveFacts;
 }): Permission {
-  const known = new Set(profile.grants.map((grant) => grant.label));
-  const unknown = labels.filter((label) => !known.has(label));
-  if (unknown.length > 0) {
-    throw new Error(
-      `jail-tools: unknown jail grant${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} for profile ${profile.key}; valid grants are ${profile.grants.map((g) => g.label).join(", ")}`,
-    );
-  }
+  const normalized = validateLabels(profile, labels);
   if (profile.passthrough) return compose();
-  const chosen = new Set(labels);
+  const chosen = new Set(normalized);
   const parts: Permission[] = [];
   for (const grant of profile.grants) {
     if (!chosen.has(grant.label)) continue;
-    parts.push(asUnit(grant.label, grant.build(facts, labels)));
+    parts.push(asUnit(grant.label, grant.build(facts)));
   }
   return compose(...parts);
 }
 
 /** The default passthrough home on this host, derived from the host
- * home. host.ts may override it with an env var for tests. */
+ * home. host.ts may override it with an env var for tests, in the
+ * DEFAULT_PASSTHROUGH_HOME const below. */
 /** Validate a grant label set for one profile and return it in grant
- * order. Unknown labels fail closed naming the valid grants. */
-export function normalizeLabels(profile: ProfileDef, labels: readonly string[]): string[] {
+ * order. Every failure is a policy error. Unknown labels fail closed
+ * naming the valid grants. An empty set, a jailed set without the
+ * required grant, the no-jail grant next to jail grants, and known
+ * jail grants on the passthrough profile all fail closed too. */
+export function validateLabels(profile: ProfileDef, labels: readonly string[]): string[] {
   const known = new Set(profile.grants.map((grant) => grant.label));
   const unknown = labels.filter((label) => !known.has(label));
   if (unknown.length > 0) {
-    throw new Error(
-      `jail-tools: unknown jail grant${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} for profile ${profile.key}; valid grants are ${profile.grants.map((g) => g.label).join(", ")}`,
+    throw policyError(
+      `unknown jail grant${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} for profile ${profile.key}; valid grants are ${profile.grants.map((g) => g.label).join(", ")}`,
     );
   }
+  if (labels.length === 0) {
+    throw policyError(`empty jail grant selection for profile ${profile.key}; select at least one grant`);
+  }
   const chosen = new Set(labels);
+  const noJailGrant = profile.grants.find((grant) => grant.noJail);
+  if (profile.passthrough) {
+    if (!noJailGrant || chosen.size !== 1 || !chosen.has(noJailGrant.label)) {
+      throw policyError(
+        `profile ${profile.key} accepts only the no-jail grant${noJailGrant ? ` ${noJailGrant.label}` : ""}; jail grants cannot combine with it`,
+      );
+    }
+    return [noJailGrant.label];
+  }
+  if (noJailGrant && chosen.has(noJailGrant.label)) {
+    throw policyError(
+      `unit ${noJailGrant.label} runs with no jail at all and cannot combine with jail units; use it on its own`,
+    );
+  }
+  const requiredGrant = profile.grants.find((grant) => grant.required);
+  if (requiredGrant && !chosen.has(requiredGrant.label)) {
+    throw policyError(`unit ${requiredGrant.label} is required; it holds the tmpfs mounts and the runtime bind`);
+  }
   return profile.grants.filter((grant) => chosen.has(grant.label)).map((grant) => grant.label);
+}
+
+export function normalizeLabels(profile: ProfileDef, labels: readonly string[]): string[] {
+  return validateLabels(profile, labels);
 }
 
 export const DEFAULT_PASSTHROUGH_HOME = path.join(hostHomeDir(), ".orca", "bots", "superbot");

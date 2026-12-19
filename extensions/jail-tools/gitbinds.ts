@@ -369,7 +369,7 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
   };
   // A regular gitfile binds read-only at /workspace/.git. A symlinked
   // .git entry takes no mount here because bwrap refuses symlink
-  // destinations. selectionPermission refuses startup for it instead,
+  // destinations. The workspace grant refuses startup for it instead,
   // through the symlinkEntry fact.
   if (!resolved.isDirectory && !resolved.entryIsSymlink) {
     addBind(resolved.entry, path.join(GUEST_WORKSPACE, ".git"));

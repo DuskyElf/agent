@@ -61,9 +61,11 @@ const pi = {
   ui,
 };
 let branchOverride = null;
+const jtConfig = await import(path.join(RUN_DIR, "config.ts"));
 const WORKER_BOTH_AGENT_LABELS = [
-  "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw", "skills-ro",
-  "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel",
+  ...jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "jail-channel"),
+  jtConfig.PROFILES.worker.agentLabels.shared,
+  "jail-channel",
 ];
 function presetBranch(labels, profileKey = "worker") {
   // Branch override, not an appended entry, so entry counts in the
@@ -409,6 +411,7 @@ if (MODE === "bot") {
   console.log(`jail view identity label: ${lastDetails().identityLabel}`);
   console.log(`jail view passthrough: ${lastDetails().passthrough}`);
   console.log(`jail view selection: ${JSON.stringify(lastDetails().selection)}`);
+  console.log(`jail view locked units: ${(lastDetails().lockedUnits || []).join(", ")}`);
   console.log(`jail view workspace line: ${(lastMessageText().match(/Workspace:.*/g) || []).join(",")}`);
   console.log(`jail view passthrough row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
   console.log(`jail view workspace row: ${(lastMessageText().match(/workspace-rw[^\n]*/g) || []).join(",")}`);
@@ -701,8 +704,9 @@ if (MODE === "envbranch") {
   console.log("=== env units are consumed on the branch restore path ===");
   pi.appendEntry("jail-perms-state", {
     selection: [
-      "base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw",
-      "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel",
+      ...jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "skills-ro" && label !== "jail-channel"),
+      jtConfig.PROFILES.worker.agentLabels.shared,
+      "jail-channel",
     ],
     profileKey: "worker",
   });
@@ -855,10 +859,7 @@ if (MODE === "invariant") {
   console.log("=== one frozen bind list across argv, mapper, daemon, /jail JSON ===");
   const host = await import(path.join(RUN_DIR, "host.ts"));
   const config = await import(path.join(RUN_DIR, "config.ts"));
-  const labels = [
-    "base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw",
-    "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel",
-  ];
+  const labels = jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== "skills-ro");
   const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels, source: "env" });
   console.log(`invariant binds: ${JSON.stringify(jail.permissions.binds)}`);
   console.log(`mapper workspace: ${jail.mapPath(`${process.cwd()}/ops.txt`)}`);
