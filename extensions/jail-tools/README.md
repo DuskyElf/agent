@@ -13,6 +13,7 @@ extensions/jail-tools/
 ├── permissions.ts  # leaf combinators, named units, frozen resolved value
 ├── config.ts       # per-identity profiles composed from the units
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
+├── gitbinds.ts     # linked-worktree git bind and protected-bind resolution, host only
 ├── daemon.ts       # in-jail daemon, run with node inside the jail
 ├── jail-path.ts    # path walker shared by the mapper and the daemon
 ├── test.sh         # full self-test, all artifacts in one mktemp dir
@@ -26,7 +27,7 @@ in every session without a project trust decision. Project-local
 `.pi/extensions` need trust, RPC cannot prompt, and the default ask setting
 skips project resources, so that layout never loads in a real Orca session.
 The suite proves the user layout by symlinking this directory into a temp agent
-dir and calling Pi's own `discoverAndLoadExtensions`. All six TypeScript files
+dir and calling Pi's own `discoverAndLoadExtensions`. All seven TypeScript files
 run through Node type stripping, so there is no build step. The extension binds
 the daemon read-only into the jail.
 
@@ -205,7 +206,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 267 assertions, including 61 pure argv assertions for the
+temp dir and deletes them on exit. It checks 275 assertions, including 52 pure argv assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
@@ -226,4 +227,12 @@ the credential scope described above. The guest PATH is the bin dirs of the
 user and system Nix profiles, resolved host side to their store paths, user
 first. A profile that does not resolve or has no bin dir is skipped. This
 stops working if the whole-store bind is replaced by a fixed closure set,
-unless that set includes both profiles.
+unless that set includes both profiles. Guest `/tmp` is capped at 256 MiB.
+Daemon `readFile` refuses files over 10 MiB with a clear error, so Pi read
+and edit flows work for normal source files and one huge file cannot make
+the daemon buffer unbounded content.
+
+Deferred, not built here: a fake guest passwd file (the guest sees the host
+`/etc/passwd` bind), Nix closure binds in place of the whole-store bind, a
+persistent per-bot profile store, an Orca worker-start profile flag, and
+splitting `test.sh` into smaller suites.
