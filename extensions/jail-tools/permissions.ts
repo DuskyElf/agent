@@ -591,7 +591,12 @@ export function selectionPermission(facts: ResolveFacts, selection: readonly str
     }
     const late: Permission[] = [];
     if (!units.includes("git-rw")) {
-      late.push(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
+      // Scope guard: with git-rw off, only the workspace .git entry pair
+      // binds read-write as its own mountpoint. External gitdir and
+      // commonDir pairs stay unbound. With git-rw selected, the git-rw
+      // unit emits every pair and protected binds mount over them below.
+      const entryPair = facts.linkedGitBinds.find((bind) => bind.guest === "/workspace/.git");
+      if (entryPair) late.push(rwBind(entryPair.host, entryPair.guest));
     }
     late.push(...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)));
     late.push(...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)));

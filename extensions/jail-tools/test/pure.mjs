@@ -268,6 +268,21 @@ check("protected git binds mount read-only after the read-write git binds", () =
   eq(argv[roAt - 1], "--ro-bind");
   eq(countTriple(argv, "--ro-bind", "/common/hooks", "/common/hooks"), 1);
 });
+check("with git-rw off only the workspace .git mountpoint pair binds read-write", () => {
+  const scopedFacts = {
+    ...facts,
+    linkedGitBinds: [
+      { host: "/ws/.git", guest: "/workspace/.git" },
+      { host: "/gd", guest: "/gd" },
+      { host: "/common", guest: "/common" },
+    ],
+  };
+  const selection = defaultSelection().filter((name) => name !== "git-rw" && name !== "dns-resolv-try");
+  const argv = [...resolveUnits(selection, scopedFacts).argv];
+  eq(countTriple(argv, "--bind", "/ws/.git", "/workspace/.git"), 1);
+  eq(countTriple(argv, "--bind", "/gd", "/gd"), 0);
+  eq(countTriple(argv, "--bind", "/common", "/common"), 0);
+});
 check("the whole-store bind appears exactly once in worker argv and binds", () => {
   const resolved = resolveUnits(profileForIdentity("worker"), facts);
   eq(countTriple([...resolved.argv], "--ro-bind", "/nix/store", "/nix/store"), 1);
