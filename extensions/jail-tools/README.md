@@ -10,8 +10,8 @@ binds a live socket or starts a systemd unit.
 ```
 extensions/jail-tools/
 ├── index.ts        # Pi extension entry, /jail and /jail-edit commands
-├── permissions.ts  # leaf combinators, named units, frozen resolved value
-├── config.ts       # per-identity profiles composed from the units
+├── permissions.ts  # generic engine: leaves, composites, resolver
+├── config.ts       # profiles, classification, and grants composed from combinators
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
 ├── gitbinds.ts     # linked-worktree git bind and protected-bind resolution, host only
 ├── worker-report.ts # host-side worker_report tool for structured workers
@@ -102,8 +102,8 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension
    never reads a private key. The shared agent socket binds only when
-   `ssh-agent-shared` is explicitly in the selection. There is no silent
-   fallback. A dedicated-only selection with a key it cannot load fails
+   `ssh-agent-shared` is explicitly selected. There is no silent
+   fallback. A dedicated-only grant set with a key it cannot load fails
    startup closed and names the passphrase limit.
 4. Superbot passthrough needs a token identity and the bot home. Identity is
    the configured launch token env var or Orca's `ORCA_BOT_TOOLS_TOKEN`. A
@@ -112,11 +112,11 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    absent from the Pi host process env, the cwd resolves to itself and
    classifies worker, with no mountinfo reconstruction. No identity at the
    bot home path also stays
-   jailed. A passthrough session runs with the one named unit
-   `superbot-passthrough` and no other unit. That unit expands to no binds,
+   jailed. A passthrough session runs the passthrough profile and no jail.
+   That profile expands to no binds,
    starts no jail, and stays locked on. The bot id env var alone at the bot
    home classifies as bot and runs jailed under the bot profile, never with
-   the passthrough unit. `/jail` and `/jail-edit` use the same named units
+   the passthrough profile. `/jail` and `/jail-edit` use the same grants
    for it, and the `/jail` identity line comes from the same identity
    decision that gates startup. A symlink to the home works too.
 5. Any path outside the workspace or the bound files returns
@@ -146,66 +146,77 @@ serves a bare repo over localhost. `git push --dry-run` from inside the jail
 connects, authenticates with the dedicated agent, reports the new ref, and
 writes no remote refs.
 
-## Named units, /jail, and /jail-edit
+## Profiles and grants, /jail, and /jail-edit
 
-`permissions.ts` holds the unit catalog. Leaf combinators fold over a jail
-state of bwrap argv tokens, an env map, and a side record of binds. Named
-units compose the leaves. `resolveUnits(selection, facts)` returns one
-frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
-ordered bind list drives the host path mapper, the daemon guard roots, and
-the `/jail` view. `config.ts` holds one profile per identity. Superbot is
-`superbot-passthrough` alone. Bot is a jailed selection, in full:
-`base`, `etc-ro`, `nix-store-ro`, `network`, `dns-resolv-try`,
-`workspace-rw`, `git-rw`, `skills-ro`, `ssh-files-ro`, `git-config-ro`,
-and `jail-channel`. The ssh file and git config units bind only public
-ssh files and git identity. The bot profile holds no ssh-agent unit, so
-a bot gets no signing credential. Worker is the default selection. The daemon guard allows the exact guest bind paths plus `/tmp`,
-`/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
-prefixes for tool operations. Bash children still see bwrap mounts directly.
+Everything is made of combinators. `permissions.ts` is the generic
+engine. Its leaves emit raw argv tokens, binds, and env pairs over a
+jail state. Its composites (`base`, `etcRo`, `nixStoreRo`, `network`,
+`workspaceRw`, `gitRw`, `skillsRo`, `sshFilesRo`, `gitConfigRo`,
+`sshAgentDedicated`, `sshAgentShared`, `jailChannel`) build only from
+leaves and `compose`. `resolvePermission(permission, facts)` folds one
+composed permission into the frozen resolved value. Its argv feeds the
+bwrap spawn. Its ordered bind list drives the host path mapper, the
+daemon guard roots, and the `/jail` view. The engine knows nothing
+about profiles or identities.
 
-Selection comes from `JAIL_TOOLS_PROFILE_UNITS`, a comma list read at
-session start and deleted from the process env. No env var means the
-built-in default, every unit except `superbot-passthrough` and
-`ssh-agent-shared`. Dedicated is the default agent path. Shared is an
-explicit opt-in through env selection or `/jail-edit`, and the shared
-fallback runs only when both agent units were explicitly selected. An
-unknown unit or `dns-resolv-try` without `network` fails startup with a
-policy error. A selection without `workspace-rw` is read-only and still
-validates. No repo local profile file influences selection.
-`JAIL_TOOLS_PROFILE_UNITS` is a host launch override. Only the launcher
-on the host sets it, and it can replace the bot profile for that session,
-so the bot profile above is not guaranteed under an env selection.
+`config.ts` is the only module that knows profiles. Each profile is
+data: a display label, a passthrough boolean, a composition of
+combinators, and labeled editable grants for `/jail-edit`. Base grants
+(`base`, `etc-ro`, `nix-store-ro`, `jail-channel`) underlay every jailed
+profile. Bot grants are the network composite, `workspace-rw` with
+protected git metadata inside it, `git-rw`, `skills-ro`,
+`ssh-files-ro`, and `git-config-ro`, and no agent grant by default.
+Worker adds the dedicated agent grant. Superbot is passthrough data,
+not a permission: its build emits nothing and starts no jail. Session
+classification also lives in `config.ts`, called by host.ts with plain
+inputs. Grant labels are display and Pi session state only. Nothing in
+`permissions.ts` resolves by label. The daemon guard allows the exact
+guest bind paths plus `/tmp`, `/dev`, and `/proc`. It no longer allows
+broad `/etc`, home, or `/run` prefixes for tool operations. Bash
+children still see bwrap mounts directly.
 
-`/jail` prints the view as one custom message. `/jail json` prints the same
-state as JSON. `/jail <unit>` shows one unit. Locked units in v1 are `base`,
-`workspace-rw`, and `jail-channel`. The footer status shows the
-unit count next to the agent mode.
+Profile choice at session start comes from classification, unless the
+host launcher sets `JAIL_TOOLS_PROFILE` to a profile name. That env var
+is read once, deleted from the process env, and cached for the process.
+Only the launcher on the host sets it, and it can replace the classified
+profile for that session, so the bot profile above is not guaranteed
+under an env override. Dedicated is the worker default agent path.
+Shared is explicit opt-in through `/jail-edit`, and the shared fallback
+runs only when both agent grants are selected. An unknown profile name
+or an unknown grant label fails startup with a policy error. A label
+set without `workspace-rw` is read-only and still resolves. No repo
+local profile file influences selection.
+
+`/jail` prints the view as one custom message. `/jail json` prints the
+same state as JSON. `/jail <grant>` shows one grant. Locked grants in
+v1 are `base`, `workspace-rw`, and `jail-channel`. The footer status
+shows the grant count next to the agent mode.
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
-`menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in plain
-words. The host-only bot store is a later phase. Typed edits print a diff
-and wait for a reply of `1` or `yes`. The menu form toggles numbered rows
-over chat turns. Applying starts the new jail first, then persists the
-selection to session state with `pi.appendEntry` and shuts the old jail
-down. A failed restart keeps the old jail running and stores no state for
-the failed selection. Sessions may
-only narrow themselves in v1, apart from ssh-agent mode changes and undo or
-reset back toward the session-start selection.
+`menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in
+plain words. The host-only bot store is a later phase. Typed edits
+print a diff and wait for a reply of `1` or `yes`. The menu form
+toggles numbered rows over chat turns. Applying starts the new jail
+first, then persists the grant labels and profile key to session state
+with `pi.appendEntry` and shuts the old jail down. A failed restart
+keeps the old jail running and stores no state for the failed label
+set. Sessions may only narrow themselves in v1, apart from ssh-agent
+mode changes and undo or reset back toward the session-start labels.
 
 ## Dedicated agent limit
 
 The real signing key at `~/.ssh/id_ed25519_signing` is passphrase protected.
 `ssh-keygen -y -P '' -f <key>` reports "incorrect passphrase supplied to
 decrypt private key", so a dedicated agent cannot load it without a prompt.
-The default selection names that limit and fails closed, because the
-default selects only `ssh-agent-dedicated`. When a user explicitly selects
-both agent units, the dedicated failure falls back to the shared socket
+The worker profile default names that limit and fails closed,
+because it selects only `ssh-agent-dedicated`. When a user explicitly
+selects both agent grants, the dedicated failure falls back to the shared socket
 and warns. A shared agent
 gives the jail a signing oracle for both loaded keys, which is narrower than
 a private key file but is not the dedicated-agent guarantee. A key without a
 passphrase uses the dedicated agent, as the suite proves with a throwaway
-key. A dedicated-only selection fails closed instead.
+key. A dedicated-only grant set fails closed instead.
 
 ## Worker sessions
 
@@ -246,7 +257,7 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
-| `JAIL_TOOLS_PROFILE_UNITS` | built-in default selection |
+| `JAIL_TOOLS_PROFILE` | classified profile; host launch override by profile name |
 | `JAIL_TOOLS_USER_PROFILE` | `~/.nix-profile` |
 | `JAIL_TOOLS_SYSTEM_PROFILE` | `/run/current-system/sw` |
 
@@ -269,10 +280,10 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 338 assertions, including 67 pure assertions for the
+temp dir and deletes them on exit. It checks 339 assertions, including 68 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
-/jail and /jail-edit flows, env unit selection, the dedicated-only failure,
+/jail and /jail-edit flows, env profile selection, the dedicated-only failure,
 the daemon guard roots, and cleanup. The one-list invariant mode asserts
 one bind set across bwrap mounts, the mapper, daemon reads, and resolved
 binds. The network probe is a TCP connect from jailed bash to the harness

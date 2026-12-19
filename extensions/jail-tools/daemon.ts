@@ -362,7 +362,13 @@ const server = net.createServer((sock) => {
         continue;
       }
       if (typeof msg !== "object" || msg === null) continue;
-      const { id, op, args = {} } = msg as { id: number; op: string; args?: Record<string, any> };
+      const id: unknown = "id" in msg ? msg.id : undefined;
+      const op: unknown = "op" in msg ? msg.op : undefined;
+      if (typeof id !== "number" || typeof op !== "string") continue;
+      const args =
+        "args" in msg && typeof msg.args === "object" && msg.args !== null
+          ? (msg.args as Record<string, any>)
+          : {};
       if (op === "bash") {
         try {
           opBash(sock, id, args);

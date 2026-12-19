@@ -23,6 +23,7 @@ import {
   hostHomeDir,
   hostUsername,
   resolvePermission,
+  type AgentChoice,
   type ResolvedBind,
   type ResolvedPermissions,
 } from "./permissions.ts";
@@ -616,11 +617,11 @@ export class Jail {
             continue;
           }
           if (typeof msg !== "object" || msg === null) continue;
-          if ((msg as { id?: unknown }).id !== id) continue;
-          const typed = msg as { type?: unknown; text?: unknown; value?: unknown; message?: unknown };
-          if (typed.type === "data") onData?.(Buffer.from(String(typed.text ?? ""), "utf8"));
-          else if (typed.type === "result") done(resolve, typed.value);
-          else if (typed.type === "error") done(reject, new Error(String(typed.message ?? "daemon error")));
+          if (!("id" in msg) || msg.id !== id) continue;
+          const type = "type" in msg ? msg.type : undefined;
+          if (type === "data") onData?.(Buffer.from(String("text" in msg ? (msg.text ?? "") : ""), "utf8"));
+          else if (type === "result") done(resolve, "value" in msg ? msg.value : undefined);
+          else if (type === "error") done(reject, new Error(String("message" in msg ? (msg.message ?? "daemon error") : "daemon error")));
         }
       });
       sock.on("error", (error) => done(reject, error));
@@ -729,7 +730,7 @@ export async function startJail(
     // throw (for example the symlinked .git refusal). The catch below
     // must clean exactly the tracked artifacts on that failure path too.
     ownedArtifacts = facts.ownedArtifacts;
-    resolved = resolvePermission(buildProfilePermission(profile, labels, facts), facts, {
+    resolved = resolvePermission(buildProfilePermission({ profile, labels, facts }), facts, {
       source: source ?? "default",
       agentRequested: agentChoiceForLabels(profile, labels),
     });

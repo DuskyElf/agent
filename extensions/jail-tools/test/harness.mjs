@@ -61,6 +61,15 @@ const pi = {
   ui,
 };
 let branchOverride = null;
+const WORKER_BOTH_AGENT_LABELS = [
+  "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw", "skills-ro",
+  "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel",
+];
+function presetBranch(labels, profileKey = "worker") {
+  // Branch override, not an appended entry, so entry counts in the
+  // failrestart and widen modes still measure only real edits.
+  branchOverride = [{ type: "custom", customType: "jail-perms-state", data: { selection: labels, profileKey } }];
+}
 const ctx = {
   cwd: process.env.JT_CTX_CWD || process.cwd(),
   ui,
@@ -213,6 +222,9 @@ if (MODE === "worktree") {
 
 if (MODE === "gitprotect") {
   console.log("=== normal repo git config and hooks stay protected ===");
+  if (process.env.JT_NO_GIT_GRANT === "1") {
+    presetBranch(WORKER_BOTH_AGENT_LABELS.filter((label) => label !== "git-rw"));
+  }
   await emit("session_start");
   console.log(`agent mode: ${agentMode()}`);
   const changed = await call("bash", { command: "printf 'protected\\n' > /workspace/g.txt && git -C /workspace add g.txt && git -C /workspace -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -m protected && git -C /workspace log -1 --pretty=%s && git -C /workspace status --short" });
@@ -424,7 +436,7 @@ if (MODE === "botfail") {
 if (MODE === "passthrough") {
   console.log("=== passthrough needs realpath and the bot token ===");
   await emit("session_start");
-  console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
   await runCommand("jail", "");
   console.log(`jail view passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`jail view token env: ${lastDetails().identityEnvVar}`);
@@ -445,6 +457,7 @@ if (MODE === "passthrough") {
 
 if (MODE === "fallback") {
   console.log("=== passphrase-protected key falls back to the shared agent ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode: ${agentMode()}`);
   const sock = await call("bash", { command: "printf '%s' \"$SSH_AUTH_SOCK\"" });
@@ -506,8 +519,9 @@ async function netProbe() {
 }
 
 if (MODE === "nonet") {
-  console.log("=== env selection without network ===");
+  console.log("=== session edit without network ===");
   await emit("session_start");
+  await runCommand("jail-edit", "toggle network --yes");
   console.log(`agent mode: ${agentMode()}`);
   await runCommand("jail", "");
   console.log(`view network line: ${(lastMessageText().match(/Network:.*/g) || []).join(",")}`);
@@ -541,13 +555,9 @@ if (MODE === "editflow") {
   // Persist refusal and dry run apply nothing.
   await runCommand("jail-edit", "toggle network --persist");
   console.log(`persist refusal: ${lastMessageText().trim()}`);
-  await runCommand("jail-edit", "toggle dns-resolv-try --dry-run");
+  await runCommand("jail-edit", "toggle network --dry-run");
   console.log(`dry run: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`entries after dry run: ${entries.length}`);
-  // dns-resolv-try requires network, so it comes off first. Then network.
-  await runCommand("jail-edit", "toggle dns-resolv-try");
-  await emitInput("1");
-  console.log(`dns after off: ${(lastMessageText().match(/Applied[^\n]*/g) || []).join(",")}`);
   // Real toggle off, confirmed with reply 1.
   await runCommand("jail-edit", "toggle network");
   console.log(`diff network off: ${lastMessageText().trim().replace(/\n/g, ",")}`);
@@ -572,10 +582,10 @@ if (MODE === "editflow") {
   console.log(`applied yes: ${lastMessageText().trim().split("\n").slice(0, 3).join(",")}`);
   await runCommand("jail", "skills-ro");
   console.log(`skills after yes: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
-  // Menu form: number 8 is skills-ro, done reviews, ordinary text cancels.
+  // Menu form: number 7 is skills-ro, done reviews, ordinary text cancels.
   await runCommand("jail-edit", "menu");
   console.log(`menu first: ${lastMessageText().trim().split("\n")[0]}`);
-  await emitInput("8");
+  await emitInput("7");
   console.log(`menu after toggle: ${(lastMessageText().match(/skills-ro[^\n]*/g) || []).join(",")}`);
   await emitInput("done");
   console.log(`menu diff: ${lastMessageText().trim().replace(/\n/g, ",")}`);
@@ -616,6 +626,7 @@ if (MODE === "undowalk") {
 
 if (MODE === "failrestart") {
   console.log("=== failed restart keeps the old jail running ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   // Isolate this harness jail's node daemon by pid. A bwrap monitor
@@ -675,6 +686,7 @@ if (MODE === "failrestart") {
 
 if (MODE === "widen") {
   console.log("=== widening past the session-start selection is refused ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS.filter((label) => label !== "skills-ro"));
   await emit("session_start");
   await runCommand("jail-edit", "toggle skills-ro");
   console.log(`widen refusal: ${lastMessageText().trim()}`);
@@ -689,12 +701,13 @@ if (MODE === "envbranch") {
   console.log("=== env units are consumed on the branch restore path ===");
   pi.appendEntry("jail-perms-state", {
     selection: [
-      "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
+      "base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw",
       "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel",
     ],
+    profileKey: "worker",
   });
   await emit("session_start");
-  console.log(`env units present after start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  console.log(`env units present after start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
   await runCommand("jail", "skills-ro");
   console.log(`skills state: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
@@ -722,17 +735,17 @@ if (MODE === "treeback") {
 }
 
 if (MODE === "envreload") {
-  console.log("=== second extension instance in one process keeps the env selection ===");
+  console.log("=== second extension instance in one process keeps the env profile ===");
   await emit("session_start");
-  console.log(`env units present after first start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
-  await runCommand("jail", "skills-ro");
-  console.log(`first instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`env units present after first start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`first instance dedicated: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   const fresh = await import(`${path.join(RUN_DIR, "index.ts")}?second=1`);
   await fresh.default(pi);
   await emit("session_start");
-  console.log(`env units present after second start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
-  await runCommand("jail", "skills-ro");
-  console.log(`second instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`env units present after second start: ${"JAIL_TOOLS_PROFILE" in process.env}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`second instance dedicated: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
   console.log(`second instance source: ${lastDetails().source}`);
   await emit("session_shutdown");
@@ -741,6 +754,7 @@ if (MODE === "envreload") {
 
 if (MODE === "treefail") {
   console.log("=== tree switch after a failed restart keeps the running jail ===");
+  presetBranch(WORKER_BOTH_AGENT_LABELS);
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
@@ -791,7 +805,7 @@ if (MODE === "guards") {
   const hangJail = new host.Jail(hangPath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
   await expectReject("request timeout", () => hangJail.request("ping", {}, 100));
   hangServer.close();
-  const jail = await host.startJail(process.cwd(), ctx, false, { selection: config.profileForIdentity("worker"), source: "default" });
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: config.profileByKey("worker").defaultLabels, source: "default" });
   const daemonReply = await new Promise((resolve, reject) => {
     const sock = net.createConnection({ path: jail.socketPath });
     let buf = "";
@@ -827,14 +841,25 @@ if (MODE === "imgread") {
   process.exit(0);
 }
 
+if (MODE === "agentview") {
+  console.log("=== agent rows through /jail after an agent edit ===");
+  await emit("session_start");
+  await runCommand("jail-edit", `set ssh-agent ${process.env.JT_AGENT_MODE || "off"} --yes`);
+  await runCommand("jail", "");
+  console.log(`view agent: requested=${lastDetails().agentRequested} running=${lastDetails().agentRunning}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "invariant") {
   console.log("=== one frozen bind list across argv, mapper, daemon, /jail JSON ===");
   const host = await import(path.join(RUN_DIR, "host.ts"));
-  const selection = [
-    "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const labels = [
+    "base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw",
     "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel",
   ];
-  const jail = await host.startJail(process.cwd(), ctx, false, { selection, source: "env" });
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels, source: "env" });
   console.log(`invariant binds: ${JSON.stringify(jail.permissions.binds)}`);
   console.log(`mapper workspace: ${jail.mapPath(`${process.cwd()}/ops.txt`)}`);
   console.log(`mapper etc: ${jail.mapPath("/etc/passwd")}`);

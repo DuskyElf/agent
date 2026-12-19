@@ -495,7 +495,9 @@ export default function jailTools(pi: ExtensionAPI): void {
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    const lockedOff = profile.grants.filter((grant) => grant.locked && !normalized.includes(grant.label)).map((g) => g.label);
+    const lockedOff = profile.grants
+      .filter((grant) => grant.locked && initial.includes(grant.label) && !normalized.includes(grant.label))
+      .map((g) => g.label);
     if (lockedOff.length > 0) return `locked unit${lockedOff.length > 1 ? "s" : ""} ${lockedOff.join(", ")} cannot turn off in v1`;
     const agentLabels = new Set(profile.agentLabels ? [profile.agentLabels.dedicated, profile.agentLabels.shared] : []);
     const widened = normalized.filter((name) => !initial.includes(name) && !agentLabels.has(name));
@@ -743,13 +745,21 @@ export default function jailTools(pi: ExtensionAPI): void {
       },
       async execute(_id: string, params: any) {
         const lookup = await resolveOwnTaskId();
-        if (lookup.kind === "truncated") {
-          throw new Error("worker_report: own task lookup truncated past the page cap; retry may succeed");
+        let ownTaskId: string;
+        switch (lookup.kind) {
+          case "found":
+            ownTaskId = lookup.taskId;
+            break;
+          case "truncated":
+            throw new Error("worker_report: own task lookup truncated past the page cap; retry may succeed");
+          case "not-found":
+            throw new Error("worker_report: own task could not be resolved for this structured worker terminal");
+          default: {
+            const exhaustive: never = lookup;
+            throw new Error(`worker_report: unknown lookup result ${String(exhaustive)}`);
+          }
         }
-        if (lookup.kind === "not-found") {
-          throw new Error("worker_report: own task could not be resolved for this structured worker terminal");
-        }
-        const text = await runWorkerReport(params, undefined, undefined, lookup.taskId);
+        const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
         return { content: [{ type: "text", text }], details: { ok: true } };
       },
     });

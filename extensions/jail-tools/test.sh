@@ -461,7 +461,7 @@ has "$OUT" "skill ref read: REF_SENTINEL" && pass "nested reference reads throug
 
 # --- passphrase fallback ----------------------------------------------------
 OUT="$TMP/fallback.out"
-cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
+cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
 has "$OUT" "agent mode: shared-fallback" && pass "passphrase key falls back" || fail "fallback mode" "$(cat "$OUT")"
 has "$OUT" "passphrase-protected key" && pass "warning names the exact limit" || fail "fallback limit" "$(cat "$OUT")"
 has "$OUT" "warning: jail-tools:" && pass "fallback warning is reported" || fail "fallback warning" "$(cat "$OUT")"
@@ -474,7 +474,7 @@ has "$OUT" "+ ssh-agent-dedicated" && pass "toggle from effective state enables 
 
 # --- passthrough needs canonical cwd and the token ---------------------------
 OUT="$TMP/passthrough.out"
-( cd "$TMP/botlink" && JT_TOKEN_VALUE=present JAIL_TOOLS_PROFILE_UNITS="base,workspace-rw" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+( cd "$TMP/botlink" && JT_TOKEN_VALUE=present JAIL_TOOLS_PROFILE="worker" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
 has "$OUT" "env units present after passthrough start: false" && pass "passthrough session_start consumes the env selection" || fail "passthrough env" "$(grep -m1 'env units present' "$OUT")"
 has "$OUT" "marker: HOST_ONLY_SENTINEL" && pass "realpath passthrough reads host files" || fail "passthrough marker" "$(cat "$OUT")"
 has "$OUT" "user_bash local: true" && pass "passthrough bang stays local" || fail "passthrough bang" "$(cat "$OUT")"
@@ -488,7 +488,7 @@ has "$OUT" "agent mode: dedicated" && pass "no-token session is jailed" || fail 
 OUT="$TMP/guest-passthrough.out"
 ( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: true" && pass "Orca bot tools token with cwd /workspace gives passthrough" || fail "guest passthrough Orca token" "$(cat "$OUT")"
-has "$OUT" "jail view identity kind: passthrough" && pass "Orca token at the bot home classifies as passthrough" || fail "guest passthrough kind" "$(cat "$OUT")"
+has "$OUT" "jail view identity kind: superbot" && pass "Orca token at the bot home classifies as superbot" || fail "guest passthrough kind" "$(cat "$OUT")"
 has "$OUT" "Identity: superbot passthrough (no jail)" && pass "/jail identity line uses the passthrough decision" || fail "guest passthrough identity line" "$(cat "$OUT")"
 has "$OUT" "superbot-passthrough | on" && pass "/jail shows the no-jail unit on for passthrough" || fail "guest passthrough unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: on (locked)" && pass "/jail unit view works in a passthrough session" || fail "passthrough unit view" "$(cat "$OUT")"
@@ -500,22 +500,22 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
-has "$OUT" "cannot combine" && pass "/jail-edit refuses the no-jail unit for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
+has "$OUT" "is locked on in v1" && pass "/jail-edit refuses the no-jail grant for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
 has "$OUT" "bot read outside marker: jail-tools: confinement error" && pass "bot session read outside the jail is refused" || fail "guest bot confinement" "$(cat "$OUT")"
 if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host files locally"; else fail "guest bot local read" "marker read locally"; fi
 has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"
 has "$OUT" "ETC_BOUND" && pass "bot jail bash runs inside the jail" || fail "guest bot bash probe" "$(cat "$OUT")"
 OUT="$TMP/guest-botfail.out"
-( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_PROFILE="superbot" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
 OUT="$TMP/guest-envfact.out"
 ( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: true" && pass "host cwd env fact resolves /workspace to the exact host path" || fail "guest env fact passthrough" "$(cat "$OUT")"
-has "$OUT" "jail view identity kind: passthrough" && pass "env fact classifies passthrough by exact canonical equality" || fail "guest env fact kind" "$(cat "$OUT")"
+has "$OUT" "jail view identity kind: superbot" && pass "env fact classifies superbot by exact canonical equality" || fail "guest env fact kind" "$(cat "$OUT")"
 OUT="$TMP/guest-tail-nofact.out"
 ( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "identity kind: worker" && pass "no host fact classifies a /workspace cwd as worker" || fail "tail nofact kind" "$(cat "$OUT")"
@@ -640,7 +640,7 @@ if [ ! -e "$TMP/scratch/.git/commondir" ]; then pass "guest commondir creation n
 git -C "$TMP/scratch" status --porcelain >/dev/null 2>&1
 if [ ! -e "$TMP/fsmonitor-ran" ]; then pass "host git status never executes the crafted fsmonitor"; else fail "fsmonitor ran" "marker exists"; fi
 OUT="$TMP/gitprotect-nogit.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel" node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_NO_GIT_GRANT=1 node "$HERE/test/harness.mjs" gitprotect ) >"$OUT" 2>&1
 has "$OUT" "normal config write:" && has "$OUT" "Read-only file system" && pass "normal repo config stays protected with git-rw off" || fail "nogit config protected" "$(grep -m1 'normal config write' "$OUT")"
 has "$OUT" "normal hook write:" && pass "normal repo hooks stay protected with git-rw off" || fail "nogit hook protected" "$(grep -m1 'normal hook write' "$OUT")"
 mkdir -p "$TMP/nohooks"
@@ -680,44 +680,41 @@ OUT="$TMP/jailview.out"
 ( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
 has "$OUT" "Identity: worker (jailed)" && pass "/jail shows worker identity scope" || fail "/jail identity" "$(cat "$OUT")"
 has "$OUT" "network | on" && pass "/jail shows network on by default" || fail "/jail network" "$(grep -m1 'view:' "$OUT")"
-has "$OUT" "dns-resolv-try | on" && pass "/jail shows dns-resolv-try on by default" || fail "/jail dns" "$(grep -m1 'view:' "$OUT")"
+has "$OUT" "network | on" && pass "/jail shows the network composite on by default" || fail "/jail network composite" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "ssh-agent-dedicated | on" && pass "/jail shows dedicated on when dedicated ran" || fail "/jail dedicated row" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "ssh-agent-shared | off" && pass "/jail shows shared off when dedicated ran" || fail "/jail shared row" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "requested=dedicated running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
 has "$OUT" "unit dedicated: Unit ssh-agent-dedicated,State: on" && pass "/jail ssh-agent-dedicated shows on when dedicated ran" || fail "unit dedicated row" "$(grep -m1 'unit dedicated' "$OUT")"
 has "$OUT" "unit shared: Unit ssh-agent-shared,State: off" && pass "/jail ssh-agent-shared shows off when dedicated ran" || fail "unit shared row" "$(grep -m1 'unit shared' "$OUT")"
-has "$OUT" "footer units: 12" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
+has "$OUT" "footer units: 11" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
 has "$OUT" "view json network: true" && pass "/jail json prints structured details" || fail "/jail json" "$(grep -m1 'view json' "$OUT")"
 has "$OUT" "Unknown unit bogus-unit. Valid units:" && pass "/jail unknown unit lists valid names" || fail "/jail bogus" "$(grep -m1 'unit bogus' "$OUT")"
 has "$OUT" "jail completions: network" && pass "/jail completions return unit names" || fail "/jail completions" "$(grep -m1 'jail completions' "$OUT")"
 has "$OUT" "edit completions unit: network" && pass "/jail-edit completions return units after a verb" || fail "edit completions" "$(grep -m1 'edit completions' "$OUT")"
 has "$OUT" "edit completions set: dedicated,shared,off" && pass "/jail-edit completions return ssh-agent values" || fail "edit set completions" "$(grep -m1 'edit completions set' "$OUT")"
 
-ALL_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
-NO_NET_UNITS="base,etc-ro,nix-store-ro,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/nonet.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_NET_UNITS" node "$HERE/test/harness.mjs" nonet ) >"$OUT" 2>&1
-has "$OUT" "source: env" && pass "env selection is the source" || fail "env source" "$(cat "$OUT")"
-has "$OUT" "Network: off" && pass "/jail shows network off for env selection" || fail "nonet view" "$(grep -m1 'view network' "$OUT")"
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" nonet ) >"$OUT" 2>&1
+has "$OUT" "source: session" && pass "session edit is the source after toggling network off" || fail "nonet source" "$(cat "$OUT")"
+has "$OUT" "Network: off" && pass "/jail shows network off after the edit" || fail "nonet view" "$(grep -m1 'view network' "$OUT")"
 if has "$OUT" "net probe: CONNECTED"; then fail "no-network probe" "loopback connect succeeded without network"; else pass "jailed bash cannot TCP connect without network (loopback probe)"; fi
 
 OUT="$TMP/jailview-shared.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_AGENT_MODE="shared" node "$HERE/test/harness.mjs" agentview ) >"$OUT" 2>&1
 has "$OUT" "requested=shared running=shared" && pass "/jail json shows shared-only agent rows" || fail "shared-only view" "$(grep -m1 'view agent' "$OUT")"
 OUT="$TMP/jailview-off.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,jail-channel" node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_AGENT_MODE="off" node "$HERE/test/harness.mjs" agentview ) >"$OUT" 2>&1
 has "$OUT" "requested=off running=off" && pass "/jail json shows off agent rows" || fail "off view" "$(grep -m1 'view agent' "$OUT")"
 
-DEDICATED_ONLY_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel"
 OUT="$TMP/dedicated-fail.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$DEDICATED_ONLY_UNITS" JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" dedicated-fail ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" dedicated-fail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error in jail" && pass "dedicated-only failure is a policy error" || fail "dedicated-only policy" "$(cat "$OUT")"
 has "$OUT" "passphrase-protected key" && pass "dedicated-only failure names the passphrase limit" || fail "dedicated-only limit" "$(cat "$OUT")"
 has "$OUT" "bash after fail: jail-tools: confinement error" && pass "dedicated-only failure never binds the shared socket" || fail "dedicated-only no fallback" "$(grep -m1 'bash after fail' "$OUT")"
 
 OUT="$TMP/unknown.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="bogus-unit,workspace-rw" node "$HERE/test/harness.mjs" unknown ) >"$OUT" 2>&1
-has "$OUT" "unknown jail permission unit bogus-unit" && pass "unknown env unit fails startup with a policy error" || fail "unknown unit" "$(cat "$OUT")"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE="bogus-unit" node "$HERE/test/harness.mjs" unknown ) >"$OUT" 2>&1
+has "$OUT" "unknown jail profile" && pass "unknown env profile fails startup with a policy error" || fail "unknown profile" "$(cat "$OUT")"
 
 # --- /jail-edit toggle, confirm, undo, cancel -------------------------------
 OUT="$TMP/editflow.out"
@@ -734,7 +731,7 @@ has "$OUT" "network after apply: State: off" && pass "after view shows network o
 if has "$OUT" "net probe after off: CONNECTED"; then fail "edit network off probe" "connect succeeded after toggle off"; else pass "network probe fails after toggle off"; fi
 has "$OUT" "network after undo: State: on" && pass "undo restores network on" || fail "undo network" "$(grep -m1 'network after undo' "$OUT")"
 has "$OUT" "net probe after undo: CONNECTED" && pass "network probe connects after undo" || fail "undo probe" "$(grep -m1 'net probe after undo' "$OUT")"
-has "$OUT" "entries after apply: 2" && pass "applied edits persist session state entries" || fail "apply entries" "$(grep -m1 'entries after apply' "$OUT")"
+has "$OUT" "entries after apply: 1" && pass "applied edits persist session state entries" || fail "apply entries" "$(grep -m1 'entries after apply' "$OUT")"
 has "$OUT" "--yes skipped the confirm turn" && pass "--yes records that it skipped the confirm turn" || fail "yes flag" "$(grep -m1 'applied yes' "$OUT")"
 has "$OUT" "menu cancel action: continue" && pass "menu non-matching text cancels and passes through" || fail "menu cancel" "$(grep -m1 'menu cancel action' "$OUT")"
 
@@ -752,12 +749,7 @@ has "$OUT" "daemon unbound etc hostname: jail-tools: confinement error in jail" 
 has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "daemon guard drops the broad /home prefix" || fail "daemon home" "$(grep -m1 'daemon home' "$OUT")"
 has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
 
-# --- dns without network, repeated undo, failed restart, widening --------
-DNS_NO_NET_UNITS="base,etc-ro,nix-store-ro,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
-OUT="$TMP/dnsfail.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$DNS_NO_NET_UNITS" node "$HERE/test/harness.mjs" dnsfail ) >"$OUT" 2>&1
-has "$OUT" "dns-resolv-try requires unit network" && pass "dns-resolv-try without network fails closed" || fail "dns without network" "$(cat "$OUT")"
-
+# --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"
 ( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" undowalk ) >"$OUT" 2>&1
 has "$OUT" "after two edits skills: State: off" && pass "undowalk setup turns skills off" || fail "undowalk setup" "$(cat "$OUT")"
@@ -768,7 +760,7 @@ has "$OUT" "after undo2 gitconfig: State: on" && pass "second undo leaves git-co
 has "$OUT" "after undo3: Nothing to undo" && pass "third undo reports nothing to undo" || fail "undo3" "$(grep -m1 'after undo3' "$OUT")"
 
 OUT="$TMP/failrestart.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
 has "$OUT" "agent mode at start: shared-fallback" && pass "failrestart starts on shared fallback" || fail "failrestart start" "$(cat "$OUT")"
 has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart after tightening edit is reported" || fail "failed restart block" "$(grep -m1 'failed restart block' "$OUT")"
 has "$OUT" "previous jail is still running" && pass "failed restart keeps the old jail running" || fail "failed restart kept" "$(grep -m1 'failed restart block' "$OUT")"
@@ -780,15 +772,14 @@ has "$OUT" "old daemon still running after failed restart: true" && pass "failed
 has "$OUT" "bash after successful edit: BACK" && pass "a later successful edit serves tools on the new jail" || fail "successful edit bash" "$(grep -m1 'bash after successful' "$OUT")"
 has "$OUT" "old daemon gone after successful edit: true" && pass "successful edit stops the old jail daemon" || fail "old daemon gone" "$(grep -m1 'old daemon gone' "$OUT")"
 
-NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/widen.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_SKILLS_UNITS" node "$HERE/test/harness.mjs" widen ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" widen ) >"$OUT" 2>&1
 has "$OUT" "sessions may only narrow themselves in v1" && pass "widening past the session-start selection is refused" || fail "widen refusal" "$(cat "$OUT")"
 has "$OUT" "skills after widen refusal: State: off" && pass "refused widening leaves skills-ro off" || fail "widen state" "$(grep -m1 'skills after widen' "$OUT")"
 has "$OUT" "entries after widen refusal: 0" && pass "refused widening appends no state" || fail "widen entries" "$(grep -m1 'entries after widen' "$OUT")"
 
 OUT="$TMP/envbranch.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="base,workspace-rw" node "$HERE/test/harness.mjs" envbranch ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE="bot" node "$HERE/test/harness.mjs" envbranch ) >"$OUT" 2>&1
 has "$OUT" "env units present after start: false" && pass "branch restore path consumes the env selection" || fail "envbranch consumption" "$(cat "$OUT")"
 has "$OUT" "source: session" && pass "branch state wins over the env selection" || fail "envbranch source" "$(grep -m1 'source:' "$OUT")"
 has "$OUT" "skills state: State: off" && pass "branch selection without skills-ro applies" || fail "envbranch skills" "$(grep -m1 'skills state' "$OUT")"
@@ -800,17 +791,18 @@ has "$OUT" "skills after tree back: State: on" && pass "tree navigation to a no-
 has "$OUT" "undo after tree back: Nothing to undo" && pass "tree navigation to a no-entry node clears undo history" || fail "treeback undo" "$(grep -m1 'undo after tree' "$OUT")"
 
 OUT="$TMP/envreload.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_SKILLS_UNITS" node "$HERE/test/harness.mjs" envreload ) >"$OUT" 2>&1
-has "$OUT" "env units present after first start: false" && pass "first instance deletes the env selection" || fail "envreload first" "$(cat "$OUT")"
-has "$OUT" "second instance skills: State: off" && pass "second instance in one process keeps the narrowed env selection" || fail "envreload second" "$(grep -m1 'second instance skills' "$OUT")"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE="bot" node "$HERE/test/harness.mjs" envreload ) >"$OUT" 2>&1
+has "$OUT" "env units present after first start: false" && pass "first instance deletes the env profile" || fail "envreload first" "$(cat "$OUT")"
+has "$OUT" "first instance dedicated: State: off" && pass "env bot profile starts without the dedicated grant" || fail "envreload first state" "$(grep -m1 'first instance dedicated' "$OUT")"
+has "$OUT" "second instance dedicated: State: off" && pass "second instance in one process keeps the env bot profile" || fail "envreload second" "$(grep -m1 'second instance dedicated' "$OUT")"
 has "$OUT" "second instance source: env" && pass "second instance still reports the env source" || fail "envreload source" "$(grep -m1 'second instance source' "$OUT")"
 
 OUT="$TMP/treefail.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
 has "$OUT" "bash while old jail kept: BACK" && pass "treefail setup keeps tools working after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
 has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node keeps the running jail serving" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
 has "$OUT" "view after tree restore: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail shows the restored default selection after tree restore" || fail "treefail view" "$(grep -m1 'view after tree' "$OUT")"
-has "$OUT" "source after tree restore: env" && pass "tree restore reports the env source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
+has "$OUT" "source after tree restore: session" && pass "tree restore reports the session source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
 
 STATUS=0
 [ "$FAIL" -eq 0 ] || STATUS=1
