@@ -251,6 +251,14 @@ export function validateGitBinds(localCwd: string): void {
   linkedGitBinds(localCwd);
 }
 
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /** One host path bound at one guest path. The bwrap argv and the path
  * mapper both consume this shape, for bound files, git dirs, and skills. */
 interface BindPair {
