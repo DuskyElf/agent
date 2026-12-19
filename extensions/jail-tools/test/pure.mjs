@@ -29,6 +29,7 @@ import {
 } from "../permissions.ts";
 import { PROFILE_UNITS, profileForIdentity } from "../config.ts";
 import { detectImageMime, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
   buildWorkerReportArgs,
@@ -505,6 +506,39 @@ check("worker_report registration needs handle plus worker kind", () => {
 check("worker_report surfaces CLI failure text", async () => {
   const exec = async () => ({ code: 1, stdout: "", stderr: "runtime unavailable" });
   await assert.rejects(() => runWorkerReport({ task_id: "task_abc123", status: "completed", report: "done" }, exec, "/fake/orca"), /runtime unavailable/);
+});
+
+// Directory .git commondir provenance.
+function makeGitDirFixture(withCommondir) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jail-gitdir-test-"));
+  const gitDir = path.join(root, "repo", ".git");
+  fs.mkdirSync(path.join(gitDir, "objects"), { recursive: true });
+  fs.mkdirSync(path.join(gitDir, "refs"), { recursive: true });
+  fs.writeFileSync(path.join(gitDir, "HEAD"), "ref: refs/heads/main\n");
+  fs.writeFileSync(path.join(gitDir, "config"), "[core]\n\trepositoryformatversion = 0\n");
+  if (withCommondir !== null) fs.writeFileSync(path.join(gitDir, "commondir"), withCommondir);
+  return { root, repo: path.join(root, "repo"), gitDir };
+}
+check("a self-referencing commondir counts as absent and emits no extra pairs", () => {
+  const fixture = makeGitDirFixture(".\n");
+  try {
+    const resolved = resolveGitBinds(fixture.repo, fixture.root);
+    eq(resolved.linked.map((pair) => pair.guest), ["/workspace/.git"]);
+    eq(resolved.symlinkEntry, null);
+  } finally {
+    fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+check("a foreign commondir on a directory .git refuses resolution", () => {
+  const victim = makeGitDirFixture(null);
+  const crafted = makeGitDirFixture(victim.gitDir + "\n");
+  fs.writeFileSync(path.join(crafted.gitDir, "gitdir"), ".\n");
+  try {
+    assert.throws(() => resolveGitBinds(crafted.repo, crafted.root), /foreign common dir/);
+  } finally {
+    fs.rmSync(victim.root, { recursive: true, force: true });
+    fs.rmSync(crafted.root, { recursive: true, force: true });
+  }
 });
 
 // Agent binds follow the facts the host set up before resolution.

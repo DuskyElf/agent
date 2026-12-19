@@ -380,7 +380,15 @@ mkdir -p "$TMP/crafted/.git"
 printf '%s\n' "$JT_COMMON_DIR" > "$TMP/crafted/.git/commondir"
 OUT="$TMP/crafted-dir.out"
 ( cd "$TMP/crafted" && node "$HERE/test/harness.mjs" worktree-bad ) >"$OUT" 2>&1
-has "$OUT" "session_start: jail-tools: confinement error in jail" && has "$OUT" "is not a git directory" && pass "crafted directory .git with only commondir refuses startup" || fail "crafted directory provenance" "$(cat "$OUT")"
+has "$OUT" "session_start: jail-tools: confinement error in jail" && has "$OUT" "foreign common dir" && pass "crafted directory .git with only commondir refuses startup" || fail "crafted directory provenance" "$(cat "$OUT")"
+mkdir -p "$TMP/crafted2/.git/objects" "$TMP/crafted2/.git/refs"
+printf 'ref: refs/heads/main\n' > "$TMP/crafted2/.git/HEAD"
+printf '.\n' > "$TMP/crafted2/.git/gitdir"
+printf '%s\n' "$JT_COMMON_DIR" > "$TMP/crafted2/.git/commondir"
+OUT="$TMP/crafted2.out"
+( cd "$TMP/crafted2" && node "$HERE/test/harness.mjs" worktree-bad ) >"$OUT" 2>&1
+has "$OUT" "session_start: jail-tools: confinement error in jail" && has "$OUT" "foreign common dir" && pass "crafted directory .git with HEAD and gitdir refuses startup" || fail "crafted2 provenance" "$(cat "$OUT")"
+if [ ! -e "$JT_COMMON_DIR/gitdir" ] && [ ! -e "$JT_COMMON_DIR/commondir" ]; then pass "no placeholder files land in the victim repo on refusal"; else fail "victim placeholders" "victim repo polluted"; fi
 mkdir -p "$TMP/subsrc" "$TMP/super"
 git -C "$TMP/subsrc" init -q -b main
 git -C "$TMP/subsrc" config user.email test@example.invalid

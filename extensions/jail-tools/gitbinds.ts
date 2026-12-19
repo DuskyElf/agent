@@ -203,30 +203,25 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
   if (st.isDirectory()) {
     const gitDir = gitEntry;
     const resolvedCommon = resolveCommonDir(gitDir, `.git dir ${gitEntry}`);
-    if (resolvedCommon && resolvedCommon.commonDir !== gitDir) {
-      // A directory .git carrying a commondir to a different common dir
-      // gets the same validation discipline as the gitfile path: the
-      // workspace git dir must be a real git dir, and its gitdir
-      // back-pointer must name this workspace entry. A crafted or
-      // foreign common dir is refused here before any bind is emitted
-      // for it. A self-referencing commondir (the placeholder content
-      // for an absent file) needs no back-pointer.
-      assertGitDir(gitDir, `.git dir ${gitEntry}`);
-      assertGitdirBackPointer(gitDir, gitEntry);
-    }
     const commonDir = resolvedCommon ? resolvedCommon.commonDir : gitDir;
+    if (commonDir !== gitDir) {
+      // A directory .git whose commondir resolves to a different common
+      // dir is refused outright. Validation cannot save this shape: the
+      // gitdir back-pointer and HEAD markers are files a crafted
+      // workspace writes itself, and accepting them binds the foreign
+      // repo read-write. Real linked worktrees reach their git dir
+      // through a gitfile, so no legitimate shape needs a foreign
+      // commondir on a directory .git. A commondir resolving to the git
+      // dir itself, including our own dot placeholder, counts as absent:
+      // no extra pairs and no validation run for it.
+      throw policyError(
+        `.git dir ${gitEntry} in workspace ${localCwd} has a commondir pointing at a foreign common dir ${commonDir}; refusing to start the jail`,
+      );
+    }
     const guestGitDir = path.join(GUEST_WORKSPACE, ".git");
     const pairs: GitBindPair[] = [{ host: gitDir, guest: guestGitDir }];
     const canonicalGitDir = canonical(gitDir);
     if (canonicalGitDir !== gitDir) pairs.push({ host: canonicalGitDir, guest: guestGitDir });
-    if (resolvedCommon) {
-      pairs.push({ host: commonDir, guest: commonDir });
-      const canonicalCommon = canonical(commonDir);
-      if (canonicalCommon !== commonDir) pairs.push({ host: canonicalCommon, guest: canonicalCommon });
-      if (!path.isAbsolute(resolvedCommon.raw)) {
-        pairs.push({ host: commonDir, guest: path.resolve(guestGitDir, resolvedCommon.raw) });
-      }
-    }
     return { entry: gitEntry, gitDir, commonDir, isDirectory: true, entryIsSymlink: false, pairs };
   }
 
