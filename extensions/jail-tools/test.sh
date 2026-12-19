@@ -401,6 +401,9 @@ has "$OUT" "warning: jail-tools:" && pass "fallback warning is reported" || fail
 has "$OUT" "fallback agent line: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail names the shared-fallback mode line" || fail "fallback view mode" "$(grep -m1 'fallback agent line' "$OUT")"
 has "$OUT" "fallback dedicated row: ssh-agent-dedicated | off" && pass "/jail shows dedicated off on shared fallback" || fail "fallback dedicated row" "$(grep -m1 'fallback dedicated' "$OUT")"
 has "$OUT" "fallback shared row: ssh-agent-shared | on" && pass "/jail shows shared on on shared fallback" || fail "fallback shared row" "$(grep -m1 'fallback shared' "$OUT")"
+has "$OUT" "fallback unit dedicated: Unit ssh-agent-dedicated,State: off" && pass "/jail ssh-agent-dedicated shows off on shared fallback" || fail "fallback unit dedicated" "$(grep -m1 'fallback unit dedicated' "$OUT")"
+has "$OUT" "fallback unit shared: Unit ssh-agent-shared,State: on" && pass "/jail ssh-agent-shared shows on on shared fallback" || fail "fallback unit shared" "$(grep -m1 'fallback unit shared' "$OUT")"
+has "$OUT" "+ ssh-agent-dedicated" && pass "toggle from effective state enables the shown-off dedicated unit" || fail "fallback toggle" "$(grep -m1 'fallback toggle' "$OUT")"
 
 # --- passthrough needs canonical cwd and the token ---------------------------
 OUT="$TMP/passthrough.out"
@@ -431,6 +434,8 @@ has "$OUT" "dns-resolv-try | on" && pass "/jail shows dns-resolv-try on by defau
 has "$OUT" "ssh-agent-dedicated | on" && pass "/jail shows dedicated on when dedicated ran" || fail "/jail dedicated row" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "ssh-agent-shared | off" && pass "/jail shows shared off when dedicated ran" || fail "/jail shared row" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "requested=dedicated+shared running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
+has "$OUT" "unit dedicated: Unit ssh-agent-dedicated,State: on" && pass "/jail ssh-agent-dedicated shows on when dedicated ran" || fail "unit dedicated row" "$(grep -m1 'unit dedicated' "$OUT")"
+has "$OUT" "unit shared: Unit ssh-agent-shared,State: off" && pass "/jail ssh-agent-shared shows off when dedicated ran" || fail "unit shared row" "$(grep -m1 'unit shared' "$OUT")"
 has "$OUT" "footer units: 14" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
 has "$OUT" "view json network: true" && pass "/jail json prints structured details" || fail "/jail json" "$(grep -m1 'view json' "$OUT")"
 has "$OUT" "Unknown unit bogus-unit. Valid units:" && pass "/jail unknown unit lists valid names" || fail "/jail bogus" "$(grep -m1 'unit bogus' "$OUT")"
@@ -512,6 +517,7 @@ has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart af
 has "$OUT" "bash after failed restart: jail-tools: confinement error" && pass "failed restart leaves no old jail running" || fail "failed restart old jail" "$(grep -m1 'bash after failed' "$OUT")"
 has "$OUT" "requested dedicated, running none (jail failed)" && pass "/jail shows the stored dedicated selection after failed restart" || fail "failed restart view" "$(grep -m1 'view agent after' "$OUT")"
 has "$OUT" "bash after undo recovery: BACK" && pass "undo recovers a jail after a failed restart" || fail "undo recovery" "$(grep -m1 'bash after undo' "$OUT")"
+has "$OUT" "old daemon gone after failed restart: true" && pass "failed restart kills the old jail daemon process" || fail "old jail process" "$(grep -m1 'old daemon gone' "$OUT")"
 
 NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
 OUT="$TMP/widen.out"
@@ -525,6 +531,18 @@ OUT="$TMP/envbranch.out"
 has "$OUT" "env units present after start: false" && pass "branch restore path consumes the env selection" || fail "envbranch consumption" "$(cat "$OUT")"
 has "$OUT" "source: session" && pass "branch state wins over the env selection" || fail "envbranch source" "$(grep -m1 'source:' "$OUT")"
 has "$OUT" "skills state: State: off" && pass "branch selection without skills-ro applies" || fail "envbranch skills" "$(grep -m1 'skills state' "$OUT")"
+
+OUT="$TMP/treeback.out"
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" treeback ) >"$OUT" 2>&1
+has "$OUT" "skills after edit: State: off" && pass "treeback setup turns skills off" || fail "treeback setup" "$(cat "$OUT")"
+has "$OUT" "skills after tree back: State: on" && pass "tree navigation to a no-entry node restores the start selection" || fail "treeback restore" "$(grep -m1 'skills after tree' "$OUT")"
+has "$OUT" "undo after tree back: Nothing to undo" && pass "tree navigation to a no-entry node clears undo history" || fail "treeback undo" "$(grep -m1 'undo after tree' "$OUT")"
+
+OUT="$TMP/envreload.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_SKILLS_UNITS" node "$HERE/test/harness.mjs" envreload ) >"$OUT" 2>&1
+has "$OUT" "env units present after first start: false" && pass "first instance deletes the env selection" || fail "envreload first" "$(cat "$OUT")"
+has "$OUT" "second instance skills: State: off" && pass "second instance in one process keeps the narrowed env selection" || fail "envreload second" "$(grep -m1 'second instance skills' "$OUT")"
+has "$OUT" "second instance source: env" && pass "second instance still reports the env source" || fail "envreload source" "$(grep -m1 'second instance source' "$OUT")"
 
 STATUS=0
 [ "$FAIL" -eq 0 ] || STATUS=1

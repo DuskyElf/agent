@@ -292,6 +292,10 @@ const handlers: Record<string, (args: Record<string, any>) => Promise<unknown>> 
   },
   grep: opGrep,
   abort: async ({ target }) => ({ killed: killTarget(target, "SIGKILL") }),
+  shutdown: async () => {
+    setTimeout(() => shutdown(), 25);
+    return true;
+  },
 };
 
 const server = net.createServer((sock) => {

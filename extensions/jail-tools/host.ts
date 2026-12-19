@@ -663,6 +663,14 @@ export class Jail {
   }
 
   async shutdown(): Promise<void> {
+    try {
+      await Promise.race([
+        this.request("shutdown"),
+        new Promise((_resolve, reject) => setTimeout(() => reject(new Error("daemon shutdown timed out")), 800)),
+      ]);
+    } catch {
+      /* daemon already gone; the kills below still run */
+    }
     const agentChild = this.agent.child;
     if (agentChild && agentChild.exitCode === null) {
       agentChild.kill("SIGTERM");

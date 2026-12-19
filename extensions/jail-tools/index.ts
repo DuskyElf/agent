@@ -262,7 +262,23 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   function currentUnits(): string[] {
-    if (jail) return [...jail.permissions.selection];
+    if (jail) return effectiveUnits();
+    if (activeSelection) return [...activeSelection];
+    return defaultSelection();
+  }
+
+  // The effective unit set is what actually ran. Agent units come from
+  // jail.agent.mode, not the requested selection preserved in
+  // finalResolved. Every view, menu, and edit path reads this one set.
+  function effectiveUnits(): string[] {
+    if (!jail) return currentUnitsFallback();
+    const units = new Set(jail.permissions.selection.filter((name) => !AGENT_UNITS.includes(name)));
+    if (jail.agent.mode === "dedicated") units.add("ssh-agent-dedicated");
+    if (jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback") units.add("ssh-agent-shared");
+    return UNIT_NAMES.filter((name) => units.has(name));
+  }
+
+  function currentUnitsFallback(): string[] {
     if (activeSelection) return [...activeSelection];
     return defaultSelection();
   }
@@ -828,9 +844,23 @@ export default function jailTools(pi: ExtensionAPI): void {
     readEnvOnce();
     if (passthrough || isPassthrough((ctx as any)?.cwd || localCwd)) return;
     const branch = branchState(ctx);
-    if (!branch) return;
-    applyBranchState(branch);
-    const restored = branch.selection;
+    let restored: string[];
+    let restoredSource: SelectionSource;
+    if (branch) {
+      applyBranchState(branch);
+      restored = branch.selection;
+      restoredSource = "session";
+    } else {
+      // A tree node before the first edit has no entry. Restore the
+      // session-start selection and clear undo history.
+      historyEntries = [];
+      historyCursor = -1;
+      if (!initialSelection) return;
+      restored = [...initialSelection];
+      restoredSource = initialSource;
+    }
+    activeSelection = [...restored];
+    activeSource = restoredSource;
     if (jail && restored.join(",") !== [...jail.permissions.selection].join(",")) {
       const old = jail;
       jail = null;
@@ -838,9 +868,9 @@ export default function jailTools(pi: ExtensionAPI): void {
       starting = null;
       await old.shutdown();
       activeSelection = [...restored];
-      activeSource = "session";
+      activeSource = restoredSource;
       try {
-        const created = await startJail(localCwd, ctx, false, { selection: restored, source: "session" });
+        const created = await startJail(localCwd, ctx, false, { selection: restored, source: restoredSource });
         jail = created;
         activeSelection = [...created.permissions.selection];
         activeSource = created.permissions.source;

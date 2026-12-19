@@ -50,13 +50,14 @@ const pi = {
   },
   ui,
 };
+let branchOverride = null;
 const ctx = {
   cwd: process.cwd(),
   ui,
   waitForIdle: async () => {},
   sessionManager: {
-    getBranch: () => [...entries],
-    getEntries: () => [...entries],
+    getBranch: () => (branchOverride === null ? [...entries] : [...branchOverride]),
+    getEntries: () => (branchOverride === null ? [...entries] : [...branchOverride]),
   },
 };
 
@@ -283,6 +284,12 @@ if (MODE === "fallback") {
   console.log(`fallback agent line: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
   console.log(`fallback dedicated row: ${(lastMessageText().match(/ssh-agent-dedicated[^\n]*/g) || []).join(",")}`);
   console.log(`fallback shared row: ${(lastMessageText().match(/ssh-agent-shared[^\n]*/g) || []).join(",")}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`fallback unit dedicated: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail", "ssh-agent-shared");
+  console.log(`fallback unit shared: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "toggle ssh-agent-dedicated --dry-run");
+  console.log(`fallback toggle dedicated dry run: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -300,6 +307,10 @@ if (MODE === "jailview") {
   console.log(`view json network: ${JSON.parse(lastMessageText()).network}`);
   await runCommand("jail", "network");
   console.log(`unit network: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail", "ssh-agent-dedicated");
+  console.log(`unit dedicated: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail", "ssh-agent-shared");
+  console.log(`unit shared: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await runCommand("jail", "bogus-unit");
   console.log(`unit bogus: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`jail completions: ${completions("jail", "net").join(",")}`);
@@ -434,7 +445,26 @@ if (MODE === "failrestart") {
   console.log("=== failed restart after tightening leaves no old jail ===");
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
+  const daemonCount = () => {
+    let count = 0;
+    for (const name of fs.readdirSync("/proc")) {
+      if (!/^\d+$/.test(name)) continue;
+      try {
+        if (fs.readFileSync(`/proc/${name}/cmdline`, "utf8").includes("/jail-tools/daemon.ts")) count++;
+      } catch { /* process exited during the scan */ }
+    }
+    return count;
+  };
+  const beforeCount = daemonCount();
+  console.log(`daemon count before tightening: ${beforeCount}`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
+  let remaining = -1;
+  for (let attempt = 0; attempt < 50; attempt++) {
+    remaining = daemonCount();
+    if (remaining < beforeCount) break;
+    await new Promise((rest) => setTimeout(rest, 100));
+  }
+  console.log(`old daemon gone after failed restart: ${remaining < beforeCount} (before=${beforeCount} remaining=${remaining})`);
   console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`entries after failed restart: ${entries.length}`);
   await expectReject("bash after failed restart", () => call("bash", { command: "echo BACK" }));
@@ -475,6 +505,42 @@ if (MODE === "envbranch") {
   console.log(`skills state: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
   console.log(`source: ${lastDetails().source}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "treeback") {
+  console.log("=== tree navigation to a no-entry node restores the start selection ===");
+  await emit("session_start");
+  await runCommand("jail-edit", "toggle skills-ro");
+  await emitInput("1");
+  await runCommand("jail", "skills-ro");
+  console.log(`skills after edit: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  branchOverride = [];
+  await emit("session_tree");
+  await runCommand("jail", "skills-ro");
+  console.log(`skills after tree back: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  await runCommand("jail-edit", "undo");
+  console.log(`undo after tree back: ${lastMessageText().trim()}`);
+  branchOverride = null;
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "envreload") {
+  console.log("=== second extension instance in one process keeps the env selection ===");
+  await emit("session_start");
+  console.log(`env units present after first start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`first instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  const fresh = await import(`${path.join(RUN_DIR, "index.ts")}?second=1`);
+  await fresh.default(pi);
+  await emit("session_start");
+  console.log(`env units present after second start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`second instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  await runCommand("jail", "");
+  console.log(`second instance source: ${lastDetails().source}`);
   await emit("session_shutdown");
   process.exit(0);
 }

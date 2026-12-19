@@ -174,7 +174,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 137 assertions, including Pi
+temp dir and deletes them on exit. It checks 172 assertions, including Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
 the daemon guard roots, and cleanup. The one-list invariant mode asserts

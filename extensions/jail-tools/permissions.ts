@@ -299,19 +299,28 @@ export function defaultSelection(): string[] {
   return [...UNIT_NAMES];
 }
 
-/** Read JAIL_TOOLS_PROFILE_UNITS once, at session-start call time, and delete
- * it from the process env so no child inherits the selection text. Returns
- * null when the variable is unset. */
+let envSelectionCache: { read: boolean; selection: string[] | null } = { read: false, selection: null };
+
+/** Read JAIL_TOOLS_PROFILE_UNITS once per process, at session-start call
+ * time, and delete it from the process env so no child inherits the
+ * selection text. The parsed value stays cached at module level. Pi
+ * creates a fresh extension instance for /new, /resume, /fork, and reload
+ * in the same process, and a later instance must reuse the launch
+ * selection instead of rereading a deleted env var and widening to the
+ * default. Returns null when the variable was unset at the first read. */
 export function consumeEnvSelection(): string[] | null {
-  if (!(ENV_UNITS_VAR in process.env)) return null;
-  const raw = process.env[ENV_UNITS_VAR] ?? "";
-  delete process.env[ENV_UNITS_VAR];
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  return trimmed
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+  if (!envSelectionCache.read) {
+    envSelectionCache.read = true;
+    if (ENV_UNITS_VAR in process.env) {
+      const raw = process.env[ENV_UNITS_VAR] ?? "";
+      delete process.env[ENV_UNITS_VAR];
+      const trimmed = raw.trim();
+      envSelectionCache.selection = trimmed
+        ? trimmed.split(",").map((entry) => entry.trim()).filter(Boolean)
+        : [];
+    }
+  }
+  return envSelectionCache.selection ? [...envSelectionCache.selection] : null;
 }
 
 export function agentChoiceOf(selection: readonly string[]): AgentChoice {
