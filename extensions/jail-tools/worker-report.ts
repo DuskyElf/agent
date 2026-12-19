@@ -199,11 +199,31 @@ export async function runWorkerReport(
   return `worker_report: task ${report.taskId} marked ${report.status}`;
 }
 
+/** The nextCursor from a wrapped worker-list result object, or null
+ * when the page is the last one or the shape is anything else. */
+export function parseWorkerListNextCursor(stdout: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const result = (parsed as { result?: unknown }).result;
+  if (typeof result !== "object" || result === null) return null;
+  const cursor = (result as { nextCursor?: unknown }).nextCursor;
+  return typeof cursor === "string" && cursor.length > 0 ? cursor : null;
+}
+
+export const WORKER_LIST_MAX_PAGES = 20;
+
 /** Resolve this worker's own task id host side. The explicit
  * JAIL_TOOLS_OWN_TASK_ID override wins when set. Otherwise the CLI
  * worker-list lookup keyed by the structworker_ terminal handle already
- * in env names the task. Returns null when neither resolves, and the
- * caller refuses the report instead of guessing. */
+ * in env names the task. Pages follow result.nextCursor until the row
+ * matches, the cursor is absent, the same cursor repeats, or 20 pages
+ * pass. Returns null when nothing resolves, and the caller refuses the
+ * report instead of guessing. */
 export async function lookupOwnTaskId(
   env: { ORCA_TERMINAL_HANDLE?: string | undefined; JAIL_TOOLS_OWN_TASK_ID?: string | undefined },
   exec: CliExec = defaultExec,
@@ -213,14 +233,24 @@ export async function lookupOwnTaskId(
   if (fromEnv !== null) return fromEnv;
   const handle = env.ORCA_TERMINAL_HANDLE;
   if (!handle || !bin) return null;
-  let out: CliResult;
-  try {
-    out = await exec(bin, ["orchestration", "worker-list", "--json"]);
-  } catch {
-    return null;
+  let cursor: string | null = null;
+  for (let page = 0; page < WORKER_LIST_MAX_PAGES; page++) {
+    const args = ["orchestration", "worker-list", "--json"];
+    if (cursor !== null) args.push("--cursor", cursor);
+    let out: CliResult;
+    try {
+      out = await exec(bin, args);
+    } catch {
+      return null;
+    }
+    if (out.code !== 0) return null;
+    const found = parseWorkerListOwnTask(out.stdout, handle);
+    if (found !== null) return found;
+    const next = parseWorkerListNextCursor(out.stdout);
+    if (next === null || next === cursor) return null;
+    cursor = next;
   }
-  if (out.code !== 0) return null;
-  return parseWorkerListOwnTask(out.stdout, handle);
+  return null;
 }
 
 /** Registration decision. A structworker_ terminal handle in the host

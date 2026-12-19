@@ -35,6 +35,7 @@ import {
   buildWorkerReportArgs,
   isStructuredWorkerEnv,
   lookupOwnTaskId,
+  parseWorkerListNextCursor,
   parseWorkerListOwnTask,
   runWorkerReport,
   shouldRegisterWorkerReport,
@@ -496,6 +497,38 @@ check("worker-list lookup names the own task by terminal handle", async () => {
   const exec = async (bin, args) => { seen.push(args); return { code: 0, stdout: fixture, stderr: "" }; };
   eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), "task_abc123");
   eq(seen, [["orchestration", "worker-list", "--json"]]);
+});
+check("worker-list lookup follows nextCursor to page two", async () => {
+  const calls = [];
+  const page = (workers, nextCursor) => JSON.stringify({ ok: true, result: { workers, nextCursor } });
+  const exec = async (bin, args) => {
+    calls.push(args);
+    if (args.includes("--cursor")) {
+      return { code: 0, stdout: page([{ dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_abc" }], null), stderr: "" };
+    }
+    return { code: 0, stdout: page([{ dispatchId: "ctx_other", taskId: "task_other999", terminal: "structworker_other" }], "cur1"), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, exec, "/fake/orca"), "task_abc123");
+  eq(calls.length, 2);
+  eq(calls[1], ["orchestration", "worker-list", "--json", "--cursor", "cur1"]);
+  eq(parseWorkerListNextCursor(page([], "cur9")), "cur9");
+  eq(parseWorkerListNextCursor(page([], null)), null);
+});
+check("worker-list lookup stops on a repeated cursor and at the page cap", async () => {
+  let repeatCalls = 0;
+  const repeatExec = async () => {
+    repeatCalls++;
+    return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [], nextCursor: "cur1" } }), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, repeatExec, "/fake/orca"), null);
+  eq(repeatCalls, 2);
+  let capCalls = 0;
+  const capExec = async () => {
+    capCalls++;
+    return { code: 0, stdout: JSON.stringify({ ok: true, result: { workers: [], nextCursor: "cur" + capCalls } }), stderr: "" };
+  };
+  eq(await lookupOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_abc" }, capExec, "/fake/orca"), null);
+  eq(capCalls, 20);
 });
 check("worker_report registration needs handle plus worker kind", () => {
   eq(shouldRegisterWorkerReport({ ORCA_TERMINAL_HANDLE: "structworker_a" }, "worker"), true);
