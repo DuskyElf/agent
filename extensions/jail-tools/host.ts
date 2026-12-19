@@ -161,12 +161,12 @@ function policyError(message: string): Error {
 }
 
 /** Resolve a cwd under the guest workspace mount back to its bind source.
- * A Pi process inside a bound guest reports /workspace, and the host bot
+ * A Pi process inside a bound guest reports /workspace, and the host
  * home path never appears there as a string. The source is the
  * JAIL_TOOLS_HOST_CWD env fact startJail sets from the canonical host cwd
  * at jail launch, joined with the remainder under /workspace. When the
  * fact is absent, a cwd under /workspace resolves to itself and fails the
- * bot home comparison, which classifies worker. Fail closed with no
+ * home comparison and classifies by default profile. Fail closed with no
  * mountinfo reconstruction, because a mountinfo root field drops the host
  * mount prefix and cannot name the host path exactly. A cwd outside
  * /workspace resolves to itself. */
@@ -180,17 +180,9 @@ function resolveGuestCwd(cwd: string): string {
   return rel ? path.join(base, rel) : base;
 }
 
-/** The session identity decision. One function owns the label, the cwd match,
- * and the jail or passthrough outcome, so /jail and startup cannot drift.
- * Passthrough is the exact Superbot home (resolved through /workspace
- * first) with a token identity and no bot id. Bot is any other bot home
- * exactly one level under the bots root, which is the parent of the
- * Superbot home, with a bot id or a token present, and also the Superbot
- * home with a bot id present even when a token is present too. Worker is
- * everything else, including a bot identity in a worker workspace, a bot
- * home subdirectory, and no identity at any bot home. Only the passthrough
- * kind runs with no jail. Env values never leave this function. Only the
- * name of a present var is reported. */
+/** The session identity decision lives in config.ts classifySession.
+ * This wrapper only gathers plain inputs: the canonical guest-resolved
+ * cwd, the canonical passthrough home, and env presence names. */
 function presentEnvVar(names: readonly string[]): string | null {
   for (const name of names) {
     if ((process.env[name] || "").trim().length > 0) return name;
