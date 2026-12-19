@@ -275,7 +275,7 @@ export async function lookupOwnTaskId(
  * task id resolves lazily at first execution through lookupOwnTaskId. */
 export function shouldRegisterWorkerReport(
   env: { ORCA_TERMINAL_HANDLE?: string | undefined },
-  identityKind: string,
+  reportEligible: boolean,
 ): boolean {
-  return isStructuredWorkerEnv(env) && identityKind === "worker";
+  return isStructuredWorkerEnv(env) && reportEligible;
 }

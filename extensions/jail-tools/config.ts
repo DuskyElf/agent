@@ -40,8 +40,9 @@ export interface GrantDef {
   description: string;
   locked: boolean;
   rwBinds: boolean;
-  kind?: "agent";
+  kind?: "agent" | "network";
   validateGit?: boolean;
+  lockedWhy?: string;
   build(facts: ResolveFacts, labels: readonly string[]): Permission;
 }
 
@@ -88,6 +89,7 @@ const BASE_GRANTS: GrantDef[] = [
 
 const NETWORK_GRANT: GrantDef = {
   label: "network",
+  kind: "network",
   description: "shared host network namespace, bind host resolv.conf, and CA bundle",
   locked: false,
   rwBinds: false,
@@ -96,6 +98,7 @@ const NETWORK_GRANT: GrantDef = {
 
 const WORKSPACE_GRANT: GrantDef = {
   label: "workspace-rw",
+  lockedWhy: "workspace-rw cannot turn off in a jailed session",
   description: "read-write bind of the workspace at /workspace, with git metadata protected read-only on top",
   locked: true,
   rwBinds: true,
@@ -299,6 +302,20 @@ export function buildProfilePermission(
 
 /** The default passthrough home on this host, derived from the host
  * home. host.ts may override it with an env var for tests. */
+/** Validate a grant label set for one profile and return it in grant
+ * order. Unknown labels fail closed naming the valid grants. */
+export function normalizeLabels(profile: ProfileDef, labels: readonly string[]): string[] {
+  const known = new Set(profile.grants.map((grant) => grant.label));
+  const unknown = labels.filter((label) => !known.has(label));
+  if (unknown.length > 0) {
+    throw new Error(
+      `jail-tools: unknown jail grant${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} for profile ${profile.key}; valid grants are ${profile.grants.map((g) => g.label).join(", ")}`,
+    );
+  }
+  const chosen = new Set(labels);
+  return profile.grants.filter((grant) => chosen.has(grant.label)).map((grant) => grant.label);
+}
+
 export const DEFAULT_PASSTHROUGH_HOME = path.join(hostHomeDir(), ".orca", "bots", "superbot");
 export const PROFILE_ENV_VAR = "JAIL_TOOLS_PROFILE";
 
