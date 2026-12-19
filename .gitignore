@@ -20,22 +20,6 @@ __pycache__/
 # Generated fetch runs
 .tmp/
 
-# Live state and personal notes stay local; the index, schedules, rules and
-# references ship with the repo. Bot state files hold what changes every run:
-# most live at notes/personal/<bot>/state.md, and gitbot at
-# notes/state/bots/gitbot.md. notes/personal/ holds anything about
-# me that is not part of the workflow.
-notes/state/
-notes/personal/
-notes/*/state.md
-notes/.zk/notebook.db*
-
-# Old state paths, so a run that writes the previous layout cannot publish it.
-/notes/tasks.md
-/notes/heartbeat-state.md
-/notes/gh-done.txt
-/notes/discord-chat-state.md
-
 # Credential files by convention, in case one is ever dropped in the tree.
 .env
 *.env
