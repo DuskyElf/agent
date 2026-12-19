@@ -43,7 +43,17 @@ function abs(p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
 }
 
-const JAIL_ROOTS = ["/workspace", "/home/duskyelf", "/nix/store", "/run", "/tmp", "/etc", "/dev", "/proc"];
+const JAIL_ROOTS = [
+  "/workspace",
+  "/home/duskyelf",
+  "/nix/store",
+  "/run",
+  "/tmp",
+  "/etc",
+  "/dev",
+  "/proc",
+  ...(process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean),
+];
 
 /** Refuse paths that leave the jail through a symlink. A missing path stays
  * lexical, so a write to a new file under the workspace still works. */

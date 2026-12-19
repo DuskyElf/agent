@@ -1,0 +1,139 @@
+# jail-tools
+
+A Pi extension installed in the user agent dir that routes the built-in file
+and shell tools through one persistent bubblewrap jail per session. Built from
+the spike in commit `3f8d2d0` (`DuskyElf/spike-jail-tools-pi`). Nothing here
+binds a live socket or starts a systemd unit.
+
+## Installed shape
+
+```
+extensions/jail-tools/
+├── index.ts        # Pi extension entry, discovered by auto-discovery
+├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
+├── daemon.ts       # in-jail daemon, run with node inside the jail
+├── jail-path.ts    # path walker shared by the mapper and the daemon
+├── test.sh         # full self-test, all artifacts in one mktemp dir
+└── test/
+    └── harness.mjs # mocks ExtensionAPI and drives the registered tools
+```
+
+Pi discovers `<agentDir>/extensions/*/index.ts` for user extensions. Those load
+in every session without a project trust decision. Project-local
+`.pi/extensions` need trust, RPC cannot prompt, and the default ask setting
+skips project resources, so that layout never loads in a real Orca session.
+The suite proves the user layout by symlinking this directory into a temp agent
+dir and calling Pi's own `discoverAndLoadExtensions`. All four TypeScript files
+run through Node type stripping, so there is no build step. The extension binds
+the daemon read-only into the jail.
+
+To install it, check out this commit at `apps/pi/agent` in dotfiles, which is
+where `~/.pi/agent` points on this machine. For a standalone checkout, symlink
+`extensions/jail-tools` into your agent dir's `extensions` folder. Pi picks it
+up on the next session start.
+
+## What it does
+
+On `session_start` the extension starts a bwrap jail with a cleared
+environment, a tmpfs home holding only public ssh files, the scratch workspace
+bound read-write, and a read-only `/nix/store`. A node daemon listens on a
+unix socket in a host runtime dir bound into the jail. Every registered tool
+maps host paths to guest paths and sends an operation to the daemon. A failed
+jail is a hard error, never a local fallback.
+
+The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
+`grep`. The `user_bash` hook (`!` commands) uses the same bash operations.
+
+## The six spike breaks, fixed
+
+1. Grep is a hand-written daemon operation. `GrepOperations` cannot redirect
+   ripgrep, so `grep` overrides `execute()` with a daemon-side search that
+   supports literal, ignoreCase, context, simple `*` and `?` globs, limit, and
+   line truncation. It does not read `.gitignore`.
+2. A linked worktree resolves its workspace-root `.git` entry to the
+   per-worktree git dir and the common git dir named by `commondir`. The
+   jail binds both at their exact host paths read-write, so `git status`
+   and commits work inside the jail. This covers a symlinked `.git`, a
+   relative symlink target, and a relative gitfile target. The jail also
+   binds those targets at the guest path git resolves from `/workspace`.
+   A gitfile or commondir that does not point at a real git dir (a HEAD
+   file, plus objects and refs on the common dir) gets a policy error that
+   names the jail, never a stale gitfile error. A per-worktree git dir must
+   also carry a `gitdir` back-pointer to this worktree, so a crafted entry
+   cannot bind another worktree's git dir. The bind guest paths go to the
+   daemon too, so read and grep work on a guest-resolved git path.
+   A submodule workspace gets a policy error instead. Its git dir sets
+   `core.worktree` to a path that does not land on `/workspace` inside the
+   jail, so git would fail with a raw chdir error there. One limit
+   remains. A gitfile or a symlinked `.git` that points at a different
+   repo's main git dir (no commondir file, so no back-pointer to check)
+   still binds that git dir read-write. The marker checks stop a crafted
+   entry from binding a private directory that is not a git dir, such as
+   an ssh dir. They do not stop it from binding a real git dir that
+   belongs to another repo.
+3. A dedicated `ssh-agent` runs per session. `ssh-add` loads the configured
+   keys host-side, so this extension never reads a private key. The extension
+   binds the shared agent socket only as a fallback.
+4. Superbot passthrough compares `realpath(cwd)` to `realpath` of the bot home
+   and also requires a bot token env var. A symlink to the home works; the
+   same cwd without the token starts a jail.
+5. Any path outside the workspace or the bound files returns
+   `jail-tools: confinement error in jail "jail-tools": ...`, not a raw
+   `ENOENT` or `Path not found`.
+6. The daemon caps bash job groups at 16 and returns a clear error on
+   overflow. `session_shutdown` kills tracked process groups and the
+   agent.
+
+Jailed workers can also read Pi skills. The host resolves the agent dir
+the way Pi does (`PI_CODING_AGENT_DIR` when set, else `~/.pi/agent`) and
+binds only its `skills` directory read-only, at the verbatim path and at
+its resolved form. The agent root stays outside the jail, so `auth.json`
+and other agent state stay unreachable inside. `JAIL_TOOLS_SKILLS_DIR`
+overrides the skills directory, for tests with a dummy skills tree.
+
+The suite uses only throwaway keys and files. A fake key in the temp dir
+proves the confinement error, so no real key is opened. A throwaway sshd
+serves a bare repo over localhost. `git push --dry-run` from inside the jail
+connects, authenticates with the dedicated agent, reports the new ref, and
+writes no remote refs.
+
+## Dedicated agent limit and fallback
+
+The real signing key at `~/.ssh/id_ed25519_signing` is passphrase protected.
+`ssh-keygen -y -P '' -f <key>` reports "incorrect passphrase supplied to
+decrypt private key", so a dedicated agent cannot load it without a prompt.
+This extension reports that exact limit and falls back to the shared
+`/run/user/1000/gcr/ssh` socket with a warning. The fallback gives the jail a
+signing oracle for both loaded keys, which is narrower than a private key
+file but is not the dedicated-agent guarantee. A key without a passphrase uses
+the dedicated agent, as the suite proves with a throwaway key.
+
+## Configuration
+
+| Env var | Default |
+|---------|---------|
+| `JAIL_TOOLS_SSH_KEYS` | `~/.ssh/id_ed25519_signing` |
+| `JAIL_TOOLS_SHARED_AGENT_SOCKET` | `/run/user/1000/gcr/ssh` |
+| `JAIL_TOOLS_BOT_TOKEN_ENV` | `ORCA_AGENT_LAUNCH_TOKEN` |
+| `JAIL_TOOLS_PASSTHROUGH_CWD` | `/home/duskyelf/.orca/bots/superbot` |
+| `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
+| `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
+
+## Tests
+
+```sh
+bash extensions/jail-tools/test.sh
+```
+
+The suite creates every key, agent, sshd, repo, symlink and worktree in one
+temp dir and deletes them on exit. It checks 91 assertions, including Pi user
+discovery, the six fixes, the linked worktree, the SSH dry-run push, and
+cleanup. The full agent suite is `cd custom-tooling && npm test` (241
+assertions).
+
+## Known limits
+
+This jail does not isolate nix builds. It binds a read-only `/nix/store`, and
+a build that needs the nix daemon reaches the host store. A linked worktree
+binds its git dirs read-write, so a jailed process can change git state in
+that worktree. The fallback case has the credential scope described above.

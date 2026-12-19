@@ -13,6 +13,7 @@ if (!RUN_DIR) {
 }
 const MODE = process.argv[2] || "main";
 const MARKER = process.env.JT_MARKER || "";
+const FAKE_KEY = process.env.JT_FAKE_KEY || "";
 const OUTSIDE = process.env.JT_OUTSIDE || "";
 const REMOTE_URL = process.env.JT_REMOTE_URL || "";
 const SSH_PORT = process.env.JT_SSH_PORT || "";
@@ -85,9 +86,78 @@ if (MODE === "fail") {
 }
 
 if (MODE === "worktree") {
-  console.log("=== linked worktree is refused with a policy error ===");
-  await expectReject("session_start", () => emit("session_start"));
+  console.log("=== linked worktree runs git inside the jail ===");
+  const gitDir = process.env.JT_GIT_DIR || "";
+  const commonDir = process.env.JT_COMMON_DIR || "";
+  await emit("session_start");
   console.log(`agent mode: ${agentMode()}`);
+  const bound = await call("bash", {
+    command: `for d in ${JSON.stringify(gitDir)} ${JSON.stringify(commonDir)}; do test -d "$d" && echo "BOUND $d"; done`,
+  });
+  console.log(`git dir binds: ${text(bound).trim().replace(/\n/g, ",")}`);
+  const changed = await call("bash", { command: "echo jailed >> /workspace/f && git -C /workspace status --short" });
+  console.log(`worktree change: ${text(changed).trim()}`);
+  const commit = await call("bash", {
+    command:
+      "git -C /workspace add f && " +
+      "git -C /workspace -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -m jailed",
+  });
+  console.log(`worktree commit: ${text(commit).trim().replace(/\n/g, ",")}`);
+  const log = await call("bash", { command: "git -C /workspace log -1 --pretty=%s" });
+  console.log(`worktree log: ${text(log).trim()}`);
+  const commonConfig = await call("read", { path: path.join(commonDir, "config") });
+  console.log(`common dir read: ${text(commonConfig).trim().split("\n")[0]}`);
+  const guestGitDir = process.env.JT_GUEST_GIT_DIR || "";
+  if (guestGitDir) {
+    try {
+      const guestHead = await call("read", { path: path.join(guestGitDir, "HEAD") });
+      console.log(`guest git read: ${text(guestHead).trim().split("\n")[0]}`);
+    } catch (error) {
+      console.log(`guest git read: ${error.message}`);
+    }
+  }
+  const guestCommonDir = process.env.JT_GUEST_COMMON_DIR || "";
+  if (guestCommonDir) {
+    try {
+      const guestConfig = await call("read", { path: path.join(guestCommonDir, "config") });
+      console.log(`guest common read: ${text(guestConfig).trim().split("\n")[0]}`);
+    } catch (error) {
+      console.log(`guest common read: ${error.message}`);
+    }
+  }
+  await expectReject("outside marker", () => call("read", { path: MARKER }));
+  await expectReject("outside grep", () => call("grep", { pattern: "OUTSIDE_SENTINEL", path: OUTSIDE }));
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "skills") {
+  console.log("=== skills bind is read-only and scoped to the skills dir ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  const skill = await call("read", { path: process.env.JT_SKILL_FILE || "" });
+  console.log(`skill read: ${text(skill).trim().split("\n")[0]}`);
+  const ref = await call("read", { path: process.env.JT_SKILL_REF || "" });
+  console.log(`skill ref read: ${text(ref).trim().split("\n")[0]}`);
+  await expectReject("skill write", () =>
+    call("write", { path: process.env.JT_SKILL_FILE || "", content: "bad\n" }),
+  );
+  await expectReject("agent root read", () => call("read", { path: process.env.JT_AGENT_ROOT_FILE || "" }));
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "start-ok") {
+  console.log("=== jail starts ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "worktree-bad") {
+  console.log("=== unresolvable gitfile stays a policy error ===");
+  await expectReject("session_start", () => emit("session_start"));
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -128,7 +198,7 @@ if (MODE === "fallback") {
 }
 
 console.log("=== jailed files, grep, find, write and edit ===");
-await expectReject("read private key", () => call("read", { path: "/home/duskyelf/.ssh/id_ed25519" }));
+await expectReject("read fake key", () => call("read", { path: FAKE_KEY }));
 await expectReject("read outside marker", () => call("read", { path: MARKER }));
 await expectReject("grep outside", () => call("grep", { pattern: "OUTSIDE_SENTINEL", path: OUTSIDE }));
 await expectReject("find outside", () => call("find", { pattern: "*", path: OUTSIDE }));
