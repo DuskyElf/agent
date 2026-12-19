@@ -42,7 +42,7 @@ in
     agentDir = lib.mkOption {
       type = lib.types.str;
       default = "${config.home.homeDirectory}/.pi/agent";
-      description = "Path to the agent checkout. Notes live at agentDir/notes, and the default socket dir is agentDir/.tmp/custom-tooling.";
+      description = "Path to the agent checkout. The default socket dir is agentDir/.tmp/custom-tooling.";
     };
 
     environment = lib.mkOption {

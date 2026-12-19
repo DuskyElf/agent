@@ -23,6 +23,16 @@ The laptop tools are one tool call, `custom-tooling`, and its parameter is `args
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.
 
+Before a heavy build, a rebuild, a whole tree format, or an install on this laptop, read three numbers. They are free to read.
+
+```
+cat /proc/loadavg; free -m | sed -n 2p; df -h ~/orca/workspaces
+```
+
+Stop and say so if load1 is above 12, if available memory is below 4 GB, or if that disk has less than 12 GB free. Check again later instead of pushing through. Load above 12 catches a heavy wave of work. It does not tell you whether a build is running, because a small or young build may not move load1. This laptop has 16 cores and 31 GB of memory, and DuskyElf uses it while we work. The nix default takes the whole machine. `/etc/nix/nix.conf` sets `max-jobs = auto` and `cores = 0`. Pass caps on the command line every time, for example `nix build --max-jobs 2 --cores 4 ...`. Only the jobs handed to the build stick. `rustc` forks from `nix-daemon` at nice 0, so `renice` on it does not hold. The flags are the only setting that holds. One cargo `target/` directory is about 10 GB, so the 12 GB disk gate leaves room for the next build. Worktrees sit on disk under `~/orca/workspaces`. That disk had 700 GB free on 2026-12-19, and available memory was about 20 GB on the same day.
+
+For Pi questions or harness changes, read the installed docs first. They live in `~/.nix-profile/lib/node_modules/pi-monorepo/`. `README.md` is the main doc. `docs/index.md` is the topic map, with the full nav in `docs/docs.json`. `examples/` holds extensions, custom tools, and SDK examples. Topic docs cover extensions, themes, skills, prompt templates, TUI components, keybindings, SDK integrations, custom providers, models, packages, environment variables, MCP servers, and codemode. Read the relevant doc and example in full before you change the harness, and follow related cross references.
+
 A bot that coordinates coding work does not call the work done until fresh-context reviewer agents with the appropriate skills have reviewed the exact changes that will land. Load and follow the code-review skill at `skills/code-review/SKILL.md` for every review round. Ask reviewers to check the big picture, including what else had to change alongside and whether the change missed any of it. Fix every finding, or explain each dismissal in the commit body. Repeat the loop until a round comes back clean.
 
 For every round after the first, send the reviewers the details of earlier rounds. Tell them what was checked, what was found, and what was fixed or dismissed, so they build on earlier rounds instead of repeating them. Keep the loop inside the original task. Brief me in plain words about problems outside it instead of absorbing them into the change.
