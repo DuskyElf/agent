@@ -135,10 +135,12 @@ units compose the leaves. `resolveUnits(selection, facts)` returns one
 frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
 ordered bind list drives the host path mapper, the daemon guard roots, and
 the `/jail` view. `config.ts` holds one profile per identity. Superbot is
-`superbot-passthrough` alone. Bot is a jailed selection, `base`, `etc-ro`,
-`nix-store-ro`, `network`, `dns-resolv-try`, `workspace-rw`, `git-rw`,
-`skills-ro`, and `jail-channel`, with no ssh file, git config,
-or ssh-agent unit. Worker is the default selection. The daemon guard allows the exact guest bind paths plus `/tmp`,
+`superbot-passthrough` alone. Bot is a jailed selection, in full:
+`base`, `etc-ro`, `nix-store-ro`, `network`, `dns-resolv-try`,
+`workspace-rw`, `git-rw`, `skills-ro`, `ssh-files-ro`, `git-config-ro`,
+and `jail-channel`. The ssh file and git config units bind only public
+ssh files and git identity. The bot profile holds no ssh-agent unit, so
+a bot gets no signing credential. Worker is the default selection. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
 
@@ -151,6 +153,9 @@ fallback runs only when both agent units were explicitly selected. An
 unknown unit or `dns-resolv-try` without `network` fails startup with a
 policy error. A selection without `workspace-rw` is read-only and still
 validates. No repo local profile file influences selection.
+`JAIL_TOOLS_PROFILE_UNITS` is a host launch override. Only the launcher
+on the host sets it, and it can replace the bot profile for that session,
+so the bot profile above is not guaranteed under an env selection.
 
 `/jail` prints the view as one custom message. `/jail json` prints the same
 state as JSON. `/jail <unit>` shows one unit. Locked units in v1 are `base`,

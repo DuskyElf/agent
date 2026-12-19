@@ -237,6 +237,10 @@ const BOT = [
   "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
   "--dir", "/workspace", "--bind", "/ws", "/workspace",
   ...GIT_RW, ...SKILLS,
+  "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config",
+  "--ro-bind", "/h/.ssh/known_hosts", "/home/duskyelf/.ssh/known_hosts",
+  "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
+  "--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config",
   ...CHANNEL,
 ];
 function profileArgv(name) {
@@ -254,13 +258,12 @@ check("bot profile argv is not empty and never holds the no-jail unit", () => {
   assert.ok(!profileForIdentity("bot").includes(NO_JAIL_UNIT));
   assert.ok(![...PROFILE_UNITS.bot].includes(NO_JAIL_UNIT));
 });
-check("bot profile has the workspace bind and no ssh credential binds", () => {
+check("bot profile has the workspace bind, public ssh binds, and no agent binds", () => {
   const argv = profileArgv("bot");
   eq(countTriple(argv, "--bind", "/ws", "/workspace"), 1);
   assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
   assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
-  assert.ok(!argv.includes("/h/.ssh/config"));
-  assert.ok(!argv.includes("/h/.config/git/config"));
+  eq(countTriple(argv, "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config"), 1);
 });
 check("resolving the bot identity selection stays jailed", () => {
   const resolved = resolveUnits(profileForIdentity("bot"), facts);
@@ -314,7 +317,7 @@ check("PROFILE_UNITS superbot is passthrough alone, bot is jailed, and worker is
   eq([...PROFILE_UNITS.superbot], ["superbot-passthrough"]);
   eq([...PROFILE_UNITS.bot], [
     "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try",
-    "workspace-rw", "git-rw", "skills-ro", "jail-channel",
+    "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel",
   ]);
   eq([...PROFILE_UNITS.worker], defaultSelection());
 });

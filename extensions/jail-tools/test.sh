@@ -487,7 +487,7 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 has "$OUT" "cannot combine" && pass "/jail-edit refuses the no-jail unit for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"

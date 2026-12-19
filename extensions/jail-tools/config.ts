@@ -24,12 +24,16 @@ export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker"];
 /** Unit selections for the three wired identities. Only superbot is the
  * passthrough selection alone. worker is the built-in default selection,
  * every unit except superbot-passthrough. bot is the smallest jailed
- * selection that runs a general bot session: the locked base, workspace
- * and jail channel units, read-only system and store binds, network with
- * DNS, linked git dirs, and read-only skills. It holds no ssh file, git
- * config, or ssh-agent unit, so a bot session gets no signing credential
- * and never the passthrough unit. Per-bot selections beyond this one
- * static profile need a host-side store, which this file does not hold. */
+ * selection that runs a general bot session, in full: base, etc-ro,
+ * nix-store-ro, network, dns-resolv-try, workspace-rw, git-rw, skills-ro,
+ * ssh-files-ro, git-config-ro, and jail-channel. The ssh file and git
+ * config units bind only public ssh files and git identity, and no
+ * private credential. The profile holds no ssh-agent unit, so a bot
+ * session gets no signing credential and never the passthrough unit.
+ * Per-bot selections beyond this one static profile need a host-side
+ * store, which this file does not hold. JAIL_TOOLS_PROFILE_UNITS is a host
+ * launch override set only by the launcher on the host, and it can replace
+ * this bot profile for that session. */
 export const PROFILE_UNITS: Record<ProfileName, readonly string[]> = Object.freeze({
   superbot: Object.freeze([NO_JAIL_UNIT]),
   bot: Object.freeze([
@@ -41,6 +45,8 @@ export const PROFILE_UNITS: Record<ProfileName, readonly string[]> = Object.free
     "workspace-rw",
     "git-rw",
     "skills-ro",
+    "ssh-files-ro",
+    "git-config-ro",
     "jail-channel",
   ]),
   worker: Object.freeze(defaultSelection()),
