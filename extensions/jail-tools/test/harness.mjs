@@ -445,26 +445,44 @@ if (MODE === "failrestart") {
   console.log("=== failed restart after tightening leaves no old jail ===");
   await emit("session_start");
   console.log(`agent mode at start: ${agentMode()}`);
-  const daemonCount = () => {
-    let count = 0;
+  // Isolate this harness jail's node daemon by pid. A bwrap monitor
+  // carries the daemon path later in its argv, so a substring scan
+  // cannot tell monitor from daemon. Require args[1] to be the daemon
+  // file, /proc/<pid>/exe to resolve to the NODE binary the harness
+  // launched, and an ancestor chain that reaches this harness process.
+  const nodeExe = fs.realpathSync(process.env.JAIL_TOOLS_NODE || process.execPath);
+  const ppidOf = (pid) => {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
+    const rest = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
+    return Number(rest[1]);
+  };
+  const findOwnDaemonPid = () => {
     for (const name of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(name)) continue;
+      const pid = Number(name);
       try {
-        if (fs.readFileSync(`/proc/${name}/cmdline`, "utf8").includes("/jail-tools/daemon.ts")) count++;
+        const args = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+        if (args[1] !== "/jail-tools/daemon.ts") continue;
+        if (fs.realpathSync(`/proc/${pid}/exe`) !== nodeExe) continue;
+        let ancestor = pid;
+        for (let hops = 0; hops < 8; hops++) {
+          ancestor = ppidOf(ancestor);
+          if (ancestor === process.pid) return pid;
+          if (!ancestor || ancestor === 1) break;
+        }
       } catch { /* process exited during the scan */ }
     }
-    return count;
+    return null;
   };
-  const beforeCount = daemonCount();
-  console.log(`daemon count before tightening: ${beforeCount}`);
+  const oldDaemonPid = findOwnDaemonPid();
+  console.log(`old daemon pid found before tightening: ${oldDaemonPid !== null} (${oldDaemonPid})`);
   await runCommand("jail-edit", "set ssh-agent dedicated --yes");
-  let remaining = -1;
-  for (let attempt = 0; attempt < 50; attempt++) {
-    remaining = daemonCount();
-    if (remaining < beforeCount) break;
+  let gone = false;
+  for (let attempt = 0; attempt < 50 && oldDaemonPid !== null; attempt++) {
+    if (!fs.existsSync(`/proc/${oldDaemonPid}`)) { gone = true; break; }
     await new Promise((rest) => setTimeout(rest, 100));
   }
-  console.log(`old daemon gone after failed restart: ${remaining < beforeCount} (before=${beforeCount} remaining=${remaining})`);
+  console.log(`old daemon gone after failed restart: ${gone}`);
   console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`entries after failed restart: ${entries.length}`);
   await expectReject("bash after failed restart", () => call("bash", { command: "echo BACK" }));
@@ -541,6 +559,26 @@ if (MODE === "envreload") {
   console.log(`second instance skills: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
   await runCommand("jail", "");
   console.log(`second instance source: ${lastDetails().source}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "treefail") {
+  console.log("=== tree switch after a failed restart starts the restored jail ===");
+  await emit("session_start");
+  console.log(`agent mode at start: ${agentMode()}`);
+  await runCommand("jail-edit", "set ssh-agent dedicated --yes");
+  console.log(`failed restart block: ${lastMessageText().trim().split("\n")[0]}`);
+  await expectReject("bash while failed", () => call("bash", { command: "echo BACK" }));
+  branchOverride = [];
+  await emit("session_tree");
+  const back = await call("bash", { command: "echo BACK" });
+  console.log(`bash after tree restore: ${text(back).trim()}`);
+  console.log(`agent mode after tree restore: ${agentMode()}`);
+  await runCommand("jail", "");
+  console.log(`view after tree restore: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
+  console.log(`source after tree restore: ${lastDetails().source}`);
+  branchOverride = null;
   await emit("session_shutdown");
   process.exit(0);
 }

@@ -879,6 +879,17 @@ export default function jailTools(pi: ExtensionAPI): void {
         startError = error instanceof Error ? error : new Error(String(error));
         ctx?.ui?.setStatus?.(JAIL_NAME, "jail: failed");
       }
+    } else if (!jail && startError) {
+      // A prior edit restart failed and left no jail. The restored
+      // selection is runnable, so clear the stale error and start
+      // through the normal ensureJail path instead of staying failed.
+      startError = null;
+      starting = null;
+      try {
+        await ensureJail(ctx);
+      } catch {
+        /* ensureJail recorded the new startError */
+      }
     }
   });
 

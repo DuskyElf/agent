@@ -517,6 +517,7 @@ has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart af
 has "$OUT" "bash after failed restart: jail-tools: confinement error" && pass "failed restart leaves no old jail running" || fail "failed restart old jail" "$(grep -m1 'bash after failed' "$OUT")"
 has "$OUT" "requested dedicated, running none (jail failed)" && pass "/jail shows the stored dedicated selection after failed restart" || fail "failed restart view" "$(grep -m1 'view agent after' "$OUT")"
 has "$OUT" "bash after undo recovery: BACK" && pass "undo recovers a jail after a failed restart" || fail "undo recovery" "$(grep -m1 'bash after undo' "$OUT")"
+has "$OUT" "old daemon pid found before tightening: true" && pass "harness isolates the old node daemon pid before tightening" || fail "old daemon pid" "$(grep -m1 'old daemon pid' "$OUT")"
 has "$OUT" "old daemon gone after failed restart: true" && pass "failed restart kills the old jail daemon process" || fail "old jail process" "$(grep -m1 'old daemon gone' "$OUT")"
 
 NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
@@ -543,6 +544,13 @@ OUT="$TMP/envreload.out"
 has "$OUT" "env units present after first start: false" && pass "first instance deletes the env selection" || fail "envreload first" "$(cat "$OUT")"
 has "$OUT" "second instance skills: State: off" && pass "second instance in one process keeps the narrowed env selection" || fail "envreload second" "$(grep -m1 'second instance skills' "$OUT")"
 has "$OUT" "second instance source: env" && pass "second instance still reports the env source" || fail "envreload source" "$(grep -m1 'second instance source' "$OUT")"
+
+OUT="$TMP/treefail.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
+has "$OUT" "bash while failed: jail-tools: confinement error" && pass "treefail setup leaves tools failing after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
+has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node restarts the restored jail" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
+has "$OUT" "view after tree restore: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail shows the restored default selection after tree restore" || fail "treefail view" "$(grep -m1 'view after tree' "$OUT")"
+has "$OUT" "source after tree restore: default" && pass "tree restore reports the built-in default source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
 
 STATUS=0
 [ "$FAIL" -eq 0 ] || STATUS=1
