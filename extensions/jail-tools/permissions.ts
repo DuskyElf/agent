@@ -357,20 +357,8 @@ export function workspaceRw(facts: ResolveFacts): Permission {
   return compose(dir(GUEST_WORKSPACE), rwBind(facts.localCwd, GUEST_WORKSPACE));
 }
 
-/** Read-only workspace bind for profiles that must not write. Not a catalog
- * unit. validateSelection still requires workspace-rw for a jailed unit
- * selection. */
-export function workspaceRo(facts: ResolveFacts): Permission {
-  return compose(dir(GUEST_WORKSPACE), roBind(facts.localCwd, GUEST_WORKSPACE));
-}
-
 export function gitRw(facts: ResolveFacts): Permission {
   return compose(...facts.linkedGitBinds().map((bind) => rwBind(bind.host, bind.guest)));
-}
-
-/** Read-only git binds for profiles that must not write. Not a catalog unit. */
-export function gitRo(facts: ResolveFacts): Permission {
-  return compose(...facts.linkedGitBinds().map((bind) => roBind(bind.host, bind.guest)));
 }
 
 export function skillsRo(facts: ResolveFacts): Permission {

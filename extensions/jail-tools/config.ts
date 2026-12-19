@@ -5,36 +5,21 @@
  * profileForIdentity maps each identity kind host.ts derives to its unit
  * selection. Only the passthrough kind gets the passthrough selection.
  * The bot kind gets its own jailed selection below. Worker gets the
- * default selection. Reviewer and probe are permission
- * compositions, not unit selections, because they bind the workspace
- * read-only and validateSelection requires the workspace-rw unit. No
- * identity classification selects them. Tests prove them by resolving
- * their argv.
+ * default selection.
  */
 import {
   NO_JAIL_UNIT,
-  asUnit,
-  base,
-  bashExec,
-  cachedFacts,
-  compose,
   defaultSelection,
-  etcRo,
-  gitRo,
-  jailChannel,
-  nixStoreRo,
   selectionPermission,
-  skillsRo,
   superbotPassthrough,
-  workspaceRo,
   type IdentityKind,
   type Permission,
   type ResolveFacts,
 } from "./permissions.ts";
 
-export type ProfileName = "superbot" | "bot" | "worker" | "reviewer" | "probe";
+export type ProfileName = "superbot" | "bot" | "worker";
 
-export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker", "reviewer", "probe"];
+export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker"];
 
 /** Unit selections for the three wired identities. Only superbot is the
  * passthrough selection alone. worker is the built-in default selection,
@@ -45,7 +30,7 @@ export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker", "revie
  * config, or ssh-agent unit, so a bot session gets no signing credential
  * and never the passthrough unit. Per-bot selections beyond this one
  * static profile need a host-side store, which this file does not hold. */
-export const PROFILE_UNITS: Record<Exclude<ProfileName, "reviewer" | "probe">, readonly string[]> = Object.freeze({
+export const PROFILE_UNITS: Record<ProfileName, readonly string[]> = Object.freeze({
   superbot: Object.freeze([NO_JAIL_UNIT]),
   bot: Object.freeze([
     "base",
@@ -79,22 +64,8 @@ export function profileForIdentity(identity: IdentityKind): string[] {
   }
 }
 
-/** The read-only base both test-only profiles share. The nix store bind is
- * in it because the node daemon binary lives there and a jail without it
- * cannot start. */
-function readOnlyBase(facts: ResolveFacts): Permission {
-  return compose(
-    asUnit("base", base(facts)),
-    asUnit("etc-ro", etcRo(facts)),
-    asUnit("nix-store-ro", nixStoreRo(facts)),
-    asUnit("workspace-ro", workspaceRo(facts)),
-  );
-}
-
 /** The composed permission for one profile. Facts come from host.ts through
- * ResolveFacts, as for a unit selection. Reviewer and probe build from the
- * cached facts wrapper, so each fact list runs at most once per resolution,
- * and every part carries a unit label for the bind side record. */
+ * ResolveFacts, as for a unit selection. */
 export function profilePermission(name: ProfileName, facts: ResolveFacts): Permission {
   switch (name) {
     case "superbot":
@@ -103,20 +74,6 @@ export function profilePermission(name: ProfileName, facts: ResolveFacts): Permi
       return selectionPermission(facts, PROFILE_UNITS.bot);
     case "worker":
       return selectionPermission(facts, PROFILE_UNITS.worker);
-    case "reviewer": {
-      const cached = cachedFacts(facts);
-      return compose(
-        readOnlyBase(cached),
-        asUnit("git-ro", gitRo(cached)),
-        asUnit("skills-ro", skillsRo(cached)),
-        asUnit("jail-channel", jailChannel(cached)),
-        bashExec,
-      );
-    }
-    case "probe": {
-      const cached = cachedFacts(facts);
-      return compose(readOnlyBase(cached), asUnit("jail-channel", jailChannel(cached)), bashExec);
-    }
     default: {
       const exhaustive: never = name;
       throw new Error(`jail-tools: unknown profile ${String(exhaustive)}`);

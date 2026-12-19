@@ -130,10 +130,7 @@ the `/jail` view. `config.ts` holds one profile per identity. Superbot is
 `superbot-passthrough` alone. Bot is a jailed selection, `base`, `etc-ro`,
 `nix-store-ro`, `network`, `dns-resolv-try`, `workspace-rw`, `git-rw`,
 `skills-ro`, `jail-channel`, and `bash-exec`, with no ssh file, git config,
-or ssh-agent unit. Worker is the default selection. Reviewer and probe build on a shared base with a
-read-only workspace bind and no identity selects either profile yet.
-Reviewer adds read-only git and skills binds on top of that base. Probe
-adds nothing beyond the base. The daemon guard allows the exact guest bind paths plus `/tmp`,
+or ssh-agent unit. Worker is the default selection. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
 

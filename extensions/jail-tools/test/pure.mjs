@@ -187,7 +187,6 @@ const ETC = [
 ];
 const NIX = ["--ro-bind", "/nix/store", "/nix/store"];
 const GIT_RW = ["--bind", "/gd", "/gd", "--bind", "/common", "/common"];
-const GIT_RO = ["--ro-bind", "/gd", "/gd", "--ro-bind", "/common", "/common"];
 const SKILLS = ["--ro-bind", "/skills", "/skills"];
 const CHANNEL = [
   "--dir", "/jail-tools",
@@ -217,17 +216,6 @@ const BOT = [
   ...GIT_RW, ...SKILLS,
   ...CHANNEL,
 ];
-const REVIEWER = [
-  ...BASE, ...ETC, ...NIX,
-  "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
-  ...GIT_RO, ...SKILLS, ...CHANNEL,
-];
-const PROBE = [
-  ...BASE, ...ETC, ...NIX,
-  "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
-  ...CHANNEL,
-];
-
 function profileArgv(name) {
   const state = reset();
   profilePermission(name, facts)(state);
@@ -258,31 +246,8 @@ check("resolving the bot identity selection stays jailed", () => {
   assert.ok(resolved.binds.some((bind) => bind.guest === "/workspace" && bind.mode === "rw"));
 });
 check("golden argv for the worker profile", () => eq(profileArgv("worker"), WORKER));
-check("golden argv for the reviewer profile", () => eq(profileArgv("reviewer"), REVIEWER));
-check("golden argv for the probe profile", () => eq(profileArgv("probe"), PROBE));
 check("resolveUnits on the default selection matches the worker golden", () =>
   eq([...resolveUnits(defaultSelection(), facts).argv], WORKER));
-check("reviewer argv differs from worker argv", () => assert.notDeepEqual(profileArgv("reviewer"), profileArgv("worker")));
-check("reviewer has no network, dns, or ssh binds", () => {
-  const argv = profileArgv("reviewer");
-  assert.ok(!argv.includes("--share-net"));
-  assert.ok(!argv.includes("/etc/resolv.conf"));
-  assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
-  assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
-});
-check("reviewer workspace and git binds are read-only", () => {
-  const argv = profileArgv("reviewer");
-  eq(countTriple(argv, "--ro-bind", "/ws", "/workspace"), 1);
-  eq(countTriple(argv, "--bind", "/ws", "/workspace"), 0);
-  eq(countTriple(argv, "--ro-bind", "/gd", "/gd"), 1);
-  eq(countTriple(argv, "--bind", "/gd", "/gd"), 0);
-});
-check("probe has exactly one nix store bind, and no skills or network", () => {
-  const argv = profileArgv("probe");
-  eq(countTriple(argv, "--ro-bind", "/nix/store", "/nix/store"), 1);
-  assert.ok(!argv.includes("/skills"));
-  assert.ok(!argv.includes("--share-net"));
-});
 
 // Whole-store bind and guard roots.
 check("the whole-store bind appears exactly once in worker argv and binds", () => {
@@ -298,15 +263,6 @@ check("guard roots come from the side record plus /tmp, /dev, /proc", () => {
   }
   assert.ok(!roots.includes("/etc"));
   assert.ok(!roots.includes("/home/duskyelf"));
-});
-check("reviewer guard roots exclude resolv.conf, the shared socket, and the agent socket", () => {
-  const state = reset();
-  profilePermission("reviewer", facts)(state);
-  const roots = new Set(["/tmp", "/dev", "/proc", ...state.binds.map((b) => b.guest)]);
-  assert.ok(!roots.has("/etc/resolv.conf"));
-  assert.ok(!roots.has("/run/user/1000/gcr/ssh"));
-  assert.ok(!roots.has("/run/jail-tools/agent.sock"));
-  assert.ok(roots.has("/nix/store"));
 });
 
 // Identity wiring and preserved validation.
@@ -324,8 +280,8 @@ check("PROFILE_UNITS superbot is passthrough alone, bot is jailed, and worker is
   ]);
   eq([...PROFILE_UNITS.worker], defaultSelection());
 });
-check("PROFILE_NAMES lists all five profiles", () =>
-  eq(PROFILE_NAMES, ["superbot", "bot", "worker", "reviewer", "probe"]));
+check("PROFILE_NAMES lists all three profiles", () =>
+  eq(PROFILE_NAMES, ["superbot", "bot", "worker"]));
 check("validateSelection still refuses dns-resolv-try without network", () =>
   assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
 check("validateSelection still refuses passthrough combined with jail units", () =>
@@ -393,46 +349,6 @@ check("two profiles resolving to the same bin dir dedupe to one entry", () =>
 check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
 fs.rmSync(profileTmp, { recursive: true, force: true });
-
-// Reviewer and probe resolution: cached facts and unit labels.
-function countingFacts() {
-  const counts = { boundFiles: 0, fixedBinds: 0, skillsBinds: 0, linkedGitBinds: 0 };
-  const counted = {
-    ...facts,
-    boundFiles: () => { counts.boundFiles += 1; return facts.boundFiles(); },
-    fixedBinds: () => { counts.fixedBinds += 1; return facts.fixedBinds(); },
-    skillsBinds: () => { counts.skillsBinds += 1; return facts.skillsBinds(); },
-    linkedGitBinds: () => { counts.linkedGitBinds += 1; return facts.linkedGitBinds(); },
-  };
-  return { counts, counted };
-}
-check("resolving reviewer runs each used fact list exactly once", () => {
-  const { counts, counted } = countingFacts();
-  const state = reset();
-  profilePermission("reviewer", counted)(state);
-  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
-});
-check("resolving probe runs each used fact list exactly once", () => {
-  const { counts, counted } = countingFacts();
-  const state = reset();
-  profilePermission("probe", counted)(state);
-  eq(counts, { boundFiles: 0, fixedBinds: 1, skillsBinds: 0, linkedGitBinds: 0 });
-});
-check("every reviewer bind carries a non-blank unit", () => {
-  const state = reset();
-  profilePermission("reviewer", facts)(state);
-  assert.ok(state.binds.length > 0);
-  for (const bind of state.binds) assert.ok(bind.unit.length > 0, JSON.stringify(bind));
-  eq([...new Set(state.binds.map((b) => b.unit))].sort(), [
-    "base", "etc-ro", "git-ro", "jail-channel", "nix-store-ro", "skills-ro", "workspace-ro",
-  ]);
-});
-check("every probe bind carries a non-blank unit", () => {
-  const state = reset();
-  profilePermission("probe", facts)(state);
-  assert.ok(state.binds.length > 0);
-  for (const bind of state.binds) assert.ok(bind.unit.length > 0, JSON.stringify(bind));
-});
 
 // Recorded agent bind positions.
 check("resolution records the agent bind triples at their argv indices", () => {
