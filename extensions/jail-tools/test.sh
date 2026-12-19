@@ -86,7 +86,7 @@ export JT_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
 export JAIL_TOOLS_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
 export JT_BOT_ID_ENV="JT_TEST_BOT_ID"
 export JAIL_TOOLS_BOT_ID_ENV="JT_TEST_BOT_ID"
-unset ORCA_BOT_TOOLS_TOKEN ORCA_BOT_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_TERMINAL_HANDLE
+unset ORCA_BOT_TOOLS_TOKEN ORCA_BOT_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_TERMINAL_HANDLE JAIL_TOOLS_HOST_CWD
 
 # Host-only marker and an outside directory the jail must not see.
 mkdir -p "$TMP/local-only" "$TMP/outside"
@@ -478,7 +478,7 @@ has "$OUT" "agent mode: dedicated" && pass "no-token session is jailed" || fail 
 
 # --- guest mount passthrough: identity plus resolved bot home --------------
 OUT="$TMP/guest-passthrough.out"
-( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: true" && pass "Orca bot tools token with cwd /workspace gives passthrough" || fail "guest passthrough Orca token" "$(cat "$OUT")"
 has "$OUT" "jail view identity kind: passthrough" && pass "Orca token at the bot home classifies as passthrough" || fail "guest passthrough kind" "$(cat "$OUT")"
 has "$OUT" "Identity: superbot passthrough (no jail)" && pass "/jail identity line uses the passthrough decision" || fail "guest passthrough identity line" "$(cat "$OUT")"
@@ -487,7 +487,7 @@ has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State
 has "$OUT" "unit superbot-passthrough is locked on for this session" && pass "/jail-edit refuses a jail unit in a passthrough session" || fail "passthrough edit refusal" "$(cat "$OUT")"
 has "$OUT" "user_bash local: true" && pass "guest passthrough bang stays local" || fail "guest passthrough bang" "$(cat "$OUT")"
 OUT="$TMP/guest-bot.out"
-( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" bot ) >"$OUT" 2>&1
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" node "$HERE/test/harness.mjs" bot ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays jailed" || fail "guest bot jailed flag" "$(cat "$OUT")"
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
@@ -501,13 +501,17 @@ if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host fi
 has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"
 has "$OUT" "ETC_BOUND" && pass "bot jail bash runs inside the jail" || fail "guest bot bash probe" "$(cat "$OUT")"
 OUT="$TMP/guest-botfail.out"
-( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
 OUT="$TMP/guest-envfact.out"
 ( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-tail" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: true" && pass "host cwd env fact resolves /workspace despite a tail mountinfo root" || fail "guest env fact passthrough" "$(cat "$OUT")"
 has "$OUT" "jail view identity kind: passthrough" && pass "env fact classifies passthrough by exact canonical equality" || fail "guest env fact kind" "$(cat "$OUT")"
+OUT="$TMP/guest-tail-nofact.out"
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-tail" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
+has "$OUT" "identity kind: worker" && pass "tail mountinfo root without the host fact classifies worker" || fail "tail nofact kind" "$(cat "$OUT")"
+has "$OUT" "passthrough flag: false" && pass "tail mountinfo root without the host fact never passes through" || fail "tail nofact flag" "$(cat "$OUT")"
 OUT="$TMP/both-envs.out"
 ( cd "$TMP/botdir" && JT_TOKEN_VALUE=present JT_BOT_ID_VALUE=dummy-bot-id node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "identity kind: bot" && pass "Superbot home with both envs classifies as bot" || fail "both envs kind" "$(cat "$OUT")"
@@ -553,7 +557,7 @@ OUT="$TMP/workerreport-off.out"
 has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without a structworker handle" || fail "worker_report gate off" "$(cat "$OUT")"
 
 OUT="$TMP/worker-gate.out"
-( cd "$TMP/workers/ws1" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-worker" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
+( cd "$TMP/workers/ws1" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/workers/ws1" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: false" && pass "Orca token in a worker workspace stays jailed" || fail "worker token gate" "$(cat "$OUT")"
 has "$OUT" "agent mode: dedicated" && pass "worker workspace starts a jail" || fail "worker jail start" "$(cat "$OUT")"
 has "$OUT" "identity kind: worker" && pass "worker workspace classifies as worker" || fail "worker kind" "$(cat "$OUT")"

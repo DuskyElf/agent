@@ -102,10 +102,10 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
 4. Superbot passthrough needs a token identity and the bot home. Identity is
    the configured launch token env var or Orca's `ORCA_BOT_TOOLS_TOKEN`. A
    cwd under `/workspace` resolves through the `JAIL_TOOLS_HOST_CWD` fact
-   startJail sets from the canonical host cwd at launch, with mountinfo
-   only as a fallback when that fact is absent from the Pi host process
-   env, so a Superbot home resolves home while a worker workspace resolves
-   to itself and stays jailed. No identity at the bot home path also stays
+   startJail sets from the canonical host cwd at launch. When that fact is
+   absent from the Pi host process env, the cwd resolves to itself and
+   classifies worker, with no mountinfo reconstruction. No identity at the
+   bot home path also stays
    jailed. A passthrough session runs with the one named unit
    `superbot-passthrough` and no other unit. That unit expands to no binds,
    starts no jail, and stays locked on. The bot id env var alone at the bot
@@ -235,7 +235,6 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_BOT_ID_ENV` | `ORCA_BOT_ID` |
 | `ORCA_TERMINAL_HANDLE` | set by Orca at terminal spawn; `structworker_` prefix gates `worker_report` |
 | `JAIL_TOOLS_OWN_TASK_ID` | unset by default; explicit own-task override for `worker_report` |
-| `JAIL_TOOLS_MOUNTINFO` | `/proc/self/mountinfo` |
 | `JAIL_TOOLS_PASSTHROUGH_CWD` | `<host home>/.orca/bots/superbot` |
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | resolved from the Nix profile bin dirs, no pinned fallback |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |

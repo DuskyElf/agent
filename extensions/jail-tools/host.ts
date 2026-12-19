@@ -104,7 +104,6 @@ const BOT_ID_ENV = process.env.JAIL_TOOLS_BOT_ID_ENV || DEFAULT_BOT_ID_ENV;
 // The decision runs in the Pi process before any jail starts, so either name
 // is visible there even though the jailed guest env is cleared.
 const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
-const MOUNTINFO_PATH = process.env.JAIL_TOOLS_MOUNTINFO || "/proc/self/mountinfo";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
 const DEFAULT_USER_PROFILE = path.join(HOST_HOME, ".nix-profile");
 const DEFAULT_SYSTEM_PROFILE = "/run/current-system/sw";
@@ -158,62 +157,24 @@ function policyError(message: string): Error {
   return new Error(`jail-tools: confinement error in jail "${JAIL_NAME}": ${message}`);
 }
 
-interface MountEntry {
-  root: string;
-  mountpoint: string;
-}
-
-function decodeMountField(field: string): string {
-  return field.replace(/\\([0-7]{3})/g, (_m, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
-}
-
-/** Mounts from mountinfo. The root field is the bind source path inside its
- * source filesystem, and the mountpoint is where the guest sees it. A missing
- * or unreadable file gives no mounts, so callers fail closed. */
-function readMounts(): MountEntry[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(MOUNTINFO_PATH, "utf8");
-  } catch {
-    return [];
-  }
-  const mounts: MountEntry[] = [];
-  for (const line of text.split("\n")) {
-    const fields = line.split(" ");
-    if (fields.length < 6) continue;
-    mounts.push({ root: decodeMountField(fields[3]), mountpoint: decodeMountField(fields[4]) });
-  }
-  return mounts;
-}
-
 /** Resolve a cwd under the guest workspace mount back to its bind source.
  * A Pi process inside a bound guest reports /workspace, and the host bot
- * home path never appears there as a string. The primary source is the
+ * home path never appears there as a string. The source is the
  * JAIL_TOOLS_HOST_CWD env fact startJail sets from the canonical host cwd
- * at jail launch, joined with the remainder under /workspace. Mountinfo
- * stays only as a fallback when that fact is absent in the Pi host process
- * env. A cwd outside /workspace resolves to itself. A cwd under /workspace
- * with no fact and no matching mount resolves to itself and then fails the
- * bot home comparison. */
+ * at jail launch, joined with the remainder under /workspace. When the
+ * fact is absent, a cwd under /workspace resolves to itself and fails the
+ * bot home comparison, which classifies worker. Fail closed with no
+ * mountinfo reconstruction, because a mountinfo root field drops the host
+ * mount prefix and cannot name the host path exactly. A cwd outside
+ * /workspace resolves to itself. */
 function resolveGuestCwd(cwd: string): string {
   const absolute = path.resolve(cwd);
   if (absolute !== GUEST_WORKSPACE && !absolute.startsWith(GUEST_WORKSPACE + "/")) return absolute;
   const hostCwd = process.env.JAIL_TOOLS_HOST_CWD;
-  if (hostCwd) {
-    const rel = path.relative(GUEST_WORKSPACE, absolute);
-    const base = path.resolve(hostCwd);
-    return rel ? path.join(base, rel) : base;
-  }
-  let best: MountEntry | null = null;
-  for (const mount of readMounts()) {
-    const mp = mount.mountpoint;
-    if ((absolute === mp || absolute.startsWith(mp + "/")) && (!best || mp.length > best.mountpoint.length)) {
-      best = mount;
-    }
-  }
-  if (!best) return absolute;
-  const rel = path.relative(best.mountpoint, absolute);
-  return rel ? path.join(best.root, rel) : best.root;
+  if (!hostCwd) return absolute;
+  const rel = path.relative(GUEST_WORKSPACE, absolute);
+  const base = path.resolve(hostCwd);
+  return rel ? path.join(base, rel) : base;
 }
 
 /** The session identity decision. One function owns the label, the cwd match,
