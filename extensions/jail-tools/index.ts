@@ -54,14 +54,14 @@ const EDIT_FLAGS = ["--dry-run", "--yes", "--persist"];
 
 function makeReadOps(jail: Jail) {
   return {
-    readFile: async (p: string) => Buffer.from(await jail.request("readFile", { path: jail.mapPath(p) }), "base64"),
+    readFile: async (p: string) => Buffer.from(await jail.readFileBase64(jail.mapPath(p)), "base64"),
     access: async (p: string) => {
       await jail.request("access", { path: jail.mapPath(p) });
     },
     detectImageMimeType: async (p: string) => {
       try {
-        const data = await jail.request("readFile", { path: jail.mapPath(p) });
-        return detectImageMime(Buffer.from(String(data), "base64"));
+        const data = await jail.readFileBase64(jail.mapPath(p));
+        return detectImageMime(Buffer.from(data, "base64"));
       } catch {
         return null;
       }
@@ -88,20 +88,25 @@ function makeEditOps(jail: Jail) {
 
 function makeLsOps(jail: Jail) {
   return {
-    exists: async (p: string) => jail.request("exists", { path: jail.mapPath(p) }),
+    exists: async (p: string) => Boolean(await jail.request("exists", { path: jail.mapPath(p) })),
     stat: async (p: string) => {
       const st = await jail.request("stat", { path: jail.mapPath(p) });
       return { isDirectory: () => Boolean((st as { isDirectory?: boolean }).isDirectory) };
     },
-    readdir: async (p: string) => jail.request("readdir", { path: jail.mapPath(p) }),
+    readdir: async (p: string) => {
+      const result = await jail.request("readdir", { path: jail.mapPath(p) });
+      return Array.isArray(result) ? result.filter((entry): entry is string => typeof entry === "string") : [];
+    },
   };
 }
 
 function makeFindOps(jail: Jail) {
   return {
-    exists: async (p: string) => jail.request("exists", { path: jail.mapPath(p) }),
-    glob: async (pattern: string, cwd: string, options: { limit?: number }) =>
-      jail.request("glob", { pattern, cwd: jail.mapPath(cwd), limit: options.limit }),
+    exists: async (p: string) => Boolean(await jail.request("exists", { path: jail.mapPath(p) })),
+    glob: async (pattern: string, cwd: string, options: { limit?: number }) => {
+      const result = await jail.request("glob", { pattern, cwd: jail.mapPath(cwd), limit: options.limit });
+      return Array.isArray(result) ? result.filter((entry): entry is string => typeof entry === "string") : [];
+    },
   };
 }
 
@@ -151,7 +156,7 @@ async function executeJailedGrep(jail: Jail, params: any) {
   })) as { lines: string[]; matchLimitReached: boolean; linesTruncated: boolean; limit: number };
 
   if (result.lines.length === 0) {
-    return { content: [{ type: "text", text: "No matches found" }], details: undefined };
+    return { content: [{ type: "text" as const, text: "No matches found" }], details: undefined };
   }
   const details: Record<string, unknown> = {};
   const notices: string[] = [];
@@ -170,7 +175,7 @@ async function executeJailedGrep(jail: Jail, params: any) {
     notices.push(`${formatSize(DEFAULT_MAX_BYTES)} limit reached`);
   }
   if (notices.length) output += `\n\n[${notices.join(". ")}]`;
-  return { content: [{ type: "text", text: output }], details: Object.keys(details).length ? details : undefined };
+  return { content: [{ type: "text" as const, text: output }], details: Object.keys(details).length ? details : undefined };
 }
 
 export default function jailTools(pi: ExtensionAPI): void {
@@ -675,9 +680,9 @@ export default function jailTools(pi: ExtensionAPI): void {
     ...localGrep,
     description: "Search file contents inside the jail. Does not read .gitignore; globs support * and ?.",
     promptSnippet: "Search file contents inside the jail, with * and ? globs",
-    async execute(id, params, signal, onUpdate, ctx) {
-      const active = await ensureJail(ctx);
-      if (!active) return localGrep.execute(id, params, signal, onUpdate, ctx);
+    async execute(id, params, signal, onUpdate) {
+      const active = await ensureJail();
+      if (!active) return localGrep.execute(id, params, signal, onUpdate);
       return executeJailedGrep(active, params);
     },
   });

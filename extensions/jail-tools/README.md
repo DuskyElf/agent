@@ -221,8 +221,20 @@ it. The CLI binary resolves at module load from the host PATH, trying
 bash extensions/jail-tools/test.sh
 ```
 
+The suite runs a strict typecheck first and fails the run on any type
+error. `tsconfig.json` sets `strict`, `noEmit`, `skipLibCheck`, and
+`allowImportingTsExtensions` with ESNext modules, so the check needs no
+build step and no package.json. `test.sh` resolves tsc from
+`JAIL_TOOLS_TSC` when set, otherwise the newest typescript 5.x `bin/tsc`
+under `/nix/store` by version sort, and it runs tsc in the same temp layout
+the runtime suite uses, with the pi types symlink and a `@types/node`
+link from the pi store package. To typecheck alone, copy the `.ts` files
+and `tsconfig.json` into a temp dir with `node_modules` symlinks for
+`@earendil-works/pi-coding-agent` and `@types/node` from the pi store
+package, then run `tsc -p tsconfig.json` there.
+
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 275 assertions, including 52 pure argv assertions for the
+temp dir and deletes them on exit. It checks 291 assertions, including 60 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,

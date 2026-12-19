@@ -45,7 +45,11 @@ const HOST_HOME = hostHomeDir();
 const DEFAULT_PASSTHROUGH_CWD = path.join(HOST_HOME, ".orca", "bots", "superbot");
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
 const DEFAULT_BOT_ID_ENV = "ORCA_BOT_ID";
-const DEFAULT_SHARED_AGENT = `/run/user/${process.getuid()}/gcr/ssh`;
+function currentUid(): number {
+  return typeof process.getuid === "function" ? process.getuid() : 0;
+}
+
+const DEFAULT_SHARED_AGENT = `/run/user/${currentUid()}/gcr/ssh`;
 
 function realBin(cmd: string): string | null {
   for (const dir of (process.env.PATH || "").split(":")) {
@@ -308,7 +312,7 @@ function boundFiles(): BindPair[] {
   const add = (host: string, guest: string, ownedOnly = false) => {
     try {
       const st = fs.statSync(host);
-      if (ownedOnly && (st.uid !== process.getuid() || (st.mode & 0o022) !== 0)) return;
+      if (ownedOnly && (st.uid !== currentUid() || (st.mode & 0o022) !== 0)) return;
       files.push({ host, guest });
     } catch {
       /* not present on this host */
@@ -659,6 +663,16 @@ export class Jail {
     return this.send(this.nextId(), op, args, undefined, 30_000);
   }
 
+  /** Typed sibling for the daemon readFile op, which returns base64 text.
+   * The runtime shape check keeps the cast at this one boundary. */
+  async readFileBase64(guestPath: string): Promise<string> {
+    const result = await this.request("readFile", { path: guestPath });
+    if (typeof result !== "string") {
+      throw new Error("jail-tools: daemon readFile returned a non-text result");
+    }
+    return result;
+  }
+
   async shutdown(): Promise<void> {
     try {
       await Promise.race([
@@ -762,8 +776,8 @@ export async function startJail(
     let spawnError: Error | null = null;
     child = spawn(bwrapBin(), args, { stdio: ["ignore", "pipe", "pipe"] });
     child.on("error", (error) => { spawnError = error; });
-    child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
-    child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
+    if (child.stdout) child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
+    if (child.stderr) child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
     const deadline = Date.now() + 8000;
     while (Date.now() < deadline) {
       if (spawnError) throw spawnError;

@@ -35,8 +35,32 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$HERE/tsconfig.json" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
+mkdir -p "$RUN/node_modules/@types"
+if [ -e "$PI/node_modules/@types/node" ]; then
+  ln -sfn "$PI/node_modules/@types/node" "$RUN/node_modules/@types/node"
+fi
+
+# Strict typecheck first. JAIL_TOOLS_TSC overrides the binary. Otherwise
+# the newest typescript 5.x tsc in /nix/store by version sort wins. The
+# RUN layout gives tsc the same pi types symlink the runtime suite uses,
+# plus the @types/node copy that lives inside the pi store package.
+TSC_BIN="${JAIL_TOOLS_TSC:-}"
+if [ -z "$TSC_BIN" ]; then
+  TSC_BIN=$(ls -d /nix/store/*typescript-5*/bin/tsc 2>/dev/null | sort -V | tail -1)
+fi
+if [ -z "$TSC_BIN" ] || [ ! -x "$TSC_BIN" ]; then
+  echo "FAIL typecheck: no tsc found (set JAIL_TOOLS_TSC or install typescript 5.x in /nix/store)" >&2
+  exit 1
+fi
+if (cd "$RUN" && "$TSC_BIN" -p tsconfig.json) >"$TMP/tsc.out" 2>&1; then
+  echo "ok typecheck strict (0 errors)"
+else
+  echo "FAIL typecheck strict:" >&2
+  cat "$TMP/tsc.out" >&2
+  exit 1
+fi
 
 export JAIL_TOOLS_BWRAP="$BWRAP"
 export JAIL_TOOLS_NODE="$NODE_BIN"
@@ -468,7 +492,7 @@ has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail s
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
 # --- worker_report registers only in structured worker sessions -------------
 mkdir -p "$TMP/fakebin"
-printf '%s\n' '#!/usr/bin/env node' 'const fs = require("fs");' 'fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(process.argv.slice(2)) + "\n");' 'console.log("fake orca ok");' > "$TMP/fakebin/orca-ide"
+printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(process.argv.slice(2)) + "\n");' 'console.log("fake orca ok");' > "$TMP/fakebin/orca-ide"
 chmod +x "$TMP/fakebin/orca-ide"
 export JT_ORCA_LOG="$TMP/orca-calls.log"
 : > "$JT_ORCA_LOG"

@@ -103,6 +103,13 @@ export interface ResolveFacts {
 
 export interface ExtraArgs {
   unit: string;
+  args: readonly string[];
+}
+
+/** Mutable bucket used while a resolution folds. resolveUnits freezes
+ * copies into the public ExtraArgs shape. */
+interface MutableExtraArgs {
+  unit: string;
   args: string[];
 }
 
@@ -130,7 +137,7 @@ export interface JailState {
   includedOnce: Set<string>;
   binds: ResolvedBind[];
   unit: string;
-  extraArgsByUnit: ExtraArgs[];
+  extraArgsByUnit: MutableExtraArgs[];
 }
 
 export type Permission = (state: JailState) => void;

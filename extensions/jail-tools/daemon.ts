@@ -206,8 +206,10 @@ async function opGrep(args: Record<string, any>) {
 function killTarget(target: number, signal: NodeJS.Signals = "SIGTERM"): boolean {
   const child = children.get(target);
   if (!child || child.exitCode !== null) return false;
+  const pid = child.pid;
+  if (pid === undefined) return false;
   try {
-    process.kill(-child.pid!, signal);
+    process.kill(-pid, signal);
   } catch {
     try {
       child.kill(signal);
@@ -278,8 +280,9 @@ function opBash(sock: net.Socket, id: number, args: Record<string, any>): void {
   child.on("exit", (code, sig) => {
     if (timer) clearTimeout(timer);
     children.delete(id);
-    if (groupAlive(child.pid)) liveGroups.add(child.pid);
-    else liveGroups.delete(child.pid);
+    const pid = child.pid;
+    if (pid !== undefined && groupAlive(pid)) liveGroups.add(pid);
+    else if (pid !== undefined) liveGroups.delete(pid);
     if (timedOut) send(sock, { id, type: "error", message: `timeout:${args.timeout}` });
     else if (sig) send(sock, { id, type: "error", message: `aborted:${sig}` });
     else send(sock, { id, type: "result", value: { exitCode: code, signal: sig } });
