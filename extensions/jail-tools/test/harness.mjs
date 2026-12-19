@@ -412,6 +412,7 @@ if (MODE === "bot") {
   console.log(`jail view passthrough: ${lastDetails().passthrough}`);
   console.log(`jail view selection: ${JSON.stringify(lastDetails().selection)}`);
   console.log(`jail view locked units: ${(lastDetails().lockedUnits || []).join(", ")}`);
+  console.log(`jail view source label: ${lastDetails().sourceLabel}`);
   console.log(`jail view workspace line: ${(lastMessageText().match(/Workspace:.*/g) || []).join(",")}`);
   console.log(`jail view passthrough row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
   console.log(`jail view workspace row: ${(lastMessageText().match(/workspace-rw[^\n]*/g) || []).join(",")}`);
@@ -419,6 +420,10 @@ if (MODE === "bot") {
   console.log(`jail view unit superbot-passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await runCommand("jail-edit", "toggle superbot-passthrough --dry-run");
   console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "menu");
+  await emitInput("14");
+  await emitInput("done");
+  console.log(`jail edit bot passthrough menu: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await expectReject("bot read outside marker", () => call("read", { path: MARKER }));
   const probe = await call("bash", { command: "pwd; test -f /etc/passwd && echo ETC_BOUND" });
   console.log(`bot bash probe: ${text(probe).trim().replace(/\n/g, ",")}`);

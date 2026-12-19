@@ -411,7 +411,7 @@ check("inherited object keys are not profile keys", () => {
 check("locked labels for jailed profiles exclude the passthrough grant", () => {
   eq(lockedLabelsFor(PROFILES.worker), ["base", "workspace-rw", "jail-channel"]);
   eq(lockedLabelsFor(PROFILES.bot), ["base", "workspace-rw", "jail-channel"]);
-  eq(lockedLabelsFor(PROFILES.superbot), ["base", "workspace-rw", "jail-channel"]);
+  eq(lockedLabelsFor(PROFILES.superbot), ["base", "workspace-rw", "jail-channel", "superbot-passthrough"]);
 });
 check("selection invariants fail closed with policy errors", () => {
   assert.throws(() => validateLabels(PROFILES.worker, []), /empty jail grant selection/);

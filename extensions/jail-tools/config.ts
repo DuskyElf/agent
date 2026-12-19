@@ -289,10 +289,11 @@ export function profileByKey(key: string): ProfileDef {
   return PROFILES[key];
 }
 
-/** The locked grant labels for a profile session. The no-jail grant is
- * locked in its own passthrough session, but it never locks a jailed
- * session, so jailed profiles report only their jail grants here. */
+/** The locked grant labels for a profile session. The passthrough
+ * profile returns its locked passthrough grant. Jailed profiles
+ * exclude the no-jail grant, so only their jail grants lock here. */
 export function lockedLabelsFor(profile: ProfileDef): string[] {
+  if (profile.passthrough) return profile.grants.filter((grant) => grant.locked).map((grant) => grant.label);
   return profile.grants.filter((grant) => grant.locked && !grant.noJail).map((grant) => grant.label);
 }
 

@@ -504,6 +504,8 @@ has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 has "$OUT" "cannot combine with jail units" && has "$OUT" "jail view locked units: base, workspace-rw, jail-channel" && pass "/jail-edit refuses the no-jail grant for a bot session with the cannot-combine policy error and lists only jailed locked units" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
+has "$OUT" "jail edit bot passthrough menu:" && has "$OUT" "cannot combine with jail units" && pass "/jail-edit menu refuses the no-jail grant for a bot session with the cannot-combine policy error" || fail "guest bot menu refusal" "$(grep -m1 'passthrough menu' "$OUT")"
+has "$OUT" "jail view source label: bot identity profile" && pass "/jail source line uses the bot identity profile label" || fail "guest bot source label" "$(grep -m1 'source label' "$OUT")"
 has "$OUT" "bot read outside marker: jail-tools: confinement error" && pass "bot session read outside the jail is refused" || fail "guest bot confinement" "$(cat "$OUT")"
 if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host files locally"; else fail "guest bot local read" "marker read locally"; fi
 has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"

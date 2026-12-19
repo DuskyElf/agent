@@ -286,7 +286,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         const classification = classifyIdentity(ctx?.cwd || localCwd);
         currentProfile = profileByKey(classification.profileKey);
         initialLabels = [...currentProfile.defaultLabels];
-        initialSource = classification.passthrough ? "identity" : "default";
+        initialSource = classification.profileKey === "worker" ? "default" : "identity";
       }
     }
     activeLabels = [...initialLabels];
@@ -942,7 +942,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         const index = Number.parseInt(text, 10) - 1;
         const grant = (currentProfile ?? viewProfile(localCwd)).grants[index];
         if (grant) {
-          if (grant.locked) {
+          if (lockedLabelsFor(currentProfile ?? viewProfile(localCwd)).includes(grant.label)) {
             sendJailMessage("jail-edit-menu", `${menuText(pendingMenu.scratch)}\n\n${grant.label} is locked and cannot toggle.`, { selection: [...pendingMenu.scratch] });
           } else {
             if (pendingMenu.scratch.has(grant.label)) pendingMenu.scratch.delete(grant.label);
