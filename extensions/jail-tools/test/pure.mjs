@@ -462,13 +462,18 @@ check("worker_report argv carries a leading-dash report in one token", () => {
 });
 check("worker-list lookup names the own task by terminal handle", async () => {
   const fixture = JSON.stringify({
-    workers: [
-      { dispatchId: "ctx_other", taskId: "task_other999", terminal: "structworker_other" },
-      { dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_abc" },
-    ],
+    ok: true,
+    result: {
+      workers: [
+        { dispatchId: "ctx_other", taskId: "task_other999", state: "dispatched", terminal: "structworker_other", workspace: "ws1" },
+        { dispatchId: "ctx_abc", taskId: "task_abc123", state: "dispatched", terminal: "structworker_abc", workspace: "ws2" },
+      ],
+      scope: { run: "run_1" },
+    },
   });
   eq(parseWorkerListOwnTask(fixture, "structworker_abc"), "task_abc123");
   eq(parseWorkerListOwnTask(fixture, "structworker_missing"), null);
+  eq(parseWorkerListOwnTask(JSON.stringify({ workers: [{ taskId: "task_abc123", terminal: "structworker_abc" }] }), "structworker_abc"), null);
   eq(parseWorkerListOwnTask("not json", "structworker_abc"), null);
   eq(parseWorkerListOwnTask("null", "structworker_abc"), null);
   const seen = [];

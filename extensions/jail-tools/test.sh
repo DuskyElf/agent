@@ -530,7 +530,7 @@ OUT="$TMP/bot-subdir.out"
 has "$OUT" "identity kind: worker" && pass "bot home subdirectory classifies as worker" || fail "bot subdir kind" "$(cat "$OUT")"
 # --- worker_report registers only in structured worker sessions -------------
 mkdir -p "$TMP/fakebin"
-printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'const args = process.argv.slice(2);' 'if (args[1] === "worker-list") { console.log(JSON.stringify({ workers: [{ dispatchId: "ctx_abc", taskId: "task_abc123", terminal: "structworker_test123" }] })); } else { fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(args) + "\n"); console.log("fake orca ok"); }' > "$TMP/fakebin/orca-ide"
+printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'const args = process.argv.slice(2);' 'if (args[1] === "worker-list") { console.log(JSON.stringify({ ok: true, result: { workers: [{ dispatchId: "ctx_abc", taskId: "task_abc123", state: "dispatched", terminal: "structworker_test123", workspace: "ws1" }], scope: { run: "run_1" } } })); } else { fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(args) + "\n"); console.log("fake orca ok"); }' > "$TMP/fakebin/orca-ide"
 chmod +x "$TMP/fakebin/orca-ide"
 export JT_ORCA_LOG="$TMP/orca-calls.log"
 : > "$JT_ORCA_LOG"

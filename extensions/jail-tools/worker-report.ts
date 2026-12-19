@@ -88,9 +88,10 @@ export function structuredWorkerOwnTaskId(env: {
 }
 
 /** Parse worker-list JSON output and return the task id for the row whose
- * terminal handle equals this worker's handle. The installed CLI concise
- * worker-list rows carry taskId and terminal (agentTerminalHandle) fields.
- * Returns null for any other shape. */
+ * terminal handle equals this worker's handle. The installed CLI prints
+ * worker-list --json wrapped as { ok, result: { workers: [...] } }, and
+ * the concise rows carry taskId and terminal (agentTerminalHandle)
+ * fields. Only that wrapped shape is read. Returns null otherwise. */
 export function parseWorkerListOwnTask(stdout: string, terminalHandle: string): string | null {
   let parsed: unknown;
   try {
@@ -99,7 +100,9 @@ export function parseWorkerListOwnTask(stdout: string, terminalHandle: string): 
     return null;
   }
   if (typeof parsed !== "object" || parsed === null) return null;
-  const workers = (parsed as { workers?: unknown }).workers;
+  const result = (parsed as { result?: unknown }).result;
+  if (typeof result !== "object" || result === null) return null;
+  const workers = (result as { workers?: unknown }).workers;
   if (!Array.isArray(workers)) return null;
   for (const row of workers) {
     if (typeof row !== "object" || row === null) continue;
