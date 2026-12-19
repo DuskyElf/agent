@@ -11,7 +11,7 @@ if [ -z "$PI" ]; then echo "pi 1.10 package not found in nix store" >&2; exit 2;
 
 BWRAP=${JAIL_TOOLS_BWRAP:-$(command -v bwrap || echo /nix/store/6ilvnj7fp3gpgsigkxa23bnvxnxbl0d9-bubblewrap-0.13.1/bin/bwrap)}
 NODE_BIN=${JAIL_TOOLS_NODE:-$(readlink -f "$(command -v node)")}
-SSHD=/run/current-system/sw/bin/sshd
+SSHD=${SSHD:-$(command -v sshd || echo /run/current-system/sw/bin/sshd)}
 
 PASS=0
 FAIL=0
@@ -23,9 +23,11 @@ pass() { PASS=$((PASS + 1)); printf 'ok %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n  %s\n' "$1" "$2"; }
 has() { grep -qF -- "$2" "$1"; }
 
+SHELL_LINK=""
 cleanup() {
   if [ -n "$SSHD_PID" ] && kill -0 "$SSHD_PID" 2>/dev/null; then kill "$SSHD_PID" 2>/dev/null; fi
   if [ -n "$SHARED_AGENT_PID" ]; then SSH_AUTH_SOCK="$TMP/shared-agent.sock" ssh-agent -k >/dev/null 2>&1; fi
+  if [ -n "$SHELL_LINK" ]; then rm -f $SHELL_LINK; rmdir /run/current-system/sw/bin /run/current-system/sw /run/current-system 2>/dev/null; fi
   if [ -n "$TMP" ]; then rm -rf "$TMP"; fi
 }
 trap cleanup EXIT
@@ -33,7 +35,7 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
 
 export JAIL_TOOLS_BWRAP="$BWRAP"
@@ -72,6 +74,19 @@ git -C "$TMP/scratch" commit -q -m init
 ssh-keygen -q -t ed25519 -N '' -f "$TMP/client_key"
 ssh-keygen -q -t ed25519 -N 'testphrase' -f "$TMP/protected_key"
 cp "$TMP/client_key.pub" "$TMP/authorized_keys"
+# sshd runs git-receive-pack through the user shell with its compiled
+# session PATH (/usr/bin:/bin plus the openssh bin dir), which has no git
+# in a bare sandbox. On the laptop the system bin dir on that PATH has
+# git-receive-pack. A forced-command wrapper for this throwaway key runs
+# the store git-receive-pack with the repo path from SSH_ORIGINAL_COMMAND.
+GIT_BIN_DIR=$(dirname "$(readlink -f "$(command -v git)")" 2>/dev/null)
+STORE_BASH=$(readlink -f "$(command -v bash)" 2>/dev/null)
+if [ -n "$GIT_BIN_DIR" ] && [ -n "$STORE_BASH" ]; then
+  "$NODE_BIN" -e 'const fs = require("fs"); const [file, bash, gitbin] = process.argv.slice(1); const lines = ["#!" + bash, "arg=${SSH_ORIGINAL_COMMAND#git-receive-pack }", "arg=${arg#\\\x27}", "arg=${arg%\\\x27}", "exec " + gitbin + "/git-receive-pack \"$arg\""]; fs.writeFileSync(file, lines.join("\n") + "\n");' "$TMP/git-receive-pack-wrap" "$STORE_BASH" "$GIT_BIN_DIR"
+  chmod +x "$TMP/git-receive-pack-wrap"
+  { printf 'command="%s/git-receive-pack-wrap" ' "$TMP"; cat "$TMP/authorized_keys"; } > "$TMP/authorized_keys.env"
+  mv "$TMP/authorized_keys.env" "$TMP/authorized_keys"
+fi
 
 # A throwaway shared agent, so the fallback test never touches the live socket.
 eval "$(ssh-agent -s -a "$TMP/shared-agent.sock")" >/dev/null 2>&1
@@ -94,6 +109,26 @@ PasswordAuthentication no
 PubkeyAuthentication yes
 KbdInteractiveAuthentication no
 EOF
+# sshd rejects the test user when the shell named in the passwd entry does
+# not exist. On the laptop that path exists. In a bare sandbox /run has no
+# current-system tree, so link the store zsh there when /run is writable.
+# The cleanup trap removes the link and the empty dirs again.
+USER_SHELL=$(awk -F: -v u="$(whoami)" '$1 == u {print $7}' /etc/passwd 2>/dev/null | head -1)
+if [ -n "$USER_SHELL" ] && [ ! -e "$USER_SHELL" ] && [ -w /run ]; then
+  STORE_ZSH=$(ls /nix/store/*-zsh-*/bin/zsh 2>/dev/null | head -1)
+  if [ -n "$STORE_ZSH" ]; then
+    BIN_DIR=$(dirname "$USER_SHELL")
+    mkdir -p "$BIN_DIR" 2>/dev/null && ln -sfn "$STORE_ZSH" "$USER_SHELL" && SHELL_LINK="$USER_SHELL"
+    # sshd runs git-receive-pack through the user shell with a PATH that
+    # includes the current-system bin dir, which is empty in this sandbox.
+    GIT_BIN=$(dirname "$(readlink -f "$(command -v git)")" 2>/dev/null)
+    for prog in git-receive-pack git-upload-pack; do
+      if [ -n "$GIT_BIN" ] && [ -e "$GIT_BIN/$prog" ] && [ ! -e "$BIN_DIR/$prog" ]; then
+        ln -sfn "$GIT_BIN/$prog" "$BIN_DIR/$prog" && SHELL_LINK="$SHELL_LINK $BIN_DIR/$prog"
+      fi
+    done
+  fi
+fi
 git init -q --bare "$TMP/remote.git"
 "$SSHD" -f "$TMP/sshd_config" -D -e >"$TMP/sshd.log" 2>&1 &
 SSHD_PID=$!
@@ -382,6 +417,73 @@ has "$OUT" "session_start rejected: jail startup failed" && pass "forced failure
 has "$OUT" "read rejected: jail startup failed" && pass "failed jail refuses read" || fail "failed read" "$(cat "$OUT")"
 has "$OUT" "bash rejected: jail startup failed" && pass "failed jail refuses bash" || fail "failed bash" "$(cat "$OUT")"
 if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "no local fallback leaked the marker"; else fail "local fallback" "marker read locally"; fi
+
+# --- /jail view, env selection, dedicated-only failure ---------------------
+OUT="$TMP/jailview.out"
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" jailview ) >"$OUT" 2>&1
+has "$OUT" "Identity: worker (jailed)" && pass "/jail shows worker identity scope" || fail "/jail identity" "$(cat "$OUT")"
+has "$OUT" "network | on" && pass "/jail shows network on by default" || fail "/jail network" "$(grep -m1 'view:' "$OUT")"
+has "$OUT" "dns-resolv-try | on" && pass "/jail shows dns-resolv-try on by default" || fail "/jail dns" "$(grep -m1 'view:' "$OUT")"
+has "$OUT" "ssh-agent-shared | on" && pass "/jail shows ssh-agent-shared explicitly" || fail "/jail shared" "$(grep -m1 'view:' "$OUT")"
+has "$OUT" "requested=dedicated+shared running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
+has "$OUT" "footer units: 14" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
+has "$OUT" "view json network: true" && pass "/jail json prints structured details" || fail "/jail json" "$(grep -m1 'view json' "$OUT")"
+has "$OUT" "Unknown unit bogus-unit. Valid units:" && pass "/jail unknown unit lists valid names" || fail "/jail bogus" "$(grep -m1 'unit bogus' "$OUT")"
+has "$OUT" "jail completions: network" && pass "/jail completions return unit names" || fail "/jail completions" "$(grep -m1 'jail completions' "$OUT")"
+has "$OUT" "edit completions unit: network" && pass "/jail-edit completions return units after a verb" || fail "edit completions" "$(grep -m1 'edit completions' "$OUT")"
+has "$OUT" "edit completions set: dedicated,shared,off" && pass "/jail-edit completions return ssh-agent values" || fail "edit set completions" "$(grep -m1 'edit completions set' "$OUT")"
+
+ALL_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
+NO_NET_UNITS="base,etc-ro,nix-store-ro,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
+OUT="$TMP/nonet.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_NET_UNITS" node "$HERE/test/harness.mjs" nonet ) >"$OUT" 2>&1
+has "$OUT" "source: env" && pass "env selection is the source" || fail "env source" "$(cat "$OUT")"
+has "$OUT" "Network: off" && pass "/jail shows network off for env selection" || fail "nonet view" "$(grep -m1 'view network' "$OUT")"
+if has "$OUT" "net probe: CONNECTED"; then fail "no-network probe" "loopback connect succeeded without network"; else pass "jailed bash cannot TCP connect without network (loopback probe)"; fi
+
+DEDICATED_ONLY_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel,bash-exec"
+OUT="$TMP/dedicated-fail.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$DEDICATED_ONLY_UNITS" JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" dedicated-fail ) >"$OUT" 2>&1
+has "$OUT" "session_start: jail-tools: confinement error in jail" && pass "dedicated-only failure is a policy error" || fail "dedicated-only policy" "$(cat "$OUT")"
+has "$OUT" "passphrase-protected key" && pass "dedicated-only failure names the passphrase limit" || fail "dedicated-only limit" "$(cat "$OUT")"
+has "$OUT" "bash after fail: jail-tools: confinement error" && pass "dedicated-only failure never binds the shared socket" || fail "dedicated-only no fallback" "$(grep -m1 'bash after fail' "$OUT")"
+
+OUT="$TMP/unknown.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="bogus-unit,workspace-rw" node "$HERE/test/harness.mjs" unknown ) >"$OUT" 2>&1
+has "$OUT" "unknown jail permission unit bogus-unit" && pass "unknown env unit fails startup with a policy error" || fail "unknown unit" "$(cat "$OUT")"
+
+# --- /jail-edit toggle, confirm, undo, cancel -------------------------------
+OUT="$TMP/editflow.out"
+( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" editflow ) >"$OUT" 2>&1
+has "$OUT" "cancel input action: continue" && pass "ordinary reply cancels a pending edit and passes through" || fail "edit cancel pass-through" "$(cat "$OUT")"
+has "$OUT" "entries after cancel: 0" && pass "cancel appends no session state" || fail "cancel state" "$(grep -m1 'entries after cancel' "$OUT")"
+has "$OUT" "State: on" && pass "cancelled toggle leaves skills-ro on" || fail "cancel skills" "$(grep -m1 'skills after cancel' "$OUT")"
+has "$OUT" "Persist scope is not available in v1" && pass "--persist is refused in plain words" || fail "persist refusal" "$(grep -m1 'persist refusal' "$OUT")"
+has "$OUT" "Dry run: nothing applied" && pass "--dry-run applies nothing" || fail "dry run" "$(grep -m1 'dry run:' "$OUT")"
+has "$OUT" "entries after dry run: 0" && pass "dry run appends no session state" || fail "dry run state" "$(grep -m1 'entries after dry' "$OUT")"
+has "$OUT" "Scope: session only,Target: this session,Effect class: narrowing,- network" && pass "diff block shows scope, target, effect, and minus lines" || fail "edit diff" "$(grep -m1 'diff network off' "$OUT")"
+has "$OUT" "confirm action: handled" && pass "confirm reply applies the edit" || fail "confirm action" "$(grep -m1 'confirm action' "$OUT")"
+has "$OUT" "network after apply: State: off" && pass "after view shows network off" || fail "network off view" "$(grep -m1 'network after apply' "$OUT")"
+if has "$OUT" "net probe after off: CONNECTED"; then fail "edit network off probe" "connect succeeded after toggle off"; else pass "network probe fails after toggle off"; fi
+has "$OUT" "network after undo: State: on" && pass "undo restores network on" || fail "undo network" "$(grep -m1 'network after undo' "$OUT")"
+has "$OUT" "net probe after undo: CONNECTED" && pass "network probe connects after undo" || fail "undo probe" "$(grep -m1 'net probe after undo' "$OUT")"
+has "$OUT" "entries after apply: 2" && pass "applied edits persist session state entries" || fail "apply entries" "$(grep -m1 'entries after apply' "$OUT")"
+has "$OUT" "--yes skipped the confirm turn" && pass "--yes records that it skipped the confirm turn" || fail "yes flag" "$(grep -m1 'applied yes' "$OUT")"
+has "$OUT" "menu cancel action: continue" && pass "menu non-matching text cancels and passes through" || fail "menu cancel" "$(grep -m1 'menu cancel action' "$OUT")"
+
+# --- one frozen bind list: bwrap mounts, mapper, daemon roots --------------
+# The bwrap argv probe is guest mount presence from jailed bash. The mapper
+# probe is mapPath in the invariant mode. The daemon probe sends ops straight
+# to the daemon, bypassing the mapper. /jail JSON binds come from jailview.
+OUT="$TMP/invariant.out"
+( cd "$TMP/scratch" && JT_SKILL_FILE="$TMP/agentroot/skills/demo-skill/SKILL.md" JT_GUEST_SKILLS="$TMP/agentroot/skills" node "$HERE/test/harness.mjs" invariant ) >"$OUT" 2>&1
+has "$OUT" "\"guest\":\"/workspace\"" && pass "resolved binds include the workspace guest" || fail "invariant binds" "$(cat "$OUT")"
+if has "$OUT" "skills-ro"; then fail "invariant selection" "skills-ro present in a selection without it"; else pass "resolved binds omit skills-ro when not selected"; fi
+has "$OUT" "mapper skill: jail-tools: confinement error in jail" && pass "mapper refuses skills outside the resolved binds" || fail "invariant mapper" "$(grep -m1 'mapper skill' "$OUT")"
+has "$OUT" "daemon etc read bytes: true" && pass "daemon reads a resolved guest bind" || fail "daemon bind read" "$(grep -m1 'daemon etc' "$OUT")"
+has "$OUT" "daemon unbound etc hostname: jail-tools: confinement error in jail" && pass "daemon refuses an unbound guest path" || fail "daemon guard" "$(grep -m1 'daemon unbound' "$OUT")"
+has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "daemon guard drops the broad /home prefix" || fail "daemon home" "$(grep -m1 'daemon home' "$OUT")"
+has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
 
 STATUS=0
 [ "$FAIL" -eq 0 ] || STATUS=1

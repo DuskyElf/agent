@@ -43,13 +43,12 @@ function abs(p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
 }
 
+// Guard roots are the exact guest bind paths from the frozen resolved
+// list (passed in JAIL_BIND_ROOTS) plus the base roots. No broad /etc,
+// /home/duskyelf, or /run prefixes. Bash children are unaffected because
+// they see bwrap mounts directly.
 const JAIL_ROOTS = [
-  "/workspace",
-  "/home/duskyelf",
-  "/nix/store",
-  "/run",
   "/tmp",
-  "/etc",
   "/dev",
   "/proc",
   ...(process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean),

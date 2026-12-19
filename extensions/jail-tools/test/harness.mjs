@@ -22,6 +22,9 @@ const TOKEN_VALUE = process.env.JT_TOKEN_VALUE || "";
 if (TOKEN_VALUE) process.env[TOKEN_ENV] = TOKEN_VALUE;
 
 const tools = new Map();
+const commands = new Map();
+const messages = [];
+const entries = [];
 const handlers = {};
 const notices = [];
 const statuses = [];
@@ -33,12 +36,29 @@ const pi = {
   registerTool(tool) {
     tools.set(tool.name, tool);
   },
+  registerCommand(name, opts) {
+    commands.set(name, opts);
+  },
+  sendMessage(message, options) {
+    messages.push({ message, options });
+  },
+  appendEntry(customType, data) {
+    entries.push({ type: "custom", customType, data });
+  },
   on(event, fn) {
     (handlers[event] ||= []).push(fn);
   },
   ui,
 };
-const ctx = { cwd: process.cwd(), ui };
+const ctx = {
+  cwd: process.cwd(),
+  ui,
+  waitForIdle: async () => {},
+  sessionManager: {
+    getBranch: () => [...entries],
+    getEntries: () => [...entries],
+  },
+};
 
 async function call(name, params, signal) {
   const tool = tools.get(name);
@@ -56,6 +76,34 @@ async function emit(event) {
   return out;
 }
 
+async function runCommand(name, args = "") {
+  const command = commands.get(name);
+  if (!command) throw new Error(`no command ${name}`);
+  return command.handler(args, ctx);
+}
+
+async function emitInput(text) {
+  const out = [];
+  for (const fn of handlers.input || []) out.push(await fn({ text, source: "rpc" }, ctx));
+  return out;
+}
+
+function lastMessage() {
+  return messages[messages.length - 1]?.message;
+}
+
+function lastMessageText() {
+  return lastMessage()?.content ?? "";
+}
+
+function lastDetails() {
+  return lastMessage()?.details ?? {};
+}
+
+function completions(name, prefix) {
+  return commands.get(name)?.getArgumentCompletions?.(prefix)?.map((item) => item.value) ?? [];
+}
+
 async function expectReject(label, fn) {
   try {
     const result = await fn();
@@ -70,7 +118,14 @@ await mod.default(pi);
 
 function agentMode() {
   const status = statuses.filter((entry) => entry.startsWith("jail-tools=jail: up agent=")).pop();
-  return status ? status.slice(status.indexOf("agent=") + 6) : "none";
+  if (!status) return "none";
+  const rest = status.slice(status.indexOf("agent=") + 6);
+  return rest.split(" ")[0];
+}
+
+function unitCount() {
+  const status = statuses.filter((entry) => entry.includes("units=")).pop();
+  return status ? status.slice(status.indexOf("units=") + 6) : "none";
 }
 function passthroughFlag() {
   return statuses.includes("jail-tools=passthrough");
@@ -201,6 +256,9 @@ if (MODE === "gate") {
 if (MODE === "passthrough") {
   console.log("=== passthrough needs realpath and the bot token ===");
   await emit("session_start");
+  await runCommand("jail", "");
+  console.log(`jail view passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`jail view token env: ${lastDetails().tokenEnvVar}`);
   const marker = await call("read", { path: MARKER });
   console.log(`marker: ${text(marker).trim()}`);
   const bang = await emit("user_bash");
@@ -221,6 +279,152 @@ if (MODE === "fallback") {
   const warning = notices.find((n) => n.startsWith("warning:"));
   console.log(`warning: ${warning ? warning.slice(8) : "NONE"}`);
   await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "jailview") {
+  console.log("=== /jail view ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  console.log(`footer units: ${unitCount()}`);
+  await runCommand("jail", "");
+  console.log(`view: ${lastMessageText().trim().replace(/\n/g, "|")}`);
+  console.log(`view details units: ${JSON.stringify(lastDetails().units)}`);
+  console.log(`view agent: requested=${lastDetails().agentRequested} running=${lastDetails().agentRunning}`);
+  await runCommand("jail", "json");
+  console.log(`view json network: ${JSON.parse(lastMessageText()).network}`);
+  await runCommand("jail", "network");
+  console.log(`unit network: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail", "bogus-unit");
+  console.log(`unit bogus: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`jail completions: ${completions("jail", "net").join(",")}`);
+  console.log(`edit completions verb: ${completions("jail-edit", "tog").join(",")}`);
+  console.log(`edit completions unit: ${completions("jail-edit", "toggle net").join(",")}`);
+  console.log(`edit completions set: ${completions("jail-edit", "set ssh-agent ").join(",")}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+// Network probe choice: a TCP connect from jailed bash to the harness sshd
+// port on loopback. With --share-net it connects. Without it the new netns
+// has no usable loopback route and the connect is refused or times out.
+async function netProbe() {
+  const result = await call("bash", {
+    command: `node -e "const net=require('net');const s=net.connect({host:'127.0.0.1',port:${SSH_PORT}},()=>{console.log('CONNECTED');process.exit(0)});s.on('error',()=>{console.log('REFUSED');process.exit(0)});setTimeout(()=>{console.log('TIMEOUT');process.exit(0)},1500)"`,
+    timeout: 10,
+  });
+  return text(result).trim();
+}
+
+if (MODE === "nonet") {
+  console.log("=== env selection without network ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  await runCommand("jail", "");
+  console.log(`view network line: ${(lastMessageText().match(/Network:.*/g) || []).join(",")}`);
+  console.log(`source: ${lastDetails().source}`);
+  console.log(`net probe: ${await netProbe()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "dedicated-fail" || MODE === "unknown") {
+  console.log(`=== ${MODE} fails startup closed ===`);
+  await expectReject("session_start", () => emit("session_start"));
+  await expectReject("bash after fail", () => call("bash", { command: "printf x" }));
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "editflow") {
+  console.log("=== /jail-edit toggle, confirm, undo, cancel ===");
+  await emit("session_start");
+  console.log(`entries start: ${entries.length}`);
+  // Cancel path first. An ordinary reply cancels and passes through.
+  await runCommand("jail-edit", "toggle skills-ro");
+  console.log(`diff cancel: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  const cancelled = await emitInput("hello ordinary");
+  console.log(`cancel input action: ${cancelled[0]?.action}`);
+  console.log(`cancel message: ${lastMessageText().trim()}`);
+  console.log(`entries after cancel: ${entries.length}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`skills after cancel: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  // Persist refusal and dry run apply nothing.
+  await runCommand("jail-edit", "toggle network --persist");
+  console.log(`persist refusal: ${lastMessageText().trim()}`);
+  await runCommand("jail-edit", "toggle dns-resolv-try --dry-run");
+  console.log(`dry run: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`entries after dry run: ${entries.length}`);
+  // dns-resolv-try requires network, so it comes off first. Then network.
+  await runCommand("jail-edit", "toggle dns-resolv-try");
+  await emitInput("1");
+  console.log(`dns after off: ${(lastMessageText().match(/Applied[^\n]*/g) || []).join(",")}`);
+  // Real toggle off, confirmed with reply 1.
+  await runCommand("jail-edit", "toggle network");
+  console.log(`diff network off: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  const applied = await emitInput("1");
+  console.log(`confirm action: ${applied[0]?.action}`);
+  console.log(`applied: ${lastMessageText().trim().split("\n").slice(0, 3).join(",")}`);
+  console.log(`entries after apply: ${entries.length}`);
+  await runCommand("jail", "network");
+  console.log(`network after apply: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`net probe after off: ${await netProbe()}`);
+  // Undo restores network through the same confirm path.
+  await runCommand("jail-edit", "undo");
+  console.log(`diff undo: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await emitInput("yes");
+  await runCommand("jail", "network");
+  console.log(`network after undo: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`net probe after undo: ${await netProbe()}`);
+  // --yes skips the confirm turn. skills-ro is the toggle here because the
+  // daemon node binary lives in the nix store; removing nix-store-ro in
+  // this harness would remove the daemon binary itself.
+  await runCommand("jail-edit", "toggle skills-ro --yes");
+  console.log(`applied yes: ${lastMessageText().trim().split("\n").slice(0, 3).join(",")}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`skills after yes: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  // Menu form: number 8 is skills-ro, done reviews, ordinary text cancels.
+  await runCommand("jail-edit", "menu");
+  console.log(`menu first: ${lastMessageText().trim().split("\n")[0]}`);
+  await emitInput("8");
+  console.log(`menu after toggle: ${(lastMessageText().match(/skills-ro[^\n]*/g) || []).join(",")}`);
+  await emitInput("done");
+  console.log(`menu diff: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  const menuCancel = await emitInput("not a confirm");
+  console.log(`menu cancel action: ${menuCancel[0]?.action}`);
+  console.log(`entries final: ${entries.length}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "invariant") {
+  console.log("=== one frozen bind list across argv, mapper, daemon, /jail JSON ===");
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const selection = [
+    "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
+    "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel", "bash-exec",
+  ];
+  const jail = await host.startJail(process.cwd(), ctx, false, { selection, source: "env" });
+  console.log(`invariant binds: ${JSON.stringify(jail.permissions.binds)}`);
+  console.log(`mapper workspace: ${jail.mapPath(`${process.cwd()}/ops.txt`)}`);
+  console.log(`mapper etc: ${jail.mapPath("/etc/passwd")}`);
+  try {
+    console.log(`mapper skill: ${jail.mapPath(process.env.JT_SKILL_FILE || "")}`);
+  } catch (error) {
+    console.log(`mapper skill: ${error.message}`);
+  }
+  const daemonEtc = await jail.request("readFile", { path: "/etc/passwd" });
+  console.log(`daemon etc read bytes: ${Buffer.from(String(daemonEtc), "base64").length > 0}`);
+  await expectReject("daemon unbound etc hostname", () => jail.request("readFile", { path: "/etc/hostname" }));
+  await expectReject("daemon home dir", () => jail.request("stat", { path: "/home/duskyelf" }));
+  const sink = [];
+  await jail.send(jail.nextId(), "bash", {
+    command: `test -f /etc/passwd && echo ETC_BOUND; test -d ${JSON.stringify(process.env.JT_GUEST_SKILLS || "/nonexistent-skills")} && echo SKILLS_PRESENT || echo SKILLS_ABSENT`,
+    cwd: "/workspace",
+    timeout: 0,
+  }, (chunk) => sink.push(chunk.toString("utf8")));
+  console.log(`bwrap mounts: ${sink.join("").trim().replace(/\n/g, ",")}`);
+  await jail.shutdown();
   process.exit(0);
 }
 
