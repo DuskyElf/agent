@@ -103,7 +103,10 @@ function resolveCommonDir(gitDir: string, label: string): { raw: string; commonD
   } catch {
     throw policyError(`cannot read commondir ${commonFile}`);
   }
-  if (!common) throw policyError(`commondir ${commonFile} is empty`);
+  // An empty commondir reads as absent. Placeholder binds create empty
+  // mountpoint files in the host repo while a jail runs, and host git
+  // resolution during that window must not choke on our own artifact.
+  if (!common) return null;
   const commonDir = path.isAbsolute(common) ? common : path.resolve(gitDir, common);
   assertCommonDir(commonDir, `${label} commondir ${commonFile} points to`);
   return { raw: common, commonDir };
@@ -306,6 +309,7 @@ export function linkedGitBinds(localCwd: string): GitBindPair[] {
 export interface ProtectedGitBinds {
   binds: GitBindPair[];
   tmpfs: string[];
+  mountpoints: string[];
 }
 
 function isFile(p: string): boolean {
@@ -336,6 +340,7 @@ function placeholderFile(runtimeDir: string, sub: string): string {
 function buildProtectedBinds(resolved: GitDirs, localCwd: string, runtimeDir: string): ProtectedGitBinds {
   const binds: GitBindPair[] = [];
   const tmpfs: string[] = [];
+  const mountpoints: string[] = [];
   const addBind = (host: string, guest: string) => {
     if (guest === "/") return;
     if (!binds.some((b) => b.host === host && b.guest === guest)) binds.push({ host, guest });
@@ -371,14 +376,17 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string, runtimeDir: st
       for (const sub of ["config.worktree", "commondir", "gitdir"]) {
         const hostPath = path.join(base.host, sub);
         if (isFile(hostPath)) addBind(hostPath, path.join(base.guest, sub));
-        else addBind(placeholderFile(runtimeDir, sub), path.join(base.guest, sub));
+        else {
+          addBind(placeholderFile(runtimeDir, sub), path.join(base.guest, sub));
+          mountpoints.push(hostPath);
+        }
       }
       const hostHooks = path.join(base.host, "hooks");
       if (isDir(hostHooks)) addBind(hostHooks, path.join(base.guest, "hooks"));
       else addTmpfs(path.join(base.guest, "hooks"));
     }
   }
-  return { binds, tmpfs };
+  return { binds, tmpfs, mountpoints };
 }
 
 /** Both git bind lists from one resolution of the .git entry, so the
@@ -387,15 +395,17 @@ export function resolveGitBinds(localCwd: string, runtimeDir: string): {
   linked: GitBindPair[];
   protectedBinds: GitBindPair[];
   protectedTmpfs: string[];
+  placeholderMountpoints: string[];
   symlinkEntry: string | null;
 } {
   const resolved = resolveGitDirs(localCwd);
-  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [], symlinkEntry: null };
+  if (!resolved) return { linked: [], protectedBinds: [], protectedTmpfs: [], placeholderMountpoints: [], symlinkEntry: null };
   const protectedBinds = buildProtectedBinds(resolved, localCwd, runtimeDir);
   return {
     linked: resolved.pairs,
     protectedBinds: protectedBinds.binds,
     protectedTmpfs: protectedBinds.tmpfs,
+    placeholderMountpoints: protectedBinds.mountpoints,
     symlinkEntry: resolved.entryIsSymlink ? resolved.entry : null,
   };
 }
