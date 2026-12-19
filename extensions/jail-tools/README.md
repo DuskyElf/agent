@@ -80,17 +80,18 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    `ssh-agent-shared` is explicitly in the selection. There is no silent
    fallback. A dedicated-only selection with a key it cannot load fails
    startup closed and names the passphrase limit.
-4. Superbot passthrough needs bot identity and the bot home. Identity is the
-   configured launch token env var, Orca's `ORCA_BOT_TOOLS_TOKEN`, or the bot
-   id env var. A cwd under `/workspace` resolves through mountinfo back to
-   its bind source first, so a Superbot home resolves home while a worker
-   workspace resolves to itself and stays jailed. No identity at the bot home
-   path also stays jailed. A passthrough or bot session runs with the one
-   named unit `superbot-passthrough` and no other unit. That unit expands to
-   no binds, starts no jail, and stays locked on. `/jail` and `/jail-edit`
-   use the same named units for it, and the `/jail` identity line comes from
-   the same identity decision that gates startup. A symlink to the home
-   works too.
+4. Superbot passthrough needs a token identity and the bot home. Identity is
+   the configured launch token env var or Orca's `ORCA_BOT_TOOLS_TOKEN`. A
+   cwd under `/workspace` resolves through mountinfo back to its bind source
+   first, so a Superbot home resolves home while a worker workspace resolves
+   to itself and stays jailed. No identity at the bot home path also stays
+   jailed. A passthrough session runs with the one named unit
+   `superbot-passthrough` and no other unit. That unit expands to no binds,
+   starts no jail, and stays locked on. The bot id env var alone at the bot
+   home classifies as bot and runs jailed under the bot profile, never with
+   the passthrough unit. `/jail` and `/jail-edit` use the same named units
+   for it, and the `/jail` identity line comes from the same identity
+   decision that gates startup. A symlink to the home works too.
 5. Any path outside the workspace or the bound files returns
    `jail-tools: confinement error in jail "jail-tools": ...`, not a raw
    `ENOENT` or `Path not found`.
@@ -126,9 +127,10 @@ units compose the leaves. `resolveUnits(selection, facts)` returns one
 frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
 ordered bind list drives the host path mapper, the daemon guard roots, and
 the `/jail` view. `config.ts` holds one profile per identity. Superbot is
-`superbot-passthrough` alone, and bot is the same passthrough selection
-because host classification treats bot as a no-jail identity. Worker is
-the default selection. Reviewer and probe build on a shared base with a
+`superbot-passthrough` alone. Bot is a jailed selection, `base`, `etc-ro`,
+`nix-store-ro`, `network`, `dns-resolv-try`, `workspace-rw`, `git-rw`,
+`skills-ro`, `jail-channel`, and `bash-exec`, with no ssh file, git config,
+or ssh-agent unit. Worker is the default selection. Reviewer and probe build on a shared base with a
 read-only workspace bind and no identity selects either profile yet.
 Reviewer adds read-only git and skills binds on top of that base. Probe
 adds nothing beyond the base. The daemon guard allows the exact guest bind paths plus `/tmp`,
@@ -194,7 +196,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 244 assertions, including 52 pure argv assertions for the
+temp dir and deletes them on exit. It checks 257 assertions, including 55 pure argv assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,

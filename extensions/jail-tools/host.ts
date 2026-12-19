@@ -177,13 +177,14 @@ function resolveGuestCwd(cwd: string): string {
 
 /** The session identity decision. One function owns the label, the cwd match,
  * and the jail or passthrough outcome, so /jail and startup cannot drift.
- * Passthrough needs the bot home (resolved through /workspace first) plus bot
- * identity. The configured launch token and ORCA_BOT_TOOLS_TOKEN classify as
- * passthrough. The bot id env alone classifies as bot and also passes
- * through, as it did before the permissions rewrite. Every other session,
- * including one with bot identity in a worker workspace and one with no
- * identity at the bot home, is a jailed worker. Env values never leave this
- * function. Only the name of a present var is reported. */
+ * Passthrough needs the bot home (resolved through /workspace first) plus a
+ * token identity. The configured launch token and ORCA_BOT_TOOLS_TOKEN
+ * classify as passthrough there, and only that kind runs with no jail. The
+ * bot id env alone at the bot home classifies as bot and runs jailed under
+ * the bot profile. Every other session, including one with bot identity in
+ * a worker workspace and one with no identity at the bot home, is a jailed
+ * worker. Env values never leave this function. Only the name of a present
+ * var is reported. */
 export interface SessionIdentity {
   kind: IdentityKind;
   cwdMatch: boolean;
@@ -193,7 +194,7 @@ export interface SessionIdentity {
 
 const IDENTITY_LABELS: Record<IdentityKind, string> = {
   passthrough: "superbot passthrough (no jail)",
-  bot: "bot passthrough (no jail)",
+  bot: "bot (jailed)",
   worker: "worker (jailed)",
 };
 
@@ -202,7 +203,7 @@ export function identityLabel(kind: IdentityKind): string {
 }
 
 export function isNoJailIdentity(identity: SessionIdentity): boolean {
-  return identity.kind !== "worker";
+  return identity.kind === "passthrough";
 }
 
 function presentEnvVar(names: readonly string[]): string | null {
@@ -842,7 +843,7 @@ export async function startJail(
   const requested = options.resolved?.selection ?? options.selection;
   if (requested && isNoJailSelection(requested) && !isPassthrough(localCwd)) {
     throw policyError(
-      `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with bot identity; this session is a jailed worker`,
+      `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with passthrough identity; this session is jailed`,
     );
   }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
@@ -854,10 +855,12 @@ export async function startJail(
       resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
     } else {
       const envSelection = consumeEnvSelection();
+      const identitySelection =
+        classifyIdentity(localCwd).kind === "bot" ? profileForIdentity("bot") : profileForIdentity("worker");
       resolved = resolveForSelection(
         localCwd,
         runtimeDir,
-        envSelection ?? profileForIdentity("worker"),
+        envSelection ?? identitySelection,
         envSelection ? "env" : "default",
       );
     }

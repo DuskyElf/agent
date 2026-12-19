@@ -16,6 +16,7 @@ import {
   rawArgs,
   replaceBindTriples,
   reset,
+  NO_JAIL_UNIT,
   resolveUnits,
   roBind,
   rwBind,
@@ -204,6 +205,14 @@ const WORKER = [
   "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh",
   ...CHANNEL,
 ];
+const BOT = [
+  ...BASE, ...ETC, ...NIX,
+  "--share-net",
+  "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
+  "--dir", "/workspace", "--bind", "/ws", "/workspace",
+  ...GIT_RW, ...SKILLS,
+  ...CHANNEL,
+];
 const REVIEWER = [
   ...BASE, ...ETC, ...NIX,
   "--dir", "/workspace", "--ro-bind", "/ws", "/workspace",
@@ -222,7 +231,28 @@ function profileArgv(name) {
 }
 
 check("golden argv for the superbot profile is empty", () => eq(profileArgv("superbot"), []));
-check("golden argv for the bot profile is empty, the passthrough selection", () => eq(profileArgv("bot"), []));
+check("golden argv for the bot profile is the jailed bot selection", () => eq(profileArgv("bot"), BOT));
+check("bot profile argv is not empty and never holds the no-jail unit", () => {
+  const argv = profileArgv("bot");
+  assert.ok(argv.length > 0);
+  assert.ok(!argv.includes(NO_JAIL_UNIT));
+  assert.ok(!profileForIdentity("bot").includes(NO_JAIL_UNIT));
+  assert.ok(![...PROFILE_UNITS.bot].includes(NO_JAIL_UNIT));
+});
+check("bot profile has the workspace bind and no ssh credential binds", () => {
+  const argv = profileArgv("bot");
+  eq(countTriple(argv, "--bind", "/ws", "/workspace"), 1);
+  assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
+  assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
+  assert.ok(!argv.includes("/h/.ssh/config"));
+  assert.ok(!argv.includes("/h/.config/git/config"));
+});
+check("resolving the bot identity selection stays jailed", () => {
+  const resolved = resolveUnits(profileForIdentity("bot"), facts);
+  eq([...resolved.selection], [...PROFILE_UNITS.bot]);
+  assert.ok(resolved.argv.length > 0);
+  assert.ok(resolved.binds.some((bind) => bind.guest === "/workspace" && bind.mode === "rw"));
+});
 check("golden argv for the worker profile", () => eq(profileArgv("worker"), WORKER));
 check("golden argv for the reviewer profile", () => eq(profileArgv("reviewer"), REVIEWER));
 check("golden argv for the probe profile", () => eq(profileArgv("probe"), PROBE));
@@ -278,12 +308,16 @@ check("reviewer guard roots exclude resolv.conf, the shared socket, and the agen
 // Identity wiring and preserved validation.
 check("profileForIdentity maps passthrough to superbot-passthrough alone", () =>
   eq(profileForIdentity("passthrough"), ["superbot-passthrough"]));
-check("profileForIdentity maps the bot kind to the passthrough selection", () =>
-  eq(profileForIdentity("bot"), ["superbot-passthrough"]));
+check("profileForIdentity maps the bot kind to the jailed bot selection", () =>
+  eq(profileForIdentity("bot"), [...PROFILE_UNITS.bot]));
 check("profileForIdentity maps worker to the default selection", () =>
   eq(profileForIdentity("worker"), defaultSelection()));
-check("PROFILE_UNITS bot is the passthrough selection and worker is the default", () => {
-  eq([...PROFILE_UNITS.bot], ["superbot-passthrough"]);
+check("PROFILE_UNITS superbot is passthrough alone, bot is jailed, and worker is the default", () => {
+  eq([...PROFILE_UNITS.superbot], ["superbot-passthrough"]);
+  eq([...PROFILE_UNITS.bot], [
+    "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try",
+    "workspace-rw", "git-rw", "skills-ro", "jail-channel", "bash-exec",
+  ]);
   eq([...PROFILE_UNITS.worker], defaultSelection());
 });
 check("PROFILE_NAMES lists all five profiles", () =>

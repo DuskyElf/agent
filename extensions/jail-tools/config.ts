@@ -3,8 +3,9 @@
  *
  * A profile is a composed list of permissions from permissions.ts.
  * profileForIdentity maps each identity kind host.ts derives to its unit
- * selection. Passthrough and bot kinds get the passthrough selection.
- * Worker gets the default selection. Reviewer and probe are permission
+ * selection. Only the passthrough kind gets the passthrough selection.
+ * The bot kind gets its own jailed selection below. Worker gets the
+ * default selection. Reviewer and probe are permission
  * compositions, not unit selections, because they bind the workspace
  * read-only and validateSelection requires the workspace-rw unit. No
  * identity classification selects them. Tests prove them by resolving
@@ -35,18 +36,34 @@ export type ProfileName = "superbot" | "bot" | "worker" | "reviewer" | "probe";
 
 export const PROFILE_NAMES: ProfileName[] = ["superbot", "bot", "worker", "reviewer", "probe"];
 
-/** Unit selections for the three wired identities. host.ts classifies both
- * the passthrough kind and the bot kind as no-jail identities, so superbot
- * and bot are the passthrough selection alone. worker is the built-in
- * default selection, every unit except superbot-passthrough. */
+/** Unit selections for the three wired identities. Only superbot is the
+ * passthrough selection alone. worker is the built-in default selection,
+ * every unit except superbot-passthrough. bot is the smallest jailed
+ * selection that runs a general bot session: the locked base, workspace
+ * and jail channel units, read-only system and store binds, network with
+ * DNS, linked git dirs, and read-only skills. It holds no ssh file, git
+ * config, or ssh-agent unit, so a bot session gets no signing credential
+ * and never the passthrough unit. Per-bot selections beyond this one
+ * static profile need a host-side store, which this file does not hold. */
 export const PROFILE_UNITS: Record<Exclude<ProfileName, "reviewer" | "probe">, readonly string[]> = Object.freeze({
   superbot: Object.freeze([NO_JAIL_UNIT]),
-  bot: Object.freeze([NO_JAIL_UNIT]),
+  bot: Object.freeze([
+    "base",
+    "etc-ro",
+    "nix-store-ro",
+    "network",
+    "dns-resolv-try",
+    "workspace-rw",
+    "git-rw",
+    "skills-ro",
+    "jail-channel",
+    "bash-exec",
+  ]),
   worker: Object.freeze(defaultSelection()),
 });
 
-/** The unit selection for one derived identity. The passthrough and bot
- * kinds run with no jail. The worker kind runs jailed. */
+/** The unit selection for one derived identity. Only the passthrough
+ * kind runs with no jail. The bot and worker kinds run jailed. */
 export function profileForIdentity(identity: IdentityKind): string[] {
   switch (identity) {
     case "passthrough":

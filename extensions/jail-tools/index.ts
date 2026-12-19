@@ -244,6 +244,13 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (state.initial) initialSelection = [...state.initial];
   }
 
+  // The jailed default for a cwd. A bot kind session gets the bot profile.
+  // Every other jailed session gets the worker default. Passthrough
+  // sessions never reach this helper, because ensureJail returns first.
+  function defaultSelectionForCwd(cwd: string): string[] {
+    return classifyIdentity(cwd).kind === "bot" ? profileForIdentity("bot") : profileForIdentity("worker");
+  }
+
   function initSelection(ctx?: any): void {
     if (initialSelection) return;
     readEnvOnce();
@@ -257,6 +264,9 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (envSelection) {
         initialSelection = envSelection;
         initialSource = "env";
+      } else if (classifyIdentity(ctx?.cwd || localCwd).kind === "bot") {
+        initialSelection = profileForIdentity("bot");
+        initialSource = "identity";
       } else {
         initialSelection = profileForIdentity("worker");
         initialSource = "default";
@@ -269,7 +279,9 @@ export default function jailTools(pi: ExtensionAPI): void {
   function currentUnits(): string[] {
     if (jail) return effectiveUnits();
     if (activeSelection) return [...activeSelection];
-    return profileForIdentity("worker");
+    return passthrough || isNoJailSelection(initialSelection ?? [])
+      ? profileForIdentity("passthrough")
+      : defaultSelectionForCwd(localCwd);
   }
 
   // The effective unit set is what actually ran. Agent units come from
@@ -285,7 +297,7 @@ export default function jailTools(pi: ExtensionAPI): void {
 
   function currentUnitsFallback(): string[] {
     if (activeSelection) return [...activeSelection];
-    return profileForIdentity("worker");
+    return defaultSelectionForCwd(localCwd);
   }
 
   function jailedExecute(localTool: any, makeTool: (j: Jail) => any) {
@@ -308,7 +320,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     activeSource = "identity";
   }
 
-  // The derived identity kind for a cwd, narrowed to the no-jail kinds the
+  // The derived identity kind for a cwd, narrowed to the no-jail kind the
   // passthrough selection serves. A session already flagged passthrough
   // keeps the passthrough kind if a later cwd classifies as worker.
   function passthroughKind(cwd: string): IdentityKind {
@@ -328,7 +340,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (!starting) {
       const forced = process.env.JAIL_TOOLS_FORCE_START_FAILURE === "1";
       starting = startJail(localCwd, ctx, forced, {
-        selection: activeSelection ?? profileForIdentity("worker"),
+        selection: activeSelection ?? defaultSelectionForCwd(ctx?.cwd || localCwd),
         source: activeSource,
       }).then(
         (created) => {
@@ -356,10 +368,11 @@ export default function jailTools(pi: ExtensionAPI): void {
     );
   }
 
-  function sourceLabel(source: SelectionSource): string {
+  function sourceLabel(source: SelectionSource, kind?: IdentityKind): string {
     if (source === "env") return "env units (JAIL_TOOLS_PROFILE_UNITS)";
     if (source === "session") return "session edit";
-    if (source === "identity") return `bot home identity (${NO_JAIL_UNIT})`;
+    if (source === "identity")
+      return kind === "bot" ? "bot identity profile" : `bot home identity (${NO_JAIL_UNIT})`;
     return "built-in default";
   }
 
@@ -388,7 +401,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       scope: "session",
       workspace: { host: localCwd, guest: noJail ? null : GUEST_WORKSPACE },
       source,
-      sourceLabel: sourceLabel(source),
+      sourceLabel: sourceLabel(source, identity.kind),
       network: noJail ? false : resolved ? resolved.network : units.includes("network"),
       agentRequested: noJail ? "off" : resolved?.agentRequested ?? agentChoiceOf(units),
       agentRunning: noJail ? "none" : jail ? jail.agent.mode : startError ? "none (jail failed)" : "none",
@@ -746,7 +759,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         return;
       }
       if (verb === "reset") {
-        const target = initialSelection ?? profileForIdentity("worker");
+        const target = initialSelection ?? defaultSelectionForCwd((ctx as any)?.cwd || localCwd);
         await presentDiff([...target], "reset", ctx, { dryRun, yes });
         return;
       }

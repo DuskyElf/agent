@@ -35,10 +35,10 @@ export type SelectionSource = "env" | "default" | "session" | "identity";
 export type IdentityKind = "passthrough" | "bot" | "worker";
 
 /** The named permission for a session that runs with no jail at all. A
- * Superbot home session with bot identity gets this unit and no other unit.
- * It expands to no binds and no bwrap args. host.ts refuses to start a jail
- * for it, and index.ts refuses to honour it for a session classifyIdentity
- * did not classify as passthrough or bot. */
+ * Superbot home session with passthrough identity gets this unit and no
+ * other unit. It expands to no binds and no bwrap args. host.ts refuses to
+ * start a jail for it, and index.ts refuses to honour it for a session
+ * classifyIdentity did not classify as passthrough. */
 export const NO_JAIL_UNIT = "superbot-passthrough";
 
 export function isNoJailSelection(selection: readonly string[]): boolean {

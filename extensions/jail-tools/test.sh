@@ -446,11 +446,23 @@ has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State
 has "$OUT" "unit superbot-passthrough is locked on for this session" && pass "/jail-edit refuses a jail unit in a passthrough session" || fail "passthrough edit refusal" "$(cat "$OUT")"
 has "$OUT" "user_bash local: true" && pass "guest passthrough bang stays local" || fail "guest passthrough bang" "$(cat "$OUT")"
 OUT="$TMP/guest-bot.out"
-( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
-has "$OUT" "passthrough flag: true" && pass "bot id with cwd /workspace gives passthrough" || fail "guest passthrough bot id" "$(cat "$OUT")"
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" bot ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays jailed" || fail "guest bot jailed flag" "$(cat "$OUT")"
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
-has "$OUT" "Identity: bot passthrough (no jail)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
-has "$OUT" "superbot-passthrough | on" && pass "/jail shows the no-jail unit on for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
+has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
+has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","jail-channel","bash-exec"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
+has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
+has "$OUT" "cannot combine" && pass "/jail-edit refuses the no-jail unit for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
+has "$OUT" "bot read outside marker: jail-tools: confinement error" && pass "bot session read outside the jail is refused" || fail "guest bot confinement" "$(cat "$OUT")"
+if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host files locally"; else fail "guest bot local read" "marker read locally"; fi
+has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"
+has "$OUT" "ETC_BOUND" && pass "bot jail bash runs inside the jail" || fail "guest bot bash probe" "$(cat "$OUT")"
+OUT="$TMP/guest-botfail.out"
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
+has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
+has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
 OUT="$TMP/worker-gate.out"
 ( cd "$TMP/scratch" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-worker" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: false" && pass "Orca token in a worker workspace stays jailed" || fail "worker token gate" "$(cat "$OUT")"

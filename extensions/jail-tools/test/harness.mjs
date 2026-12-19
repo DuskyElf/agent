@@ -263,6 +263,40 @@ if (MODE === "gate") {
   process.exit(0);
 }
 
+if (MODE === "bot") {
+  console.log("=== bot identity runs jailed under the bot profile ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  console.log(`passthrough flag: ${passthroughFlag()}`);
+  await runCommand("jail", "");
+  console.log(`jail view identity kind: ${lastDetails().identityKind}`);
+  console.log(`jail view identity label: ${lastDetails().identityLabel}`);
+  console.log(`jail view passthrough: ${lastDetails().passthrough}`);
+  console.log(`jail view selection: ${JSON.stringify(lastDetails().selection)}`);
+  console.log(`jail view workspace line: ${(lastMessageText().match(/Workspace:.*/g) || []).join(",")}`);
+  console.log(`jail view passthrough row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
+  console.log(`jail view workspace row: ${(lastMessageText().match(/workspace-rw[^\n]*/g) || []).join(",")}`);
+  await runCommand("jail", "superbot-passthrough");
+  console.log(`jail view unit superbot-passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "toggle superbot-passthrough --dry-run");
+  console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await expectReject("bot read outside marker", () => call("read", { path: MARKER }));
+  const probe = await call("bash", { command: "pwd; test -f /etc/passwd && echo ETC_BOUND" });
+  console.log(`bot bash probe: ${text(probe).trim().replace(/\n/g, ",")}`);
+  const bang = await emit("user_bash");
+  console.log(`user_bash local: ${bang[0] === undefined}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "botfail") {
+  console.log("=== bot identity refuses the no-jail unit from env ===");
+  await expectReject("session_start", () => emit("session_start"));
+  console.log(`passthrough flag: ${passthroughFlag()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "passthrough") {
   console.log("=== passthrough needs realpath and the bot token ===");
   await emit("session_start");
