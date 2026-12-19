@@ -382,6 +382,11 @@ ln -sfn "$JT_GIT_DIR" "$TMP/evilwork4/.git"
 OUT="$TMP/evilprovenance2.out"
 ( cd "$TMP/evilwork4" && node "$HERE/test/harness.mjs" worktree-bad ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error in jail" && pass "symlink to a per-worktree dir of another worktree is a policy error" || fail "crafted symlink provenance" "$(cat "$OUT")"
+mkdir -p "$TMP/crafted/.git"
+printf '%s\n' "$JT_COMMON_DIR" > "$TMP/crafted/.git/commondir"
+OUT="$TMP/crafted-dir.out"
+( cd "$TMP/crafted" && node "$HERE/test/harness.mjs" worktree-bad ) >"$OUT" 2>&1
+has "$OUT" "session_start: jail-tools: confinement error in jail" && has "$OUT" "is not a git directory" && pass "crafted directory .git with only commondir refuses startup" || fail "crafted directory provenance" "$(cat "$OUT")"
 mkdir -p "$TMP/subsrc" "$TMP/super"
 git -C "$TMP/subsrc" init -q -b main
 git -C "$TMP/subsrc" config user.email test@example.invalid
