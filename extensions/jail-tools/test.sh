@@ -496,6 +496,7 @@ if [ -n "$LANG" ]; then
 fi
 if ! grep -rn "/home/duskyelf" "$HERE"/*.ts >/dev/null && ! grep -rn '"duskyelf"' "$HERE"/*.ts >/dev/null; then pass "no pinned home or username literal in the TypeScript sources"; else fail "pinned literal remains" "$(grep -rn duskyelf "$HERE"/*.ts | head -3)"; fi
 if ! grep -q "gitbinds" "$HERE/daemon.ts"; then pass "the daemon does not import gitbinds"; else fail "daemon imports gitbinds" "gitbinds in daemon.ts"; fi
+if ! grep -q "sameBotHomeTail" "$HERE/host.ts"; then pass "bot home tail heuristic is gone"; else fail "tail heuristic remains" "sameBotHomeTail in host.ts"; fi
 
 # --- normal repo git config and hooks stay protected ------------------------
 printf '#!/bin/sh\nexit 0\n' > "$TMP/scratch/.git/hooks/pre-commit"

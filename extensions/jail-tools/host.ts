@@ -164,26 +164,6 @@ function readMounts(): MountEntry[] {
   return mounts;
 }
 
-function segments(p: string): string[] {
-  return p.split("/").filter(Boolean);
-}
-
-/** True when one path is a suffix of the other at a segment boundary, with
- * at least two segments in the shorter path. A bind root inside a guest can
- * drop the host prefix that mounted the source filesystem, so the root for
- * the bot home can read a tail without the leading home segment while the
- * host path reads the full home path. The longer tail still names the
- * same directory. A one segment tail such as /superbot is too weak to trust. */
-function sameBotHomeTail(a: string, b: string): boolean {
-  const as = segments(a);
-  const bs = segments(b);
-  const pair = as.length <= bs.length ? [as, bs] : [bs, as];
-  const short = pair[0];
-  const long = pair[1];
-  if (short.length < 2) return false;
-  return long.slice(long.length - short.length).join("/") === short.join("/");
-}
-
 /** Resolve a cwd under the guest workspace mount back to its bind source.
  * A Pi process inside a bound guest reports /workspace, and the host bot home
  * path never appears there as a string. The mountinfo root for /workspace
@@ -247,7 +227,7 @@ function presentEnvVar(names: readonly string[]): string | null {
 export function classifyIdentity(cwd: string): SessionIdentity {
   const resolvedCwd = resolveGuestCwd(cwd);
   const botHome = canonical(PASSTHROUGH_CWD);
-  const cwdMatch = canonical(resolvedCwd) === botHome || sameBotHomeTail(resolvedCwd, PASSTHROUGH_CWD);
+  const cwdMatch = canonical(resolvedCwd) === botHome;
   const tokenEnvVar = presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]);
   const botIdEnvVar = presentEnvVar([BOT_ID_ENV]);
   let kind: IdentityKind = "worker";
