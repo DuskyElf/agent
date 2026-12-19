@@ -200,14 +200,15 @@ function resolveGuestCwd(cwd: string): string {
 
 /** The session identity decision. One function owns the label, the cwd match,
  * and the jail or passthrough outcome, so /jail and startup cannot drift.
- * Passthrough needs the bot home (resolved through /workspace first) plus a
- * token identity. The configured launch token and ORCA_BOT_TOOLS_TOKEN
- * classify as passthrough there, and only that kind runs with no jail. The
- * bot id env alone at the bot home classifies as bot and runs jailed under
- * the bot profile. Every other session, including one with bot identity in
- * a worker workspace and one with no identity at the bot home, is a jailed
- * worker. Env values never leave this function. Only the name of a present
- * var is reported. */
+ * Passthrough is the exact Superbot home (resolved through /workspace
+ * first) with a token identity and no bot id. Bot is any other bot home
+ * exactly one level under the bots root, which is the parent of the
+ * Superbot home, with a bot id or a token present, and also the Superbot
+ * home with a bot id present even when a token is present too. Worker is
+ * everything else, including a bot identity in a worker workspace, a bot
+ * home subdirectory, and no identity at any bot home. Only the passthrough
+ * kind runs with no jail. Env values never leave this function. Only the
+ * name of a present var is reported. */
 export interface SessionIdentity {
   kind: IdentityKind;
   cwdMatch: boolean;
@@ -238,13 +239,18 @@ function presentEnvVar(names: readonly string[]): string | null {
 
 export function classifyIdentity(cwd: string): SessionIdentity {
   const resolvedCwd = resolveGuestCwd(cwd);
-  const botHome = canonical(PASSTHROUGH_CWD);
-  const cwdMatch = canonical(resolvedCwd) === botHome;
+  const canonicalCwd = canonical(resolvedCwd);
+  const superbotHome = canonical(PASSTHROUGH_CWD);
+  const botsRoot = canonical(path.dirname(PASSTHROUGH_CWD));
+  const isSuperbotHome = canonicalCwd === superbotHome;
+  const isOtherBotHome = !isSuperbotHome && path.dirname(canonicalCwd) === botsRoot;
+  const cwdMatch = isSuperbotHome || isOtherBotHome;
   const tokenEnvVar = presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]);
   const botIdEnvVar = presentEnvVar([BOT_ID_ENV]);
   let kind: IdentityKind = "worker";
-  if (cwdMatch && tokenEnvVar) kind = "passthrough";
-  else if (cwdMatch && botIdEnvVar) kind = "bot";
+  if (isSuperbotHome && tokenEnvVar && !botIdEnvVar) kind = "passthrough";
+  else if (isSuperbotHome && botIdEnvVar) kind = "bot";
+  else if (isOtherBotHome && (botIdEnvVar || tokenEnvVar)) kind = "bot";
   return {
     kind,
     cwdMatch,
