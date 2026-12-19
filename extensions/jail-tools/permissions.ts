@@ -65,10 +65,17 @@ export interface ResolveFacts {
   daemonSiblingFile: string;
   /** Host path of the ssh-agent socket that actually runs, or an empty
    * string when no agent runs. host.ts sets the agent up before resolving
-   * and passes the running socket and unit through these two fields, so
-   * the resolved argv records the bind that runs. */
+   * and passes the running socket and bind kind through these two fields,
+   * so the resolved argv records the bind that runs. */
   agentSocket: string;
   agentBind: AgentBindKind | null;
+  /** Host paths of the Orca runtime metadata file and the unix socket it
+   * names, or empty strings when host.ts found neither. host.ts reads the
+   * metadata at jail start and passes both paths through these fields,
+   * the same shape as the agent facts. The guest binds land at the same
+   * absolute paths. */
+  orcaRuntimeFile: string;
+  orcaSocket: string;
   boundFiles: RawBind[];
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
@@ -243,7 +250,7 @@ export function finalizeArgs(state: JailState): string[] {
 const GIT_CONFIG_GUEST = path.join(GUEST_HOME, ".config", "git", "config");
 const SSH_GUEST_DIR = path.join(GUEST_HOME, ".ssh");
 
-function agentParentDirs(guestSocket: string): string[] {
+function parentDirs(guestSocket: string): string[] {
   if (guestSocket.startsWith(RUNTIME_GUEST + "/")) return [];
   const parts = guestSocket.split("/").filter(Boolean);
   parts.pop();
@@ -367,8 +374,22 @@ export function sshAgentDedicated(facts: ResolveFacts): Permission {
 export function sshAgentShared(facts: ResolveFacts): Permission {
   if (facts.agentBind !== "shared" || !facts.agentSocket) return compose();
   return compose(
-    ...agentParentDirs(facts.agentSocket).map((p) => dir(p)),
+    ...parentDirs(facts.agentSocket).map((p) => dir(p)),
     rwBind(facts.agentSocket, facts.agentSocket),
+  );
+}
+
+/** The Orca runtime composite: the metadata file read-only and the unix
+ * socket it names, each bound at its own host path in the guest. Both
+ * facts must be present, because the CLI needs the file to find the
+ * socket and the socket to reach the runtime. */
+export function orcaRuntime(facts: ResolveFacts): Permission {
+  if (!facts.orcaRuntimeFile || !facts.orcaSocket) return compose();
+  return compose(
+    ...parentDirs(facts.orcaRuntimeFile).map((p) => dir(p)),
+    roBind(facts.orcaRuntimeFile, facts.orcaRuntimeFile),
+    ...parentDirs(facts.orcaSocket).map((p) => dir(p)),
+    rwBind(facts.orcaSocket, facts.orcaSocket),
   );
 }
 

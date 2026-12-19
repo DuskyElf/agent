@@ -20,6 +20,7 @@ import {
   jailChannel,
   network,
   nixStoreRo,
+  orcaRuntime,
   roBind,
   rwBind,
   skillsRo,
@@ -175,6 +176,15 @@ const JAIL_CHANNEL_GRANT: GrantDef = {
   build: (facts) => jailChannel(facts),
 };
 
+const ORCA_RUNTIME_GRANT: GrantDef = {
+  label: "orca-runtime",
+  description:
+    "Orca runtime metadata file read-only and its unix socket at their host paths, so the orca CLI reaches the runtime from inside the jail",
+  locked: false,
+  rwBinds: true,
+  build: (facts) => orcaRuntime(facts),
+};
+
 const PASSTHROUGH_GRANT: GrantDef = {
   label: "superbot-passthrough",
   noJail: true,
@@ -198,6 +208,7 @@ const JAILED_GRANTS: GrantDef[] = [
   AGENT_DEDICATED_GRANT,
   AGENT_SHARED_GRANT,
   JAIL_CHANNEL_GRANT,
+  ORCA_RUNTIME_GRANT,
   PASSTHROUGH_GRANT,
 ];
 
@@ -214,6 +225,7 @@ const BOT_DEFAULT_LABELS: readonly string[] = [
   "ssh-files-ro",
   "git-config-ro",
   "jail-channel",
+  "orca-runtime",
 ];
 
 const WORKER_DEFAULT_LABELS: readonly string[] = [
@@ -228,6 +240,7 @@ const WORKER_DEFAULT_LABELS: readonly string[] = [
   "git-config-ro",
   AGENT_LABELS.dedicated,
   "jail-channel",
+  "orca-runtime",
 ];
 
 export const PROFILES: Record<ProfileKey, ProfileDef> = {

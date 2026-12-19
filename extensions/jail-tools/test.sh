@@ -500,7 +500,7 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel","orca-runtime"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 has "$OUT" "cannot combine with jail units" && has "$OUT" "jail view locked units: base, workspace-rw, jail-channel" && pass "/jail-edit refuses the no-jail grant for a bot session with the cannot-combine policy error and lists only jailed locked units" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
@@ -686,7 +686,7 @@ has "$OUT" "ssh-agent-shared | off" && pass "/jail shows shared off when dedicat
 has "$OUT" "requested=dedicated running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
 has "$OUT" "unit dedicated: Unit ssh-agent-dedicated,State: on" && pass "/jail ssh-agent-dedicated shows on when dedicated ran" || fail "unit dedicated row" "$(grep -m1 'unit dedicated' "$OUT")"
 has "$OUT" "unit shared: Unit ssh-agent-shared,State: off" && pass "/jail ssh-agent-shared shows off when dedicated ran" || fail "unit shared row" "$(grep -m1 'unit shared' "$OUT")"
-has "$OUT" "footer units: 11" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
+has "$OUT" "footer units: 12" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
 has "$OUT" "view json network: true" && pass "/jail json prints structured details" || fail "/jail json" "$(grep -m1 'view json' "$OUT")"
 has "$OUT" "Unknown unit bogus-unit. Valid units:" && pass "/jail unknown unit lists valid names" || fail "/jail bogus" "$(grep -m1 'unit bogus' "$OUT")"
 has "$OUT" "jail completions: network" && pass "/jail completions return unit names" || fail "/jail completions" "$(grep -m1 'jail completions' "$OUT")"
@@ -749,6 +749,16 @@ has "$OUT" "daemon unbound etc hostname: jail-tools: confinement error in jail" 
 has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "daemon guard drops the broad /home prefix" || fail "daemon home" "$(grep -m1 'daemon home' "$OUT")"
 has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
 
+# Orca runtime binds: a fake metadata file and socket on the host side of
+# the test jail prove the guest sees both binds at the host paths and can
+# connect to the socket. No live Orca runtime is used.
+mkdir -p "$TMP/orca-runtime"
+OUT="$TMP/orcaruntime.out"
+( cd "$TMP/scratch" && JT_ORCA_META="$TMP/orca-runtime/orca-runtime.json" JT_ORCA_SOCK="$TMP/orca-runtime/runtime.sock" node "$HERE/test/harness.mjs" orcaruntime ) >"$OUT" 2>&1
+has "$OUT" '"unit":"orca-runtime"' && pass "orca runtime binds are resolved" || fail "orca binds" "$(cat "$OUT")"
+has "$OUT" "ORCA_SOCKET_PRESENT" && pass "orca socket is present in the guest" || fail "orca guest socket" "$(grep -m1 'orca guest' "$OUT")"
+has "$OUT" "ORCA_CONNECT_OK" && has "$OUT" "orca host connections: 1" && pass "guest connects to the orca socket through the bind" || fail "orca guest connect" "$(grep -m1 'orca guest' "$OUT")"
+has "$OUT" '"endpoint":"'"$TMP"'/orca-runtime/runtime.sock"' && pass "guest reads the orca metadata file through the bind" || fail "orca guest metadata" "$(grep -m1 'orca guest' "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"

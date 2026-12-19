@@ -94,6 +94,8 @@ const facts = {
   daemonSiblingFile: "/ext/jail-path.ts",
   agentSocket: "/rt/agent.sock",
   agentBind: "dedicated",
+  orcaRuntimeFile: "/home/duskyelf/.config/orca/orca-runtime.json",
+  orcaSocket: "/tmp/orca-test/runtime.sock",
   boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
@@ -216,14 +218,20 @@ const CHANNEL = [
   "--ro-bind", "/ext/daemon.ts", "/jail-tools/daemon.ts",
   "--ro-bind", "/ext/jail-path.ts", "/jail-tools/jail-path.ts",
 ];
+const ORCA = [
+  "--dir", "/home", "--dir", "/home/duskyelf", "--dir", "/home/duskyelf/.config", "--dir", "/home/duskyelf/.config/orca",
+  "--ro-bind", "/home/duskyelf/.config/orca/orca-runtime.json", "/home/duskyelf/.config/orca/orca-runtime.json",
+  "--dir", "/tmp", "--dir", "/tmp/orca-test",
+  "--bind", "/tmp/orca-test/runtime.sock", "/tmp/orca-test/runtime.sock",
+];
 const WORKER = [
   ...BASE, ...ETC, ...NIX, ...NETWORK, ...GIT_RW, ...WORKSPACE, ...SKILLS, ...SSH_FILES, ...GIT_CONFIG,
   "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
-  ...CHANNEL,
+  ...CHANNEL, ...ORCA,
 ];
 const BOT = [
   ...BASE, ...ETC, ...NIX, ...NETWORK, ...GIT_RW, ...WORKSPACE, ...SKILLS, ...SSH_FILES, ...GIT_CONFIG,
-  ...CHANNEL,
+  ...CHANNEL, ...ORCA,
 ];
 
 function resolvedProfile(name, useFacts, labels) {
@@ -325,7 +333,7 @@ check("guard roots come from the side record plus /tmp, /dev, /proc", () => {
 });
 check("resolved binds carry grant labels as unit tags", () => {
   const units = new Set(resolvedProfile("worker").binds.map((b) => b.unit));
-  for (const expected of ["base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", PROFILES.worker.agentLabels.dedicated, "jail-channel"]) {
+  for (const expected of ["base", "etc-ro", "nix-store-ro", "network", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", PROFILES.worker.agentLabels.dedicated, "jail-channel", "orca-runtime"]) {
     assert.ok(units.has(expected), `missing unit ${expected}`);
   }
 });
@@ -347,7 +355,7 @@ check("only three profiles exist and bot takes no agent by default", () => {
   eq(Object.keys(PROFILES), ["superbot", "bot", "worker"]);
   eq([...PROFILES.bot.defaultLabels], [
     "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw",
-    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel",
+    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime",
   ]);
   eq(agentChoiceForLabels(PROFILES.bot, PROFILES.bot.defaultLabels), "off");
 });
@@ -732,6 +740,47 @@ check("renaming the agent grant labels in profile data keeps the agent bind", ()
   const resolved = resolvePermission(buildProfilePermission({ profile: renamed, labels: renamed.defaultLabels, facts }), facts, {});
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
   assert.ok(resolved.binds.some((bind) => bind.unit === "renamed-dedicated" && bind.guest === "/run/jail-tools/agent.sock"));
+});
+
+check("orca runtime grant is a worker and bot default and binds file and socket at their host paths", () => {
+  assert.ok(PROFILES.worker.defaultLabels.includes("orca-runtime"));
+  assert.ok(PROFILES.bot.defaultLabels.includes("orca-runtime"));
+  const resolved = resolvedProfile("worker");
+  const binds = resolved.binds.filter((bind) => bind.unit === "orca-runtime");
+  eq(binds.length, 2);
+  assert.ok(binds.some((bind) => bind.host === facts.orcaRuntimeFile && bind.guest === facts.orcaRuntimeFile && bind.mode === "ro"));
+  assert.ok(binds.some((bind) => bind.host === facts.orcaSocket && bind.guest === facts.orcaSocket && bind.mode === "rw"));
+  eq(countTriple([...resolved.argv], "--ro-bind", facts.orcaRuntimeFile, facts.orcaRuntimeFile), 1);
+  eq(countTriple([...resolved.argv], "--bind", facts.orcaSocket, facts.orcaSocket), 1);
+});
+check("orca runtime grant emits nothing when host facts are empty", () => {
+  const emptyFacts = { ...facts, orcaRuntimeFile: "", orcaSocket: "" };
+  const resolved = resolvePermission(buildProfilePermission({ profile: PROFILES.worker, labels: PROFILES.worker.defaultLabels, facts: emptyFacts }), emptyFacts, {});
+  assert.ok(!resolved.binds.some((bind) => bind.unit === "orca-runtime"));
+});
+check("host reads the orca runtime fact from metadata transports", async () => {
+  const { readOrcaRuntimeFact } = await import("../host.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca-meta-"));
+  try {
+    const meta = path.join(dir, "orca-runtime.json");
+    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "\\.\\pipe\\x" }, { kind: "unix", endpoint: "/tmp/fake.sock" }], authToken: "t" }));
+    const prev = process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE;
+    process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
+    try {
+      eq(readOrcaRuntimeFact(), { runtimeFile: meta, socket: "/tmp/fake.sock" });
+    } finally {
+      if (prev === undefined) delete process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE; else process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = prev;
+    }
+    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "x" }] }));
+    process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
+    try {
+      eq(readOrcaRuntimeFact(), { runtimeFile: "", socket: "" });
+    } finally {
+      if (prev === undefined) delete process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE; else process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = prev;
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 await Promise.all(pendingChecks);

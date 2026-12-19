@@ -314,10 +314,61 @@ export interface AgentFact {
   bind: AgentBindKind | null;
 }
 
+export interface OrcaRuntimeFact {
+  runtimeFile: string;
+  socket: string;
+}
+
+/** The host paths of the Orca runtime metadata file and the unix socket
+ * it names, read at jail start. The metadata path follows the CLI: the
+ * JAIL_TOOLS_ORCA_RUNTIME_FILE test override first, then the
+ * ORCA_USER_DATA_PATH env var, then XDG_CONFIG_HOME or ~/.config plus
+ * /orca, with orca-runtime.json inside. A missing file, bad JSON, or a
+ * metadata file with no unix transport yields empty paths, so the jail
+ * starts with no runtime binds instead of failing. */
+export function readOrcaRuntimeFact(): OrcaRuntimeFact {
+  const empty: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
+  const userData =
+    process.env.ORCA_USER_DATA_PATH ||
+    path.join(process.env.XDG_CONFIG_HOME || path.join(HOST_HOME, ".config"), "orca");
+  const runtimeFile = process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE || path.join(userData, "orca-runtime.json");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(runtimeFile, "utf8")) as unknown;
+  } catch {
+    return empty;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
+  const record = parsed as Record<string, unknown>;
+  const transports: unknown[] = Array.isArray(record.transports)
+    ? record.transports
+    : typeof record.transport === "object" && record.transport !== null
+      ? [record.transport]
+      : [];
+  for (const transport of transports) {
+    if (
+      typeof transport === "object" &&
+      transport !== null &&
+      !Array.isArray(transport) &&
+      (transport as Record<string, unknown>).kind === "unix" &&
+      typeof (transport as Record<string, unknown>).endpoint === "string" &&
+      (transport as Record<string, unknown>).endpoint !== ""
+    ) {
+      return { runtimeFile, socket: (transport as Record<string, unknown>).endpoint as string };
+    }
+  }
+  return empty;
+}
+
 /** Facts for resolution. The list fields are plain arrays built once
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
-export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", bind: null }) {
+export function resolveFacts(
+  localCwd: string,
+  runtimeDir: string,
+  agent: AgentFact = { socket: "", bind: null },
+  orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" },
+) {
   const gitBinds = resolveGitBinds(localCwd);
   return {
     localCwd: canonical(localCwd),
@@ -326,6 +377,8 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     daemonSiblingFile: path.join(path.dirname(DAEMON), "jail-path.ts"),
     agentSocket: agent.socket,
     agentBind: agent.bind,
+    orcaRuntimeFile: orca.runtimeFile,
+    orcaSocket: orca.socket,
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),
@@ -709,11 +762,13 @@ export async function startJail(
   }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let agent: AgentSetup;
+  let orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
     agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null);
-    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) });
+    orca = readOrcaRuntimeFact();
+    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca);
     // Assign ownership immediately: resolveFacts already pre-created
     // placeholder files, and building the profile permission can still
     // throw (for example the symlinked .git refusal). The catch below
@@ -742,6 +797,7 @@ export async function startJail(
       "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
       ...(process.env.LANG ? ["--setenv", "LANG", process.env.LANG] : []),
+      ...(orca.runtimeFile ? ["--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile)] : []),
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
       nodeBin(), "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),

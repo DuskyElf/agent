@@ -197,6 +197,13 @@ grant does not appear in a jailed session locked list, and it cannot
 combine with jail grants in a jailed selection. The footer status
 shows the grant count next to the agent mode.
 
+The `orca-runtime` grant is a worker and bot default. Host launch reads
+the Orca runtime metadata file at jail start and binds that single file
+read-only plus the unix socket it names, each at its host path in the
+guest, so the `orca-ide` CLI works inside the jail.
+The metadata file contains the runtime auth token, so any process in the jail can read it and call the runtime as the host user, and that tradeoff is accepted for worker and bot sessions.
+The binds capture the socket path at jail start, so after Orca restarts and publishes a new socket path the session needs a restart to pick it up.
+
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
 `menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in
@@ -227,9 +234,10 @@ key. A dedicated-only grant set fails closed instead.
 
 In a structured worker session this extension registers one extra tool,
 `worker_report`. It runs host side in the Pi process and calls
-`orca-ide orchestration task-update` with an argument array. The guest
-never receives a token, a runtime file, or a socket for this, and the jail
-binds stay unchanged. The tool takes exactly three arguments. `task_id`
+`orca-ide orchestration task-update` with an argument array. The tool
+call itself passes no token to the guest. The guest separately gets
+the `orca-runtime` binds described above, which the CLI path uses.
+The tool takes exactly three arguments. `task_id`
 is a task id such as `task_<id>`. `status` is `completed`, `blocked`, or
 `failed`, and blocked maps to the Orca task-update `blocked` status.
 `report` is non-empty text capped at 12000 characters, and longer input is
@@ -264,6 +272,7 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
 | `JAIL_TOOLS_PROFILE` | classified profile; host launch override by profile name |
+| `JAIL_TOOLS_ORCA_RUNTIME_FILE` | unset by default; test override for the Orca runtime metadata path |
 | `JAIL_TOOLS_USER_PROFILE` | `~/.nix-profile` |
 | `JAIL_TOOLS_SYSTEM_PROFILE` | `/run/current-system/sw` |
 

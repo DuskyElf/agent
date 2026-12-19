@@ -855,6 +855,33 @@ if (MODE === "agentview") {
   process.exit(0);
 }
 
+if (MODE === "orcaruntime") {
+  console.log("=== orca runtime binds land in the guest ===" );
+  const meta = process.env.JT_ORCA_META || "";
+  const sock = process.env.JT_ORCA_SOCK || "";
+  let connections = 0;
+  const server = net.createServer((conn) => { connections++; conn.end(); });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "unix", endpoint: sock }], authToken: "dummy-token" }));
+  process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+  const orcaBinds = jail.permissions.binds.filter((bind) => bind.unit === "orca-runtime");
+  console.log(`orca binds: ${JSON.stringify(orcaBinds)}`);
+  const sink = [];
+  await jail.send(jail.nextId(), "bash", {
+    command: `cat ${JSON.stringify(meta)}; echo; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING; node -e "require('net').createConnection(process.argv[1]).on('connect',()=>{console.log('ORCA_CONNECT_OK');process.exit(0)}).on('error',(e)=>{console.log('ORCA_CONNECT_ERR '+e.code);process.exit(1)})" ${JSON.stringify(sock)}; command -v orca-ide || command -v orca || echo NO_ORCA_CLI_IN_GUEST`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => sink.push(chunk.toString("utf8")));
+  console.log(`orca guest: ${sink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`orca host connections: ${connections}`);
+  server.close();
+  await jail.shutdown();
+  process.exit(0);
+}
+
 if (MODE === "invariant") {
   console.log("=== one frozen bind list across argv, mapper, daemon, /jail JSON ===");
   const host = await import(path.join(RUN_DIR, "host.ts"));
