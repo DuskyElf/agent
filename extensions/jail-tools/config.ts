@@ -289,12 +289,17 @@ export function profileByKey(key: string): ProfileDef {
   return PROFILES[key];
 }
 
-/** The locked grant labels for a profile session. The passthrough
- * profile returns its locked passthrough grant. Jailed profiles
- * exclude the no-jail grant, so only their jail grants lock here. */
+/** Whether a grant counts as locked in a profile session. The
+ * passthrough profile counts its locked passthrough grant. Jailed
+ * profiles exclude the no-jail grant, so only their jail grants lock
+ * here. Display code and locked lists use this one check. */
+export function isLockedForProfile(profile: ProfileDef, grant: GrantDef): boolean {
+  if (profile.passthrough) return grant.locked;
+  return grant.locked && !grant.noJail;
+}
+
 export function lockedLabelsFor(profile: ProfileDef): string[] {
-  if (profile.passthrough) return profile.grants.filter((grant) => grant.locked).map((grant) => grant.label);
-  return profile.grants.filter((grant) => grant.locked && !grant.noJail).map((grant) => grant.label);
+  return profile.grants.filter((grant) => isLockedForProfile(profile, grant)).map((grant) => grant.label);
 }
 
 /** The agent bind kind for a running agent mode, from config-owned

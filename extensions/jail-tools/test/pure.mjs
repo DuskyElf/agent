@@ -30,6 +30,7 @@ import {
   agentChoiceForLabels,
   buildProfilePermission,
   classifySession,
+  isLockedForProfile,
   lockedLabelsFor,
   normalizeLabels,
   profileByKey,
@@ -412,6 +413,11 @@ check("locked labels for jailed profiles exclude the passthrough grant", () => {
   eq(lockedLabelsFor(PROFILES.worker), ["base", "workspace-rw", "jail-channel"]);
   eq(lockedLabelsFor(PROFILES.bot), ["base", "workspace-rw", "jail-channel"]);
   eq(lockedLabelsFor(PROFILES.superbot), ["base", "workspace-rw", "jail-channel", "superbot-passthrough"]);
+  const passthroughGrant = (profile) => profile.grants.find((grant) => grant.label === "superbot-passthrough");
+  eq(isLockedForProfile(PROFILES.bot, passthroughGrant(PROFILES.bot)), false);
+  eq(isLockedForProfile(PROFILES.worker, passthroughGrant(PROFILES.worker)), false);
+  eq(isLockedForProfile(PROFILES.superbot, passthroughGrant(PROFILES.superbot)), true);
+  eq(isLockedForProfile(PROFILES.bot, PROFILES.bot.grants.find((grant) => grant.label === "base")), true);
 });
 check("selection invariants fail closed with policy errors", () => {
   assert.throws(() => validateLabels(PROFILES.worker, []), /empty jail grant selection/);

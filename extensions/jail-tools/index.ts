@@ -32,6 +32,7 @@ import {
 import {
   agentChoiceForLabels,
   consumeEnvProfile,
+  isLockedForProfile,
   lockedLabelsFor,
   normalizeLabels,
   profileByKey,
@@ -430,7 +431,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       units: profile.grants.map((grant) => ({
         name: grant.label,
         state: agentUnitState(grant.label),
-        locked: grant.locked,
+        locked: isLockedForProfile(profile, grant),
         description: grant.description,
       })),
       lockedUnits: lockedLabelsFor(profile),
@@ -657,7 +658,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     const profile = currentProfile ?? viewProfile(localCwd);
     const lines = profile.grants.map((grant, index) => {
       const state = scratch.has(grant.label) ? "on" : "off";
-      return `${index + 1}. ${grant.label} | ${state} | ${grant.description}${grant.locked ? " | locked" : ""}`;
+      return `${index + 1}. ${grant.label} | ${state} | ${grant.description}${isLockedForProfile(profile, grant) ? " | locked" : ""}`;
     });
     return [
       "Jail edit menu (session scope only)",
@@ -783,9 +784,10 @@ export default function jailTools(pi: ExtensionAPI): void {
       }
       if (trimmed) {
         const name = trimmed.split(/\s+/)[0];
-        const def = viewProfile(cwd).grants.find((grant) => grant.label === name);
+        const unitProfile = viewProfile(cwd);
+        const def = unitProfile.grants.find((grant) => grant.label === name);
         if (!def) {
-          const valid = viewProfile(cwd).grants.map((grant) => grant.label);
+          const valid = unitProfile.grants.map((grant) => grant.label);
           sendJailMessage("jail-view-error", `Unknown unit ${name}. Valid units: ${valid.join(", ")}`, {
             error: `unknown unit ${name}`,
             validUnits: valid,
@@ -797,11 +799,11 @@ export default function jailTools(pi: ExtensionAPI): void {
         const on = currentLabels().includes(name);
         const content = [
           `Unit ${name}`,
-          `State: ${on ? "on" : "off"}${def.locked ? " (locked)" : ""}`,
+          `State: ${on ? "on" : "off"}${isLockedForProfile(unitProfile, def) ? " (locked)" : ""}`,
           `Effect: ${def.description}`,
           `Binds (${binds.length}): ${binds.map((bind) => `${bind.host} -> ${bind.guest as string} (${bind.mode as string})`).join("; ") || "none"}`,
         ].join("\n");
-        sendJailMessage("jail-unit", content, { unit: name, state: on ? "on" : "off", locked: def.locked, description: def.description, binds });
+        sendJailMessage("jail-unit", content, { unit: name, state: on ? "on" : "off", locked: isLockedForProfile(unitProfile, def), description: def.description, binds });
         return;
       }
       const details = viewDetails(cwd);

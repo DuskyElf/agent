@@ -422,6 +422,7 @@ if (MODE === "bot") {
   console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await runCommand("jail-edit", "menu");
   await emitInput("14");
+  console.log(`jail edit bot passthrough menu row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
   await emitInput("done");
   console.log(`jail edit bot passthrough menu: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await expectReject("bot read outside marker", () => call("read", { path: MARKER }));
