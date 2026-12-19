@@ -37,13 +37,14 @@ import {
   UNIT_NAMES,
   agentChoiceOf,
   consumeEnvSelection,
-  defaultSelection,
   isNoJailSelection,
   NO_JAIL_UNIT,
   unitDef,
   validateSelection,
+  type IdentityKind,
   type SelectionSource,
 } from "./permissions.ts";
+import { profileForIdentity } from "./config.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -257,7 +258,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         initialSelection = envSelection;
         initialSource = "env";
       } else {
-        initialSelection = defaultSelection();
+        initialSelection = profileForIdentity("worker");
         initialSource = "default";
       }
     }
@@ -268,7 +269,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   function currentUnits(): string[] {
     if (jail) return effectiveUnits();
     if (activeSelection) return [...activeSelection];
-    return defaultSelection();
+    return profileForIdentity("worker");
   }
 
   // The effective unit set is what actually ran. Agent units come from
@@ -284,7 +285,7 @@ export default function jailTools(pi: ExtensionAPI): void {
 
   function currentUnitsFallback(): string[] {
     if (activeSelection) return [...activeSelection];
-    return defaultSelection();
+    return profileForIdentity("worker");
   }
 
   function jailedExecute(localTool: any, makeTool: (j: Jail) => any) {
@@ -298,19 +299,27 @@ export default function jailTools(pi: ExtensionAPI): void {
   // A Superbot passthrough session runs with the named no-jail unit and no
   // other unit. /jail and /jail-edit read and refuse edits from this one
   // selection, so the Superbot config stays in the same named commands.
-  function initPassthroughSelection(): void {
+  function initPassthroughSelection(kind: IdentityKind): void {
     readEnvOnce();
     if (isNoJailSelection(initialSelection ?? [])) return;
-    initialSelection = [NO_JAIL_UNIT];
+    initialSelection = profileForIdentity(kind);
     initialSource = "identity";
-    activeSelection = [NO_JAIL_UNIT];
+    activeSelection = profileForIdentity(kind);
     activeSource = "identity";
+  }
+
+  // The derived identity kind for a cwd, narrowed to the no-jail kinds the
+  // passthrough selection serves. A session already flagged passthrough
+  // keeps the passthrough kind if a later cwd classifies as worker.
+  function passthroughKind(cwd: string): IdentityKind {
+    const identity = classifyIdentity(cwd);
+    return isNoJailIdentity(identity) ? identity.kind : "passthrough";
   }
 
   async function ensureJail(ctx?: ExtensionContext): Promise<Jail | null> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       return null;
     }
     if (startError) throw startError;
@@ -319,7 +328,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     if (!starting) {
       const forced = process.env.JAIL_TOOLS_FORCE_START_FAILURE === "1";
       starting = startJail(localCwd, ctx, forced, {
-        selection: activeSelection ?? defaultSelection(),
+        selection: activeSelection ?? profileForIdentity("worker"),
         source: activeSource,
       }).then(
         (created) => {
@@ -358,7 +367,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     const identity = classifyIdentity(cwd);
     const noJail = isNoJailIdentity(identity);
     const resolved = noJail ? null : jail?.permissions ?? null;
-    const units = noJail ? [NO_JAIL_UNIT] : currentUnits();
+    const units = noJail ? profileForIdentity(identity.kind) : currentUnits();
     const source = noJail ? "identity" : resolved?.source ?? activeSource;
     // Agent unit rows report what ran, not what was requested. A shared
     // fallback shows dedicated off and shared on. A dedicated run shows
@@ -427,7 +436,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   async function ensureViewState(ctx: any): Promise<boolean> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       return false;
     }
     if (!jail && !startError) {
@@ -737,7 +746,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         return;
       }
       if (verb === "reset") {
-        const target = initialSelection ?? defaultSelection();
+        const target = initialSelection ?? profileForIdentity("worker");
         await presentDiff([...target], "reset", ctx, { dryRun, yes });
         return;
       }
@@ -836,7 +845,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     readEnvOnce();
     passthrough = isPassthrough(ctx?.cwd || localCwd);
     if (passthrough) {
-      initPassthroughSelection();
+      initPassthroughSelection(passthroughKind(ctx?.cwd || localCwd));
       ctx?.ui?.setStatus?.(JAIL_NAME, "passthrough");
       return;
     }

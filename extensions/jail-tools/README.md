@@ -10,13 +10,15 @@ binds a live socket or starts a systemd unit.
 ```
 extensions/jail-tools/
 ├── index.ts        # Pi extension entry, /jail and /jail-edit commands
-├── permissions.ts  # named units and the frozen resolved bind list
+├── permissions.ts  # leaf combinators, named units, frozen resolved value
+├── config.ts       # per-identity profiles composed from the units
 ├── host.ts         # jail startup, ssh-agent setup, RPC client, path mapping
 ├── daemon.ts       # in-jail daemon, run with node inside the jail
 ├── jail-path.ts    # path walker shared by the mapper and the daemon
 ├── test.sh         # full self-test, all artifacts in one mktemp dir
 └── test/
-    └── harness.mjs # mocks ExtensionAPI and drives the registered tools
+    ├── harness.mjs # mocks ExtensionAPI and drives the registered tools
+    └── pure.mjs    # argv tests for the combinators, no jail needed
 ```
 
 Pi discovers `<agentDir>/extensions/*/index.ts` for user extensions. Those load
@@ -24,7 +26,7 @@ in every session without a project trust decision. Project-local
 `.pi/extensions` need trust, RPC cannot prompt, and the default ask setting
 skips project resources, so that layout never loads in a real Orca session.
 The suite proves the user layout by symlinking this directory into a temp agent
-dir and calling Pi's own `discoverAndLoadExtensions`. All four TypeScript files
+dir and calling Pi's own `discoverAndLoadExtensions`. All six TypeScript files
 run through Node type stripping, so there is no build step. The extension binds
 the daemon read-only into the jail.
 
@@ -118,10 +120,18 @@ writes no remote refs.
 
 ## Named units, /jail, and /jail-edit
 
-`permissions.ts` holds the unit catalog. `resolveUnits(selection, facts)`
-returns one frozen `ResolvedPermissions` value. Its ordered bind list drives
-bwrap argv, the host path mapper, the daemon guard roots, and the `/jail`
-view. The daemon guard allows the exact guest bind paths plus `/tmp`,
+`permissions.ts` holds the unit catalog. Leaf combinators fold over a jail
+state of bwrap argv tokens, an env map, and a side record of binds. Named
+units compose the leaves. `resolveUnits(selection, facts)` returns one
+frozen `ResolvedPermissions` value. Its argv feeds the bwrap spawn. Its
+ordered bind list drives the host path mapper, the daemon guard roots, and
+the `/jail` view. `config.ts` holds one profile per identity. Superbot is
+`superbot-passthrough` alone, and bot is the same passthrough selection
+because host classification treats bot as a no-jail identity. Worker is
+the default selection. Reviewer and probe build on a shared base with a
+read-only workspace bind and no identity selects either profile yet.
+Reviewer adds read-only git and skills binds on top of that base. Probe
+adds nothing beyond the base. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
 
@@ -184,7 +194,8 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 192 assertions, including Pi
+temp dir and deletes them on exit. It checks 244 assertions, including 52 pure argv assertions for the
+combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
 the daemon guard roots, and cleanup. The one-list invariant mode asserts

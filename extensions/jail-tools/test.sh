@@ -35,7 +35,7 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
 
 export JAIL_TOOLS_BWRAP="$BWRAP"
@@ -150,6 +150,16 @@ ln -sfn "$TMP/botdir" "$TMP/botlink"
 # file names the scratch workspace. Host path cwds never consult these.
 printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/botdir" > "$TMP/fake-mountinfo-bot"
 printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/scratch" > "$TMP/fake-mountinfo-worker"
+
+# --- pure argv suite: combinators and profiles, no jail --------------------
+PURE_OUT=$(node "$HERE/test/pure.mjs" 2>&1)
+PURE_STATUS=$?
+printf '%s\n' "$PURE_OUT"
+PURE_PASS=$(printf '%s\n' "$PURE_OUT" | sed -n 's/.*pure pass=\([0-9]*\).*/\1/p' | tail -1)
+PURE_FAIL=$(printf '%s\n' "$PURE_OUT" | sed -n 's/.*fail=\([0-9]*\).*/\1/p' | tail -1)
+[ -n "$PURE_PASS" ] && PASS=$((PASS + PURE_PASS))
+[ -n "$PURE_FAIL" ] && FAIL=$((FAIL + PURE_FAIL))
+if [ "$PURE_STATUS" -ne 0 ] && [ -z "$PURE_FAIL" ]; then FAIL=$((FAIL + 1)); fi
 
 # --- Pi discovery loads the installed user layout ---------------------------
 # User extensions live at <agentDir>/extensions and load without project
