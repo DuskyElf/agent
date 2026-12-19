@@ -663,7 +663,7 @@ OUT="$TMP/ownartifacts.out"
 ( cd "$TMP/owncase" && node "$HERE/test/harness.mjs" ownartifacts ) >"$OUT" 2>&1
 has "$OUT" "after shutdown commondir kept: true" && pass "user-touched commondir placeholder survives cleanup" || fail "owned commondir kept" "$(cat "$OUT")"
 has "$OUT" "after shutdown config.worktree kept: true" && pass "user-touched config.worktree placeholder survives cleanup" || fail "owned config.worktree kept" "$(cat "$OUT")"
-has "$OUT" "after shutdown gitdir kept: false" && pass "untouched gitdir placeholder is removed at shutdown" || fail "owned gitdir removed" "$(cat "$OUT")"
+has "$OUT" "after shutdown gitdir kept: true" && pass "same-content replacement gitdir file survives cleanup by identity" || fail "owned gitdir identity" "$(cat "$OUT")"
 has "$OUT" "after shutdown hooks user-note kept: true" && pass "non-empty owned hooks dir survives cleanup" || fail "owned hooks kept" "$(cat "$OUT")"
 if grep -q "user" "$TMP/owncase/.git/commondir" && grep -q "user" "$TMP/owncase/.git/config.worktree"; then pass "host-side user content remains in placeholder paths"; else fail "owned user content" "user content lost"; fi
 

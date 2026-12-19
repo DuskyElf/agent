@@ -28,7 +28,7 @@ import {
   validateSelection,
 } from "../permissions.ts";
 import { PROFILE_UNITS, profileForIdentity } from "../config.ts";
-import { detectImageMime, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -527,6 +527,24 @@ check("a self-referencing commondir counts as absent and emits no extra pairs", 
     eq(resolved.symlinkEntry, null);
   } finally {
     fs.rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+check("owned cleanup removes only the exact created file, not a same-content replacement", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "jail-owned-test-"));
+  try {
+    const target = path.join(root, "commondir");
+    fs.writeFileSync(target, ".\n");
+    const st = fs.lstatSync(target);
+    const record = { path: target, kind: "file", content: ".\n", dev: st.dev, ino: st.ino, ctimeMs: st.ctimeMs };
+    fs.rmSync(target);
+    fs.writeFileSync(target, ".\n");
+    removeOwnedArtifacts([record]);
+    eq(fs.existsSync(target), true);
+    const st2 = fs.lstatSync(target);
+    removeOwnedArtifacts([{ ...record, dev: st2.dev, ino: st2.ino, ctimeMs: st2.ctimeMs }]);
+    eq(fs.existsSync(target), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 check("a foreign commondir on a directory .git refuses resolution", () => {

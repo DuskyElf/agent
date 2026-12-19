@@ -250,6 +250,8 @@ if (MODE === "ownartifacts") {
   fs.appendFileSync(path.join(cwd, ".git", "commondir"), "user\n");
   fs.writeFileSync(path.join(cwd, ".git", "config.worktree"), "user\n");
   fs.writeFileSync(path.join(cwd, ".git", "hooks", "user-note"), "user\n");
+  fs.rmSync(path.join(cwd, ".git", "gitdir"));
+  fs.writeFileSync(path.join(cwd, ".git", "gitdir"), "");
   console.log("host touches done");
   const guest = await call("bash", { command: "echo evil > /workspace/.git/commondir; echo evil > /workspace/.git/gitdir; echo evil > /workspace/.git/hooks/evil-hook" });
   console.log(`guest placeholder writes: ${text(guest).trim().replace(/\n/g, ",")}`);

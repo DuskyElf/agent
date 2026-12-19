@@ -575,10 +575,11 @@ function makeMapper(localCwd: string, bindList: readonly ResolvedBind[]): GuestM
   };
 }
 
-function removeOwnedArtifacts(owned: readonly OwnedPlaceholder[]): void {
+export function removeOwnedArtifacts(owned: readonly OwnedPlaceholder[]): void {
   for (const artifact of owned) {
     try {
       const st = fs.lstatSync(artifact.path);
+      if (st.dev !== artifact.dev || st.ino !== artifact.ino || st.ctimeMs !== artifact.ctimeMs) continue;
       if (artifact.kind === "file") {
         if (!st.isFile() || st.isSymbolicLink()) continue;
         if (fs.readFileSync(artifact.path, "utf8") !== artifact.content) continue;

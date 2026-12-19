@@ -339,6 +339,11 @@ function placeholderContent(sub: string): string {
 /** Create an absent placeholder file with wx so a file that appears in
  * the race is never truncated. Returns true only when this call created
  * the file, which is the ownership record cleanup keys on. */
+function ownedRecord(hostPath: string, kind: "file" | "dir", content: string): OwnedPlaceholder {
+  const st = fs.lstatSync(hostPath);
+  return { path: hostPath, kind, content, dev: st.dev, ino: st.ino, ctimeMs: st.ctimeMs };
+}
+
 function precreatePlaceholder(hostPath: string, content: string): boolean {
   try {
     fs.writeFileSync(hostPath, content, { flag: "wx" });
@@ -389,7 +394,7 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
         if (isFile(hostPath)) {
           addBind(hostPath, path.join(base.guest, sub));
         } else if (precreatePlaceholder(hostPath, placeholderContent(sub))) {
-          owned.push({ path: hostPath, kind: "file", content: placeholderContent(sub) });
+          owned.push(ownedRecord(hostPath, "file", placeholderContent(sub)));
           addBind(hostPath, path.join(base.guest, sub));
         } else if (isFile(hostPath)) {
           // Appeared during the race. Bind what is there, record nothing.
@@ -402,7 +407,7 @@ function buildProtectedBinds(resolved: GitDirs, localCwd: string): ProtectedGitB
       } else {
         try {
           fs.mkdirSync(hostHooks);
-          owned.push({ path: hostHooks, kind: "dir", content: "" });
+          owned.push(ownedRecord(hostHooks, "dir", ""));
         } catch {
           /* appeared in the race or cannot be created; tmpfs still mounts */
         }

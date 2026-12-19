@@ -119,6 +119,12 @@ export interface OwnedPlaceholder {
   path: string;
   kind: "file" | "dir";
   content: string;
+  /** Identity from lstat at creation. Cleanup requires dev, ino, and
+   * ctimeMs to still match, so a same-content replacement file with a
+   * new inode survives shutdown. */
+  dev: number;
+  ino: number;
+  ctimeMs: number;
 }
 
 export interface ExtraArgs {
