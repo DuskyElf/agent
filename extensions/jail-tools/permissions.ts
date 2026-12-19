@@ -495,14 +495,14 @@ export const UNIT_CATALOG: UnitDef[] = [
   },
   {
     name: "ssh-agent-dedicated",
-    description: "per-session ssh-agent holding only the configured keys",
+    description: "per-session ssh-agent holding only the configured keys; falls back to the shared agent only when ssh-agent-shared is also selected",
     locked: false,
     rwBinds: true,
     build: sshAgentDedicated,
   },
   {
     name: "ssh-agent-shared",
-    description: "bind the shared host ssh-agent socket explicitly",
+    description: "bind the shared host ssh-agent socket explicitly; also the fallback when both agent units are selected and the dedicated agent cannot load its keys",
     locked: false,
     rwBinds: true,
     build: sshAgentShared,
@@ -550,11 +550,12 @@ export function isLockedUnit(name: string): boolean {
   return unitDef(name)?.locked ?? false;
 }
 
-/** The built-in default selection. This is the unit set host.ts built before
- * named units existed, with ssh-agent-shared included explicitly instead of
- * as a silent fallback. config.ts uses it for the worker profile. */
+/** The built-in default selection. Every unit except the no-jail unit and
+ * ssh-agent-shared. Dedicated is the default agent path, and shared is an
+ * explicit opt-in through env selection or /jail-edit. config.ts uses this
+ * for the worker profile. */
 export function defaultSelection(): string[] {
-  return UNIT_NAMES.filter((name) => name !== NO_JAIL_UNIT);
+  return UNIT_NAMES.filter((name) => name !== NO_JAIL_UNIT && name !== "ssh-agent-shared");
 }
 
 let envSelectionCache: { read: boolean; selection: string[] | null } = { read: false, selection: null };
@@ -610,9 +611,6 @@ export function validateSelection(selection: readonly string[]): string[] {
   }
   if (chosen.has("dns-resolv-try") && !chosen.has("network")) {
     throw policyError("unit dns-resolv-try requires unit network; add network or remove dns-resolv-try");
-  }
-  if (!chosen.has("workspace-rw")) {
-    throw policyError("unit workspace-rw is required in v1; a jailed session cannot run without the workspace bind");
   }
   if (!chosen.has("base")) {
     throw policyError("unit base is required; it holds the tmpfs mounts and the runtime bind");

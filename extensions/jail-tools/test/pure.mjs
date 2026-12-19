@@ -204,8 +204,6 @@ const WORKER = [
   "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
   "--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config",
   "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
-  "--dir", "/run/user", "--dir", "/run/user/1000", "--dir", "/run/user/1000/gcr",
-  "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh",
   ...CHANNEL,
 ];
 const BOT = [
@@ -284,6 +282,18 @@ check("PROFILE_NAMES lists all three profiles", () =>
   eq(PROFILE_NAMES, ["superbot", "bot", "worker"]));
 check("validateSelection still refuses dns-resolv-try without network", () =>
   assert.throws(() => validateSelection(["base", "workspace-rw", "dns-resolv-try"]), /dns-resolv-try requires unit network/));
+check("default selection excludes shared and passthrough and keeps dedicated", () => {
+  const selection = defaultSelection();
+  assert.ok(!selection.includes("ssh-agent-shared"));
+  assert.ok(!selection.includes(NO_JAIL_UNIT));
+  assert.ok(selection.includes("ssh-agent-dedicated"));
+  assert.ok(selection.includes("workspace-rw"));
+});
+check("a read-only selection without workspace-rw validates and resolves", () => {
+  eq(validateSelection(["base", "etc-ro"]), ["base", "etc-ro"]);
+  const resolved = resolveUnits(["base", "etc-ro", "nix-store-ro", "jail-channel"], facts);
+  assert.ok(!resolved.binds.some((bind) => bind.guest === "/workspace"));
+});
 check("validateSelection still refuses passthrough combined with jail units", () =>
   assert.throws(() => validateSelection(["superbot-passthrough", "base"]), /cannot combine/));
 check("each fact list runs at most once per resolveUnits call", () => {
@@ -301,7 +311,7 @@ check("each fact list runs at most once per resolveUnits call", () => {
 check("resolved binds carry their unit names", () => {
   const resolved = resolveUnits(defaultSelection(), facts);
   const units = new Set(resolved.binds.map((b) => b.unit));
-  for (const expected of ["base", "etc-ro", "nix-store-ro", "dns-resolv-try", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel"]) {
+  for (const expected of ["base", "etc-ro", "nix-store-ro", "dns-resolv-try", "workspace-rw", "git-rw", "skills-ro", "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel"]) {
     assert.ok(units.has(expected), `missing unit ${expected}`);
   }
 });
@@ -352,7 +362,7 @@ fs.rmSync(profileTmp, { recursive: true, force: true });
 
 // Recorded agent bind positions.
 check("resolution records the agent bind triples at their argv indices", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
+  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
   eq(resolved.agentBindArgvIndices.length, 2);
   for (const at of resolved.agentBindArgvIndices) {
     eq(resolved.argv[at], "--bind");
@@ -361,7 +371,7 @@ check("resolution records the agent bind triples at their argv indices", () => {
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 1);
 });
 check("replaceBindTriples through the resolution path leaves a duplicate triple untouched", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
+  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
   const withDuplicate = [
     ...resolved.argv,
     "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
@@ -381,7 +391,7 @@ check("replaceBindTriples with no recorded indices appends the replacement", () 
     "--dir", "/x", "--bind", "/h", "/g",
   ]));
 check("replaceBindTriples emits missing guest parent --dir tokens before the replacement bind", () => {
-  const resolved = resolveUnits(defaultSelection(), facts);
+  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
   const { argv, bindIndex } = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, {
     host: "/run/user/1000/gcr/ssh",
     guest: "/run/user/1000/gcr/ssh",

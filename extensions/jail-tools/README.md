@@ -136,10 +136,13 @@ prefixes for tool operations. Bash children still see bwrap mounts directly.
 
 Selection comes from `JAIL_TOOLS_PROFILE_UNITS`, a comma list read at
 session start and deleted from the process env. No env var means the
-built-in default, which is the pre-unit unit set with `ssh-agent-shared`
-included explicitly. An unknown unit, `dns-resolv-try` without `network`,
-or a missing `workspace-rw` fails startup with a policy error. No repo
-local profile file influences selection.
+built-in default, every unit except `superbot-passthrough` and
+`ssh-agent-shared`. Dedicated is the default agent path. Shared is an
+explicit opt-in through env selection or `/jail-edit`, and the shared
+fallback runs only when both agent units were explicitly selected. An
+unknown unit or `dns-resolv-try` without `network` fails startup with a
+policy error. A selection without `workspace-rw` is read-only and still
+validates. No repo local profile file influences selection.
 
 `/jail` prints the view as one custom message. `/jail json` prints the same
 state as JSON. `/jail <unit>` shows one unit. Locked units in v1 are `base`,
@@ -164,8 +167,10 @@ tool.
 The real signing key at `~/.ssh/id_ed25519_signing` is passphrase protected.
 `ssh-keygen -y -P '' -f <key>` reports "incorrect passphrase supplied to
 decrypt private key", so a dedicated agent cannot load it without a prompt.
-The default selection names that limit, then uses the shared socket because
-`ssh-agent-shared` is explicitly selected, and it warns. A shared agent
+The default selection names that limit and fails closed, because the
+default selects only `ssh-agent-dedicated`. When a user explicitly selects
+both agent units, the dedicated failure falls back to the shared socket
+and warns. A shared agent
 gives the jail a signing oracle for both loaded keys, which is narrower than
 a private key file but is not the dedicated-agent guarantee. A key without a
 passphrase uses the dedicated agent, as the suite proves with a throwaway

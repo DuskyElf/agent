@@ -412,7 +412,7 @@ has "$OUT" "skill ref read: REF_SENTINEL" && pass "nested reference reads throug
 
 # --- passphrase fallback ----------------------------------------------------
 OUT="$TMP/fallback.out"
-cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
+cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
 has "$OUT" "agent mode: shared-fallback" && pass "passphrase key falls back" || fail "fallback mode" "$(cat "$OUT")"
 has "$OUT" "passphrase-protected key" && pass "warning names the exact limit" || fail "fallback limit" "$(cat "$OUT")"
 has "$OUT" "warning: jail-tools:" && pass "fallback warning is reported" || fail "fallback warning" "$(cat "$OUT")"
@@ -499,7 +499,7 @@ has "$OUT" "network | on" && pass "/jail shows network on by default" || fail "/
 has "$OUT" "dns-resolv-try | on" && pass "/jail shows dns-resolv-try on by default" || fail "/jail dns" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "ssh-agent-dedicated | on" && pass "/jail shows dedicated on when dedicated ran" || fail "/jail dedicated row" "$(grep -m1 'view:' "$OUT")"
 has "$OUT" "ssh-agent-shared | off" && pass "/jail shows shared off when dedicated ran" || fail "/jail shared row" "$(grep -m1 'view:' "$OUT")"
-has "$OUT" "requested=dedicated+shared running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
+has "$OUT" "requested=dedicated running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
 has "$OUT" "unit dedicated: Unit ssh-agent-dedicated,State: on" && pass "/jail ssh-agent-dedicated shows on when dedicated ran" || fail "unit dedicated row" "$(grep -m1 'unit dedicated' "$OUT")"
 has "$OUT" "unit shared: Unit ssh-agent-shared,State: off" && pass "/jail ssh-agent-shared shows off when dedicated ran" || fail "unit shared row" "$(grep -m1 'unit shared' "$OUT")"
 has "$OUT" "footer units: 14" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
@@ -577,7 +577,7 @@ has "$OUT" "after undo2 gitconfig: State: on" && pass "second undo leaves git-co
 has "$OUT" "after undo3: Nothing to undo" && pass "third undo reports nothing to undo" || fail "undo3" "$(grep -m1 'after undo3' "$OUT")"
 
 OUT="$TMP/failrestart.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
 has "$OUT" "agent mode at start: shared-fallback" && pass "failrestart starts on shared fallback" || fail "failrestart start" "$(cat "$OUT")"
 has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart after tightening edit is reported" || fail "failed restart block" "$(grep -m1 'failed restart block' "$OUT")"
 has "$OUT" "bash after failed restart: jail-tools: confinement error" && pass "failed restart leaves no old jail running" || fail "failed restart old jail" "$(grep -m1 'bash after failed' "$OUT")"
@@ -612,11 +612,11 @@ has "$OUT" "second instance skills: State: off" && pass "second instance in one 
 has "$OUT" "second instance source: env" && pass "second instance still reports the env source" || fail "envreload source" "$(grep -m1 'second instance source' "$OUT")"
 
 OUT="$TMP/treefail.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
 has "$OUT" "bash while failed: jail-tools: confinement error" && pass "treefail setup leaves tools failing after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
 has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node restarts the restored jail" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
 has "$OUT" "view after tree restore: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail shows the restored default selection after tree restore" || fail "treefail view" "$(grep -m1 'view after tree' "$OUT")"
-has "$OUT" "source after tree restore: default" && pass "tree restore reports the built-in default source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
+has "$OUT" "source after tree restore: env" && pass "tree restore reports the env source" || fail "treefail source" "$(grep -m1 'source after tree' "$OUT")"
 
 STATUS=0
 [ "$FAIL" -eq 0 ] || STATUS=1
