@@ -174,6 +174,10 @@ ln -sfn "$TMP/botdir" "$TMP/botlink"
 # file names the scratch workspace. Host path cwds never consult these.
 printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/botdir" > "$TMP/fake-mountinfo-bot"
 printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/scratch" > "$TMP/fake-mountinfo-worker"
+# Tail mountinfo: the root field omits the host prefix segments, the way a
+# real /home bind source reads inside the guest. Classification must come
+# from the JAIL_TOOLS_HOST_CWD env fact, not from this root field.
+printf '36 35 259:3 /botdir /workspace rw - f2fs /dev/dummy rw\n' > "$TMP/fake-mountinfo-tail"
 
 # --- pure argv suite: combinators and profiles, no jail --------------------
 PURE_OUT=$(node "$HERE/test/pure.mjs" 2>&1)
@@ -490,6 +494,10 @@ OUT="$TMP/guest-botfail.out"
 ( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
+OUT="$TMP/guest-envfact.out"
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-tail" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: true" && pass "host cwd env fact resolves /workspace despite a tail mountinfo root" || fail "guest env fact passthrough" "$(cat "$OUT")"
+has "$OUT" "jail view identity kind: passthrough" && pass "env fact classifies passthrough by exact canonical equality" || fail "guest env fact kind" "$(cat "$OUT")"
 # --- worker_report registers only in structured worker sessions -------------
 mkdir -p "$TMP/fakebin"
 printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(process.argv.slice(2)) + "\n");' 'console.log("fake orca ok");' > "$TMP/fakebin/orca-ide"

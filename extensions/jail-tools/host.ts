@@ -169,15 +169,23 @@ function readMounts(): MountEntry[] {
 }
 
 /** Resolve a cwd under the guest workspace mount back to its bind source.
- * A Pi process inside a bound guest reports /workspace, and the host bot home
- * path never appears there as a string. The mountinfo root for /workspace
- * names the source directory, so a Superbot home resolves to the bot home
- * and a worker workspace resolves to the worker directory. A cwd outside
- * /workspace resolves to itself. A cwd under /workspace with no matching
- * mount resolves to itself and then fails the bot home comparison. */
+ * A Pi process inside a bound guest reports /workspace, and the host bot
+ * home path never appears there as a string. The primary source is the
+ * JAIL_TOOLS_HOST_CWD env fact startJail sets from the canonical host cwd
+ * at jail launch, joined with the remainder under /workspace. Mountinfo
+ * stays only as a fallback when that fact is absent in the Pi host process
+ * env. A cwd outside /workspace resolves to itself. A cwd under /workspace
+ * with no fact and no matching mount resolves to itself and then fails the
+ * bot home comparison. */
 function resolveGuestCwd(cwd: string): string {
   const absolute = path.resolve(cwd);
   if (absolute !== GUEST_WORKSPACE && !absolute.startsWith(GUEST_WORKSPACE + "/")) return absolute;
+  const hostCwd = process.env.JAIL_TOOLS_HOST_CWD;
+  if (hostCwd) {
+    const rel = path.relative(GUEST_WORKSPACE, absolute);
+    const base = path.resolve(hostCwd);
+    return rel ? path.join(base, rel) : base;
+  }
   let best: MountEntry | null = null;
   for (const mount of readMounts()) {
     const mp = mount.mountpoint;
@@ -761,6 +769,7 @@ export async function startJail(
     const args: string[] = [...resolved.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
+      "--setenv", "JAIL_TOOLS_HOST_CWD", canonical(localCwd),
       "--setenv", "USER", hostUsername(),
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
