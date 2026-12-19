@@ -360,12 +360,23 @@ function boundFiles(): BindPair[] {
   return files;
 }
 
-/** Fixed read-only mounts, shared by the bwrap argv and the path mapper. */
+/** Fixed read-only mounts, shared by the bwrap argv and the path mapper.
+ * /etc/resolv.conf joins only when the host has it as a regular file. The
+ * host path resolves through any symlink, so the guest file holds the target
+ * content. JAIL_TOOLS_RESOLV_CONF overrides the host source, for tests with a
+ * dummy file. A missing host file skips the bind instead of failing startup. */
 function fixedBinds(): BindPair[] {
-  return ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
+  const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
     host: p,
     guest: p,
   }));
+  const resolvHost = process.env.JAIL_TOOLS_RESOLV_CONF || "/etc/resolv.conf";
+  try {
+    if (fs.statSync(resolvHost).isFile()) binds.push({ host: canonical(resolvHost), guest: "/etc/resolv.conf" });
+  } catch {
+    /* absent on this host, so the jail starts without name resolution */
+  }
+  return binds;
 }
 
 /** Guest paths the tools may name through the roots loop: the workspace,
@@ -678,7 +689,7 @@ export async function startJail(localCwd: string, ctx?: ExtensionContext, forced
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, [...binds, ...skills]));
+    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, [...binds, ...skills, ...fixedBinds()]));
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
