@@ -340,6 +340,7 @@ ln -sfn "$TMP/gitlink/worktrees/linked2" "$TMP/linked2/.git"
 OUT="$TMP/symlink-git.out"
 ( cd "$TMP/linked2" && JT_GIT_DIR="$TMP/gitlink/worktrees/linked2" JT_COMMON_DIR="$JT_COMMON_DIR" node "$HERE/test/harness.mjs" worktree ) >"$OUT" 2>&1
 has "$OUT" "symlinked .git entry at" && has "$OUT" "refusing to start the jail" && pass "symlinked .git entry refuses jail startup" || fail "symlink .git refusal" "$(cat "$OUT")"
+if [ ! -e "$JT_COMMON_DIR/worktrees/linked2/config.worktree" ] && [ ! -e "$JT_COMMON_DIR/worktrees/linked2/hooks" ]; then pass "failed symlink startup leaks no placeholder files in the target gitdir"; else fail "symlink leak" "placeholder left in target gitdir"; fi
 
 # A relative symlink target refuses the same way.
 git -C "$TMP/mainwork" worktree add -q "$TMP/linked3" -b linked3

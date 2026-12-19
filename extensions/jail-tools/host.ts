@@ -764,10 +764,15 @@ export async function startJail(
     const agentUnit =
       agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
     const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, unit: agentUnit });
-    resolved = resolveUnits(validated, facts, source);
+    // Assign ownership immediately: resolveFacts already pre-created
+    // placeholder files, and resolveUnits can still throw (for example
+    // the symlinked .git refusal). The catch below must clean exactly
+    // the tracked artifacts on that failure path too.
     ownedArtifacts = facts.ownedArtifacts;
+    resolved = resolveUnits(validated, facts, source);
   } catch (error) {
     if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+    removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
   }
