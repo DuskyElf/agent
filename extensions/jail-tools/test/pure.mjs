@@ -34,12 +34,28 @@ import {
 } from "../permissions.ts";
 import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
 import { detectImageMime, resolveProfileBinDirs } from "../host.ts";
+import {
+  WORKER_REPORT_MAX_CHARS,
+  isStructuredWorkerEnv,
+  runWorkerReport,
+  validateWorkerReport,
+} from "../worker-report.ts";
 
 let pass = 0;
 let fail = 0;
+const pendingChecks = [];
 function check(name, fn) {
   try {
-    fn();
+    const result = fn();
+    if (result && typeof result.then === "function") {
+      pendingChecks.push(
+        result.then(
+          () => { pass += 1; console.log(`ok ${name}`); },
+          (error) => { fail += 1; console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`); },
+        ),
+      );
+      return;
+    }
     pass += 1;
     console.log(`ok ${name}`);
   } catch (error) {
@@ -382,6 +398,66 @@ check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
 fs.rmSync(profileTmp, { recursive: true, force: true });
 
+// worker_report validation, gate, and CLI call shape. The fake exec
+// records calls, so rejection paths prove the CLI was never reached.
+check("worker_report gate passes only for a structworker terminal handle", () => {
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "structworker_abc123" }), true);
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "term_abc123" }), false);
+  eq(isStructuredWorkerEnv({ ORCA_TERMINAL_HANDLE: "orca_session_id:x" }), false);
+  eq(isStructuredWorkerEnv({}), false);
+});
+check("worker_report rejects a bad task id", () => {
+  for (const task_id of ["", "task-", "task_", "nope", 123, null]) {
+    assert.throws(() => validateWorkerReport({ task_id, status: "completed", report: "done" }), /task_id/);
+  }
+});
+check("worker_report rejects a bad status", () => {
+  for (const status of ["done", "pending", "", 1]) {
+    assert.throws(() => validateWorkerReport({ task_id: "task_abc123", status, report: "done" }), /status/);
+  }
+});
+check("worker_report rejects an empty report", () => {
+  for (const report of ["", "   ", 42]) {
+    assert.throws(() => validateWorkerReport({ task_id: "task_abc123", status: "completed", report }), /non-empty/);
+  }
+});
+check("worker_report rejects an over-cap report and accepts one at the cap", () => {
+  assert.throws(
+    () =>
+      validateWorkerReport({
+        task_id: "task_abc123",
+        status: "completed",
+        report: "x".repeat(WORKER_REPORT_MAX_CHARS + 1),
+      }),
+    /12000/,
+  );
+  const ok = validateWorkerReport({
+    task_id: "task_abc123",
+    status: "blocked",
+    report: "x".repeat(WORKER_REPORT_MAX_CHARS),
+  });
+  eq(ok.report.length, WORKER_REPORT_MAX_CHARS);
+});
+check("worker_report validation failures never call the CLI", async () => {
+  let calls = 0;
+  const exec = async () => { calls++; return { code: 0, stdout: "", stderr: "" }; };
+  await assert.rejects(() => runWorkerReport({ task_id: "bad", status: "completed", report: "x" }, exec, "/fake/orca"), /task_id/);
+  await assert.rejects(() => runWorkerReport({ task_id: "task_a1", status: "nope", report: "x" }, exec, "/fake/orca"), /status/);
+  await assert.rejects(() => runWorkerReport({ task_id: "task_a1", status: "failed", report: "" }, exec, "/fake/orca"), /non-empty/);
+  eq(calls, 0);
+});
+check("worker_report calls task-update with an argv array and confirms", async () => {
+  const seen = [];
+  const exec = async (bin, args) => { seen.push({ bin, args }); return { code: 0, stdout: "ok", stderr: "" }; };
+  const text = await runWorkerReport({ task_id: "task_abc123", status: "blocked", report: "waiting on input" }, exec, "/fake/orca-ide");
+  eq(text, "worker_report: task task_abc123 marked blocked");
+  eq(seen, [{ bin: "/fake/orca-ide", args: ["orchestration", "task-update", "--id", "task_abc123", "--status", "blocked", "--result", "waiting on input"] }]);
+});
+check("worker_report surfaces CLI failure text", async () => {
+  const exec = async () => ({ code: 1, stdout: "", stderr: "runtime unavailable" });
+  await assert.rejects(() => runWorkerReport({ task_id: "task_abc123", status: "completed", report: "done" }, exec, "/fake/orca"), /runtime unavailable/);
+});
+
 // Agent binds follow the facts the host set up before resolution.
 check("resolution binds only the dedicated agent that runs", () => {
   const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
@@ -400,5 +476,6 @@ check("resolution binds no agent when none runs", () => {
   assert.ok(!resolved.binds.some((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared"));
 });
 
+await Promise.all(pendingChecks);
 console.log(`pure pass=${pass} fail=${fail} assertions=${pass + fail}`);
 process.exit(fail === 0 ? 0 : 1);

@@ -45,6 +45,7 @@ import {
   type SelectionSource,
 } from "./permissions.ts";
 import { profileForIdentity } from "./config.ts";
+import { isStructuredWorkerEnv, runWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -680,6 +681,40 @@ export default function jailTools(pi: ExtensionAPI): void {
       return executeJailedGrep(active, params);
     },
   });
+
+  // worker_report runs host side in this Pi process. It registers only
+  // in a structured worker session, decided from the host process env
+  // Orca set at spawn. Coordinator and bot home sessions never see it.
+  if (isStructuredWorkerEnv(process.env)) {
+    pi.registerTool({
+      name: "worker_report",
+      label: "Worker report",
+      description:
+        "Report the outcome of this structured worker task to Orca on the host. Call it once when the task is completed, blocked, or failed.",
+      promptSnippet: "Report a structured worker task outcome to Orca",
+      parameters: {
+        type: "object",
+        properties: {
+          task_id: { type: "string", description: "Task id from the dispatch, shaped task_<id>." },
+          status: {
+            type: "string",
+            enum: ["completed", "blocked", "failed"],
+            description: "Task outcome. Blocked maps to the Orca task-update blocked status.",
+          },
+          report: {
+            type: "string",
+            description: `Report text for the task result, non-empty, at most ${WORKER_REPORT_MAX_CHARS} characters.`,
+          },
+        },
+        required: ["task_id", "status", "report"],
+        additionalProperties: false,
+      },
+      async execute(_id: string, params: any) {
+        const text = await runWorkerReport(params);
+        return { content: [{ type: "text", text }], details: { ok: true } };
+      },
+    });
+  }
 
   pi.registerCommand("jail", {
     description: "Show jail permissions for this session",

@@ -164,8 +164,7 @@ selection to session state with `pi.appendEntry` and shuts the old jail
 down. A failed restart keeps the old jail running and stores no state for
 the failed selection. Sessions may
 only narrow themselves in v1, apart from ssh-agent mode changes and undo or
-reset back toward the session-start selection. Nothing here registers a
-tool.
+reset back toward the session-start selection.
 
 ## Dedicated agent limit
 
@@ -180,6 +179,23 @@ gives the jail a signing oracle for both loaded keys, which is narrower than
 a private key file but is not the dedicated-agent guarantee. A key without a
 passphrase uses the dedicated agent, as the suite proves with a throwaway
 key. A dedicated-only selection fails closed instead.
+
+## Worker sessions
+
+In a structured worker session this extension registers one extra tool,
+`worker_report`. It runs host side in the Pi process and calls
+`orca-ide orchestration task-update` with an argument array. The guest
+never receives a token, a runtime file, or a socket for this, and the jail
+binds stay unchanged. The tool takes exactly three arguments. `task_id`
+is a task id such as `task_<id>`. `status` is `completed`, `blocked`, or
+`failed`, and blocked maps to the Orca task-update `blocked` status.
+`report` is non-empty text capped at 12000 characters, and longer input is
+rejected instead of truncated. Registration gates on the host process env
+Orca sets at spawn: the tool registers only when `ORCA_TERMINAL_HANDLE`
+starts with `structworker_`, which is the handle a dispatched structured
+worker terminal carries. Coordinator and bot home sessions do not register
+it. The CLI binary resolves at module load from the host PATH, trying
+`orca-ide` then `orca`, with a 15 second timeout.
 
 ## Configuration
 

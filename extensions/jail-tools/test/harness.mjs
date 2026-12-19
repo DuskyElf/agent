@@ -25,6 +25,8 @@ const BOT_ID_VALUE = process.env.JT_BOT_ID_VALUE || "";
 if (BOT_ID_VALUE) process.env[BOT_ID_ENV] = BOT_ID_VALUE;
 const ORCA_BOT_TOKEN_VALUE = process.env.JT_ORCA_BOT_TOKEN_VALUE || "";
 if (ORCA_BOT_TOKEN_VALUE) process.env.ORCA_BOT_TOOLS_TOKEN = ORCA_BOT_TOKEN_VALUE;
+const TERMINAL_HANDLE_VALUE = process.env.JT_TERMINAL_HANDLE || "";
+if (TERMINAL_HANDLE_VALUE) process.env.ORCA_TERMINAL_HANDLE = TERMINAL_HANDLE_VALUE;
 
 const tools = new Map();
 const commands = new Map();
@@ -280,6 +282,21 @@ if (MODE === "gate") {
   console.log(`identity label: ${lastDetails().identityLabel}`);
   console.log(`identity line: ${(lastMessageText().match(/Identity:.*/g) || []).join(",")}`);
   await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "workerreport") {
+  console.log("=== worker_report gate and host-side call ===");
+  const tool = tools.get("worker_report");
+  console.log(`worker_report present: ${tool !== undefined}`);
+  if (tool) {
+    await expectReject("bad task id", () => call("worker_report", { task_id: "bad", status: "completed", report: "done" }));
+    await expectReject("bad status", () => call("worker_report", { task_id: "task_abc123", status: "done", report: "done" }));
+    await expectReject("empty report", () => call("worker_report", { task_id: "task_abc123", status: "completed", report: "" }));
+    await expectReject("over-cap report", () => call("worker_report", { task_id: "task_abc123", status: "completed", report: "x".repeat(12001) }));
+    const good = await call("worker_report", { task_id: "task_abc123", status: "blocked", report: "waiting on input" });
+    console.log(`good report: ${text(good).trim()}`);
+  }
   process.exit(0);
 }
 

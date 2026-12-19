@@ -35,7 +35,7 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
 
 export JAIL_TOOLS_BWRAP="$BWRAP"
@@ -52,7 +52,7 @@ export JT_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
 export JAIL_TOOLS_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
 export JT_BOT_ID_ENV="JT_TEST_BOT_ID"
 export JAIL_TOOLS_BOT_ID_ENV="JT_TEST_BOT_ID"
-unset ORCA_BOT_TOOLS_TOKEN ORCA_BOT_ID ORCA_AGENT_LAUNCH_TOKEN
+unset ORCA_BOT_TOOLS_TOKEN ORCA_BOT_ID ORCA_AGENT_LAUNCH_TOKEN ORCA_TERMINAL_HANDLE
 
 # Host-only marker and an outside directory the jail must not see.
 mkdir -p "$TMP/local-only" "$TMP/outside"
@@ -466,6 +466,25 @@ OUT="$TMP/guest-botfail.out"
 ( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" JAIL_TOOLS_PROFILE_UNITS="superbot-passthrough" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"
 has "$OUT" "passthrough flag: false" && pass "refused env selection never flags a bot as passthrough" || fail "guest bot env flag" "$(cat "$OUT")"
+# --- worker_report registers only in structured worker sessions -------------
+mkdir -p "$TMP/fakebin"
+printf '%s\n' '#!/usr/bin/env node' 'const fs = require("fs");' 'fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(process.argv.slice(2)) + "\n");' 'console.log("fake orca ok");' > "$TMP/fakebin/orca-ide"
+chmod +x "$TMP/fakebin/orca-ide"
+export JT_ORCA_LOG="$TMP/orca-calls.log"
+: > "$JT_ORCA_LOG"
+OUT="$TMP/workerreport.out"
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+has "$OUT" "worker_report present: true" && pass "worker_report registers for a structworker handle" || fail "worker_report gate on" "$(cat "$OUT")"
+has "$OUT" "bad task id: worker_report: task_id" && pass "worker_report rejects a bad task id" || fail "worker_report task id" "$(grep -m1 'bad task id' "$OUT")"
+has "$OUT" "bad status: worker_report: status" && pass "worker_report rejects a bad status" || fail "worker_report status" "$(grep -m1 'bad status' "$OUT")"
+has "$OUT" "empty report: worker_report: report must be a non-empty string" && pass "worker_report rejects an empty report" || fail "worker_report empty" "$(grep -m1 'empty report' "$OUT")"
+has "$OUT" "over-cap report: worker_report: report is 12001 characters" && pass "worker_report rejects an over-cap report" || fail "worker_report cap" "$(grep -m1 'over-cap report' "$OUT")"
+has "$OUT" "good report: worker_report: task task_abc123 marked blocked" && pass "worker_report confirms a blocked report" || fail "worker_report good" "$(cat "$OUT")"
+has "$JT_ORCA_LOG" '["orchestration","task-update","--id","task_abc123","--status","blocked","--result","waiting on input"]' && pass "worker_report calls task-update blocked with an argv array" || fail "worker_report argv" "$(cat "$JT_ORCA_LOG")"
+OUT="$TMP/workerreport-off.out"
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without a structworker handle" || fail "worker_report gate off" "$(cat "$OUT")"
+
 OUT="$TMP/worker-gate.out"
 ( cd "$TMP/scratch" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-worker" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: false" && pass "Orca token in a worker workspace stays jailed" || fail "worker token gate" "$(cat "$OUT")"
