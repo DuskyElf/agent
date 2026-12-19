@@ -76,9 +76,10 @@ let
 
   # The sources live at the repo root, not under tooling/, so they are copied
   # from there. The test directory stays out, so editing a test does not move
-  # the wrapper and restart the live service. node_modules also stays out: it
-  # holds the dev-only npm installs from custom-tooling/shell.nix, and the
-  # service runs the sources with node type stripping, never through them.
+  # the wrapper and restart the live service. node_modules also stays out.
+  # The only npm install is the dev-only one at the repo root, outside this
+  # tree, and the service runs the sources with node type stripping, never
+  # through it.
   serviceSrc = lib.cleanSourceWith {
     src = ../custom-tooling;
     filter =

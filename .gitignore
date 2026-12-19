@@ -35,8 +35,7 @@ id_ed25519*
 # the lock it produces is not.
 .tack/pins.lock.json
 
-# Dev-only npm installs for custom-tooling. shell.nix provides node and npm,
-# npm ci fills this from the committed lockfile, and the nix service wrapper
-# copies the sources without it.
-custom-tooling/node_modules/
+# The dev-only npm install at the repo root. The dev shell provides node
+# and npm, and npm ci at the root fills this from the committed root
+# lockfile. There is no second install in custom-tooling/.
 node_modules/

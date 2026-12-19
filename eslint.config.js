@@ -38,7 +38,11 @@ export default tseslint.config(
     // Orca-managed extensions call require() at runtime for Pi/OMP
     // compatibility. Turning that rule back on belongs with typing those
     // files, which is an owner decision listed in the phase 1 report.
-    files: ["extensions/orca-*.ts"],
+    files: [
+      "extensions/orca-agent-status.ts",
+      "extensions/orca-prefill.ts",
+      "extensions/orca-titlebar-spinner.ts",
+    ],
     rules: {
       "@typescript-eslint/no-require-imports": "off",
     },

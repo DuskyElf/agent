@@ -1,9 +1,20 @@
 {
-  // The orca-*.ts extensions are Orca-managed and written as untyped
-  // JavaScript in .ts files. They get a typecheck with implicit-any errors
-  // off, not the strict project above. Typing them properly is an owner
-  // decision, because Orca may overwrite these files.
+  // The three files below are Orca-managed and written as untyped
+  // JavaScript in .ts files, so they get this weaker project.
+  // "strict": false turns off every strict flag, including
+  // strictNullChecks, strictFunctionTypes, and noImplicitAny. The
+  // explicit "noImplicitAny": false states the implicit-any part on its
+  // own. Turning strict on (with noImplicitAny still off) reports 14
+  // errors in these files. README.md lists all 14.
+  // Typing these files properly is an owner decision, because Orca may
+  // overwrite them. The include list is explicit on purpose. A new
+  // orca-*.ts file must join a project here or in tsconfig.json by name,
+  // so it cannot fall into this weaker project silently.
   "extends": "../tsconfig.base.json",
   "compilerOptions": { "strict": false, "noImplicitAny": false },
-  "include": ["orca-*.ts"]
+  "include": [
+    "orca-agent-status.ts",
+    "orca-prefill.ts",
+    "orca-titlebar-spinner.ts"
+  ]
 }

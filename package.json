@@ -7,10 +7,8 @@
     "node": ">=24"
   },
   "scripts": {
-    "typecheck": "tsc -p custom-tooling/tsconfig.json && tsc -p custom-tooling/test/tsconfig.json && tsc -p extensions/tsconfig.json && tsc -p extensions/tsconfig.orca.json",
-    "lint": "eslint \"custom-tooling/**/*.ts\" \"extensions/**/*.ts\" \"custom-tooling/bin/custom-tooling\"",
-    "check": "npm run typecheck && npm run lint",
-    "test": "npm --prefix custom-tooling test"
+    "check": "sh ./scripts/check.sh",
+    "test": "sh ./scripts/test.sh"
   },
   "devDependencies": {
     "@earendil-works/pi-coding-agent": "1.10.0",

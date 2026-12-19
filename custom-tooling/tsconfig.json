@@ -4,6 +4,6 @@
   // extensionless file in the program, so it sits outside this project.
   // ESLint lints it with the TypeScript parser, and the client.ts it imports
   // is checked here. test/*.ts and test/stubs/*.ts have their own project in
-  // test/tsconfig.json, which the root typecheck script also runs.
+  // test/tsconfig.json, which the root check also runs.
   "include": ["src/*.ts"]
 }
