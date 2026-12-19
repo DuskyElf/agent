@@ -81,10 +81,42 @@ is still needed or when dropping is a borderline call.
 2. Explain plainly. Leave the item in progress and summarize in plain
    English so the user can scan it in 15 seconds. No commit logs and no
    diff play-by-play.
+   - Assume the user remembers the item as they left it. Worker reports
+     and notifications since then are new to them.
+   - Use the names the user knows for the PR, branch, and worker. Leave
+     out hashes, file paths, commands, build numbers, and test counts
+     unless the user needs one to act. Say "the tests pass", not "CI is
+     green". Make each line true when read alone.
+   - Check each number you show against live state. If live state
+     corrects an earlier summary, say the corrected fact plainly.
+   - Use a picture only when words are hard to scan. Embed a screenshot
+     already captured for a visible change, or draw a small diagram for
+     a PR stack or worker chain. Never invent a screenshot or a number.
+     Do not draw a status list or a list of action items. Do not repeat
+     a fact in text and in a picture.
    - **What this is.** One sentence on the problem and why it still matters.
    - **Where it's at.** PR or issue link, what is built, rebase or rework
-     status, and live CI and review state.
+     status, and live CI and review state. Label each thing the user
+     asked for as done, running, failed, or not checked. Never call
+     something done while it waits on the user.
    - **What's left.** One to three bullets on actual blockers or remaining
-     work.
-   - **Next step.** One concrete action or single decision, recommendation
-     first.
+     work. An action item is a call only the user can make, such as an
+     approval, an irreversible step, or access you lack. Name work you
+     can do yourself in one line, and do not present it as the user's
+     decision. Do not invent a decision when nothing waits on the user.
+     Leave out work that changed nothing for the user.
+   - **Next step.** Each call the user owns, with your pick first and
+     any step that must happen first or cannot be undone. Include a call
+     raised before that still waits. For each call, give the item link
+     or name, what it changes for the user, the evidence for your pick,
+     and its risk, even when the risk is low. When items share one call,
+     write the call and your pick once, order the items riskiest first,
+     and name an item's pick only where it differs. If the call is
+     between options, give each option what it gets the user and what
+     it costs in the same bullet.
+     Write "unknown" for a fact the call needs and you do not know. Leave
+     out a link you do not have. State what waiting costs only when the
+     cost is more than a delay.
+   - Make the reply enough to decide from. Never put a count in place of
+     a list of items, and never put a link in place of an item. Do not
+     repeat an action item in the summary above.
