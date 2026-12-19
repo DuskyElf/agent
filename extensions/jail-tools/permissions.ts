@@ -19,7 +19,18 @@ export const AGENT_SOCKET_NAME = "agent.sock";
 
 export type BindMode = "ro" | "rw";
 export type AgentChoice = "dedicated" | "shared" | "dedicated+shared" | "off";
-export type SelectionSource = "env" | "default" | "session";
+export type SelectionSource = "env" | "default" | "session" | "identity";
+
+/** The named permission for a session that runs with no jail at all. A
+ * Superbot home session with bot identity gets this unit and no other unit.
+ * It expands to no binds and no bwrap args. host.ts refuses to start a jail
+ * for it, and index.ts refuses to honour it for a session classifyIdentity
+ * did not classify as passthrough or bot. */
+export const NO_JAIL_UNIT = "superbot-passthrough";
+
+export function isNoJailSelection(selection: readonly string[]): boolean {
+  return selection.length === 1 && selection[0] === NO_JAIL_UNIT;
+}
 
 export interface RawBind {
   host: string;
@@ -276,13 +287,26 @@ export const UNIT_CATALOG: UnitDef[] = [
     rwBinds: false,
     expand() {},
   },
+  {
+    name: NO_JAIL_UNIT,
+    description: "no jail for the Superbot home session; tools run on the host",
+    locked: true,
+    rwBinds: false,
+    expand() {},
+  },
 ];
 
 for (const unit of UNIT_CATALOG) Object.freeze(unit);
 Object.freeze(UNIT_CATALOG);
 
 export const UNIT_NAMES: string[] = UNIT_CATALOG.map((unit) => unit.name);
-export const LOCKED_UNITS: string[] = UNIT_CATALOG.filter((unit) => unit.locked).map((unit) => unit.name);
+// The no-jail unit is locked in its own session (the menu and catalog say
+// so), but it is not in LOCKED_UNITS: a jailed session must not fail the
+// locked-on check for a unit it never selects. validateSelection and the
+// widening check refuse it there instead.
+export const LOCKED_UNITS: string[] = UNIT_CATALOG.filter(
+  (unit) => unit.locked && unit.name !== NO_JAIL_UNIT,
+).map((unit) => unit.name);
 
 export function unitDef(name: string): UnitDef | null {
   return UNIT_CATALOG.find((unit) => unit.name === name) ?? null;
@@ -296,7 +320,7 @@ export function isLockedUnit(name: string): boolean {
  * named units existed, with ssh-agent-shared included explicitly instead of
  * as a silent fallback. */
 export function defaultSelection(): string[] {
-  return [...UNIT_NAMES];
+  return UNIT_NAMES.filter((name) => name !== NO_JAIL_UNIT);
 }
 
 let envSelectionCache: { read: boolean; selection: string[] | null } = { read: false, selection: null };
@@ -342,6 +366,14 @@ export function validateSelection(selection: readonly string[]): string[] {
     );
   }
   const chosen = new Set(selection);
+  if (chosen.has(NO_JAIL_UNIT)) {
+    if (chosen.size !== 1) {
+      throw policyError(
+        `unit ${NO_JAIL_UNIT} runs with no jail at all and cannot combine with jail units; use it on its own`,
+      );
+    }
+    return [NO_JAIL_UNIT];
+  }
   if (chosen.has("dns-resolv-try") && !chosen.has("network")) {
     throw policyError("unit dns-resolv-try requires unit network; add network or remove dns-resolv-try");
   }

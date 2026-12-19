@@ -22,8 +22,10 @@ import {
   JAIL_NAME,
   GUEST_WORKSPACE,
   canonical,
+  classifyIdentity,
+  identityLabel,
+  isNoJailIdentity,
   isPassthrough,
-  passthroughInfo,
   resolveForSelection,
   startJail,
   validateGitBinds,
@@ -36,6 +38,8 @@ import {
   agentChoiceOf,
   consumeEnvSelection,
   defaultSelection,
+  isNoJailSelection,
+  NO_JAIL_UNIT,
   unitDef,
   validateSelection,
   type SelectionSource,
@@ -291,9 +295,22 @@ export default function jailTools(pi: ExtensionAPI): void {
     };
   }
 
+  // A Superbot passthrough session runs with the named no-jail unit and no
+  // other unit. /jail and /jail-edit read and refuse edits from this one
+  // selection, so the Superbot config stays in the same named commands.
+  function initPassthroughSelection(): void {
+    readEnvOnce();
+    if (isNoJailSelection(initialSelection ?? [])) return;
+    initialSelection = [NO_JAIL_UNIT];
+    initialSource = "identity";
+    activeSelection = [NO_JAIL_UNIT];
+    activeSource = "identity";
+  }
+
   async function ensureJail(ctx?: ExtensionContext): Promise<Jail | null> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
+      initPassthroughSelection();
       return null;
     }
     if (startError) throw startError;
@@ -333,13 +350,16 @@ export default function jailTools(pi: ExtensionAPI): void {
   function sourceLabel(source: SelectionSource): string {
     if (source === "env") return "env units (JAIL_TOOLS_PROFILE_UNITS)";
     if (source === "session") return "session edit";
+    if (source === "identity") return `bot home identity (${NO_JAIL_UNIT})`;
     return "built-in default";
   }
 
-  function viewDetails(): Record<string, unknown> {
-    const resolved = jail?.permissions ?? null;
-    const units = currentUnits();
-    const source = resolved?.source ?? activeSource;
+  function viewDetails(cwd: string = localCwd): Record<string, unknown> {
+    const identity = classifyIdentity(cwd);
+    const noJail = isNoJailIdentity(identity);
+    const resolved = noJail ? null : jail?.permissions ?? null;
+    const units = noJail ? [NO_JAIL_UNIT] : currentUnits();
+    const source = noJail ? "identity" : resolved?.source ?? activeSource;
     // Agent unit rows report what ran, not what was requested. A shared
     // fallback shows dedicated off and shared on. A dedicated run shows
     // shared off. The final resolved binds carry the same truth.
@@ -350,15 +370,19 @@ export default function jailTools(pi: ExtensionAPI): void {
       return units.includes(name) ? "on" : "off";
     };
     return {
-      passthrough: false,
-      identity: "worker jailed",
+      passthrough: noJail,
+      identityKind: identity.kind,
+      identityLabel: identityLabel(identity.kind),
+      identityEnvVar: identity.identityEnvVar,
+      cwdMatch: identity.cwdMatch,
+      resolvedCwd: identity.resolvedCwd,
       scope: "session",
-      workspace: { host: localCwd, guest: GUEST_WORKSPACE },
+      workspace: { host: localCwd, guest: noJail ? null : GUEST_WORKSPACE },
       source,
       sourceLabel: sourceLabel(source),
-      network: resolved ? resolved.network : units.includes("network"),
-      agentRequested: resolved?.agentRequested ?? agentChoiceOf(units),
-      agentRunning: jail ? jail.agent.mode : startError ? "none (jail failed)" : "none",
+      network: noJail ? false : resolved ? resolved.network : units.includes("network"),
+      agentRequested: noJail ? "off" : resolved?.agentRequested ?? agentChoiceOf(units),
+      agentRunning: noJail ? "none" : jail ? jail.agent.mode : startError ? "none (jail failed)" : "none",
       selection: units,
       units: UNIT_CATALOG.map((unit) => ({
         name: unit.name,
@@ -368,13 +392,13 @@ export default function jailTools(pi: ExtensionAPI): void {
       })),
       lockedUnits: [...LOCKED_UNITS],
       lastChange,
-      binds: (resolved?.binds ?? []).map((bind) => ({
+      binds: noJail ? [] : (resolved?.binds ?? []).map((bind) => ({
         host: bind.host,
         guest: bind.guest,
         mode: bind.mode,
         unit: bind.unit,
       })),
-      extraBwrapArgs: resolved ? [...resolved.extraBwrapArgs] : [],
+      extraBwrapArgs: noJail ? [] : resolved ? [...resolved.extraBwrapArgs] : [],
     };
   }
 
@@ -382,9 +406,11 @@ export default function jailTools(pi: ExtensionAPI): void {
     const units = details.units as Array<{ name: string; state: string; locked: boolean; description: string }>;
     const lines = [
       "Jail permissions",
-      "Identity: worker (jailed)",
+      "Identity: " + (details.identityLabel as string),
       "Scope: this session only",
-      `Workspace: ${localCwd} -> ${GUEST_WORKSPACE}`,
+      details.passthrough
+        ? `Workspace: ${localCwd} (host, no jail bind)`
+        : `Workspace: ${localCwd} -> ${GUEST_WORKSPACE}`,
       `Source: ${details.sourceLabel as string}`,
       `Network: ${details.network ? "on" : "off"}`,
       `SSH agent: requested ${details.agentRequested as string}, running ${details.agentRunning as string}`,
@@ -398,28 +424,10 @@ export default function jailTools(pi: ExtensionAPI): void {
     return lines.join("\n");
   }
 
-  function passthroughView(cwd: string): void {
-    const info = passthroughInfo(cwd);
-    const content = [
-      "Jail permissions",
-      "Identity: superbot passthrough (no jail)",
-      "Scope: session",
-      "No jail is active in this session.",
-      `Cwd match: ${info.cwdMatch ? "yes" : "no"} (${canonical(cwd)})`,
-      `Bot token env var: ${info.tokenEnvVar} (value not shown)`,
-    ].join("\n");
-    sendJailMessage("jail-passthrough", content, {
-      passthrough: true,
-      identity: "superbot passthrough",
-      scope: "session",
-      cwdMatch: info.cwdMatch,
-      tokenEnvVar: info.tokenEnvVar,
-    });
-  }
-
   async function ensureViewState(ctx: any): Promise<boolean> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
+      initPassthroughSelection();
       return false;
     }
     if (!jail && !startError) {
@@ -433,15 +441,20 @@ export default function jailTools(pi: ExtensionAPI): void {
   }
 
   function validateTarget(target: string[]): string | null {
+    const initialSel = initialSelection ?? currentUnits();
+    if (isNoJailSelection(initialSel)) {
+      if (target.length > 0 && target.every((name) => name === NO_JAIL_UNIT)) return null;
+      return `unit ${NO_JAIL_UNIT} is locked on for this session; no jail unit can turn on`;
+    }
     let normalized: string[];
     try {
       normalized = validateSelection(target);
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
+    const initial = initialSel;
     const lockedOff = LOCKED_UNITS.filter((name) => !normalized.includes(name));
     if (lockedOff.length > 0) return `locked unit${lockedOff.length > 1 ? "s" : ""} ${lockedOff.join(", ")} cannot turn off in v1`;
-    const initial = initialSelection ?? currentUnits();
     const widened = normalized.filter((name) => !initial.includes(name) && !AGENT_UNITS.includes(name));
     if (widened.length > 0) {
       return `sessions may only narrow themselves in v1; ${widened.join(", ")} was not in the session-start selection`;
@@ -631,14 +644,10 @@ export default function jailTools(pi: ExtensionAPI): void {
     },
     handler: async (args: string, ctx) => {
       const cwd = (ctx as any)?.cwd || localCwd;
-      const ready = await ensureViewState(ctx);
-      if (!ready) {
-        passthroughView(cwd);
-        return;
-      }
+      await ensureViewState(ctx);
       const trimmed = (args || "").trim();
       if (trimmed === "json") {
-        const details = viewDetails();
+        const details = viewDetails(cwd);
         sendJailMessage("jail-view-json", JSON.stringify(details, null, 2), details);
         return;
       }
@@ -652,7 +661,7 @@ export default function jailTools(pi: ExtensionAPI): void {
           });
           return;
         }
-        const details = viewDetails();
+        const details = viewDetails(cwd);
         const binds = (details.binds as Array<Record<string, unknown>>).filter((bind) => bind.unit === name);
         const on = currentUnits().includes(name);
         const content = [
@@ -664,7 +673,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         sendJailMessage("jail-unit", content, { unit: name, state: on ? "on" : "off", locked: def.locked, description: def.description, binds });
         return;
       }
-      const details = viewDetails();
+      const details = viewDetails(cwd);
       const prefix = startError ? `Jail startup failed: ${startError.message}\n\n` : "";
       sendJailMessage("jail-view", prefix + renderViewText(details), details);
     },
@@ -685,13 +694,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       return items.length > 0 ? items : null;
     },
     handler: async (args: string, ctx) => {
-      const ready = await ensureViewState(ctx);
-      if (!ready) {
-        sendJailMessage("jail-edit-passthrough", "No jail is active in this passthrough session; there is nothing to edit.", {
-          error: "passthrough",
-        });
-        return;
-      }
+      await ensureViewState(ctx);
       const tokens = (args || "").trim().split(/\s+/).filter(Boolean);
       if (tokens.includes("--persist")) {
         sendJailMessage(
@@ -833,6 +836,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     readEnvOnce();
     passthrough = isPassthrough(ctx?.cwd || localCwd);
     if (passthrough) {
+      initPassthroughSelection();
       ctx?.ui?.setStatus?.(JAIL_NAME, "passthrough");
       return;
     }

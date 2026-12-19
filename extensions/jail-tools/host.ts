@@ -18,6 +18,8 @@ import {
   consumeEnvSelection,
   defaultSelection,
   daemonGuardRoots,
+  isNoJailSelection,
+  NO_JAIL_UNIT,
   resolveUnits,
   type AgentChoice,
   type ResolvedBind,
@@ -32,6 +34,7 @@ const SOCKET_NAME = "jail.sock";
 const HOST_HOME = "/home/duskyelf";
 const DEFAULT_PASSTHROUGH_CWD = "/home/duskyelf/.orca/bots/superbot";
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
+const DEFAULT_BOT_ID_ENV = "ORCA_BOT_ID";
 const DEFAULT_SHARED_AGENT = "/run/user/1000/gcr/ssh";
 
 function realBin(cmd: string): string | null {
@@ -60,6 +63,13 @@ const NODE =
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
 const BOT_TOKEN_ENV = process.env.JAIL_TOOLS_BOT_TOKEN_ENV || DEFAULT_BOT_TOKEN_ENV;
+const BOT_ID_ENV = process.env.JAIL_TOOLS_BOT_ID_ENV || DEFAULT_BOT_ID_ENV;
+// Orca puts a structured bot session's relay token under this name in the Pi
+// process env. Terminal launches use the configured launch token name above.
+// The decision runs in the Pi process before any jail starts, so either name
+// is visible there even though the jailed guest env is cleared.
+const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
+const MOUNTINFO_PATH = process.env.JAIL_TOOLS_MOUNTINFO || "/proc/self/mountinfo";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
 
 function jailPath(): string {
@@ -91,15 +101,134 @@ export function canonical(p: string): string {
   }
 }
 
-export function isPassthrough(cwd: string): boolean {
-  const token = (process.env[BOT_TOKEN_ENV] || "").trim();
-  return canonical(cwd) === canonical(PASSTHROUGH_CWD) && token.length > 0;
+interface MountEntry {
+  root: string;
+  mountpoint: string;
 }
 
-/** Passthrough facts for /jail. Names the cwd match and the token env var
- * name, never a token value. */
-export function passthroughInfo(cwd: string): { cwdMatch: boolean; tokenEnvVar: string } {
-  return { cwdMatch: canonical(cwd) === canonical(PASSTHROUGH_CWD), tokenEnvVar: BOT_TOKEN_ENV };
+function decodeMountField(field: string): string {
+  return field.replace(/\\([0-7]{3})/g, (_m, oct: string) => String.fromCharCode(Number.parseInt(oct, 8)));
+}
+
+/** Mounts from mountinfo. The root field is the bind source path inside its
+ * source filesystem, and the mountpoint is where the guest sees it. A missing
+ * or unreadable file gives no mounts, so callers fail closed. */
+function readMounts(): MountEntry[] {
+  let text: string;
+  try {
+    text = fs.readFileSync(MOUNTINFO_PATH, "utf8");
+  } catch {
+    return [];
+  }
+  const mounts: MountEntry[] = [];
+  for (const line of text.split("\n")) {
+    const fields = line.split(" ");
+    if (fields.length < 6) continue;
+    mounts.push({ root: decodeMountField(fields[3]), mountpoint: decodeMountField(fields[4]) });
+  }
+  return mounts;
+}
+
+function segments(p: string): string[] {
+  return p.split("/").filter(Boolean);
+}
+
+/** True when one path is a suffix of the other at a segment boundary, with
+ * at least two segments in the shorter path. A bind root inside a guest can
+ * drop the host prefix that mounted the source filesystem, so the root for
+ * the bot home can read /duskyelf/.orca/bots/superbot while the host path
+ * reads /home/duskyelf/.orca/bots/superbot. The longer tail still names the
+ * same directory. A one segment tail such as /superbot is too weak to trust. */
+function sameBotHomeTail(a: string, b: string): boolean {
+  const as = segments(a);
+  const bs = segments(b);
+  const pair = as.length <= bs.length ? [as, bs] : [bs, as];
+  const short = pair[0];
+  const long = pair[1];
+  if (short.length < 2) return false;
+  return long.slice(long.length - short.length).join("/") === short.join("/");
+}
+
+/** Resolve a cwd under the guest workspace mount back to its bind source.
+ * A Pi process inside a bound guest reports /workspace, and the host bot home
+ * path never appears there as a string. The mountinfo root for /workspace
+ * names the source directory, so a Superbot home resolves to the bot home
+ * and a worker workspace resolves to the worker directory. A cwd outside
+ * /workspace resolves to itself. A cwd under /workspace with no matching
+ * mount resolves to itself and then fails the bot home comparison. */
+function resolveGuestCwd(cwd: string): string {
+  const absolute = path.resolve(cwd);
+  if (absolute !== GUEST_WORKSPACE && !absolute.startsWith(GUEST_WORKSPACE + "/")) return absolute;
+  let best: MountEntry | null = null;
+  for (const mount of readMounts()) {
+    const mp = mount.mountpoint;
+    if ((absolute === mp || absolute.startsWith(mp + "/")) && (!best || mp.length > best.mountpoint.length)) {
+      best = mount;
+    }
+  }
+  if (!best) return absolute;
+  const rel = path.relative(best.mountpoint, absolute);
+  return rel ? path.join(best.root, rel) : best.root;
+}
+
+/** The session identity decision. One function owns the label, the cwd match,
+ * and the jail or passthrough outcome, so /jail and startup cannot drift.
+ * Passthrough needs the bot home (resolved through /workspace first) plus bot
+ * identity. The configured launch token and ORCA_BOT_TOOLS_TOKEN classify as
+ * passthrough. The bot id env alone classifies as bot and also passes
+ * through, as it did before the permissions rewrite. Every other session,
+ * including one with bot identity in a worker workspace and one with no
+ * identity at the bot home, is a jailed worker. Env values never leave this
+ * function. Only the name of a present var is reported. */
+export type IdentityKind = "passthrough" | "bot" | "worker";
+
+export interface SessionIdentity {
+  kind: IdentityKind;
+  cwdMatch: boolean;
+  resolvedCwd: string;
+  identityEnvVar: string | null;
+}
+
+const IDENTITY_LABELS: Record<IdentityKind, string> = {
+  passthrough: "superbot passthrough (no jail)",
+  bot: "bot passthrough (no jail)",
+  worker: "worker (jailed)",
+};
+
+export function identityLabel(kind: IdentityKind): string {
+  return IDENTITY_LABELS[kind];
+}
+
+export function isNoJailIdentity(identity: SessionIdentity): boolean {
+  return identity.kind !== "worker";
+}
+
+function presentEnvVar(names: readonly string[]): string | null {
+  for (const name of names) {
+    if ((process.env[name] || "").trim().length > 0) return name;
+  }
+  return null;
+}
+
+export function classifyIdentity(cwd: string): SessionIdentity {
+  const resolvedCwd = resolveGuestCwd(cwd);
+  const botHome = canonical(PASSTHROUGH_CWD);
+  const cwdMatch = canonical(resolvedCwd) === botHome || sameBotHomeTail(resolvedCwd, PASSTHROUGH_CWD);
+  const tokenEnvVar = presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]);
+  const botIdEnvVar = presentEnvVar([BOT_ID_ENV]);
+  let kind: IdentityKind = "worker";
+  if (cwdMatch && tokenEnvVar) kind = "passthrough";
+  else if (cwdMatch && botIdEnvVar) kind = "bot";
+  return {
+    kind,
+    cwdMatch,
+    resolvedCwd,
+    identityEnvVar: cwdMatch ? tokenEnvVar ?? botIdEnvVar : null,
+  };
+}
+
+export function isPassthrough(cwd: string): boolean {
+  return isNoJailIdentity(classifyIdentity(cwd));
 }
 
 /** Git validation from host.ts, run when git-rw is in a selection. The
@@ -708,6 +837,12 @@ export async function startJail(
   options: StartJailOptions = {},
 ): Promise<Jail> {
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
+  const requested = options.resolved?.selection ?? options.selection;
+  if (requested && isNoJailSelection(requested) && !isPassthrough(localCwd)) {
+    throw policyError(
+      `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with bot identity; this session is a jailed worker`,
+    );
+  }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let resolved: ResolvedPermissions;
   try {
