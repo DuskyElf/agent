@@ -8,7 +8,8 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { Type, type Static } from "typebox";
+import { Check } from "typebox/value";
 import net from "node:net";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -42,11 +43,57 @@ function servicePath(): string {
   }
 }
 
-interface ServiceReply {
-  ok: boolean;
-  text?: string;
-  error?: string;
-  image?: unknown;
+const ServiceReplySchema = Type.Object({
+  ok: Type.Boolean(),
+  text: Type.Optional(Type.String()),
+  error: Type.Optional(Type.String()),
+  exitCode: Type.Optional(Type.Number()),
+  image: Type.Optional(Type.Unknown()),
+});
+
+type ServiceReply = Static<typeof ServiceReplySchema>;
+
+const ImageReplySchema = Type.Object({
+  data: Type.String({ minLength: 1 }),
+  mimeType: Type.String({ pattern: /^image\// }),
+});
+
+type ImageReply = Static<typeof ImageReplySchema>;
+
+interface TextBlock {
+  type: "text";
+  text: string;
+}
+
+interface ImageBlock {
+  type: "image";
+  data: string;
+  mimeType: string;
+}
+
+type ContentBlock = TextBlock | ImageBlock;
+
+type ServiceRequest = { args: string[] } | { command: string };
+
+interface ToolParams {
+  args?: unknown;
+  command?: unknown;
+}
+
+function parseServiceReply(raw: unknown): ServiceReply | null {
+  return Check(ServiceReplySchema, raw) ? raw : null;
+}
+
+function parseImageReply(raw: unknown): ImageReply | null {
+  return Check(ImageReplySchema, raw) ? raw : null;
+}
+
+function buildRequest(params: ToolParams): ServiceRequest {
+  const words = Array.isArray(params.args) ? params.args.filter((word): word is string => typeof word === "string") : [];
+  const legacy = typeof params.command === "string" ? params.command.trim() : "";
+  if (words.length > 0) return { args: words };
+  if (legacy) return { command: legacy };
+  return { args: [] };
 }
 
 function sendOnce(requestJson: string, timeoutMs: number): Promise<ServiceReply> {
@@ -67,8 +114,9 @@ function sendOnce(requestJson: string, timeoutMs: number): Promise<ServiceReply>
       clearTimeout(timer);
       sock.end();
       try {
-        const reply = JSON.parse(buffer.slice(0, at));
-        if (typeof reply !== "object" || reply === null || typeof reply.ok !== "boolean") {
+        const raw: unknown = JSON.parse(buffer.slice(0, at));
+        const reply = parseServiceReply(raw);
+        if (!reply) {
           reject(new Error("the service sent a bad reply"));
           return;
         }
@@ -114,21 +162,18 @@ function exists(file: string): boolean {
  * no usable image. A reply image counts only with a non-empty base64
  * string and an image mime type. Anything else falls back to text, so a
  * malformed field never loses the answer or throws. */
-function replyImageBlock(reply: ServiceReply): { type: "image"; data: string; mimeType: string } | null {
-  const image = reply.image;
-  if (!image || typeof image !== "object") return null;
-  const candidate = image as { data?: unknown; mimeType?: unknown };
-  if (typeof candidate.data !== "string" || candidate.data.length === 0) return null;
-  if (typeof candidate.mimeType !== "string" || !/^image\//.test(candidate.mimeType)) return null;
-  return { type: "image", data: candidate.data, mimeType: candidate.mimeType };
+function replyImageBlock(reply: ServiceReply): ImageBlock | null {
+  const image = parseImageReply(reply.image);
+  if (!image) return null;
+  return { type: "image", data: image.data, mimeType: image.mimeType };
 }
 
 /** The tool result content for one service reply: its text, then its
  * image block when it carries one. The playwright screenshot verb
  * uses this to put the png pixels in front of the model in the same
  * call. */
-function replyContent(reply: ServiceReply): ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] {
-  const blocks: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[] = [
+function replyContent(reply: ServiceReply): ContentBlock[] {
+  const blocks: ContentBlock[] = [
     { type: "text", text: reply.text || reply.error || "the service refused the call" },
   ];
   const image = replyImageBlock(reply);
@@ -172,6 +217,11 @@ async function waitForSocket(timeoutMs: number): Promise<boolean> {
   }
 }
 
+function spawnPlainService(): Promise<boolean> {
+  spawnDetached(process.execPath, [servicePath()]);
+  return waitForSocket(4000);
+}
+
 /**
  * Start a fallback service, without ever putting a plain-PATH service.ts on
  * the live socket while the systemd wrapper service is installed. A plain
@@ -189,8 +239,7 @@ async function waitForSocket(timeoutMs: number): Promise<boolean> {
  */
 async function startFallback(): Promise<boolean> {
   if ((process.env.CUSTOM_TOOLING_STATE_DIR || "").trim() || (process.env.CUSTOM_TOOLING_SERVICE || "").trim()) {
-    spawnDetached(process.execPath, [servicePath()]);
-    return waitForSocket(4000);
+    return spawnPlainService();
   }
   let state = await unitState();
   if (unitOwnsService(state)) {
@@ -208,8 +257,7 @@ async function startFallback(): Promise<boolean> {
     // rather than plain-spawn over the live path.
     return waitForSocket(4000);
   }
-  spawnDetached(process.execPath, [servicePath()]);
-  return waitForSocket(4000);
+  return spawnPlainService();
 }
 
 let startAttempt: Promise<void> | null = null;
@@ -248,11 +296,7 @@ export default function customTooling(pi: ExtensionAPI) {
     }),
 
     async execute(_toolCallId, params) {
-      const words = Array.isArray(params.args) ? params.args.filter((word) => typeof word === "string") : [];
-      const legacy = typeof params.command === "string" && params.command.trim() ? params.command.trim() : "";
-      const request: { args?: string[]; command?: string } =
-        words.length > 0 ? { args: words } : legacy ? { command: legacy } : { args: [] };
-      const requestJson = JSON.stringify(request);
+      const requestJson = JSON.stringify(buildRequest(params));
       try {
         const reply = await sendOnce(requestJson, 60000);
         return { content: replyContent(reply), details: undefined };
