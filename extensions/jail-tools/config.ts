@@ -179,7 +179,7 @@ const JAIL_CHANNEL_GRANT: GrantDef = {
 const ORCA_RUNTIME_GRANT: GrantDef = {
   label: "orca-runtime",
   description:
-    "Orca runtime metadata file read-only and its unix socket at their host paths, so the orca CLI reaches the runtime from inside the jail",
+    "exposes the Orca runtime metadata file read-only and its unix socket at their host paths to the guest CLI",
   locked: false,
   rwBinds: true,
   build: (facts) => orcaRuntime(facts),
