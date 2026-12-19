@@ -263,6 +263,15 @@ if (MODE === "gate") {
   process.exit(0);
 }
 
+if (MODE === "pathprobe") {
+  console.log("=== guest PATH from the two Nix profiles ===");
+  await emit("session_start");
+  const probe = await call("bash", { command: "printf '%s' \"$PATH\"" });
+  console.log(`guest path: ${text(probe).trim()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "bot") {
   console.log("=== bot identity runs jailed under the bot profile ===");
   await emit("session_start");

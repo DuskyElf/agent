@@ -470,6 +470,19 @@ has "$OUT" "agent mode: dedicated" && pass "worker workspace starts a jail" || f
 has "$OUT" "identity kind: worker" && pass "worker workspace classifies as worker" || fail "worker kind" "$(cat "$OUT")"
 has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the worker decision" || fail "worker identity line" "$(cat "$OUT")"
 
+# --- guest PATH from the two Nix profiles -----------------------------------
+mkdir -p "$TMP/store-user/bin" "$TMP/store-system/bin"
+ln -sfn "$TMP/store-user" "$TMP/fake-user-profile"
+ln -sfn "$TMP/store-system" "$TMP/fake-system-profile"
+OUT="$TMP/pathprobe.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_USER_PROFILE="$TMP/fake-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
+has "$OUT" "guest path: $(readlink -f "$TMP/store-user")/bin:$(readlink -f "$TMP/store-system")/bin" && pass "guest PATH holds both resolved profile bin dirs in order" || fail "guest PATH order" "$(grep -m1 'guest path' "$OUT")"
+if ! has "$OUT" "fake-user-profile" && ! has "$OUT" "fake-system-profile"; then pass "guest PATH uses resolved store paths, not symlink paths"; else fail "guest PATH symlink leak" "$(cat "$OUT")"; fi
+OUT="$TMP/pathprobe-missing.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_USER_PROFILE="$TMP/missing-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
+has "$OUT" "guest path: $(readlink -f "$TMP/store-system")/bin" && pass "a missing profile is skipped in the guest PATH" || fail "guest PATH missing skip" "$(grep -m1 'guest path' "$OUT")"
+if ! grep -q 'const cmds' "$HERE/host.ts" && ! grep -q '"mkdir", "sleep"' "$HERE/host.ts" && ! grep -q '"tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc"' "$HERE/host.ts"; then pass "no hard-coded command list remains in host.ts"; else fail "command list remains" "$(grep -n 'const cmds' "$HERE/host.ts")"; fi
+
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_FORCE_START_FAILURE=1 node "$HERE/test/harness.mjs" fail ) >"$OUT" 2>&1

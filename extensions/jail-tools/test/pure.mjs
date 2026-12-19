@@ -1,6 +1,9 @@
 // Pure argv tests for the jail combinators in permissions.ts and config.ts.
 // No bubblewrap, no live jail, no real secret file. Dummy facts only.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   addPath,
   clearEnv,
@@ -28,6 +31,7 @@ import {
   validateSelection,
 } from "../permissions.ts";
 import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } from "../config.ts";
+import { resolveProfileBinDirs } from "../host.ts";
 
 let pass = 0;
 let fail = 0;
@@ -351,6 +355,44 @@ check("resolved extraBwrapArgs still holds the non-bind unit tokens", () => {
   assert.ok(resolved.extraBwrapArgs.includes("--unshare-all"));
   assert.ok(!resolved.extraBwrapArgs.includes("/nix/store"));
 });
+
+// Guest PATH from the two Nix profiles.
+const profileTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-path-test-"));
+const userStore = path.join(profileTmp, "user-store");
+const systemStore = path.join(profileTmp, "system-store");
+fs.mkdirSync(path.join(userStore, "bin"), { recursive: true });
+fs.mkdirSync(path.join(systemStore, "bin"), { recursive: true });
+const userProfileLink = path.join(profileTmp, "user-profile");
+const systemProfileLink = path.join(profileTmp, "system-profile");
+fs.symlinkSync(userStore, userProfileLink);
+fs.symlinkSync(systemStore, systemProfileLink);
+const noBinStore = path.join(profileTmp, "no-bin-store");
+fs.mkdirSync(noBinStore);
+const noBinProfileLink = path.join(profileTmp, "no-bin-profile");
+fs.symlinkSync(noBinStore, noBinProfileLink);
+check("guest PATH holds both resolved profile bin dirs, user first", () =>
+  eq(resolveProfileBinDirs(userProfileLink, systemProfileLink), [
+    path.join(fs.realpathSync(userStore), "bin"),
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("guest PATH uses resolved store paths, not the profile symlink paths", () => {
+  const dirs = resolveProfileBinDirs(userProfileLink, systemProfileLink);
+  assert.ok(dirs.every((dir) => dir !== userProfileLink && dir !== systemProfileLink));
+  assert.ok(dirs.every((dir) => dir !== path.join(userProfileLink, "bin") && dir !== path.join(systemProfileLink, "bin")));
+});
+check("a missing profile is skipped in the guest PATH", () =>
+  eq(resolveProfileBinDirs(path.join(profileTmp, "missing"), systemProfileLink), [
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("a profile with no bin dir is skipped in the guest PATH", () =>
+  eq(resolveProfileBinDirs(noBinProfileLink, systemProfileLink), [
+    path.join(fs.realpathSync(systemStore), "bin"),
+  ]));
+check("two profiles resolving to the same bin dir dedupe to one entry", () =>
+  eq(resolveProfileBinDirs(userProfileLink, userProfileLink), [path.join(fs.realpathSync(userStore), "bin")]));
+check("no profiles resolve to an empty guest PATH instead of failing", () =>
+  eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
+fs.rmSync(profileTmp, { recursive: true, force: true });
 
 // Reviewer and probe resolution: cached facts and unit labels.
 function countingFacts() {

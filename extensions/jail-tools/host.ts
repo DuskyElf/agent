@@ -75,21 +75,33 @@ const BOT_ID_ENV = process.env.JAIL_TOOLS_BOT_ID_ENV || DEFAULT_BOT_ID_ENV;
 const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
 const MOUNTINFO_PATH = process.env.JAIL_TOOLS_MOUNTINFO || "/proc/self/mountinfo";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
+const USER_PROFILE = process.env.JAIL_TOOLS_USER_PROFILE || path.join(HOST_HOME, ".nix-profile");
+const SYSTEM_PROFILE = process.env.JAIL_TOOLS_SYSTEM_PROFILE || "/run/current-system/sw";
 
-function jailPath(): string {
-  const cmds = [
-    "bash", "git", "ssh", "ssh-add", "ssh-keygen", "cat", "ls", "mkdir", "sleep",
-    "sed", "grep", "find", "node", "cp", "mv", "rm", "touch", "head", "tail",
-    "tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc",
-  ];
+/** The bin dirs of the two Nix profiles, user first then system, each
+ * resolved host side through its symlinks to the store path. A profile
+ * that does not resolve or has no bin dir is skipped. The resolved store
+ * paths go into the guest PATH because the whole /nix/store is bound
+ * read-only into the guest, while the symlink paths such as
+ * ~/.nix-profile and /run/current-system/sw are not bound. This stops
+ * working if the whole-store bind is replaced by a fixed closure set,
+ * unless that set includes both profiles. */
+export function resolveProfileBinDirs(userProfile: string, systemProfile: string): string[] {
   const dirs: string[] = [];
-  for (const cmd of cmds) {
-    const bin = realBin(cmd);
-    if (!bin) continue;
-    const dir = path.dirname(bin);
-    if (!dirs.includes(dir)) dirs.push(dir);
+  for (const profile of [userProfile, systemProfile]) {
+    try {
+      const bin = path.join(fs.realpathSync(profile), "bin");
+      if (!fs.statSync(bin).isDirectory()) continue;
+      if (!dirs.includes(bin)) dirs.push(bin);
+    } catch {
+      continue;
+    }
   }
-  return dirs.join(":");
+  return dirs;
+}
+
+export function jailPath(): string {
+  return resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(":");
 }
 
 /** A clear policy error that names the jail, never a raw ENOENT. */

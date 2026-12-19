@@ -188,6 +188,8 @@ key. A dedicated-only selection fails closed instead.
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_PROFILE_UNITS` | built-in default selection |
+| `JAIL_TOOLS_USER_PROFILE` | `~/.nix-profile` |
+| `JAIL_TOOLS_SYSTEM_PROFILE` | `/run/current-system/sw` |
 
 ## Tests
 
@@ -196,7 +198,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 257 assertions, including 55 pure argv assertions for the
+temp dir and deletes them on exit. It checks 267 assertions, including 61 pure argv assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
@@ -213,4 +215,8 @@ a build that needs the nix daemon reaches the host store. A linked worktree
 binds its git dirs read-write, so a jailed process can change git state in
 that worktree. Turning `nix-store-ro` off in a session whose node binary
 lives in the store stops the daemon from starting. The shared-agent case has
-the credential scope described above.
+the credential scope described above. The guest PATH is the bin dirs of the
+user and system Nix profiles, resolved host side to their store paths, user
+first. A profile that does not resolve or has no bin dir is skipped. This
+stops working if the whole-store bind is replaced by a fixed closure set,
+unless that set includes both profiles.
