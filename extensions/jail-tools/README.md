@@ -129,7 +129,7 @@ ordered bind list drives the host path mapper, the daemon guard roots, and
 the `/jail` view. `config.ts` holds one profile per identity. Superbot is
 `superbot-passthrough` alone. Bot is a jailed selection, `base`, `etc-ro`,
 `nix-store-ro`, `network`, `dns-resolv-try`, `workspace-rw`, `git-rw`,
-`skills-ro`, `jail-channel`, and `bash-exec`, with no ssh file, git config,
+`skills-ro`, and `jail-channel`, with no ssh file, git config,
 or ssh-agent unit. Worker is the default selection. The daemon guard allows the exact guest bind paths plus `/tmp`,
 `/dev`, and `/proc`. It no longer allows broad `/etc`, home, or `/run`
 prefixes for tool operations. Bash children still see bwrap mounts directly.
@@ -146,7 +146,7 @@ validates. No repo local profile file influences selection.
 
 `/jail` prints the view as one custom message. `/jail json` prints the same
 state as JSON. `/jail <unit>` shows one unit. Locked units in v1 are `base`,
-`workspace-rw`, `jail-channel`, and `bash-exec`. The footer status shows the
+`workspace-rw`, and `jail-channel`. The footer status shows the
 unit count next to the agent mode.
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,

@@ -572,7 +572,7 @@ if (MODE === "envbranch") {
   pi.appendEntry("jail-perms-state", {
     selection: [
       "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
-      "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel", "bash-exec",
+      "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel",
     ],
   });
   await emit("session_start");
@@ -646,7 +646,7 @@ if (MODE === "invariant") {
   const host = await import(path.join(RUN_DIR, "host.ts"));
   const selection = [
     "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
-    "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel", "bash-exec",
+    "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "jail-channel",
   ];
   const jail = await host.startJail(process.cwd(), ctx, false, { selection, source: "env" });
   console.log(`invariant binds: ${JSON.stringify(jail.permissions.binds)}`);

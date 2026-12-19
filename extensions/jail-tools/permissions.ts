@@ -11,7 +11,7 @@
  * Layer 2 is the named units. Each unit is built only from leaves and keeps
  * its name, description, locked flag, and rwBinds flag. Fact-bound units
  * take the existing ResolveFacts at resolve time. host.ts supplies the
- * facts and calls each fact callback at most once per resolveUnits call.
+ * facts as plain arrays built once per resolution.
  *
  * resolveUnits folds the selected units in catalog order into one frozen
  * ResolvedPermissions. index.ts renders /jail and validates /jail-edit from
@@ -83,11 +83,16 @@ export interface ResolveFacts {
   runtimeDir: string;
   daemonFile: string;
   daemonSiblingFile: string;
-  sharedAgentSocket: string;
-  boundFiles(): RawBind[];
-  fixedBinds(): RawBind[];
-  skillsBinds(): RawBind[];
-  linkedGitBinds(): RawBind[];
+  /** Host path of the ssh-agent socket that actually runs, or an empty
+   * string when no agent runs. host.ts sets the agent up before resolving
+   * and passes the running socket and unit through these two fields, so
+   * the resolved argv records the bind that runs. */
+  agentSocket: string;
+  agentUnit: string | null;
+  boundFiles: RawBind[];
+  fixedBinds: RawBind[];
+  skillsBinds: RawBind[];
+  linkedGitBinds: RawBind[];
 }
 
 export interface ExtraArgs {
@@ -100,10 +105,6 @@ export interface ResolvedPermissions {
   source: SelectionSource;
   binds: readonly ResolvedBind[];
   argv: readonly string[];
-  /** Indices into argv where the ssh-agent bind triples start, recorded
-   * during resolution. host.ts removes exactly those ranges and puts the
-   * agent bind that runs at the first one. */
-  agentBindArgvIndices: readonly number[];
   env: readonly (readonly [string, string])[];
   extraBwrapArgs: readonly string[];
   extraArgsByUnit: readonly ExtraArgs[];
@@ -124,7 +125,6 @@ export interface JailState {
   binds: ResolvedBind[];
   unit: string;
   extraArgsByUnit: ExtraArgs[];
-  agentBindIndices: number[];
 }
 
 export type Permission = (state: JailState) => void;
@@ -139,7 +139,6 @@ export function reset(): JailState {
     binds: [],
     unit: "",
     extraArgsByUnit: [],
-    agentBindIndices: [],
   };
 }
 
@@ -155,9 +154,6 @@ function pushArgs(state: JailState, tokens: readonly string[]): void {
 }
 
 function pushBind(state: JailState, flag: string, from: string, to: string, mode: BindMode): void {
-  if (state.unit === "ssh-agent-dedicated" || state.unit === "ssh-agent-shared") {
-    state.agentBindIndices.push(state.args.length);
-  }
   state.args.push(flag, from, to);
   state.binds.push(Object.freeze({ host: from, guest: to, mode, unit: state.unit }));
 }
@@ -256,53 +252,6 @@ export function envArgs(state: JailState): string[] {
   return args;
 }
 
-function guestParentDirs(guest: string): string[] {
-  const parts = guest.split("/").filter(Boolean);
-  parts.pop();
-  const dirs: string[] = [];
-  let current = "";
-  for (const part of parts) {
-    current += "/" + part;
-    dirs.push(current);
-  }
-  return dirs;
-}
-
-function hasDirTokenBefore(args: readonly string[], at: number, p: string): boolean {
-  for (let i = 0; i + 1 < at; i++) {
-    if (args[i] === "--dir" && args[i + 1] === p) return true;
-  }
-  return false;
-}
-
-/** Return argv with the bind triples at the recorded indices removed and
- * the replacement bind triple inserted at the first recorded index, plus
- * the index where that triple starts. No other token moves, so a
- * duplicate triple elsewhere survives. With no recorded indices the
- * replacement goes at the end. A null replacement only removes and
- * reports bindIndex -1. Any --dir token for a guest parent of the
- * replacement that does not already appear before the insertion point is
- * emitted immediately before the replacement triple, shallowest first,
- * because a bind needs its guest parent chain to exist. Indices come
- * from resolution state, never from string matching over argv. */
-export function replaceBindTriples(
-  argv: readonly string[],
-  indices: readonly number[],
-  replacement: { host: string; guest: string } | null,
-): { argv: string[]; bindIndex: number } {
-  const args = [...argv];
-  const descending = [...indices].sort((a, b) => b - a);
-  for (const at of descending) args.splice(at, 3);
-  if (!replacement) return { argv: args, bindIndex: -1 };
-  const at = indices.length > 0 ? Math.min(...indices) : args.length;
-  const missing = guestParentDirs(replacement.guest).filter((p) => !hasDirTokenBefore(args, at, p));
-  const tokens: string[] = [];
-  for (const p of missing) tokens.push("--dir", p);
-  tokens.push("--bind", replacement.host, replacement.guest);
-  args.splice(at, 0, ...tokens);
-  return { argv: args, bindIndex: at + missing.length * 2 };
-}
-
 /** The full argv for one state. Leaf tokens keep their fold order. Env
  * pairs go last, so a --clearenv earlier in the argv does not wipe them. */
 export function finalizeArgs(state: JailState): string[] {
@@ -348,7 +297,7 @@ export function base(facts: ResolveFacts): Permission {
 
 export function etcRo(facts: ResolveFacts): Permission {
   const binds = facts
-    .fixedBinds()
+    .fixedBinds
     .filter((bind) => bind.guest !== "/nix/store" && bind.guest !== "/etc/resolv.conf")
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
@@ -356,7 +305,7 @@ export function etcRo(facts: ResolveFacts): Permission {
 
 export function nixStoreRo(facts: ResolveFacts): Permission {
   const binds = facts
-    .fixedBinds()
+    .fixedBinds
     .filter((bind) => bind.guest === "/nix/store")
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
@@ -366,7 +315,7 @@ export const network: Permission = shareNet;
 
 export function dnsResolvTry(facts: ResolveFacts): Permission {
   const binds = facts
-    .fixedBinds()
+    .fixedBinds
     .filter((bind) => bind.guest === "/etc/resolv.conf")
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
@@ -377,16 +326,16 @@ export function workspaceRw(facts: ResolveFacts): Permission {
 }
 
 export function gitRw(facts: ResolveFacts): Permission {
-  return compose(...facts.linkedGitBinds().map((bind) => rwBind(bind.host, bind.guest)));
+  return compose(...facts.linkedGitBinds.map((bind) => rwBind(bind.host, bind.guest)));
 }
 
 export function skillsRo(facts: ResolveFacts): Permission {
-  return compose(...facts.skillsBinds().map((bind) => roBind(bind.host, bind.guest)));
+  return compose(...facts.skillsBinds.map((bind) => roBind(bind.host, bind.guest)));
 }
 
 export function sshFilesRo(facts: ResolveFacts): Permission {
   const binds = facts
-    .boundFiles()
+    .boundFiles
     .filter(
       (bind) =>
         bind.guest !== GIT_CONFIG_GUEST &&
@@ -398,23 +347,22 @@ export function sshFilesRo(facts: ResolveFacts): Permission {
 
 export function gitConfigRo(facts: ResolveFacts): Permission {
   const binds = facts
-    .boundFiles()
+    .boundFiles
     .filter((bind) => bind.guest === GIT_CONFIG_GUEST)
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
 }
 
 export function sshAgentDedicated(facts: ResolveFacts): Permission {
-  return rwBind(
-    path.join(facts.runtimeDir, AGENT_SOCKET_NAME),
-    path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME),
-  );
+  if (facts.agentUnit !== "ssh-agent-dedicated" || !facts.agentSocket) return compose();
+  return rwBind(facts.agentSocket, path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME));
 }
 
 export function sshAgentShared(facts: ResolveFacts): Permission {
+  if (facts.agentUnit !== "ssh-agent-shared" || !facts.agentSocket) return compose();
   return compose(
-    ...agentParentDirs(facts.sharedAgentSocket).map((p) => dir(p)),
-    rwBind(facts.sharedAgentSocket, facts.sharedAgentSocket),
+    ...agentParentDirs(facts.agentSocket).map((p) => dir(p)),
+    rwBind(facts.agentSocket, facts.agentSocket),
   );
 }
 
@@ -425,9 +373,6 @@ export function jailChannel(facts: ResolveFacts): Permission {
     roBind(facts.daemonSiblingFile, "/jail-tools/jail-path.ts"),
   );
 }
-
-/** Shown in /jail as today. It expands to no argv tokens. */
-export const bashExec: Permission = () => {};
 
 /** The no-jail permission. It expands to nothing. host.ts refuses to start
  * a jail for a selection holding only this unit. */
@@ -534,13 +479,6 @@ export const UNIT_CATALOG: UnitDef[] = [
     build: jailChannel,
   },
   {
-    name: "bash-exec",
-    description: "bash and user_bash run inside the jail (shown, no toggle in v1)",
-    locked: true,
-    rwBinds: false,
-    build: () => bashExec,
-  },
-  {
     name: NO_JAIL_UNIT,
     description: "no jail for the Superbot home session; tools run on the host",
     locked: true,
@@ -637,43 +575,13 @@ export function validateSelection(selection: readonly string[]): string[] {
   return UNIT_NAMES.filter((name) => chosen.has(name));
 }
 
-/** Wrap facts so each list callback runs at most once per resolution, even
- * when several units read the same list. Profile compositions that build
- * from facts directly must go through this wrapper too. */
-export function cachedFacts(facts: ResolveFacts): ResolveFacts {
-  let boundFilesCache: RawBind[] | null = null;
-  let fixedBindsCache: RawBind[] | null = null;
-  let skillsBindsCache: RawBind[] | null = null;
-  let linkedGitBindsCache: RawBind[] | null = null;
-  return {
-    ...facts,
-    boundFiles() {
-      if (boundFilesCache === null) boundFilesCache = facts.boundFiles();
-      return boundFilesCache;
-    },
-    fixedBinds() {
-      if (fixedBindsCache === null) fixedBindsCache = facts.fixedBinds();
-      return fixedBindsCache;
-    },
-    skillsBinds() {
-      if (skillsBindsCache === null) skillsBindsCache = facts.skillsBinds();
-      return skillsBindsCache;
-    },
-    linkedGitBinds() {
-      if (linkedGitBindsCache === null) linkedGitBindsCache = facts.linkedGitBinds();
-      return linkedGitBindsCache;
-    },
-  };
-}
-
 /** The Permission for one validated selection, folded in catalog order. */
 export function selectionPermission(facts: ResolveFacts, selection: readonly string[]): Permission {
   const units = validateSelection(selection);
-  const cached = cachedFacts(facts);
   const parts: Permission[] = [];
   for (const unit of UNIT_CATALOG) {
     if (!units.includes(unit.name)) continue;
-    parts.push(asUnit(unit.name, unit.build(cached)));
+    parts.push(asUnit(unit.name, unit.build(facts)));
   }
   return compose(...parts);
 }
@@ -696,7 +604,6 @@ export function resolveUnits(
     source,
     binds: Object.freeze(state.binds),
     argv: Object.freeze(finalizeArgs(state)),
-    agentBindArgvIndices: Object.freeze([...state.agentBindIndices]),
     env: Object.freeze(env),
     extraBwrapArgs: Object.freeze(extraBwrapArgs),
     extraArgsByUnit: Object.freeze(extraArgsByUnit),

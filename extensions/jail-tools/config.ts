@@ -42,7 +42,6 @@ export const PROFILE_UNITS: Record<ProfileName, readonly string[]> = Object.free
     "git-rw",
     "skills-ro",
     "jail-channel",
-    "bash-exec",
   ]),
   worker: Object.freeze(defaultSelection()),
 });

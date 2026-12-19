@@ -412,7 +412,7 @@ has "$OUT" "skill ref read: REF_SENTINEL" && pass "nested reference reads throug
 
 # --- passphrase fallback ----------------------------------------------------
 OUT="$TMP/fallback.out"
-cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
+cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" fallback >"$OUT" 2>&1
 has "$OUT" "agent mode: shared-fallback" && pass "passphrase key falls back" || fail "fallback mode" "$(cat "$OUT")"
 has "$OUT" "passphrase-protected key" && pass "warning names the exact limit" || fail "fallback limit" "$(cat "$OUT")"
 has "$OUT" "warning: jail-tools:" && pass "fallback warning is reported" || fail "fallback warning" "$(cat "$OUT")"
@@ -451,7 +451,7 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","jail-channel","bash-exec"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","dns-resolv-try","workspace-rw","git-rw","skills-ro","jail-channel"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: off" && pass "/jail unit view shows the no-jail unit off for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 has "$OUT" "cannot combine" && pass "/jail-edit refuses the no-jail unit for a bot session" || fail "guest bot edit refusal" "$(grep -m1 'jail edit bot' "$OUT")"
@@ -511,15 +511,15 @@ has "$OUT" "jail completions: network" && pass "/jail completions return unit na
 has "$OUT" "edit completions unit: network" && pass "/jail-edit completions return units after a verb" || fail "edit completions" "$(grep -m1 'edit completions' "$OUT")"
 has "$OUT" "edit completions set: dedicated,shared,off" && pass "/jail-edit completions return ssh-agent values" || fail "edit set completions" "$(grep -m1 'edit completions set' "$OUT")"
 
-ALL_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
-NO_NET_UNITS="base,etc-ro,nix-store-ro,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
+ALL_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
+NO_NET_UNITS="base,etc-ro,nix-store-ro,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/nonet.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_NET_UNITS" node "$HERE/test/harness.mjs" nonet ) >"$OUT" 2>&1
 has "$OUT" "source: env" && pass "env selection is the source" || fail "env source" "$(cat "$OUT")"
 has "$OUT" "Network: off" && pass "/jail shows network off for env selection" || fail "nonet view" "$(grep -m1 'view network' "$OUT")"
 if has "$OUT" "net probe: CONNECTED"; then fail "no-network probe" "loopback connect succeeded without network"; else pass "jailed bash cannot TCP connect without network (loopback probe)"; fi
 
-DEDICATED_ONLY_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel,bash-exec"
+DEDICATED_ONLY_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,jail-channel"
 OUT="$TMP/dedicated-fail.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$DEDICATED_ONLY_UNITS" JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" node "$HERE/test/harness.mjs" dedicated-fail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error in jail" && pass "dedicated-only failure is a policy error" || fail "dedicated-only policy" "$(cat "$OUT")"
@@ -564,7 +564,7 @@ has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "dae
 has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
 
 # --- dns without network, repeated undo, failed restart, widening --------
-DNS_NO_NET_UNITS="base,etc-ro,nix-store-ro,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
+DNS_NO_NET_UNITS="base,etc-ro,nix-store-ro,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/dnsfail.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$DNS_NO_NET_UNITS" node "$HERE/test/harness.mjs" dnsfail ) >"$OUT" 2>&1
 has "$OUT" "dns-resolv-try requires unit network" && pass "dns-resolv-try without network fails closed" || fail "dns without network" "$(cat "$OUT")"
@@ -579,7 +579,7 @@ has "$OUT" "after undo2 gitconfig: State: on" && pass "second undo leaves git-co
 has "$OUT" "after undo3: Nothing to undo" && pass "third undo reports nothing to undo" || fail "undo3" "$(grep -m1 'after undo3' "$OUT")"
 
 OUT="$TMP/failrestart.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" failrestart ) >"$OUT" 2>&1
 has "$OUT" "agent mode at start: shared-fallback" && pass "failrestart starts on shared fallback" || fail "failrestart start" "$(cat "$OUT")"
 has "$OUT" "Restart failed (set ssh-agent dedicated)" && pass "failed restart after tightening edit is reported" || fail "failed restart block" "$(grep -m1 'failed restart block' "$OUT")"
 has "$OUT" "bash after failed restart: jail-tools: confinement error" && pass "failed restart leaves no old jail running" || fail "failed restart old jail" "$(grep -m1 'bash after failed' "$OUT")"
@@ -588,7 +588,7 @@ has "$OUT" "bash after undo recovery: BACK" && pass "undo recovers a jail after 
 has "$OUT" "old daemon pid found before tightening: true" && pass "harness isolates the old node daemon pid before tightening" || fail "old daemon pid" "$(grep -m1 'old daemon pid' "$OUT")"
 has "$OUT" "old daemon gone after failed restart: true" && pass "failed restart kills the old jail daemon process" || fail "old jail process" "$(grep -m1 'old daemon gone' "$OUT")"
 
-NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec"
+NO_SKILLS_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel"
 OUT="$TMP/widen.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_PROFILE_UNITS="$NO_SKILLS_UNITS" node "$HERE/test/harness.mjs" widen ) >"$OUT" 2>&1
 has "$OUT" "sessions may only narrow themselves in v1" && pass "widening past the session-start selection is refused" || fail "widen refusal" "$(cat "$OUT")"
@@ -614,7 +614,7 @@ has "$OUT" "second instance skills: State: off" && pass "second instance in one 
 has "$OUT" "second instance source: env" && pass "second instance still reports the env source" || fail "envreload source" "$(grep -m1 'second instance source' "$OUT")"
 
 OUT="$TMP/treefail.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel,bash-exec" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_SSH_KEYS="$TMP/protected_key" JAIL_TOOLS_PROFILE_UNITS="base,etc-ro,nix-store-ro,network,dns-resolv-try,workspace-rw,git-rw,skills-ro,ssh-files-ro,git-config-ro,ssh-agent-dedicated,ssh-agent-shared,jail-channel" node "$HERE/test/harness.mjs" treefail ) >"$OUT" 2>&1
 has "$OUT" "bash while failed: jail-tools: confinement error" && pass "treefail setup leaves tools failing after the failed restart" || fail "treefail setup" "$(cat "$OUT")"
 has "$OUT" "bash after tree restore: BACK" && pass "tree switch to a no-entry node restarts the restored jail" || fail "treefail restore" "$(grep -m1 'bash after tree' "$OUT")"
 has "$OUT" "view after tree restore: SSH agent: requested dedicated+shared, running shared-fallback" && pass "/jail shows the restored default selection after tree restore" || fail "treefail view" "$(grep -m1 'view after tree' "$OUT")"

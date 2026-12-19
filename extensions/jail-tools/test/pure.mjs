@@ -20,7 +20,6 @@ import {
   includeOnce,
   proc,
   rawArgs,
-  replaceBindTriples,
   reset,
   NO_JAIL_UNIT,
   resolveUnits,
@@ -69,14 +68,15 @@ const facts = {
   runtimeDir: "/rt",
   daemonFile: "/ext/daemon.ts",
   daemonSiblingFile: "/ext/jail-path.ts",
-  sharedAgentSocket: "/run/user/1000/gcr/ssh",
-  boundFiles: () => [
+  agentSocket: "/rt/agent.sock",
+  agentUnit: "ssh-agent-dedicated",
+  boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
     { host: "/h/.ssh/known_hosts", guest: "/home/duskyelf/.ssh/known_hosts" },
     { host: "/h/.ssh/id.pub", guest: "/home/duskyelf/.ssh/id.pub" },
   ],
-  fixedBinds: () => [
+  fixedBinds: [
     { host: "/nix/store", guest: "/nix/store" },
     { host: "/etc/passwd", guest: "/etc/passwd" },
     { host: "/etc/group", guest: "/etc/group" },
@@ -84,8 +84,8 @@ const facts = {
     { host: "/etc/hosts", guest: "/etc/hosts" },
     { host: "/resolv.conf", guest: "/etc/resolv.conf" },
   ],
-  skillsBinds: () => [{ host: "/skills", guest: "/skills" }],
-  linkedGitBinds: () => [
+  skillsBinds: [{ host: "/skills", guest: "/skills" }],
+  linkedGitBinds: [
     { host: "/gd", guest: "/gd" },
     { host: "/common", guest: "/common" },
   ],
@@ -277,7 +277,7 @@ check("PROFILE_UNITS superbot is passthrough alone, bot is jailed, and worker is
   eq([...PROFILE_UNITS.superbot], ["superbot-passthrough"]);
   eq([...PROFILE_UNITS.bot], [
     "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try",
-    "workspace-rw", "git-rw", "skills-ro", "jail-channel", "bash-exec",
+    "workspace-rw", "git-rw", "skills-ro", "jail-channel",
   ]);
   eq([...PROFILE_UNITS.worker], defaultSelection());
 });
@@ -304,18 +304,6 @@ check("a read-only selection without workspace-rw validates and resolves", () =>
 });
 check("validateSelection still refuses passthrough combined with jail units", () =>
   assert.throws(() => validateSelection(["superbot-passthrough", "base"]), /cannot combine/));
-check("each fact list runs at most once per resolveUnits call", () => {
-  const counts = { boundFiles: 0, fixedBinds: 0, skillsBinds: 0, linkedGitBinds: 0 };
-  const counted = {
-    ...facts,
-    boundFiles: () => { counts.boundFiles += 1; return facts.boundFiles(); },
-    fixedBinds: () => { counts.fixedBinds += 1; return facts.fixedBinds(); },
-    skillsBinds: () => { counts.skillsBinds += 1; return facts.skillsBinds(); },
-    linkedGitBinds: () => { counts.linkedGitBinds += 1; return facts.linkedGitBinds(); },
-  };
-  resolveUnits(defaultSelection(), counted);
-  eq(counts, { boundFiles: 1, fixedBinds: 1, skillsBinds: 1, linkedGitBinds: 1 });
-});
 check("resolved binds carry their unit names", () => {
   const resolved = resolveUnits(defaultSelection(), facts);
   const units = new Set(resolved.binds.map((b) => b.unit));
@@ -368,58 +356,22 @@ check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
 fs.rmSync(profileTmp, { recursive: true, force: true });
 
-// Recorded agent bind positions.
-check("resolution records the agent bind triples at their argv indices", () => {
+// Agent binds follow the facts the host set up before resolution.
+check("resolution binds only the dedicated agent that runs", () => {
   const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
-  eq(resolved.agentBindArgvIndices.length, 2);
-  for (const at of resolved.agentBindArgvIndices) {
-    eq(resolved.argv[at], "--bind");
-  }
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
+  eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
+});
+check("resolution binds only the shared agent when shared runs", () => {
+  const sharedFacts = { ...facts, agentSocket: "/run/user/1000/gcr/ssh", agentUnit: "ssh-agent-shared" };
+  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], sharedFacts);
+  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 1);
 });
-check("replaceBindTriples through the resolution path leaves a duplicate triple untouched", () => {
-  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
-  const withDuplicate = [
-    ...resolved.argv,
-    "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock",
-  ];
-  const replaced = replaceBindTriples(withDuplicate, resolved.agentBindArgvIndices, {
-    host: "/new/agent.sock",
-    guest: "/run/jail-tools/agent.sock",
-  }).argv;
-  eq(countTriple(replaced, "--bind", "/new/agent.sock", "/run/jail-tools/agent.sock"), 1);
-  eq(countTriple(replaced, "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
-  // The appended duplicate survives. Only the recorded range was removed.
-  eq(countTriple(replaced, "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
-  eq(replaced.slice(-3), ["--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"]);
-});
-check("replaceBindTriples with no recorded indices appends the replacement", () =>
-  eq(replaceBindTriples(["--dir", "/x"], [], { host: "/h", guest: "/g" }).argv, [
-    "--dir", "/x", "--bind", "/h", "/g",
-  ]));
-check("replaceBindTriples emits missing guest parent --dir tokens before the replacement bind", () => {
-  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], facts);
-  const { argv, bindIndex } = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, {
-    host: "/run/user/1000/gcr/ssh",
-    guest: "/run/user/1000/gcr/ssh",
-  });
-  eq(argv[bindIndex], "--bind");
-  eq(argv[bindIndex + 1], "/run/user/1000/gcr/ssh");
-  eq(argv[bindIndex + 2], "/run/user/1000/gcr/ssh");
-  eq(countTriple(argv, "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
-  for (const parent of ["/run", "/run/user", "/run/user/1000", "/run/user/1000/gcr"]) {
-    let found = false;
-    for (let i = 0; i + 1 < bindIndex; i++) {
-      if (argv[i] === "--dir" && argv[i + 1] === parent) found = true;
-    }
-    assert.ok(found, `no --dir token for ${parent} before the replacement bind`);
-  }
-});
-check("replaceBindTriples with a null replacement only removes and reports bindIndex -1", () => {
-  const result = replaceBindTriples(["--bind", "/h", "/g", "--dir", "/x"], [0], null);
-  eq(result.argv, ["--dir", "/x"]);
-  eq(result.bindIndex, -1);
+check("resolution binds no agent when none runs", () => {
+  const offFacts = { ...facts, agentSocket: "", agentUnit: null };
+  const resolved = resolveUnits([...defaultSelection(), "ssh-agent-shared"], offFacts);
+  assert.ok(!resolved.binds.some((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared"));
 });
 
 console.log(`pure pass=${pass} fail=${fail} assertions=${pass + fail}`);

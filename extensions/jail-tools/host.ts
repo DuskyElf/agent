@@ -19,10 +19,11 @@ import {
   daemonGuardRoots,
   hostHomeDir,
   hostUsername,
+  agentChoiceOf,
   isNoJailSelection,
   NO_JAIL_UNIT,
-  replaceBindTriples,
   resolveUnits,
+  validateSelection,
   type AgentChoice,
   type IdentityKind,
   type ResolvedBind,
@@ -575,18 +576,26 @@ function fixedBinds(): BindPair[] {
   return binds;
 }
 
-/** Facts for resolveUnits. Each callback runs at most once per resolve. */
-export function resolveFacts(localCwd: string, runtimeDir: string) {
+export interface AgentFact {
+  socket: string;
+  unit: string | null;
+}
+
+/** Facts for resolveUnits. The list fields are plain arrays built once
+ * here, and the agent fields name the socket and unit that actually run,
+ * because startJail sets the agent up before it resolves. */
+export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
   return {
     localCwd: canonical(localCwd),
     runtimeDir,
     daemonFile: DAEMON,
     daemonSiblingFile: path.join(path.dirname(DAEMON), "jail-path.ts"),
-    sharedAgentSocket: SHARED_AGENT,
-    boundFiles: () => boundFiles(),
-    fixedBinds: () => fixedBinds(),
-    skillsBinds: () => skillsBinds(),
-    linkedGitBinds: () => linkedGitBinds(localCwd),
+    agentSocket: agent.socket,
+    agentUnit: agent.unit,
+    boundFiles: boundFiles(),
+    fixedBinds: fixedBinds(),
+    skillsBinds: skillsBinds(),
+    linkedGitBinds: linkedGitBinds(localCwd),
   };
 }
 
@@ -595,8 +604,9 @@ export function resolveForSelection(
   runtimeDir: string,
   selection: readonly string[],
   source: SelectionSource = "default",
+  agent: AgentFact = { socket: "", unit: null },
 ): ResolvedPermissions {
-  return resolveUnits(selection, resolveFacts(localCwd, runtimeDir), source);
+  return resolveUnits(selection, resolveFacts(localCwd, runtimeDir, agent), source);
 }
 
 interface AgentSetup {
@@ -859,15 +869,17 @@ export class Jail {
 }
 
 export interface StartJailOptions {
-  resolved?: ResolvedPermissions;
   runtimeDir?: string;
   selection?: readonly string[];
   source?: SelectionSource;
 }
 
-/** Start one jail from one frozen ResolvedPermissions. Every failure removes
- * the runtime dir and stops the agent. The same bind list feeds bwrap argv,
- * the path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
+/** Start one jail from a unit selection. The ssh-agent runs before
+ * resolution, and the running socket and unit pass through the facts, so
+ * the resolved argv and binds record the agent bind that runs in one
+ * pass. Every failure removes the runtime dir and stops the agent. The
+ * same bind list feeds bwrap argv, the path mapper, and the daemon
+ * JAIL_BIND_ROOTS guard roots. */
 export async function startJail(
   localCwd: string,
   ctx?: ExtensionContext,
@@ -875,78 +887,50 @@ export async function startJail(
   options: StartJailOptions = {},
 ): Promise<Jail> {
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
-  const requested = options.resolved?.selection ?? options.selection;
-  if (requested && isNoJailSelection(requested) && !isPassthrough(localCwd)) {
+  let selection: readonly string[];
+  let source: SelectionSource;
+  if (options.selection) {
+    selection = options.selection;
+    source = options.source ?? "default";
+  } else {
+    const envSelection = consumeEnvSelection();
+    const identitySelection =
+      classifyIdentity(localCwd).kind === "bot" ? profileForIdentity("bot") : profileForIdentity("worker");
+    selection = envSelection ?? identitySelection;
+    source = envSelection ? "env" : "default";
+  }
+  if (isNoJailSelection(selection) && !isPassthrough(localCwd)) {
     throw policyError(
       `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with passthrough identity; this session is jailed`,
     );
   }
+  const validated = validateSelection(selection);
+  if (isNoJailSelection(validated)) {
+    throw policyError(`unit ${NO_JAIL_UNIT} runs with no jail and must not start a jail`);
+  }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
+  let agent: AgentSetup;
   let resolved: ResolvedPermissions;
   try {
-    if (options.resolved) {
-      resolved = options.resolved;
-    } else if (options.selection) {
-      resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
-    } else {
-      const envSelection = consumeEnvSelection();
-      const identitySelection =
-        classifyIdentity(localCwd).kind === "bot" ? profileForIdentity("bot") : profileForIdentity("worker");
-      resolved = resolveForSelection(
-        localCwd,
-        runtimeDir,
-        envSelection ?? identitySelection,
-        envSelection ? "env" : "default",
-      );
-    }
+    agent = await setupAgent(runtimeDir, agentChoiceOf(validated));
+    const agentUnit =
+      agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
+    resolved = resolveForSelection(localCwd, runtimeDir, validated, source, { socket: agent.socket, unit: agentUnit });
   } catch (error) {
+    if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
   }
-  let agent: AgentSetup;
-  try {
-    agent = await setupAgent(runtimeDir, resolved.agentRequested);
-  } catch (error) {
-    fs.rmSync(runtimeDir, { recursive: true, force: true });
-    throw error;
-  }
-  // The resolved list holds the requested agent binds. The bind that runs
-  // follows the agent setup outcome: a dedicated bind whose socket never
-  // started must not reach bwrap, and a shared fallback bind replaces it.
-  const agentUnit = agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
-  const agentBinds = resolved.binds.filter((bind) => bind.unit === "ssh-agent-dedicated" || bind.unit === "ssh-agent-shared");
-  const finalBinds: ResolvedBind[] = resolved.binds.filter(
-    (bind) => bind.unit !== "ssh-agent-dedicated" && bind.unit !== "ssh-agent-shared",
-  );
-  let finalAgentBind: ResolvedBind | null = null;
-  if (agentUnit && agent.socket) {
-    const at = agentBinds.length > 0 ? Math.max(0, resolved.binds.indexOf(agentBinds[0])) : finalBinds.length;
-    const bind: ResolvedBind = { host: agent.socket, guest: agent.guestSocket, mode: "rw", unit: agentUnit };
-    finalAgentBind = Object.freeze(bind);
-    finalBinds.splice(at, 0, finalAgentBind);
-  }
-  // The resolved argv holds the requested agent binds at the positions
-  // recorded during resolution. Remove exactly those triples and put the
-  // bind that runs at the first recorded spot. A dedicated bind whose
-  // socket never started must not reach bwrap, and a shared fallback bind
-  // replaces it there.
-  const replaced = replaceBindTriples(resolved.argv, resolved.agentBindArgvIndices, finalAgentBind);
-  const finalResolved: ResolvedPermissions = Object.freeze({
-    ...resolved,
-    binds: Object.freeze(finalBinds),
-    argv: Object.freeze(replaced.argv),
-    agentBindArgvIndices: Object.freeze(finalAgentBind && replaced.bindIndex >= 0 ? [replaced.bindIndex] : []),
-  });
   let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
-    const args: string[] = [...replaced.argv];
+    const args: string[] = [...resolved.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
       "--setenv", "USER", hostUsername(),
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
-      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(finalResolved).join(":"),
+      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
@@ -968,7 +952,7 @@ export async function startJail(
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, finalResolved.binds), finalResolved);
+    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, resolved.binds), resolved);
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {

@@ -26,7 +26,6 @@ import {
   identityLabel,
   isNoJailIdentity,
   isPassthrough,
-  resolveForSelection,
   startJail,
   validateGitBinds,
   type Jail,
@@ -539,8 +538,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     let runtimeDir: string | null = null;
     try {
       runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
-      const resolved = resolveForSelection(localCwd, runtimeDir, target, "session");
-      const created = await startJail(localCwd, ctx, false, { resolved, runtimeDir });
+      const created = await startJail(localCwd, ctx, false, { selection: target, source: "session", runtimeDir });
       jail = created;
       lastChange = label;
       setFooter(ctx, created);
