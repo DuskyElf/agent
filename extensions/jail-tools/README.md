@@ -193,11 +193,15 @@ binds stay unchanged. The tool takes exactly three arguments. `task_id`
 is a task id such as `task_<id>`. `status` is `completed`, `blocked`, or
 `failed`, and blocked maps to the Orca task-update `blocked` status.
 `report` is non-empty text capped at 12000 characters, and longer input is
-rejected instead of truncated. Registration gates on the host process env
-Orca sets at spawn: the tool registers only when `ORCA_TERMINAL_HANDLE`
-starts with `structworker_`, which is the handle a dispatched structured
-worker terminal carries. Coordinator and bot home sessions do not register
-it. The CLI binary resolves at module load from the host PATH, trying
+rejected instead of truncated. Registration gates on the host process env:
+the tool registers only when `ORCA_TERMINAL_HANDLE` starts with
+`structworker_`, the handle a dispatched structured worker terminal
+carries, and dispatch sets `JAIL_TOOLS_OWN_TASK_ID` to that worker's own
+task id. Installed Orca puts no own-task id in the worker Pi process env,
+so dispatch must set that var. Registration also refuses bot and
+passthrough identity kinds, and the tool refuses any task id other than
+its own. Coordinator and bot home sessions do not register it. The CLI
+binary resolves at module load from the host PATH, trying
 `orca-ide` then `orca`, with a 15 second timeout.
 
 ## Configuration

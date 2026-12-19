@@ -36,8 +36,10 @@ import { PROFILE_NAMES, PROFILE_UNITS, profileForIdentity, profilePermission } f
 import { detectImageMime, resolveProfileBinDirs } from "../host.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
+  buildWorkerReportArgs,
   isStructuredWorkerEnv,
   runWorkerReport,
+  structuredWorkerOwnTaskId,
   validateWorkerReport,
 } from "../worker-report.ts";
 
@@ -452,7 +454,29 @@ check("worker_report calls task-update with an argv array and confirms", async (
   const exec = async (bin, args) => { seen.push({ bin, args }); return { code: 0, stdout: "ok", stderr: "" }; };
   const text = await runWorkerReport({ task_id: "task_abc123", status: "blocked", report: "waiting on input" }, exec, "/fake/orca-ide");
   eq(text, "worker_report: task task_abc123 marked blocked");
-  eq(seen, [{ bin: "/fake/orca-ide", args: ["orchestration", "task-update", "--id", "task_abc123", "--status", "blocked", "--result", "waiting on input"] }]);
+  eq(seen, [{ bin: "/fake/orca-ide", args: ["orchestration", "task-update", "--id", "task_abc123", "--status", "blocked", "--result=waiting on input"] }]);
+});
+check("worker_report own task id needs handle plus dispatch env var", () => {
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a", JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), "task_abc123");
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a" }), null);
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "structworker_a", JAIL_TOOLS_OWN_TASK_ID: "nope" }), null);
+  eq(structuredWorkerOwnTaskId({ ORCA_TERMINAL_HANDLE: "term_a", JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), null);
+  eq(structuredWorkerOwnTaskId({ JAIL_TOOLS_OWN_TASK_ID: "task_abc123" }), null);
+});
+check("worker_report refuses a task id that is not its own, before the CLI", async () => {
+  let calls = 0;
+  const exec = async () => { calls++; return { code: 0, stdout: "", stderr: "" }; };
+  await assert.rejects(
+    () => runWorkerReport({ task_id: "task_other999", status: "completed", report: "done" }, exec, "/fake/orca", "task_abc123"),
+    /does not match this worker's own task/,
+  );
+  eq(calls, 0);
+});
+check("worker_report argv carries a leading-dash report in one token", () => {
+  const report = validateWorkerReport({ task_id: "task_abc123", status: "completed", report: "--minustwo words" });
+  eq(buildWorkerReportArgs(report), [
+    "orchestration", "task-update", "--id", "task_abc123", "--status", "completed", "--result=--minustwo words",
+  ]);
 });
 check("worker_report surfaces CLI failure text", async () => {
   const exec = async () => ({ code: 1, stdout: "", stderr: "runtime unavailable" });

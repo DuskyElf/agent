@@ -526,14 +526,23 @@ chmod +x "$TMP/fakebin/orca-ide"
 export JT_ORCA_LOG="$TMP/orca-calls.log"
 : > "$JT_ORCA_LOG"
 OUT="$TMP/workerreport.out"
-( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_OWN_TASK_ID="task_abc123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: true" && pass "worker_report registers for a structworker handle" || fail "worker_report gate on" "$(cat "$OUT")"
 has "$OUT" "bad task id: worker_report: task_id" && pass "worker_report rejects a bad task id" || fail "worker_report task id" "$(grep -m1 'bad task id' "$OUT")"
 has "$OUT" "bad status: worker_report: status" && pass "worker_report rejects a bad status" || fail "worker_report status" "$(grep -m1 'bad status' "$OUT")"
 has "$OUT" "empty report: worker_report: report must be a non-empty string" && pass "worker_report rejects an empty report" || fail "worker_report empty" "$(grep -m1 'empty report' "$OUT")"
 has "$OUT" "over-cap report: worker_report: report is 12001 characters" && pass "worker_report rejects an over-cap report" || fail "worker_report cap" "$(grep -m1 'over-cap report' "$OUT")"
 has "$OUT" "good report: worker_report: task task_abc123 marked blocked" && pass "worker_report confirms a blocked report" || fail "worker_report good" "$(cat "$OUT")"
-has "$JT_ORCA_LOG" '["orchestration","task-update","--id","task_abc123","--status","blocked","--result","waiting on input"]' && pass "worker_report calls task-update blocked with an argv array" || fail "worker_report argv" "$(cat "$JT_ORCA_LOG")"
+has "$JT_ORCA_LOG" '["orchestration","task-update","--id","task_abc123","--status","blocked","--result=waiting on input"]' && pass "worker_report calls task-update blocked with an argv array" || fail "worker_report argv" "$(cat "$JT_ORCA_LOG")"
+has "$OUT" "mismatched task: worker_report: task_id does not match" && pass "worker_report refuses a task id that is not its own" || fail "worker_report mismatch" "$(grep -m1 'mismatched task' "$OUT")"
+has "$OUT" "dash report: worker_report: task task_abc123 marked completed" && pass "worker_report accepts a leading-dash report" || fail "worker_report dash" "$(cat "$OUT")"
+has "$JT_ORCA_LOG" '"--result=--minustwo words"' && pass "leading-dash report rides in one argv token" || fail "worker_report dash argv" "$(cat "$JT_ORCA_LOG")"
+OUT="$TMP/workerreport-nosignal.out"
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without its own task signal" || fail "worker_report no signal" "$(cat "$OUT")"
+OUT="$TMP/workerreport-bothome.out"
+( cd "$TMP/botdir" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_OWN_TASK_ID="task_abc123" JT_BOT_ID_VALUE=dummy-bot-id node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
+has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered at a bot home" || fail "worker_report bot home" "$(cat "$OUT")"
 OUT="$TMP/workerreport-off.out"
 ( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without a structworker handle" || fail "worker_report gate off" "$(cat "$OUT")"

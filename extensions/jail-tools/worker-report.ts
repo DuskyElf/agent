@@ -70,6 +70,23 @@ export function isStructuredWorkerEnv(env: { ORCA_TERMINAL_HANDLE?: string | und
   return typeof env.ORCA_TERMINAL_HANDLE === "string" && env.ORCA_TERMINAL_HANDLE.startsWith("structworker_");
 }
 
+/** This worker's own task id, from the explicit dispatch env var
+ * JAIL_TOOLS_OWN_TASK_ID. Installed Orca puts no own-task signal in the
+ * structured worker Pi process env: the bundle sets only
+ * ORCA_TERMINAL_HANDLE, ORCA_STRUCTURED_SESSION=1, and
+ * ORCA_AGENT_SESSION_ID there, and the own task id arrives only in the
+ * dispatch preamble text. Dispatch must therefore set
+ * JAIL_TOOLS_OWN_TASK_ID for the worker terminal. Registration refuses
+ * without it, and the tool refuses any other task id. */
+export function structuredWorkerOwnTaskId(env: {
+  ORCA_TERMINAL_HANDLE?: string | undefined;
+  JAIL_TOOLS_OWN_TASK_ID?: string | undefined;
+}): string | null {
+  if (!isStructuredWorkerEnv(env)) return null;
+  const id = env.JAIL_TOOLS_OWN_TASK_ID;
+  return typeof id === "string" && TASK_ID_PATTERN.test(id) ? id : null;
+}
+
 function findCliBin(): string | null {
   for (const cmd of ["orca-ide", "orca"]) {
     for (const dir of (process.env.PATH || "").split(":")) {
@@ -114,29 +131,39 @@ const defaultExec: CliExec = (bin, args) =>
     });
   });
 
-/** Validate, then call orchestration task-update on the host. Validation
- * runs first, so a bad call never reaches the CLI. On CLI failure the
- * thrown error carries the CLI stdout and stderr text. On success the
- * returned text is a one-line confirmation naming task id and status. */
-export async function runWorkerReport(
-  input: { task_id?: unknown; status?: unknown; report?: unknown },
-  exec: CliExec = defaultExec,
-  bin: string | null = ORCA_CLI_BIN,
-): Promise<string> {
-  const report = validateWorkerReport(input);
-  if (!bin) {
-    throw new Error("worker_report: orca CLI (orca-ide or orca) not found on the host PATH");
-  }
-  const args = [
+export function buildWorkerReportArgs(report: ValidWorkerReport): string[] {
+  return [
     "orchestration",
     "task-update",
     "--id",
     report.taskId,
     "--status",
     WORKER_REPORT_CLI_STATUS[report.status],
-    "--result",
-    report.report,
+    `--result=${report.report}`,
   ];
+}
+
+/** Validate, then call orchestration task-update on the host. Validation
+ * runs first, so a bad call never reaches the CLI. When ownTaskId is
+ * given, the report task id must equal it exactly. On CLI failure the
+ * thrown error carries the CLI stdout and stderr text. On success the
+ * returned text is a one-line confirmation naming task id and status.
+ * The report rides in one --result=<report> token because the installed
+ * CLI parser treats a following token starting with -- as a new flag. */
+export async function runWorkerReport(
+  input: { task_id?: unknown; status?: unknown; report?: unknown },
+  exec: CliExec = defaultExec,
+  bin: string | null = ORCA_CLI_BIN,
+  ownTaskId: string | null = null,
+): Promise<string> {
+  const report = validateWorkerReport(input);
+  if (ownTaskId !== null && report.taskId !== ownTaskId) {
+    throw new Error("worker_report: task_id does not match this worker's own task");
+  }
+  if (!bin) {
+    throw new Error("worker_report: orca CLI (orca-ide or orca) not found on the host PATH");
+  }
+  const args = buildWorkerReportArgs(report);
   const out = await exec(bin, args);
   if (out.code !== 0) {
     const text = [out.stdout, out.stderr].filter((part) => part.trim().length > 0).join("\n");

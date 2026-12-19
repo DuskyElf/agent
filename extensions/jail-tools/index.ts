@@ -45,7 +45,7 @@ import {
   type SelectionSource,
 } from "./permissions.ts";
 import { profileForIdentity } from "./config.ts";
-import { isStructuredWorkerEnv, runWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
+import { structuredWorkerOwnTaskId, runWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -688,9 +688,11 @@ export default function jailTools(pi: ExtensionAPI): void {
   });
 
   // worker_report runs host side in this Pi process. It registers only
-  // in a structured worker session, decided from the host process env
-  // Orca set at spawn. Coordinator and bot home sessions never see it.
-  if (isStructuredWorkerEnv(process.env)) {
+  // in a structured worker session with its own task id from the dispatch
+  // env var, and never for a bot or passthrough identity kind. Coordinator
+  // and bot home sessions never see it.
+  const ownTaskId = structuredWorkerOwnTaskId(process.env);
+  if (ownTaskId !== null && classifyIdentity(localCwd).kind === "worker") {
     pi.registerTool({
       name: "worker_report",
       label: "Worker report",
@@ -715,7 +717,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         additionalProperties: false,
       },
       async execute(_id: string, params: any) {
-        const text = await runWorkerReport(params);
+        const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
         return { content: [{ type: "text", text }], details: { ok: true } };
       },
     });

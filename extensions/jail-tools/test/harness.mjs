@@ -27,6 +27,8 @@ const ORCA_BOT_TOKEN_VALUE = process.env.JT_ORCA_BOT_TOKEN_VALUE || "";
 if (ORCA_BOT_TOKEN_VALUE) process.env.ORCA_BOT_TOOLS_TOKEN = ORCA_BOT_TOKEN_VALUE;
 const TERMINAL_HANDLE_VALUE = process.env.JT_TERMINAL_HANDLE || "";
 if (TERMINAL_HANDLE_VALUE) process.env.ORCA_TERMINAL_HANDLE = TERMINAL_HANDLE_VALUE;
+const OWN_TASK_VALUE = process.env.JT_OWN_TASK_ID || "";
+if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
 
 const tools = new Map();
 const commands = new Map();
@@ -306,6 +308,9 @@ if (MODE === "workerreport") {
     await expectReject("over-cap report", () => call("worker_report", { task_id: "task_abc123", status: "completed", report: "x".repeat(12001) }));
     const good = await call("worker_report", { task_id: "task_abc123", status: "blocked", report: "waiting on input" });
     console.log(`good report: ${text(good).trim()}`);
+    await expectReject("mismatched task", () => call("worker_report", { task_id: "task_other999", status: "completed", report: "done" }));
+    const dash = await call("worker_report", { task_id: "task_abc123", status: "completed", report: "--minustwo words" });
+    console.log(`dash report: ${text(dash).trim()}`);
   }
   process.exit(0);
 }
