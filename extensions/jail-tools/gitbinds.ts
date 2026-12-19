@@ -202,16 +202,18 @@ function resolveGitDirs(localCwd: string): GitDirs | null {
   const { entry: gitEntry, st } = found;
   if (st.isDirectory()) {
     const gitDir = gitEntry;
-    if (hasCommonDir(gitDir)) {
-      // A directory .git carrying a commondir gets the same validation
-      // discipline as the gitfile path: the workspace git dir must be a
-      // real git dir, and its gitdir back-pointer must name this
-      // workspace entry. A crafted or foreign common dir is refused here
-      // before any bind is emitted for it.
+    const resolvedCommon = resolveCommonDir(gitDir, `.git dir ${gitEntry}`);
+    if (resolvedCommon && resolvedCommon.commonDir !== gitDir) {
+      // A directory .git carrying a commondir to a different common dir
+      // gets the same validation discipline as the gitfile path: the
+      // workspace git dir must be a real git dir, and its gitdir
+      // back-pointer must name this workspace entry. A crafted or
+      // foreign common dir is refused here before any bind is emitted
+      // for it. A self-referencing commondir (the placeholder content
+      // for an absent file) needs no back-pointer.
       assertGitDir(gitDir, `.git dir ${gitEntry}`);
       assertGitdirBackPointer(gitDir, gitEntry);
     }
-    const resolvedCommon = resolveCommonDir(gitDir, `.git dir ${gitEntry}`);
     const commonDir = resolvedCommon ? resolvedCommon.commonDir : gitDir;
     const guestGitDir = path.join(GUEST_WORKSPACE, ".git");
     const pairs: GitBindPair[] = [{ host: gitDir, guest: guestGitDir }];
