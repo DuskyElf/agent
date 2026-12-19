@@ -94,8 +94,11 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    bound read-only, so the guest cannot create metadata that host git
    later reads, and host git reads valid content during the session.
    Placeholders the extension created are removed at shutdown only when
-   their recorded content is unchanged. User-touched files stay. A normal `.git` directory binds as an explicit
-   mountpoint at `/workspace/.git`, so the guest cannot rename it.
+   their recorded identity still matches exactly (device, inode, ctime,
+   and content for files, and still empty for dirs). A user file that
+   replaces a placeholder, even with identical content, stays. A normal
+   `.git` directory binds as an explicit mountpoint at `/workspace/.git`,
+   so the guest cannot rename it.
 3. A dedicated `ssh-agent` runs per session when `ssh-agent-dedicated` is
    selected. `ssh-add` loads the configured keys host-side, so this extension
    never reads a private key. The shared agent socket binds only when
@@ -266,7 +269,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 329 assertions, including 61 pure assertions for the
+temp dir and deletes them on exit. It checks 337 assertions, including 66 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
