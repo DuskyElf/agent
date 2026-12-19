@@ -217,40 +217,57 @@ export function parseWorkerListNextCursor(stdout: string): string | null {
 
 export const WORKER_LIST_MAX_PAGES = 20;
 
+/** Outcome of the own-task lookup. Truncation is distinct from
+ * not-found: the search stopped past the page cap with a cursor still
+ * present, so the own row may exist beyond the cap. */
+export type OwnTaskLookup =
+  | { kind: "found"; taskId: string }
+  | { kind: "not-found" }
+  | { kind: "truncated" };
+
 /** Resolve this worker's own task id host side. The explicit
  * JAIL_TOOLS_OWN_TASK_ID override wins when set. Otherwise the CLI
  * worker-list lookup keyed by the structworker_ terminal handle already
- * in env names the task. Pages follow result.nextCursor until the row
- * matches, the cursor is absent, the same cursor repeats, or 20 pages
- * pass. Returns null when nothing resolves, and the caller refuses the
- * report instead of guessing. */
+ * in env names the task. Every page request passes --terminal-state, so
+ * only live workers scan. The filter runs active first, then
+ * reclaimable: installed Orca maps a succeeded or failed worker row that
+ * has not been released to reclaimable, not active, so an active-only
+ * scan would lose a just-finished worker that is still settling. Pages
+ * follow result.nextCursor until the row matches, the cursor is absent,
+ * any cursor repeats, or 20 pages pass in a pass. */
 export async function lookupOwnTaskId(
   env: { ORCA_TERMINAL_HANDLE?: string | undefined; JAIL_TOOLS_OWN_TASK_ID?: string | undefined },
   exec: CliExec = defaultExec,
   bin: string | null = ORCA_CLI_BIN,
-): Promise<string | null> {
+): Promise<OwnTaskLookup> {
   const fromEnv = structuredWorkerOwnTaskId(env);
-  if (fromEnv !== null) return fromEnv;
+  if (fromEnv !== null) return { kind: "found", taskId: fromEnv };
   const handle = env.ORCA_TERMINAL_HANDLE;
-  if (!handle || !bin) return null;
-  let cursor: string | null = null;
-  for (let page = 0; page < WORKER_LIST_MAX_PAGES; page++) {
-    const args = ["orchestration", "worker-list", "--json"];
-    if (cursor !== null) args.push("--cursor", cursor);
-    let out: CliResult;
-    try {
-      out = await exec(bin, args);
-    } catch {
-      return null;
+  if (!handle || !bin) return { kind: "not-found" };
+  let truncated = false;
+  for (const terminalState of ["active", "reclaimable"]) {
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    for (let page = 0; page < WORKER_LIST_MAX_PAGES; page++) {
+      const args = ["orchestration", "worker-list", "--json", "--terminal-state", terminalState];
+      if (cursor !== null) args.push("--cursor", cursor);
+      let out: CliResult;
+      try {
+        out = await exec(bin, args);
+      } catch {
+        return { kind: "not-found" };
+      }
+      if (out.code !== 0) return { kind: "not-found" };
+      const found = parseWorkerListOwnTask(out.stdout, handle);
+      if (found !== null) return { kind: "found", taskId: found };
+      const next = parseWorkerListNextCursor(out.stdout);
+      if (next === null || seenCursors.has(next)) break;
+      seenCursors.add(next);
+      cursor = next;
+      if (page === WORKER_LIST_MAX_PAGES - 1) truncated = true;
     }
-    if (out.code !== 0) return null;
-    const found = parseWorkerListOwnTask(out.stdout, handle);
-    if (found !== null) return found;
-    const next = parseWorkerListNextCursor(out.stdout);
-    if (next === null || next === cursor) return null;
-    cursor = next;
   }
-  return null;
+  return truncated ? { kind: "truncated" } : { kind: "not-found" };
 }
 
 /** Registration decision. A structworker_ terminal handle in the host

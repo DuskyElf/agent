@@ -45,7 +45,7 @@ import {
   type SelectionSource,
 } from "./permissions.ts";
 import { profileForIdentity } from "./config.ts";
-import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_REPORT_MAX_CHARS } from "./worker-report.ts";
+import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_REPORT_MAX_CHARS, type OwnTaskLookup } from "./worker-report.ts";
 
 const STATE_TYPE = "jail-perms-state";
 const AGENT_UNITS = ["ssh-agent-dedicated", "ssh-agent-shared"];
@@ -694,15 +694,15 @@ export default function jailTools(pi: ExtensionAPI): void {
   // Only a non-null result caches, so a transient CLI failure clears the
   // promise and the next call retries the lookup.
   let ownTaskIdCache: string | null = null;
-  let ownTaskIdPromise: Promise<string | null> | null = null;
-  const resolveOwnTaskId = (): Promise<string | null> => {
-    if (ownTaskIdCache !== null) return Promise.resolve(ownTaskIdCache);
-    ownTaskIdPromise ??= lookupOwnTaskId(process.env).then((taskId) => {
-      if (taskId !== null) ownTaskIdCache = taskId;
-      else ownTaskIdPromise = null;
-      return taskId;
+  let ownLookupPromise: Promise<OwnTaskLookup> | null = null;
+  const resolveOwnTaskId = (): Promise<OwnTaskLookup> => {
+    if (ownTaskIdCache !== null) return Promise.resolve({ kind: "found", taskId: ownTaskIdCache });
+    ownLookupPromise ??= lookupOwnTaskId(process.env).then((lookup) => {
+      if (lookup.kind === "found") ownTaskIdCache = lookup.taskId;
+      else ownLookupPromise = null;
+      return lookup;
     });
-    return ownTaskIdPromise;
+    return ownLookupPromise;
   };
   if (shouldRegisterWorkerReport(process.env, classifyIdentity(localCwd).kind)) {
     pi.registerTool({
@@ -729,11 +729,14 @@ export default function jailTools(pi: ExtensionAPI): void {
         additionalProperties: false,
       },
       async execute(_id: string, params: any) {
-        const ownTaskId = await resolveOwnTaskId();
-        if (ownTaskId === null) {
+        const lookup = await resolveOwnTaskId();
+        if (lookup.kind === "truncated") {
+          throw new Error("worker_report: own task lookup truncated past the page cap; retry may succeed");
+        }
+        if (lookup.kind === "not-found") {
           throw new Error("worker_report: own task could not be resolved for this structured worker terminal");
         }
-        const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
+        const text = await runWorkerReport(params, undefined, undefined, lookup.taskId);
         return { content: [{ type: "text", text }], details: { ok: true } };
       },
     });
