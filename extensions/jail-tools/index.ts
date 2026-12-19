@@ -688,12 +688,22 @@ export default function jailTools(pi: ExtensionAPI): void {
   });
 
   // worker_report runs host side in this Pi process. It registers only
-  // in a structured worker session with its own task id from the dispatch
-  // env var, and never for a bot or passthrough identity kind. Coordinator
-  // and bot home sessions never see it.
+  // in a structured worker session, and never for a bot or passthrough
+  // identity kind. Coordinator and bot home sessions never see it. The
+  // own task id resolves through the worker-list lookup at first use.
+  // Only a non-null result caches, so a transient CLI failure clears the
+  // promise and the next call retries the lookup.
+  let ownTaskIdCache: string | null = null;
   let ownTaskIdPromise: Promise<string | null> | null = null;
-  const resolveOwnTaskId = () =>
-    (ownTaskIdPromise ??= lookupOwnTaskId(process.env));
+  const resolveOwnTaskId = (): Promise<string | null> => {
+    if (ownTaskIdCache !== null) return Promise.resolve(ownTaskIdCache);
+    ownTaskIdPromise ??= lookupOwnTaskId(process.env).then((taskId) => {
+      if (taskId !== null) ownTaskIdCache = taskId;
+      else ownTaskIdPromise = null;
+      return taskId;
+    });
+    return ownTaskIdPromise;
+  };
   if (shouldRegisterWorkerReport(process.env, classifyIdentity(localCwd).kind)) {
     pi.registerTool({
       name: "worker_report",

@@ -535,7 +535,7 @@ OUT="$TMP/bot-subdir.out"
 has "$OUT" "identity kind: worker" && pass "bot home subdirectory classifies as worker" || fail "bot subdir kind" "$(cat "$OUT")"
 # --- worker_report registers only in structured worker sessions -------------
 mkdir -p "$TMP/fakebin"
-printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'const args = process.argv.slice(2);' 'if (args[1] === "worker-list") { console.log(JSON.stringify({ ok: true, result: { workers: [{ dispatchId: "ctx_abc", taskId: "task_abc123", state: "dispatched", terminal: "structworker_test123", workspace: "ws1" }], scope: { run: "run_1" } } })); } else { fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(args) + "\n"); console.log("fake orca ok"); }' > "$TMP/fakebin/orca-ide"
+printf '%s\n' "#!$NODE_BIN" 'const fs = require("fs");' 'const args = process.argv.slice(2);' 'if (args[1] === "worker-list") { const flip = process.env.JT_ORCA_FLIP; let workers = [{ dispatchId: "ctx_abc", taskId: "task_abc123", state: "dispatched", terminal: "structworker_test123", workspace: "ws1" }]; if (flip && !fs.existsSync(flip)) { fs.writeFileSync(flip, "1"); workers = []; } console.log(JSON.stringify({ ok: true, result: { workers, scope: { run: "run_1" } } })); } else { fs.appendFileSync(process.env.JT_ORCA_LOG, JSON.stringify(args) + "\n"); console.log("fake orca ok"); }' > "$TMP/fakebin/orca-ide"
 chmod +x "$TMP/fakebin/orca-ide"
 export JT_ORCA_LOG="$TMP/orca-calls.log"
 : > "$JT_ORCA_LOG"
@@ -557,6 +557,11 @@ has "$OUT" "worker_report present: true" && pass "worker_report registers on the
 OUT="$TMP/workerreport-bothome.out"
 ( cd "$TMP/botdir" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_OWN_TASK_ID="task_abc123" JT_BOT_ID_VALUE=dummy-bot-id node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered at a bot home" || fail "worker_report bot home" "$(cat "$OUT")"
+OUT="$TMP/workerreport-retry.out"
+rm -f "$TMP/flip-done"
+( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" JT_TERMINAL_HANDLE="structworker_test123" JT_ORCA_FLIP="$TMP/flip-done" node "$HERE/test/harness.mjs" ownretry ) >"$OUT" 2>&1
+has "$OUT" "first report unresolved: worker_report: own task could not be resolved" && pass "worker_report refuses while its own task is unresolved" || fail "ownretry first" "$(cat "$OUT")"
+has "$OUT" "second report: worker_report: task task_abc123 marked completed" && pass "worker_report retries the lookup after a null result" || fail "ownretry second" "$(cat "$OUT")"
 OUT="$TMP/workerreport-off.out"
 ( cd "$TMP/scratch" && PATH="$TMP/fakebin:$PATH" node "$HERE/test/harness.mjs" workerreport ) >"$OUT" 2>&1
 has "$OUT" "worker_report present: false" && pass "worker_report stays unregistered without a structworker handle" || fail "worker_report gate off" "$(cat "$OUT")"

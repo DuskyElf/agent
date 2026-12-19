@@ -333,6 +333,20 @@ if (MODE === "gate") {
   process.exit(0);
 }
 
+if (MODE === "ownretry") {
+  console.log("=== own task lookup retries after a transient null ===");
+  const tool = tools.get("worker_report");
+  console.log(`worker_report present: ${tool !== undefined}`);
+  if (tool) {
+    await expectReject("first report unresolved", () =>
+      call("worker_report", { task_id: "task_abc123", status: "completed", report: "done" }),
+    );
+    const second = await call("worker_report", { task_id: "task_abc123", status: "completed", report: "done" });
+    console.log(`second report: ${text(second).trim()}`);
+  }
+  process.exit(0);
+}
+
 if (MODE === "workerreport") {
   console.log("=== worker_report gate and host-side call ===");
   const tool = tools.get("worker_report");
