@@ -20,6 +20,11 @@ const SSH_PORT = process.env.JT_SSH_PORT || "";
 const TOKEN_ENV = process.env.JT_BOT_TOKEN_ENV || "ORCA_AGENT_LAUNCH_TOKEN";
 const TOKEN_VALUE = process.env.JT_TOKEN_VALUE || "";
 if (TOKEN_VALUE) process.env[TOKEN_ENV] = TOKEN_VALUE;
+const BOT_ID_ENV = process.env.JT_BOT_ID_ENV || "ORCA_BOT_ID";
+const BOT_ID_VALUE = process.env.JT_BOT_ID_VALUE || "";
+if (BOT_ID_VALUE) process.env[BOT_ID_ENV] = BOT_ID_VALUE;
+const ORCA_BOT_TOKEN_VALUE = process.env.JT_ORCA_BOT_TOKEN_VALUE || "";
+if (ORCA_BOT_TOKEN_VALUE) process.env.ORCA_BOT_TOOLS_TOKEN = ORCA_BOT_TOKEN_VALUE;
 
 const tools = new Map();
 const commands = new Map();
@@ -52,7 +57,7 @@ const pi = {
 };
 let branchOverride = null;
 const ctx = {
-  cwd: process.cwd(),
+  cwd: process.env.JT_CTX_CWD || process.cwd(),
   ui,
   waitForIdle: async () => {},
   sessionManager: {
@@ -250,6 +255,10 @@ if (MODE === "gate") {
   await emit("session_start");
   console.log(`agent mode: ${agentMode()}`);
   console.log(`passthrough flag: ${passthroughFlag()}`);
+  await runCommand("jail", "");
+  console.log(`identity kind: ${lastDetails().identityKind}`);
+  console.log(`identity label: ${lastDetails().identityLabel}`);
+  console.log(`identity line: ${(lastMessageText().match(/Identity:.*/g) || []).join(",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -260,7 +269,13 @@ if (MODE === "passthrough") {
   console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
   await runCommand("jail", "");
   console.log(`jail view passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
-  console.log(`jail view token env: ${lastDetails().tokenEnvVar}`);
+  console.log(`jail view token env: ${lastDetails().identityEnvVar}`);
+  console.log(`jail view identity kind: ${lastDetails().identityKind}`);
+  console.log(`jail view identity label: ${lastDetails().identityLabel}`);
+  await runCommand("jail", "superbot-passthrough");
+  console.log(`jail view unit superbot-passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  await runCommand("jail-edit", "toggle network --dry-run");
+  console.log(`jail edit passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   const marker = await call("read", { path: MARKER });
   console.log(`marker: ${text(marker).trim()}`);
   const bang = await emit("user_bash");

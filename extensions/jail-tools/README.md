@@ -78,9 +78,17 @@ The overridden tools are `read`, `write`, `edit`, `bash`, `ls`, `find`, and
    `ssh-agent-shared` is explicitly in the selection. There is no silent
    fallback. A dedicated-only selection with a key it cannot load fails
    startup closed and names the passphrase limit.
-4. Superbot passthrough compares `realpath(cwd)` to `realpath` of the bot home
-   and also requires a bot token env var. A symlink to the home works; the
-   same cwd without the token starts a jail.
+4. Superbot passthrough needs bot identity and the bot home. Identity is the
+   configured launch token env var, Orca's `ORCA_BOT_TOOLS_TOKEN`, or the bot
+   id env var. A cwd under `/workspace` resolves through mountinfo back to
+   its bind source first, so a Superbot home resolves home while a worker
+   workspace resolves to itself and stays jailed. No identity at the bot home
+   path also stays jailed. A passthrough or bot session runs with the one
+   named unit `superbot-passthrough` and no other unit. That unit expands to
+   no binds, starts no jail, and stays locked on. `/jail` and `/jail-edit`
+   use the same named units for it, and the `/jail` identity line comes from
+   the same identity decision that gates startup. A symlink to the home
+   works too.
 5. Any path outside the workspace or the bound files returns
    `jail-tools: confinement error in jail "jail-tools": ...`, not a raw
    `ENOENT` or `Path not found`.
@@ -161,6 +169,8 @@ key. A dedicated-only selection fails closed instead.
 | `JAIL_TOOLS_SSH_KEYS` | `~/.ssh/id_ed25519_signing` |
 | `JAIL_TOOLS_SHARED_AGENT_SOCKET` | `/run/user/1000/gcr/ssh` |
 | `JAIL_TOOLS_BOT_TOKEN_ENV` | `ORCA_AGENT_LAUNCH_TOKEN` |
+| `JAIL_TOOLS_BOT_ID_ENV` | `ORCA_BOT_ID` |
+| `JAIL_TOOLS_MOUNTINFO` | `/proc/self/mountinfo` |
 | `JAIL_TOOLS_PASSTHROUGH_CWD` | `/home/duskyelf/.orca/bots/superbot` |
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
@@ -174,7 +184,7 @@ bash extensions/jail-tools/test.sh
 ```
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 177 assertions, including Pi
+temp dir and deletes them on exit. It checks 192 assertions, including Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env unit selection, the dedicated-only failure,
 the daemon guard roots, and cleanup. The one-list invariant mode asserts

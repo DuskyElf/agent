@@ -50,6 +50,9 @@ export JAIL_TOOLS_SKILLS_DIR="$TMP/isolated-skills"
 export JT_RUN_DIR="$RUN"
 export JT_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
 export JAIL_TOOLS_BOT_TOKEN_ENV="JT_TEST_BOT_TOKEN"
+export JT_BOT_ID_ENV="JT_TEST_BOT_ID"
+export JAIL_TOOLS_BOT_ID_ENV="JT_TEST_BOT_ID"
+unset ORCA_BOT_TOOLS_TOKEN ORCA_BOT_ID ORCA_AGENT_LAUNCH_TOKEN
 
 # Host-only marker and an outside directory the jail must not see.
 mkdir -p "$TMP/local-only" "$TMP/outside"
@@ -142,6 +145,11 @@ export JAIL_TOOLS_SSH_KEYS="$TMP/client_key"
 export JAIL_TOOLS_PASSTHROUGH_CWD="$TMP/botdir"
 mkdir -p "$TMP/botdir"
 ln -sfn "$TMP/botdir" "$TMP/botlink"
+# Fake mountinfo for the guest mount cases. The root field names the bind
+# source for /workspace. The bot file names the temp bot home, the worker
+# file names the scratch workspace. Host path cwds never consult these.
+printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/botdir" > "$TMP/fake-mountinfo-bot"
+printf '36 35 259:3 %s /workspace rw - f2fs /dev/dummy rw\n' "$TMP/scratch" > "$TMP/fake-mountinfo-worker"
 
 # --- Pi discovery loads the installed user layout ---------------------------
 # User extensions live at <agentDir>/extensions and load without project
@@ -416,6 +424,29 @@ OUT="$TMP/gate.out"
 ( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
 has "$OUT" "passthrough flag: false" && pass "no token means no passthrough" || fail "token gate" "$(cat "$OUT")"
 has "$OUT" "agent mode: dedicated" && pass "no-token session is jailed" || fail "gated jail" "$(cat "$OUT")"
+
+# --- guest mount passthrough: identity plus resolved bot home --------------
+OUT="$TMP/guest-passthrough.out"
+( cd "$TMP/botdir" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: true" && pass "Orca bot tools token with cwd /workspace gives passthrough" || fail "guest passthrough Orca token" "$(cat "$OUT")"
+has "$OUT" "jail view identity kind: passthrough" && pass "Orca token at the bot home classifies as passthrough" || fail "guest passthrough kind" "$(cat "$OUT")"
+has "$OUT" "Identity: superbot passthrough (no jail)" && pass "/jail identity line uses the passthrough decision" || fail "guest passthrough identity line" "$(cat "$OUT")"
+has "$OUT" "superbot-passthrough | on" && pass "/jail shows the no-jail unit on for passthrough" || fail "guest passthrough unit row" "$(cat "$OUT")"
+has "$OUT" "jail view unit superbot-passthrough: Unit superbot-passthrough,State: on (locked)" && pass "/jail unit view works in a passthrough session" || fail "passthrough unit view" "$(cat "$OUT")"
+has "$OUT" "unit superbot-passthrough is locked on for this session" && pass "/jail-edit refuses a jail unit in a passthrough session" || fail "passthrough edit refusal" "$(cat "$OUT")"
+has "$OUT" "user_bash local: true" && pass "guest passthrough bang stays local" || fail "guest passthrough bang" "$(cat "$OUT")"
+OUT="$TMP/guest-bot.out"
+( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-bot" node "$HERE/test/harness.mjs" passthrough ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: true" && pass "bot id with cwd /workspace gives passthrough" || fail "guest passthrough bot id" "$(cat "$OUT")"
+has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
+has "$OUT" "Identity: bot passthrough (no jail)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
+has "$OUT" "superbot-passthrough | on" && pass "/jail shows the no-jail unit on for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
+OUT="$TMP/worker-gate.out"
+( cd "$TMP/scratch" && JT_ORCA_BOT_TOKEN_VALUE=present JT_CTX_CWD=/workspace JAIL_TOOLS_MOUNTINFO="$TMP/fake-mountinfo-worker" node "$HERE/test/harness.mjs" gate ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: false" && pass "Orca token in a worker workspace stays jailed" || fail "worker token gate" "$(cat "$OUT")"
+has "$OUT" "agent mode: dedicated" && pass "worker workspace starts a jail" || fail "worker jail start" "$(cat "$OUT")"
+has "$OUT" "identity kind: worker" && pass "worker workspace classifies as worker" || fail "worker kind" "$(cat "$OUT")"
+has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the worker decision" || fail "worker identity line" "$(cat "$OUT")"
 
 # --- failed jail never falls back -------------------------------------------
 OUT="$TMP/fail.out"
