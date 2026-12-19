@@ -43,16 +43,12 @@ function abs(p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
 }
 
-// Guard roots are the exact guest bind paths from the frozen resolved
-// list (passed in JAIL_BIND_ROOTS) plus the base roots. No broad /etc,
-// /home/duskyelf, or /run prefixes. Bash children are unaffected because
-// they see bwrap mounts directly.
-const JAIL_ROOTS = [
-  "/tmp",
-  "/dev",
-  "/proc",
-  ...(process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean),
-];
+// Guard roots come from one source. host.ts writes JAIL_BIND_ROOTS from
+// daemonGuardRoots in permissions.ts, which is the exact guest bind paths
+// from the frozen resolved list plus the base roots /tmp, /dev, and /proc.
+// No broad /etc, /home/duskyelf, or /run prefixes. Bash children are
+// unaffected because they see bwrap mounts directly.
+const JAIL_ROOTS = (process.env.JAIL_BIND_ROOTS || "").split(":").filter(Boolean);
 
 /** Refuse paths that leave the jail through a symlink. A missing path stays
  * lexical, so a write to a new file under the workspace still works. */

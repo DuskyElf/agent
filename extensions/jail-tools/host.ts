@@ -17,6 +17,7 @@ import {
   RUNTIME_GUEST,
   consumeEnvSelection,
   defaultSelection,
+  daemonGuardRoots,
   resolveUnits,
   type AgentChoice,
   type ResolvedBind,
@@ -419,7 +420,6 @@ export function resolveFacts(localCwd: string, runtimeDir: string) {
     fixedBinds: () => fixedBinds(),
     skillsBinds: () => skillsBinds(),
     linkedGitBinds: () => linkedGitBinds(localCwd),
-    jailPathValue: jailPath(),
   };
 }
 
@@ -702,18 +702,23 @@ export async function startJail(
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let resolved: ResolvedPermissions;
-  if (options.resolved) {
-    resolved = options.resolved;
-  } else if (options.selection) {
-    resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
-  } else {
-    const envSelection = consumeEnvSelection();
-    resolved = resolveForSelection(
-      localCwd,
-      runtimeDir,
-      envSelection ?? defaultSelection(),
-      envSelection ? "env" : "default",
-    );
+  try {
+    if (options.resolved) {
+      resolved = options.resolved;
+    } else if (options.selection) {
+      resolved = resolveForSelection(localCwd, runtimeDir, options.selection, options.source ?? "default");
+    } else {
+      const envSelection = consumeEnvSelection();
+      resolved = resolveForSelection(
+        localCwd,
+        runtimeDir,
+        envSelection ?? defaultSelection(),
+        envSelection ? "env" : "default",
+      );
+    }
+  } catch (error) {
+    fs.rmSync(runtimeDir, { recursive: true, force: true });
+    throw error;
   }
   let agent: AgentSetup;
   try {
@@ -735,6 +740,7 @@ export async function startJail(
     finalBinds.splice(at, 0, Object.freeze({ host: agent.socket, guest: agent.guestSocket, mode: "rw" as const, unit: agentUnit }));
   }
   const finalResolved: ResolvedPermissions = Object.freeze({ ...resolved, binds: Object.freeze(finalBinds) });
+  let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
     const args: string[] = [...resolved.extraBwrapArgs];
@@ -746,7 +752,7 @@ export async function startJail(
       "--setenv", "USER", "duskyelf",
       "--setenv", "PATH", jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
-      "--setenv", "JAIL_BIND_ROOTS", finalResolved.binds.map((bind) => bind.guest).join(":"),
+      "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(finalResolved).join(":"),
       "--setenv", "TERM", "dumb",
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
@@ -755,7 +761,7 @@ export async function startJail(
 
     let log = "";
     let spawnError: Error | null = null;
-    const child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
+    child = spawn(BWRAP, args, { stdio: ["ignore", "pipe", "pipe"] });
     child.on("error", (error) => { spawnError = error; });
     child.stdout.on("data", (data: Buffer) => { log += data.toString("utf8"); });
     child.stderr.on("data", (data: Buffer) => { log += data.toString("utf8"); });
@@ -768,7 +774,7 @@ export async function startJail(
     }
     if (!fs.existsSync(socketHost)) throw new Error(`socket never appeared: ${log.trim()}`);
 
-    const created = new Jail(socketHost, child, runtimeDir, agent, makeMapper(localCwd, finalResolved.binds), finalResolved);
+    const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, finalResolved.binds), finalResolved);
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
@@ -782,6 +788,7 @@ export async function startJail(
     if (agent.warning) ctx?.ui?.notify?.(agent.warning, "warning");
     return created;
   } catch (error) {
+    if (child && child.exitCode === null) child.kill("SIGKILL");
     if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);

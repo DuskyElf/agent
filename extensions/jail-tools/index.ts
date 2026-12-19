@@ -179,43 +179,76 @@ export default function jailTools(pi: ExtensionAPI): void {
   let activeSelection: string[] | null = null;
   let activeSource: SelectionSource = "default";
   let lastChange = "none yet";
-  let entrySelections: string[][] = [];
-  let pendingConfirm: { target: string[]; label: string } | null = null;
+  let historyEntries: string[][] = [];
+  let historyCursor = -1;
+  let envRead = false;
+  let envSelectionAtStart: string[] | null = null;
+  let pendingConfirm: { target: string[]; label: string; undo: boolean } | null = null;
   let pendingMenu: { scratch: Set<string> } | null = null;
 
   function setFooter(ctx: any, created: Jail): void {
     ctx?.ui?.setStatus?.(JAIL_NAME, `jail: up agent=${created.agent.mode} units=${created.permissions.selection.length}`);
   }
 
-  function selectionFromEntryData(data: unknown): string[] | null {
-    if (!data || typeof data !== "object") return null;
-    const selection = (data as { selection?: unknown }).selection;
-    if (!Array.isArray(selection) || !selection.every((entry) => typeof entry === "string")) return null;
-    return [...selection];
+  function readEnvOnce(): string[] | null {
+    if (!envRead) {
+      envRead = true;
+      envSelectionAtStart = consumeEnvSelection();
+    }
+    return envSelectionAtStart;
   }
 
-  function branchSelections(ctx: any): string[][] {
+  interface BranchState {
+    selection: string[];
+    initial: string[] | null;
+    history: string[][];
+    cursor: number;
+  }
+
+  function parseSelectionList(value: unknown): string[] | null {
+    if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) return null;
+    return [...value];
+  }
+
+  function branchState(ctx: any): BranchState | null {
     const manager = ctx?.sessionManager;
     const entries = manager?.getBranch?.() ?? manager?.getEntries?.() ?? [];
-    const found: string[][] = [];
+    const selections: string[][] = [];
+    let last: BranchState | null = null;
     for (const entry of entries) {
-      if (entry?.type === "custom" && entry?.customType === STATE_TYPE) {
-        const selection = selectionFromEntryData(entry.data);
-        if (selection) found.push(selection);
+      if (entry?.type !== "custom" || entry?.customType !== STATE_TYPE) continue;
+      const data = entry.data as Record<string, unknown> | undefined;
+      const selection = parseSelectionList(data?.selection);
+      if (!selection) continue;
+      selections.push(selection);
+      const historyRaw = Array.isArray(data?.history) ? data.history : null;
+      const history = historyRaw?.map((item) => parseSelectionList(item)).filter((item) => item !== null) as string[][] | null;
+      const cursor = typeof data?.cursor === "number" ? data.cursor : null;
+      if (history && cursor !== null) {
+        last = { selection, initial: parseSelectionList(data?.initial), history, cursor };
       }
     }
-    return found;
+    if (last) return last;
+    if (selections.length === 0) return null;
+    return { selection: selections[selections.length - 1], initial: null, history: selections, cursor: selections.length - 1 };
+  }
+
+  function applyBranchState(state: BranchState): void {
+    historyEntries = state.history.map((entry) => [...entry]);
+    historyCursor = state.cursor;
+    if (state.initial) initialSelection = [...state.initial];
   }
 
   function initSelection(ctx?: any): void {
     if (initialSelection) return;
-    const branch = branchSelections(ctx);
-    entrySelections = branch;
-    if (branch.length > 0) {
-      initialSelection = branch[branch.length - 1];
+    readEnvOnce();
+    const branch = branchState(ctx);
+    if (branch) {
+      applyBranchState(branch);
+      if (!initialSelection) initialSelection = [...branch.selection];
       initialSource = "session";
     } else {
-      const envSelection = consumeEnvSelection();
+      const envSelection = readEnvOnce();
       if (envSelection) {
         initialSelection = envSelection;
         initialSource = "env";
@@ -291,6 +324,15 @@ export default function jailTools(pi: ExtensionAPI): void {
     const resolved = jail?.permissions ?? null;
     const units = currentUnits();
     const source = resolved?.source ?? activeSource;
+    // Agent unit rows report what ran, not what was requested. A shared
+    // fallback shows dedicated off and shared on. A dedicated run shows
+    // shared off. The final resolved binds carry the same truth.
+    const agentUnitState = (name: string): string => {
+      if (!jail) return units.includes(name) ? "on" : "off";
+      if (name === "ssh-agent-dedicated") return jail.agent.mode === "dedicated" ? "on" : "off";
+      if (name === "ssh-agent-shared") return jail.agent.mode === "shared" || jail.agent.mode === "shared-fallback" ? "on" : "off";
+      return units.includes(name) ? "on" : "off";
+    };
     return {
       passthrough: false,
       identity: "worker jailed",
@@ -304,7 +346,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       selection: units,
       units: UNIT_CATALOG.map((unit) => ({
         name: unit.name,
-        state: units.includes(unit.name) ? "on" : "off",
+        state: agentUnitState(unit.name),
         locked: unit.locked,
         description: unit.description,
       })),
@@ -419,10 +461,22 @@ export default function jailTools(pi: ExtensionAPI): void {
     return { added, removed, lines };
   }
 
-  async function applySelection(targetRaw: string[], label: string, ctx: any, viaYes: boolean): Promise<void> {
+  async function applySelection(targetRaw: string[], label: string, ctx: any, viaYes: boolean, undo = false): Promise<void> {
     const target = validateSelection(targetRaw);
-    pi.appendEntry(STATE_TYPE, { selection: target, source: "session" });
-    entrySelections.push([...target]);
+    if (undo) {
+      historyCursor = Math.max(-1, historyCursor - 1);
+    } else {
+      historyEntries = historyEntries.slice(0, historyCursor + 1);
+      historyEntries.push([...target]);
+      historyCursor = historyEntries.length - 1;
+    }
+    pi.appendEntry(STATE_TYPE, {
+      selection: target,
+      source: "session",
+      initial: initialSelection ? [...initialSelection] : [...target],
+      history: historyEntries.map((entry) => [...entry]),
+      cursor: historyCursor,
+    });
     activeSelection = [...target];
     activeSource = "session";
     await ctx?.waitForIdle?.();
@@ -472,7 +526,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     }
   }
 
-  async function presentDiff(targetRaw: string[], label: string, ctx: any, opts: { dryRun: boolean; yes: boolean }): Promise<void> {
+  async function presentDiff(targetRaw: string[], label: string, ctx: any, opts: { dryRun: boolean; yes: boolean; undo?: boolean }): Promise<void> {
     const error = validateTarget(targetRaw);
     if (error) {
       sendJailMessage("jail-edit-error", `Cannot apply (${label}): ${error}`, { error, label });
@@ -497,10 +551,10 @@ export default function jailTools(pi: ExtensionAPI): void {
     });
     if (opts.dryRun) return;
     if (opts.yes) {
-      await applySelection(target, label, ctx, true);
+      await applySelection(target, label, ctx, true, Boolean(opts.undo));
       return;
     }
-    pendingConfirm = { target, label };
+    pendingConfirm = { target, label, undo: Boolean(opts.undo) };
     pendingMenu = null;
   }
 
@@ -654,13 +708,13 @@ export default function jailTools(pi: ExtensionAPI): void {
       }
       if (verb === "undo") {
         let target: string[] | null = null;
-        if (entrySelections.length >= 2) target = entrySelections[entrySelections.length - 2];
-        else if (initialSelection) target = initialSelection;
+        if (historyCursor > 0) target = historyEntries[historyCursor - 1];
+        else if (historyCursor === 0) target = initialSelection;
         if (!target || target.join(",") === current.join(",")) {
           sendJailMessage("jail-edit-nochange", "Nothing to undo. No earlier selection is stored for this session.", {});
           return;
         }
-        await presentDiff([...target], "undo", ctx, { dryRun, yes });
+        await presentDiff([...target], "undo", ctx, { dryRun, yes, undo: true });
         return;
       }
       if (verb === "reset") {
@@ -710,7 +764,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (reply === "1" || reply === "yes") {
         const pending = pendingConfirm;
         pendingConfirm = null;
-        await applySelection(pending.target, pending.label, ctx, false);
+        await applySelection(pending.target, pending.label, ctx, false, pending.undo);
         return { action: "handled" };
       }
       pendingConfirm = null;
@@ -760,6 +814,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", async (_event, ctx) => {
+    readEnvOnce();
     passthrough = isPassthrough(ctx?.cwd || localCwd);
     if (passthrough) {
       ctx?.ui?.setStatus?.(JAIL_NAME, "passthrough");
@@ -770,11 +825,12 @@ export default function jailTools(pi: ExtensionAPI): void {
   });
 
   pi.on("session_tree", async (_event, ctx) => {
+    readEnvOnce();
     if (passthrough || isPassthrough((ctx as any)?.cwd || localCwd)) return;
-    const branch = branchSelections(ctx);
-    if (branch.length === 0) return;
-    entrySelections = branch;
-    const restored = branch[branch.length - 1];
+    const branch = branchState(ctx);
+    if (!branch) return;
+    applyBranchState(branch);
+    const restored = branch.selection;
     if (jail && restored.join(",") !== [...jail.permissions.selection].join(",")) {
       const old = jail;
       jail = null;

@@ -45,7 +45,6 @@ export interface ResolveFacts {
   fixedBinds(): RawBind[];
   skillsBinds(): RawBind[];
   linkedGitBinds(): RawBind[];
-  jailPathValue: string;
 }
 
 export interface ExtraArgs {
@@ -278,6 +277,9 @@ export const UNIT_CATALOG: UnitDef[] = [
     expand() {},
   },
 ];
+
+for (const unit of UNIT_CATALOG) Object.freeze(unit);
+Object.freeze(UNIT_CATALOG);
 
 export const UNIT_NAMES: string[] = UNIT_CATALOG.map((unit) => unit.name);
 export const LOCKED_UNITS: string[] = UNIT_CATALOG.filter((unit) => unit.locked).map((unit) => unit.name);

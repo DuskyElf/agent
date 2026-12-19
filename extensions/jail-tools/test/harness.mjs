@@ -256,6 +256,7 @@ if (MODE === "gate") {
 if (MODE === "passthrough") {
   console.log("=== passthrough needs realpath and the bot token ===");
   await emit("session_start");
+  console.log(`env units present after passthrough start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
   await runCommand("jail", "");
   console.log(`jail view passthrough: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   console.log(`jail view token env: ${lastDetails().tokenEnvVar}`);
@@ -278,6 +279,10 @@ if (MODE === "fallback") {
   console.log(`shared identities visible: ${text(list).trim()}`);
   const warning = notices.find((n) => n.startsWith("warning:"));
   console.log(`warning: ${warning ? warning.slice(8) : "NONE"}`);
+  await runCommand("jail", "");
+  console.log(`fallback agent line: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
+  console.log(`fallback dedicated row: ${(lastMessageText().match(/ssh-agent-dedicated[^\n]*/g) || []).join(",")}`);
+  console.log(`fallback shared row: ${(lastMessageText().match(/ssh-agent-shared[^\n]*/g) || []).join(",")}`);
   await emit("session_shutdown");
   process.exit(0);
 }
@@ -328,7 +333,7 @@ if (MODE === "nonet") {
   process.exit(0);
 }
 
-if (MODE === "dedicated-fail" || MODE === "unknown") {
+if (MODE === "dedicated-fail" || MODE === "unknown" || MODE === "dnsfail") {
   console.log(`=== ${MODE} fails startup closed ===`);
   await expectReject("session_start", () => emit("session_start"));
   await expectReject("bash after fail", () => call("bash", { command: "printf x" }));
@@ -393,6 +398,83 @@ if (MODE === "editflow") {
   const menuCancel = await emitInput("not a confirm");
   console.log(`menu cancel action: ${menuCancel[0]?.action}`);
   console.log(`entries final: ${entries.length}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "undowalk") {
+  console.log("=== repeated undo walks back through history ===");
+  await emit("session_start");
+  async function editAndConfirm(command) {
+    await runCommand("jail-edit", command);
+    await emitInput("1");
+  }
+  async function unitState(unit) {
+    await runCommand("jail", unit);
+    return (lastMessageText().match(/State:.*/g) || []).join(",");
+  }
+  await editAndConfirm("toggle skills-ro");
+  await editAndConfirm("toggle git-config-ro");
+  console.log(`after two edits skills: ${await unitState("skills-ro")}`);
+  console.log(`after two edits gitconfig: ${await unitState("git-config-ro")}`);
+  await editAndConfirm("undo");
+  console.log(`after undo1 skills: ${await unitState("skills-ro")}`);
+  console.log(`after undo1 gitconfig: ${await unitState("git-config-ro")}`);
+  await editAndConfirm("undo");
+  console.log(`after undo2 skills: ${await unitState("skills-ro")}`);
+  console.log(`after undo2 gitconfig: ${await unitState("git-config-ro")}`);
+  await runCommand("jail-edit", "undo");
+  console.log(`after undo3: ${lastMessageText().trim()}`);
+  console.log(`entries final: ${entries.length}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "failrestart") {
+  console.log("=== failed restart after tightening leaves no old jail ===");
+  await emit("session_start");
+  console.log(`agent mode at start: ${agentMode()}`);
+  await runCommand("jail-edit", "set ssh-agent dedicated --yes");
+  console.log(`failed restart block: ${lastMessageText().trim().replace(/\n/g, ",")}`);
+  console.log(`entries after failed restart: ${entries.length}`);
+  await expectReject("bash after failed restart", () => call("bash", { command: "echo BACK" }));
+  await runCommand("jail", "");
+  console.log(`view after failed restart: ${(lastMessageText().match(/Jail startup failed:[^\n]*/g) || []).join(",")}`);
+  console.log(`view agent after failed restart: ${(lastMessageText().match(/SSH agent:.*/g) || []).join(",")}`);
+  await runCommand("jail-edit", "undo --yes");
+  const back = await call("bash", { command: "echo BACK" });
+  console.log(`bash after undo recovery: ${text(back).trim()}`);
+  console.log(`agent mode after recovery: ${agentMode()}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "widen") {
+  console.log("=== widening past the session-start selection is refused ===");
+  await emit("session_start");
+  await runCommand("jail-edit", "toggle skills-ro");
+  console.log(`widen refusal: ${lastMessageText().trim()}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`skills after widen refusal: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  console.log(`entries after widen refusal: ${entries.length}`);
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
+if (MODE === "envbranch") {
+  console.log("=== env units are consumed on the branch restore path ===");
+  pi.appendEntry("jail-perms-state", {
+    selection: [
+      "base", "etc-ro", "nix-store-ro", "network", "dns-resolv-try", "workspace-rw", "git-rw",
+      "ssh-files-ro", "git-config-ro", "ssh-agent-dedicated", "ssh-agent-shared", "jail-channel", "bash-exec",
+    ],
+  });
+  await emit("session_start");
+  console.log(`env units present after start: ${"JAIL_TOOLS_PROFILE_UNITS" in process.env}`);
+  await runCommand("jail", "skills-ro");
+  console.log(`skills state: ${(lastMessageText().match(/State:.*/g) || []).join(",")}`);
+  await runCommand("jail", "");
+  console.log(`source: ${lastDetails().source}`);
   await emit("session_shutdown");
   process.exit(0);
 }
