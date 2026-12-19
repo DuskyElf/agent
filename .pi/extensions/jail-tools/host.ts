@@ -189,7 +189,6 @@ interface AgentSetup {
   mode: "dedicated" | "shared-fallback";
   warning: string | null;
   child: ChildProcess | null;
-  pubKeys: string[];
 }
 
 function sharedFallback(reason: string): AgentSetup {
@@ -202,7 +201,6 @@ function sharedFallback(reason: string): AgentSetup {
     mode: "shared-fallback",
     warning: `jail-tools: ${reason}; fell back to the shared ssh-agent at ${SHARED_AGENT}`,
     child: null,
-    pubKeys: [],
   };
 }
 
@@ -244,7 +242,6 @@ async function setupAgent(runtimeDir: string): Promise<AgentSetup> {
         mode: "dedicated",
         warning: null,
         child,
-        pubKeys: keys.map((key) => `${key}.pub`),
       };
     } catch (error) {
       child.kill("SIGKILL");
