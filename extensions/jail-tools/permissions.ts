@@ -1,22 +1,12 @@
-/**
- * Named, composable jail permission units for jail-tools.
+/** Generic jail permission engine for jail-tools.
  *
- * Layer 1 is a set of leaf combinators. A Permission folds over a JailState
- * that holds bwrap argv tokens, an env map, and a side
- * record of binds. The argv is the source for the bwrap spawn. The side
- * record exists because the daemon guard roots and the /jail view need host
- * and guest paths, which argv strings cannot feed. The side record only
- * feeds the guard and the view.
- *
- * Layer 2 is the named units. Each unit is built only from leaves and keeps
- * its name, description, locked flag, and rwBinds flag. Fact-bound units
- * take the existing ResolveFacts at resolve time. host.ts supplies the
- * facts as plain arrays built once per resolution.
- *
- * resolveUnits folds the selected units in catalog order into one frozen
- * ResolvedPermissions. index.ts renders /jail and validates /jail-edit from
- * the same resolved value or from validateSelection. config.ts holds the
- * per-identity profiles built on these units.
+ * Layer 1 is leaves that emit raw argv tokens, bind records, and env
+ * pairs over a JailState. Layer 2 is named composites built only from
+ * leaves and compose. resolvePermission folds one composed permission
+ * into a frozen resolved value: binds with unit tags for the path
+ * mapper and daemon guard, argv for the spawn, env pairs, and extra
+ * args by unit tag. This file knows nothing about profiles, identities,
+ * or selections. config.ts composes profiles from these combinators.
  */
 import os from "node:os";
 import path from "node:path";
@@ -45,27 +35,10 @@ export const RUNTIME_GUEST = "/run/jail-tools";
 /** Cap for the guest /tmp tmpfs, 256 MiB. bubblewrap --size sets the size
  * of the next --tmpfs mount. */
 export const TMP_SIZE_BYTES = 256 * 1024 * 1024;
-export const ENV_UNITS_VAR = "JAIL_TOOLS_PROFILE_UNITS";
 export const AGENT_SOCKET_NAME = "agent.sock";
 
 export type BindMode = "ro" | "rw";
 export type AgentChoice = "dedicated" | "shared" | "dedicated+shared" | "off";
-export type SelectionSource = "env" | "default" | "session" | "identity";
-
-/** The session identity kinds host.ts classifyIdentity derives. One
- * definition lives here so config.ts profiles and host.ts cannot drift. */
-export type IdentityKind = "passthrough" | "bot" | "worker";
-
-/** The named permission for a session that runs with no jail at all. A
- * Superbot home session with passthrough identity gets this unit and no
- * other unit. It expands to no binds and no bwrap args. host.ts refuses to
- * start a jail for it, and index.ts refuses to honour it for a session
- * classifyIdentity did not classify as passthrough. */
-export const NO_JAIL_UNIT = "superbot-passthrough";
-
-export function isNoJailSelection(selection: readonly string[]): boolean {
-  return selection.length === 1 && selection[0] === NO_JAIL_UNIT;
-}
 
 export interface RawBind {
   host: string;
@@ -140,8 +113,7 @@ interface MutableExtraArgs {
 }
 
 export interface ResolvedPermissions {
-  selection: readonly string[];
-  source: SelectionSource;
+  source: string;
   binds: readonly ResolvedBind[];
   argv: readonly string[];
   env: readonly (readonly [string, string])[];
@@ -300,10 +272,14 @@ export function base(facts: ResolveFacts): Permission {
   );
 }
 
+export const CA_GUEST_PATH = "/etc/ssl/certs/ca-certificates.crt";
+
 export function etcRo(facts: ResolveFacts): Permission {
-  const binds = facts
-    .fixedBinds
-    .filter((bind) => bind.guest !== "/nix/store" && bind.guest !== "/etc/resolv.conf")
+  const binds = facts.fixedBinds
+    .filter(
+      (bind) =>
+        bind.guest !== "/nix/store" && bind.guest !== "/etc/resolv.conf" && bind.guest !== CA_GUEST_PATH,
+    )
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
 }
@@ -316,18 +292,39 @@ export function nixStoreRo(facts: ResolveFacts): Permission {
   return compose(...binds);
 }
 
-export const network: Permission = shareNet;
-
 export function dnsResolvTry(facts: ResolveFacts): Permission {
-  const binds = facts
-    .fixedBinds
+  const binds = facts.fixedBinds
     .filter((bind) => bind.guest === "/etc/resolv.conf")
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
 }
 
+export function caBundleRo(facts: ResolveFacts): Permission {
+  const binds = facts.fixedBinds
+    .filter((bind) => bind.guest === CA_GUEST_PATH)
+    .map((bind) => roBind(bind.host, bind.guest));
+  return compose(...binds);
+}
+
+/** The network composite: shared network namespace, resolv.conf, and
+ * the CA bundle bind as one permission, so no caller can take name
+ * resolution without the namespace it needs. */
+export function network(facts: ResolveFacts): Permission {
+  return compose(shareNet, dnsResolvTry(facts), caBundleRo(facts));
+}
+
 export function workspaceRw(facts: ResolveFacts): Permission {
-  return compose(dir(GUEST_WORKSPACE), rwBind(facts.localCwd, GUEST_WORKSPACE));
+  if (facts.gitSymlinkEntry !== null) {
+    throw policyError(
+      `symlinked .git entry at ${facts.gitSymlinkEntry} in workspace ${facts.localCwd} cannot be protected as a mountpoint; refusing to start the jail`,
+    );
+  }
+  return compose(
+    dir(GUEST_WORKSPACE),
+    rwBind(facts.localCwd, GUEST_WORKSPACE),
+    ...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)),
+    ...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)),
+  );
 }
 
 export function gitRw(facts: ResolveFacts): Permission {
@@ -379,261 +376,37 @@ export function jailChannel(facts: ResolveFacts): Permission {
   );
 }
 
-/** The no-jail permission. It expands to nothing. host.ts refuses to start
- * a jail for a selection holding only this unit. */
-export const superbotPassthrough: Permission = () => {};
-
-export interface UnitDef {
-  name: string;
-  description: string;
-  locked: boolean;
-  rwBinds: boolean;
-  build(facts: ResolveFacts): Permission;
+/** Options for resolvePermission. */
+export interface ResolveOptions {
+  source?: string;
+  agentRequested?: AgentChoice;
 }
 
-export const UNIT_CATALOG: UnitDef[] = [
-  {
-    name: "base",
-    description: "tmpfs /tmp, /dev, /proc, guest home dirs, and the runtime bind",
-    locked: true,
-    rwBinds: true,
-    build: base,
-  },
-  {
-    name: "etc-ro",
-    description: "read-only /etc/passwd, group, nsswitch.conf, hosts, and CA certificates",
-    locked: false,
-    rwBinds: false,
-    build: etcRo,
-  },
-  {
-    name: "nix-store-ro",
-    description: "read-only host nix store",
-    locked: false,
-    rwBinds: false,
-    build: nixStoreRo,
-  },
-  {
-    name: "network",
-    description: "share the host network namespace",
-    locked: false,
-    rwBinds: false,
-    build: () => network,
-  },
-  {
-    name: "dns-resolv-try",
-    description: "try to bind the host resolv.conf read-only (needs network)",
-    locked: false,
-    rwBinds: false,
-    build: dnsResolvTry,
-  },
-  {
-    name: "workspace-rw",
-    description: "read-write bind of the workspace at /workspace",
-    locked: true,
-    rwBinds: true,
-    build: workspaceRw,
-  },
-  {
-    name: "git-rw",
-    description: "read-write binds for git dirs, with git config and hooks bound read-only on top",
-    locked: false,
-    rwBinds: true,
-    build: gitRw,
-  },
-  {
-    name: "skills-ro",
-    description: "read-only bind of the agent skills directory",
-    locked: false,
-    rwBinds: false,
-    build: skillsRo,
-  },
-  {
-    name: "ssh-files-ro",
-    description: "read-only ssh config, known_hosts, and public keys",
-    locked: false,
-    rwBinds: false,
-    build: sshFilesRo,
-  },
-  {
-    name: "git-config-ro",
-    description: "read-only host git config",
-    locked: false,
-    rwBinds: false,
-    build: gitConfigRo,
-  },
-  {
-    name: "ssh-agent-dedicated",
-    description: "per-session ssh-agent holding only the configured keys; falls back to the shared agent only when ssh-agent-shared is also selected",
-    locked: false,
-    rwBinds: true,
-    build: sshAgentDedicated,
-  },
-  {
-    name: "ssh-agent-shared",
-    description: "bind the shared host ssh-agent socket explicitly; also the fallback when both agent units are selected and the dedicated agent cannot load its keys",
-    locked: false,
-    rwBinds: true,
-    build: sshAgentShared,
-  },
-  {
-    name: "jail-channel",
-    description: "daemon files and the runtime socket channel",
-    locked: true,
-    rwBinds: false,
-    build: jailChannel,
-  },
-  {
-    name: NO_JAIL_UNIT,
-    description: "no jail for the Superbot home session; tools run on the host",
-    locked: true,
-    rwBinds: false,
-    build: () => superbotPassthrough,
-  },
-];
-
-for (const unit of UNIT_CATALOG) Object.freeze(unit);
-Object.freeze(UNIT_CATALOG);
-
-export const UNIT_NAMES: string[] = UNIT_CATALOG.map((unit) => unit.name);
-// The no-jail unit is locked in its own session (the menu and catalog say
-// so), but it is not in LOCKED_UNITS: a jailed session must not fail the
-// locked-on check for a unit it never selects. validateSelection and the
-// widening check refuse it there instead.
-export const LOCKED_UNITS: string[] = UNIT_CATALOG.filter(
-  (unit) => unit.locked && unit.name !== NO_JAIL_UNIT,
-).map((unit) => unit.name);
-
-export function unitDef(name: string): UnitDef | null {
-  return UNIT_CATALOG.find((unit) => unit.name === name) ?? null;
-}
-
-/** The built-in default selection. Every unit except the no-jail unit and
- * ssh-agent-shared. Dedicated is the default agent path, and shared is an
- * explicit opt-in through env selection or /jail-edit. config.ts uses this
- * for the worker profile. */
-export function defaultSelection(): string[] {
-  return UNIT_NAMES.filter((name) => name !== NO_JAIL_UNIT && name !== "ssh-agent-shared");
-}
-
-let envSelectionCache: { read: boolean; selection: string[] | null } = { read: false, selection: null };
-
-/** Read JAIL_TOOLS_PROFILE_UNITS once per process, at session-start call
- * time, and delete it from the process env so no child inherits the
- * selection text. The parsed value stays cached at module level. Pi
- * creates a fresh extension instance for /new, /resume, /fork, and reload
- * in the same process, and a later instance must reuse the launch
- * selection instead of rereading a deleted env var and widening to the
- * default. Returns null when the variable was unset at the first read. */
-export function consumeEnvSelection(): string[] | null {
-  if (!envSelectionCache.read) {
-    envSelectionCache.read = true;
-    if (ENV_UNITS_VAR in process.env) {
-      const raw = process.env[ENV_UNITS_VAR] ?? "";
-      delete process.env[ENV_UNITS_VAR];
-      const trimmed = raw.trim();
-      envSelectionCache.selection = trimmed
-        ? trimmed.split(",").map((entry) => entry.trim()).filter(Boolean)
-        : [];
-    }
-  }
-  return envSelectionCache.selection ? [...envSelectionCache.selection] : null;
-}
-
-export function agentChoiceOf(selection: readonly string[]): AgentChoice {
-  const dedicated = selection.includes("ssh-agent-dedicated");
-  const shared = selection.includes("ssh-agent-shared");
-  if (dedicated && shared) return "dedicated+shared";
-  if (dedicated) return "dedicated";
-  if (shared) return "shared";
-  return "off";
-}
-
-/** Validate a selection and return it in catalog order. Throws a policy
- * error that names the jail, through the same fail-closed path as startup. */
-export function validateSelection(selection: readonly string[]): string[] {
-  const unknown = selection.filter((name) => !unitDef(name));
-  if (unknown.length > 0) {
-    throw policyError(
-      `unknown jail permission unit${unknown.length > 1 ? "s" : ""} ${unknown.join(", ")} in selection; valid units are ${UNIT_NAMES.join(", ")}`,
-    );
-  }
-  const chosen = new Set(selection);
-  if (chosen.has(NO_JAIL_UNIT)) {
-    if (chosen.size !== 1) {
-      throw policyError(
-        `unit ${NO_JAIL_UNIT} runs with no jail at all and cannot combine with jail units; use it on its own`,
-      );
-    }
-    return [NO_JAIL_UNIT];
-  }
-  if (chosen.has("dns-resolv-try") && !chosen.has("network")) {
-    throw policyError("unit dns-resolv-try requires unit network; add network or remove dns-resolv-try");
-  }
-  if (!chosen.has("base")) {
-    throw policyError("unit base is required; it holds the tmpfs mounts and the runtime bind");
-  }
-  return UNIT_NAMES.filter((name) => chosen.has(name));
-}
-
-/** The Permission for one validated selection, folded in catalog order. */
-export function selectionPermission(facts: ResolveFacts, selection: readonly string[]): Permission {
-  const units = validateSelection(selection);
-  const parts: Permission[] = [];
-  for (const unit of UNIT_CATALOG) {
-    if (!units.includes(unit.name)) continue;
-    parts.push(asUnit(unit.name, unit.build(facts)));
-  }
-  // Protected git metadata binds last, after every read-write bind, and
-  // whenever workspace-rw is selected, whether or not git-rw is selected.
-  // That ordering mounts the read-only binds on top of the workspace and
-  // git dir binds. Missing hooks dirs get a guest tmpfs in the same step
-  // so guest writes never reach the host.
-  if (units.includes("workspace-rw")) {
-    if (facts.gitSymlinkEntry !== null) {
-      throw policyError(
-        `symlinked .git entry at ${facts.gitSymlinkEntry} in workspace ${facts.localCwd} cannot be protected as a mountpoint; refusing to start the jail`,
-      );
-    }
-    const late: Permission[] = [];
-    if (!units.includes("git-rw")) {
-      // Scope guard: with git-rw off, only the workspace .git entry pair
-      // binds read-write as its own mountpoint. External gitdir and
-      // commonDir pairs stay unbound. With git-rw selected, the git-rw
-      // unit emits every pair and protected binds mount over them below.
-      const entryPair = facts.linkedGitBinds.find((bind) => bind.guest === "/workspace/.git");
-      if (entryPair) late.push(rwBind(entryPair.host, entryPair.guest));
-    }
-    late.push(...facts.protectedGitBinds.map((bind) => roBind(bind.host, bind.guest)));
-    late.push(...facts.protectedGitTmpfs.map((guest) => tmpfs(guest)));
-    parts.push(asUnit("workspace-rw", compose(...late)));
-  }
-  return compose(...parts);
-}
-
-export function resolveUnits(
-  selection: readonly string[],
+/** Fold one composed permission over the facts into the frozen resolved
+ * shape. The caller composed the permission and already set the agent
+ * up through the facts, so binds and argv record the agent bind that
+ * runs in this one pass. */
+export function resolvePermission(
+  permission: Permission,
   facts: ResolveFacts,
-  source: SelectionSource = "default",
+  options: ResolveOptions = {},
 ): ResolvedPermissions {
-  const units = validateSelection(selection);
   const state = reset();
-  selectionPermission(facts, units)(state);
+  permission(state);
   const extraArgsByUnit = state.extraArgsByUnit.map((entry) =>
     Object.freeze({ unit: entry.unit, args: Object.freeze([...entry.args]) }),
   );
   const extraBwrapArgs = extraArgsByUnit.flatMap((entry) => [...entry.args]);
   const env = [...state.env.entries()].map(([name, value]) => Object.freeze<[string, string]>([name, value]));
   const resolved: ResolvedPermissions = {
-    selection: Object.freeze([...units]),
-    source,
+    source: options.source ?? "default",
     binds: Object.freeze(state.binds),
     argv: Object.freeze(finalizeArgs(state)),
     env: Object.freeze(env),
-    extraBwrapArgs: Object.freeze(extraBwrapArgs),
+    extraBwrapArgs: Object.freeze(extraArgsByUnit.flatMap((entry) => [...entry.args])),
     extraArgsByUnit: Object.freeze(extraArgsByUnit),
-    network: units.includes("network"),
-    agentRequested: agentChoiceOf(units),
+    network: state.args.includes("--share-net"),
+    agentRequested: options.agentRequested ?? "off",
   };
   return Object.freeze(resolved);
 }

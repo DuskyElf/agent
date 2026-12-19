@@ -19,31 +19,32 @@ import {
   GUEST_HOME,
   GUEST_WORKSPACE,
   RUNTIME_GUEST,
-  consumeEnvSelection,
   daemonGuardRoots,
   hostHomeDir,
   hostUsername,
-  agentChoiceOf,
-  isNoJailSelection,
-  NO_JAIL_UNIT,
-  resolveUnits,
-  validateSelection,
-  type AgentChoice,
-  type IdentityKind,
+  resolvePermission,
   type ResolvedBind,
   type ResolvedPermissions,
-  type SelectionSource,
 } from "./permissions.ts";
-import { profileForIdentity } from "./config.ts";
+import {
+  DEFAULT_PASSTHROUGH_HOME,
+  agentChoiceForLabels,
+  buildProfilePermission,
+  classifySession,
+  consumeEnvProfile,
+  profileByKey,
+  type Classification,
+  type ProfileDef,
+} from "./config.ts";
 
-export type { IdentityKind };
+export type { Classification };
 
 export { GUEST_WORKSPACE };
 export type { ResolvedBind, ResolvedPermissions };
 export const JAIL_NAME = "jail-tools";
 const SOCKET_NAME = "jail.sock";
 const HOST_HOME = hostHomeDir();
-const DEFAULT_PASSTHROUGH_CWD = path.join(HOST_HOME, ".orca", "bots", "superbot");
+const DEFAULT_PASSTHROUGH_CWD = DEFAULT_PASSTHROUGH_HOME;
 const DEFAULT_BOT_TOKEN_ENV = "ORCA_AGENT_LAUNCH_TOKEN";
 const DEFAULT_BOT_ID_ENV = "ORCA_BOT_ID";
 function currentUid(): number {
@@ -189,27 +190,6 @@ function resolveGuestCwd(cwd: string): string {
  * home subdirectory, and no identity at any bot home. Only the passthrough
  * kind runs with no jail. Env values never leave this function. Only the
  * name of a present var is reported. */
-export interface SessionIdentity {
-  kind: IdentityKind;
-  cwdMatch: boolean;
-  resolvedCwd: string;
-  identityEnvVar: string | null;
-}
-
-const IDENTITY_LABELS: Record<IdentityKind, string> = {
-  passthrough: "superbot passthrough (no jail)",
-  bot: "bot (jailed)",
-  worker: "worker (jailed)",
-};
-
-export function identityLabel(kind: IdentityKind): string {
-  return IDENTITY_LABELS[kind];
-}
-
-export function isNoJailIdentity(identity: SessionIdentity): boolean {
-  return identity.kind === "passthrough";
-}
-
 function presentEnvVar(names: readonly string[]): string | null {
   for (const name of names) {
     if ((process.env[name] || "").trim().length > 0) return name;
@@ -217,33 +197,23 @@ function presentEnvVar(names: readonly string[]): string | null {
   return null;
 }
 
-export function classifyIdentity(cwd: string): SessionIdentity {
-  const resolvedCwd = resolveGuestCwd(cwd);
-  const canonicalCwd = canonical(resolvedCwd);
-  const superbotHome = canonical(PASSTHROUGH_CWD);
-  const botsRoot = canonical(path.dirname(PASSTHROUGH_CWD));
-  const isSuperbotHome = canonicalCwd === superbotHome;
-  const isOtherBotHome = !isSuperbotHome && path.dirname(canonicalCwd) === botsRoot;
-  const cwdMatch = isSuperbotHome || isOtherBotHome;
-  const tokenEnvVar = presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]);
-  const botIdEnvVar = presentEnvVar([BOT_ID_ENV]);
-  let kind: IdentityKind = "worker";
-  if (isSuperbotHome && tokenEnvVar && !botIdEnvVar) kind = "passthrough";
-  else if (isSuperbotHome && botIdEnvVar) kind = "bot";
-  else if (isOtherBotHome && (botIdEnvVar || tokenEnvVar)) kind = "bot";
-  return {
-    kind,
-    cwdMatch,
-    resolvedCwd,
-    identityEnvVar: cwdMatch ? tokenEnvVar ?? botIdEnvVar : null,
-  };
+/** Classify this session through config.ts with plain inputs: the
+ * canonical guest-resolved cwd, the canonical passthrough home, and env
+ * presence names only. */
+export function classifyIdentity(cwd: string): Classification {
+  return classifySession({
+    resolvedCwd: canonical(resolveGuestCwd(cwd)),
+    superbotHome: canonical(PASSTHROUGH_CWD),
+    tokenEnvVar: presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]),
+    botIdEnvVar: presentEnvVar([BOT_ID_ENV]),
+  });
 }
 
 export function isPassthrough(cwd: string): boolean {
-  return isNoJailIdentity(classifyIdentity(cwd));
+  return classifyIdentity(cwd).passthrough;
 }
 
-/** Git validation, run when git-rw is in a selection. The resolver in
+/** Git validation, run when the git grant is in a label set. The resolver in
  * gitbinds.ts throws a policy error for a crafted gitfile. */
 export function validateGitBinds(localCwd: string): void {
   linkedGitBinds(localCwd);
@@ -348,7 +318,7 @@ export interface AgentFact {
   unit: string | null;
 }
 
-/** Facts for resolveUnits. The list fields are plain arrays built once
+/** Facts for resolution. The list fields are plain arrays built once
  * here, and the agent fields name the socket and unit that actually run,
  * because startJail sets the agent up before it resolves. */
 export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentFact = { socket: "", unit: null }) {
@@ -369,16 +339,6 @@ export function resolveFacts(localCwd: string, runtimeDir: string, agent: AgentF
     gitSymlinkEntry: gitBinds.symlinkEntry,
     ownedArtifacts: gitBinds.ownedArtifacts,
   };
-}
-
-export function resolveForSelection(
-  localCwd: string,
-  runtimeDir: string,
-  selection: readonly string[],
-  source: SelectionSource = "default",
-  agent: AgentFact = { socket: "", unit: null },
-): ResolvedPermissions {
-  return resolveUnits(selection, resolveFacts(localCwd, runtimeDir, agent), source);
 }
 
 interface AgentSetup {
@@ -492,7 +452,7 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
 }
 
 /** Set up the ssh-agent the selection asked for. No silent fallback: the
- * shared socket runs only when ssh-agent-shared is in the selection. */
+ * shared socket runs only when the shared grant is in the label set. */
 async function setupAgent(runtimeDir: string, requested: AgentChoice): Promise<AgentSetup> {
   if (requested === "off") {
     return { socket: "", guestSocket: "", mode: "off", warning: null, child: null };
@@ -598,6 +558,7 @@ export function removeOwnedArtifacts(owned: readonly OwnedPlaceholder[]): void {
 export class Jail {
   seq = 0;
   ownedArtifacts: OwnedPlaceholder[] = [];
+  labels: readonly string[] = [];
   socketPath: string;
   child: ChildProcess;
   runtimeDir: string;
@@ -717,17 +678,18 @@ export class Jail {
 }
 
 export interface StartJailOptions {
+  profile?: ProfileDef;
+  labels?: readonly string[];
+  source?: string;
   runtimeDir?: string;
-  selection?: readonly string[];
-  source?: SelectionSource;
 }
 
-/** Start one jail from a unit selection. The ssh-agent runs before
- * resolution, and the running socket and unit pass through the facts, so
- * the resolved argv and binds record the agent bind that runs in one
- * pass. Every failure removes the runtime dir and stops the agent. The
- * same bind list feeds bwrap argv, the path mapper, and the daemon
- * JAIL_BIND_ROOTS guard roots. */
+/** Start one jail for one config profile and grant label set. The
+ * ssh-agent runs before resolution, and the running socket and unit
+ * pass through the facts, so the resolved argv and binds record the
+ * agent bind that runs in one pass. Every failure removes the runtime
+ * dir and stops the agent. The same bind list feeds bwrap argv, the
+ * path mapper, and the daemon JAIL_BIND_ROOTS guard roots. */
 export async function startJail(
   localCwd: string,
   ctx?: ExtensionContext,
@@ -735,42 +697,42 @@ export async function startJail(
   options: StartJailOptions = {},
 ): Promise<Jail> {
   if (forced) throw new Error(`jail startup failed: forced by JAIL_TOOLS_FORCE_START_FAILURE in ${JAIL_NAME}`);
-  let selection: readonly string[];
-  let source: SelectionSource;
-  if (options.selection) {
-    selection = options.selection;
-    source = options.source ?? "default";
-  } else {
-    const envSelection = consumeEnvSelection();
-    const identitySelection =
-      classifyIdentity(localCwd).kind === "bot" ? profileForIdentity("bot") : profileForIdentity("worker");
-    selection = envSelection ?? identitySelection;
-    source = envSelection ? "env" : "default";
+  let profile = options.profile;
+  let source = options.source;
+  if (!profile) {
+    const envName = consumeEnvProfile();
+    profile = envName !== null ? profileByKey(envName) : profileByKey(classifyIdentity(localCwd).profileKey);
+    source ??= envName !== null ? "env" : "default";
   }
-  if (isNoJailSelection(selection) && !isPassthrough(localCwd)) {
-    throw policyError(
-      `unit ${NO_JAIL_UNIT} needs a Superbot home cwd with passthrough identity; this session is jailed`,
-    );
+  const labels: readonly string[] = options.labels ?? profile.defaultLabels;
+  if (profile.passthrough && !isPassthrough(localCwd)) {
+    throw policyError(`profile ${profile.key} runs with no jail and needs a passthrough session; this session is jailed`);
   }
-  const validated = validateSelection(selection);
-  if (isNoJailSelection(validated)) {
-    throw policyError(`unit ${NO_JAIL_UNIT} runs with no jail and must not start a jail`);
+  if (profile.passthrough) {
+    throw policyError(`profile ${profile.key} runs with no jail and must not start a jail`);
   }
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let agent: AgentSetup;
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
-    agent = await setupAgent(runtimeDir, agentChoiceOf(validated));
+    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels));
     const agentUnit =
-      agent.mode === "dedicated" ? "ssh-agent-dedicated" : agent.mode === "off" ? null : "ssh-agent-shared";
+      agent.mode === "dedicated"
+        ? profile.agentLabels?.dedicated ?? null
+        : agent.mode === "off"
+          ? null
+          : (profile.agentLabels?.shared ?? null);
     const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, unit: agentUnit });
     // Assign ownership immediately: resolveFacts already pre-created
-    // placeholder files, and resolveUnits can still throw (for example
-    // the symlinked .git refusal). The catch below must clean exactly
-    // the tracked artifacts on that failure path too.
+    // placeholder files, and building the profile permission can still
+    // throw (for example the symlinked .git refusal). The catch below
+    // must clean exactly the tracked artifacts on that failure path too.
     ownedArtifacts = facts.ownedArtifacts;
-    resolved = resolveUnits(validated, facts, source);
+    resolved = resolvePermission(buildProfilePermission(profile, labels, facts), facts, {
+      source: source ?? "default",
+      agentRequested: agentChoiceForLabels(profile, labels),
+    });
   } catch (error) {
     if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
     removeOwnedArtifacts(ownedArtifacts);
@@ -812,6 +774,7 @@ export async function startJail(
 
     const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, resolved.binds), resolved);
     created.ownedArtifacts = ownedArtifacts;
+    created.labels = [...labels];
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
