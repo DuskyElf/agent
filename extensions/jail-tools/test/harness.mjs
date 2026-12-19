@@ -822,6 +822,18 @@ if (MODE === "guards") {
     sock.on("error", (error) => { clearTimeout(timer); reject(error); });
   });
   console.log(`daemon null guard: ${daemonReply}`);
+  const inheritedReply = await new Promise((resolve, reject) => {
+    const sock = net.createConnection({ path: jail.socketPath });
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error("daemon inherited op probe timed out")), 5000);
+    sock.on("connect", () => sock.write(JSON.stringify({ id: 100, op: "toString", args: {} }) + "\n" + JSON.stringify({ id: 101, op: "constructor", args: {} }) + "\n"));
+    sock.on("data", (chunk) => {
+      buf += chunk.toString("utf8");
+      if (buf.includes('"id":100') && buf.includes('"id":101')) { clearTimeout(timer); sock.destroy(); resolve(buf.trim()); }
+    });
+    sock.on("error", (error) => { clearTimeout(timer); reject(error); });
+  });
+  console.log(`daemon inherited op guard: ${inheritedReply.replace(/\n/g, ",")}`);
   await jail.shutdown();
   process.exit(0);
 }
@@ -856,6 +868,10 @@ if (MODE === "agentview") {
 }
 
 if (MODE === "orcaruntime") {
+  // This mode proves bind placement, the private guest parent dir modes,
+  // and a raw socket connect. It does not run the orca-ide CLI binary
+  // against the fake server, so CLI protocol behaviour stays unproven
+  // in the harness.
   console.log("=== orca runtime binds land in the guest ===" );
   const meta = process.env.JT_ORCA_META || "";
   const sock = process.env.JT_ORCA_SOCK || "";
@@ -871,14 +887,25 @@ if (MODE === "orcaruntime") {
   console.log(`orca binds: ${JSON.stringify(orcaBinds)}`);
   const sink = [];
   await jail.send(jail.nextId(), "bash", {
-    command: `cat ${JSON.stringify(meta)}; echo; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING; node -e "require('net').createConnection(process.argv[1]).on('connect',()=>{console.log('ORCA_CONNECT_OK');process.exit(0)}).on('error',(e)=>{console.log('ORCA_CONNECT_ERR '+e.code);process.exit(1)})" ${JSON.stringify(sock)}; command -v orca-ide || command -v orca || echo NO_ORCA_CLI_IN_GUEST`,
+    command: `cat ${JSON.stringify(meta)}; echo; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING; printf 'ORCA_USER_DATA_PATH=%s\n' "$ORCA_USER_DATA_PATH"; node -e "const fs=require('fs'),p=require('path');for(const d of [p.dirname(process.argv[1]),p.dirname(p.dirname(process.argv[1]))]){const m=fs.statSync(d).mode&511;console.log('ORCA_PARENT '+d+' mode='+m.toString(8)+' private='+((m&63)===0))}" ${JSON.stringify(sock)}; node -e "require('net').createConnection(process.argv[1]).on('connect',()=>{console.log('ORCA_CONNECT_OK');process.exit(0)}).on('error',(e)=>{console.log('ORCA_CONNECT_ERR '+e.code);process.exit(1)})" ${JSON.stringify(sock)}`,
     cwd: "/workspace",
     timeout: 30,
   }, (chunk) => sink.push(chunk.toString("utf8")));
   console.log(`orca guest: ${sink.join("").trim().replace(/\n/g, ",")}`);
   console.log(`orca host connections: ${connections}`);
-  server.close();
   await jail.shutdown();
+  const noOrcaLabels = config.profileByKey("worker").defaultLabels.filter((label) => label !== "orca-runtime");
+  const gated = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: noOrcaLabels, source: "env" });
+  const gatedSink = [];
+  await gated.send(gated.nextId(), "bash", {
+    command: `printf 'ORCA_USER_DATA_PATH=%s\n' "$ORCA_USER_DATA_PATH"; test -S ${JSON.stringify(sock)} && echo ORCA_SOCKET_PRESENT || echo ORCA_SOCKET_MISSING`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => gatedSink.push(chunk.toString("utf8")));
+  console.log(`orca gated guest: ${gatedSink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`orca gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "orca-runtime").length}`);
+  await gated.shutdown();
+  server.close();
   process.exit(0);
 }
 

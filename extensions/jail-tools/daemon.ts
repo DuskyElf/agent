@@ -290,6 +290,7 @@ function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): vo
     SSH_AUTH_SOCK: process.env.SSH_AUTH_SOCK || "",
     TERM: process.env.TERM || "dumb",
     LANG: process.env.LANG || "C.UTF-8",
+    ...(process.env.ORCA_USER_DATA_PATH ? { ORCA_USER_DATA_PATH: process.env.ORCA_USER_DATA_PATH } : {}),
   };
   const child = spawn(BASH, ["-c", command], {
     cwd,
@@ -424,7 +425,7 @@ const server = net.createServer((sock) => {
         continue;
       }
       try {
-        const handler = handlers[op];
+        const handler = Object.hasOwn(handlers, op) ? handlers[op] : undefined;
         if (!handler) throw new Error(`unknown op: ${op}`);
         const value = await handler(args);
         send(sock, { id, type: "result", value });
@@ -440,6 +441,20 @@ try {
   fs.rmSync(socketPath, { force: true });
 } catch {
   /* no stale socket */
+}
+
+// The Orca CLI requires both socket parent directories owned by the
+// user with no group or other permission bits. Guest placeholder dirs
+// from bwrap --dir come out 0755, so chmod the two parent dirs the host
+// named to 0700. The daemon runs as the same user inside the guest, so
+// the chmod holds on the guest dirs. Binding a host ancestor dir would
+// also carry the host mode, but the ancestor holds other sessions.
+for (const dir of (process.env.JAIL_SOCKET_PARENT_DIRS || "").split(":").filter(Boolean)) {
+  try {
+    if (fs.statSync(dir).isDirectory()) fs.chmodSync(dir, 0o700);
+  } catch {
+    /* a missing guest dir keeps its placeholder mode */
+  }
 }
 server.listen(socketPath, () => {
   process.stdout.write(`jail-daemon ready pid=${process.pid} socket=${socketPath}\n`);

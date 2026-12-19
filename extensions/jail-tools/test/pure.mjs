@@ -2,6 +2,7 @@
 // No bubblewrap, no live jail, no real secret file. Dummy facts only.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -34,7 +35,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { detectImageMime, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, orcaSocketParentDirs, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -761,26 +762,32 @@ check("orca runtime grant emits nothing when host facts are empty", () => {
 check("host reads the orca runtime fact from metadata transports", async () => {
   const { readOrcaRuntimeFact } = await import("../host.ts");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca-meta-"));
+  const sockPath = path.join(dir, "fake.sock");
+  const server = net.createServer(() => {});
+  await new Promise((resolve) => server.listen(sockPath, resolve));
   try {
     const meta = path.join(dir, "orca-runtime.json");
-    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "\\.\\pipe\\x" }, { kind: "unix", endpoint: "/tmp/fake.sock" }], authToken: "t" }));
+    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "\\.\\pipe\\x" }, { kind: "unix", endpoint: sockPath }], authToken: "t" }));
     const prev = process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE;
     process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
     try {
-      eq(readOrcaRuntimeFact(), { runtimeFile: meta, socket: "/tmp/fake.sock" });
-    } finally {
-      if (prev === undefined) delete process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE; else process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = prev;
-    }
-    fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "x" }] }));
-    process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = meta;
-    try {
+      eq(readOrcaRuntimeFact(), { runtimeFile: meta, socket: sockPath });
+      fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "unix", endpoint: path.join(dir, "stale.sock") }] }));
+      eq(readOrcaRuntimeFact(), { runtimeFile: "", socket: "" });
+      fs.writeFileSync(meta, JSON.stringify({ transports: [{ kind: "named-pipe", endpoint: "x" }] }));
       eq(readOrcaRuntimeFact(), { runtimeFile: "", socket: "" });
     } finally {
       if (prev === undefined) delete process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE; else process.env.JAIL_TOOLS_ORCA_RUNTIME_FILE = prev;
     }
   } finally {
+    await new Promise((resolve) => server.close(resolve));
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+check("orca socket parent dirs are the two parents above the socket, never root or tmp", () => {
+  eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
+  eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);
+  eq(orcaSocketParentDirs(""), []);
 });
 
 await Promise.all(pendingChecks);

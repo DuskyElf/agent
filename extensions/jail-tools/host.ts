@@ -319,13 +319,29 @@ export interface OrcaRuntimeFact {
   socket: string;
 }
 
+interface UnixTransport {
+  kind: "unix";
+  endpoint: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** One named guard for the unix transport shape in the runtime metadata.
+ * It checks both fields the caller reads, kind and endpoint. */
+function isUnixTransport(value: unknown): value is UnixTransport {
+  return isRecord(value) && value.kind === "unix" && typeof value.endpoint === "string" && value.endpoint !== "";
+}
+
 /** The host paths of the Orca runtime metadata file and the unix socket
  * it names, read at jail start. The metadata path follows the CLI: the
  * JAIL_TOOLS_ORCA_RUNTIME_FILE test override first, then the
  * ORCA_USER_DATA_PATH env var, then XDG_CONFIG_HOME or ~/.config plus
- * /orca, with orca-runtime.json inside. A missing file, bad JSON, or a
- * metadata file with no unix transport yields empty paths, so the jail
- * starts with no runtime binds instead of failing. */
+ * /orca, with orca-runtime.json inside. A missing file, bad JSON, a
+ * metadata file with no unix transport, or a named socket that no
+ * longer exists yields empty paths, so the jail starts with no runtime
+ * binds instead of failing on a doomed socket bind. */
 export function readOrcaRuntimeFact(): OrcaRuntimeFact {
   const empty: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
   const userData =
@@ -338,26 +354,32 @@ export function readOrcaRuntimeFact(): OrcaRuntimeFact {
   } catch {
     return empty;
   }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return empty;
-  const record = parsed as Record<string, unknown>;
-  const transports: unknown[] = Array.isArray(record.transports)
-    ? record.transports
-    : typeof record.transport === "object" && record.transport !== null
-      ? [record.transport]
-      : [];
-  for (const transport of transports) {
-    if (
-      typeof transport === "object" &&
-      transport !== null &&
-      !Array.isArray(transport) &&
-      (transport as Record<string, unknown>).kind === "unix" &&
-      typeof (transport as Record<string, unknown>).endpoint === "string" &&
-      (transport as Record<string, unknown>).endpoint !== ""
-    ) {
-      return { runtimeFile, socket: (transport as Record<string, unknown>).endpoint as string };
+  if (!isRecord(parsed)) return empty;
+  const candidates: unknown[] = [];
+  if (Array.isArray(parsed.transports)) candidates.push(...parsed.transports);
+  if (isRecord(parsed.transport)) candidates.push(parsed.transport);
+  for (const candidate of candidates) {
+    if (!isUnixTransport(candidate)) continue;
+    try {
+      if (!fs.statSync(candidate.endpoint).isSocket()) continue;
+    } catch {
+      continue;
     }
+    return { runtimeFile, socket: candidate.endpoint };
   }
   return empty;
+}
+
+/** The two guest parent directories the Orca CLI checks on the socket
+ * path. The CLI requires both parents owned by the user with no group
+ * or other permission bits set. Guest placeholder dirs from bwrap
+ * --dir come out 0755, so the daemon chmods these two dirs to 0700 at
+ * startup. Root and /tmp itself are never on the list. */
+export function orcaSocketParentDirs(socket: string): string[] {
+  if (!socket) return [];
+  const parent = path.dirname(socket);
+  const dirs = [parent, path.dirname(parent)].filter((dir) => dir !== "/" && dir !== "/tmp");
+  return [...new Set(dirs)];
 }
 
 /** Facts for resolution. The list fields are plain arrays built once
@@ -750,8 +772,14 @@ export async function startJail(
   let source = options.source;
   if (!profile) {
     const envName = consumeEnvProfile();
-    profile = envName !== null ? profileByKey(envName) : profileByKey(classifyIdentity(localCwd).profileKey);
-    source ??= envName !== null ? "env" : "default";
+    if (envName !== null) {
+      profile = profileByKey(envName);
+      source ??= "env";
+    } else {
+      const classification = classifyIdentity(localCwd);
+      profile = profileByKey(classification.profileKey);
+      source ??= classification.profileKey === "worker" ? "default" : "identity";
+    }
   }
   const labels: readonly string[] = options.labels ?? profile.defaultLabels;
   if (profile.passthrough && !isPassthrough(localCwd)) {
@@ -797,7 +825,12 @@ export async function startJail(
       "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
       ...(process.env.LANG ? ["--setenv", "LANG", process.env.LANG] : []),
-      ...(orca.runtimeFile ? ["--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile)] : []),
+      ...(orca.runtimeFile && resolved.binds.some((bind) => bind.host === orca.socket)
+        ? [
+            "--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile),
+            "--setenv", "JAIL_SOCKET_PARENT_DIRS", orcaSocketParentDirs(orca.socket).join(":"),
+          ]
+        : []),
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
       nodeBin(), "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),

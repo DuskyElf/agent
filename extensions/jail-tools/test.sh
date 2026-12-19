@@ -610,6 +610,7 @@ OUT="$TMP/guards.out"
 has "$OUT" 'host null guard: {"ok":true}' && pass "host send skips a null line and resolves the real reply" || fail "host null guard" "$(grep -m1 'host null guard' "$OUT")"
 has "$OUT" "request timeout: jail-tools: daemon request ping timed out after 100ms" && pass "an injectable short request timeout fails a hung daemon call" || fail "request timeout" "$(grep -m1 'request timeout' "$OUT")"
 has "$OUT" "daemon null guard:" && has "$OUT" '"id":99' && pass "daemon skips a null line and answers the real ping" || fail "daemon null guard" "$(grep -m1 'daemon null guard' "$OUT")"
+has "$OUT" "daemon inherited op guard:" && has "$OUT" "unknown op: toString" && has "$OUT" "unknown op: constructor" && pass "daemon rejects inherited handler names as unknown ops" || fail "daemon inherited op" "$(grep -m1 'inherited op' "$OUT")"
 OUT="$TMP/cycle.out"
 ( cd "$TMP/scratch" && timeout 30 node "$HERE/test/harness.mjs" cycle ) >"$OUT" 2>&1
 has "$OUT" "cycle glob lines:" && pass "glob terminates on a symlink cycle" || fail "cycle glob" "$(cat "$OUT")"
@@ -750,15 +751,23 @@ has "$OUT" "daemon home dir: jail-tools: confinement error in jail" && pass "dae
 has "$OUT" "bwrap mounts: ETC_BOUND,SKILLS_ABSENT" && pass "bwrap argv mounts match the resolved binds" || fail "invariant bwrap" "$(grep -m1 'bwrap mounts' "$OUT")"
 
 # Orca runtime binds: a fake metadata file and socket on the host side of
-# the test jail prove the guest sees both binds at the host paths and can
-# connect to the socket. No live Orca runtime is used.
-mkdir -p "$TMP/orca-runtime"
+# the test jail prove the guest sees both binds at the host paths, the
+# guest socket parent dirs carry private modes, and a raw socket connect
+# works. Only raw socket connect and bind placement are tested. The
+# orca-ide CLI binary itself is not exercised in the harness, and no live
+# Orca runtime is used. The socket sits in a relocated private layout:
+# a 0700 daemon dir holding a 0700 hash dir holding only the socket.
+mkdir -p "$TMP/.orca-daemon-1000/hash" "$TMP/orca-runtime"
+chmod 700 "$TMP/.orca-daemon-1000" "$TMP/.orca-daemon-1000/hash"
 OUT="$TMP/orcaruntime.out"
-( cd "$TMP/scratch" && JT_ORCA_META="$TMP/orca-runtime/orca-runtime.json" JT_ORCA_SOCK="$TMP/orca-runtime/runtime.sock" node "$HERE/test/harness.mjs" orcaruntime ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JT_ORCA_META="$TMP/orca-runtime/orca-runtime.json" JT_ORCA_SOCK="$TMP/.orca-daemon-1000/hash/runtime.sock" node "$HERE/test/harness.mjs" orcaruntime ) >"$OUT" 2>&1
 has "$OUT" '"unit":"orca-runtime"' && pass "orca runtime binds are resolved" || fail "orca binds" "$(cat "$OUT")"
 has "$OUT" "ORCA_SOCKET_PRESENT" && pass "orca socket is present in the guest" || fail "orca guest socket" "$(grep -m1 'orca guest' "$OUT")"
 has "$OUT" "ORCA_CONNECT_OK" && has "$OUT" "orca host connections: 1" && pass "guest connects to the orca socket through the bind" || fail "orca guest connect" "$(grep -m1 'orca guest' "$OUT")"
-has "$OUT" '"endpoint":"'"$TMP"'/orca-runtime/runtime.sock"' && pass "guest reads the orca metadata file through the bind" || fail "orca guest metadata" "$(grep -m1 'orca guest' "$OUT")"
+has "$OUT" '"endpoint":"'"$TMP"'/.orca-daemon-1000/hash/runtime.sock"' && pass "guest reads the orca metadata file through the bind" || fail "orca guest metadata" "$(grep -m1 'orca guest' "$OUT")"
+has "$OUT" "ORCA_PARENT $TMP/.orca-daemon-1000/hash mode=700 private=true" && has "$OUT" "ORCA_PARENT $TMP/.orca-daemon-1000 mode=700 private=true" && pass "guest socket parent dirs carry private modes" || fail "orca parent modes" "$(grep -m1 'ORCA_PARENT' "$OUT")"
+has "$OUT" "ORCA_USER_DATA_PATH=$TMP/orca-runtime" && pass "guest env carries the orca user data path when the grant emits binds" || fail "orca env" "$(grep -m1 'ORCA_USER_DATA_PATH' "$OUT")"
+has "$OUT" "orca gated guest: ORCA_USER_DATA_PATH=,ORCA_SOCKET_MISSING" && has "$OUT" "orca gated binds: 0" && pass "guest env and binds stay off when the orca-runtime grant is not selected" || fail "orca gated" "$(grep -m1 'orca gated' "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"
