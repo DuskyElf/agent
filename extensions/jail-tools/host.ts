@@ -503,6 +503,9 @@ function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
     return aExact - bExact || a.guest.length - b.guest.length;
   });
   const files = boundFiles();
+  const guestBinds = binds
+    .filter((bind) => bind.guest !== "/")
+    .sort((a, b) => b.guest.length - a.guest.length);
   return function mapPath(p: unknown): string {
     const trimmed = String(p ?? "").trim().replace(/^@/, "");
     if (!trimmed) return GUEST_WORKSPACE;
@@ -513,6 +516,16 @@ function makeMapper(localCwd: string, bindList: BindPair[]): GuestMapper {
     if (candidate === GUEST_WORKSPACE || candidate.startsWith(GUEST_WORKSPACE + "/")) {
       const guestRel = path.relative(GUEST_WORKSPACE, candidate);
       candidate = guestRel ? path.join(workspace, guestRel) : workspace;
+    }
+    // A request that already names a guest bind path goes straight through.
+    // Resolving it on the host first can land on the host target behind a
+    // symlink, which misses a bind whose guest path differs from its host
+    // path, such as the resolv.conf override in tests. The daemon checks
+    // guest symlinks again inside the jail.
+    for (const bind of guestBinds) {
+      if (absolute === bind.guest || (bind.guest !== bind.host && isWithin(bind.guest, absolute))) {
+        return absolute.split(path.sep).join("/");
+      }
     }
     const effective = resolveChain(workspace, candidate);
     if (isWithin(workspace, effective)) {

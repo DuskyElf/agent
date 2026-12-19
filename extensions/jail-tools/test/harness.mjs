@@ -161,6 +161,15 @@ if (MODE === "resolv") {
   } catch (error) {
     console.log(`resolv read: ${error.message}`);
   }
+  const resolvHostPath = process.env.JT_RESOLV_HOST || "";
+  if (resolvHostPath) {
+    try {
+      const viaHostRead = await call("read", { path: resolvHostPath });
+      console.log(`resolv host read: ${text(viaHostRead).trim().replace(/\n/g, ",")}`);
+    } catch (error) {
+      console.log(`resolv host read: ${error.message}`);
+    }
+  }
   await emit("session_shutdown");
   process.exit(0);
 }

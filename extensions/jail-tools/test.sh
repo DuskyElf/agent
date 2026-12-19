@@ -165,13 +165,18 @@ if [ -f "$TMP/scratch/bg.pid" ] && kill -0 "$(cat "$TMP/scratch/bg.pid")" 2>/dev
 # --- resolv.conf gives the guest the host nameserver lines -----------------
 # A symlinked dummy host file proves the bind carries the target content.
 # The override points at the dummy, so no real host file is read or changed.
+# The guest-path read also proves the mapper shortcut: resolving
+# /etc/resolv.conf on the host first lands on the host target behind a
+# symlink there, misses the dummy bind, and would return the host target
+# as a guest path. Only the dummy nameserver lines pass this check.
 printf 'nameserver 198.51.100.53\nnameserver 2001:db8::53\n' > "$TMP/resolv-target.conf"
 ln -sfn "$TMP/resolv-target.conf" "$TMP/resolv.conf"
 OUT="$TMP/resolv.out"
-( cd "$TMP/scratch" && JAIL_TOOLS_RESOLV_CONF="$TMP/resolv.conf" node "$HERE/test/harness.mjs" resolv ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && JAIL_TOOLS_RESOLV_CONF="$TMP/resolv.conf" JT_RESOLV_HOST="$TMP/resolv.conf" node "$HERE/test/harness.mjs" resolv ) >"$OUT" 2>&1
 has "$OUT" "agent mode: dedicated" && pass "resolv session starts a jail" || fail "resolv start" "$(cat "$OUT")"
 has "$OUT" "resolv bash: nameserver 198.51.100.53,nameserver 2001:db8::53" && pass "jailed bash sees the host nameserver lines" || fail "resolv bash" "$(grep -m1 'resolv bash' "$OUT")"
 has "$OUT" "resolv read: nameserver 198.51.100.53,nameserver 2001:db8::53" && pass "path mapper allows /etc/resolv.conf" || fail "resolv read" "$(grep -m1 'resolv read' "$OUT")"
+has "$OUT" "resolv host read: nameserver 198.51.100.53,nameserver 2001:db8::53" && pass "path mapper resolves the dummy host path to the guest bind" || fail "resolv host read" "$(grep -m1 'resolv host read' "$OUT")"
 OUT="$TMP/resolv-missing.out"
 ( cd "$TMP/scratch" && JAIL_TOOLS_RESOLV_CONF="$TMP/no-resolv.conf" node "$HERE/test/harness.mjs" resolv ) >"$OUT" 2>&1
 has "$OUT" "agent mode: dedicated" && pass "jail still starts when the host resolv.conf is missing" || fail "resolv missing start" "$(cat "$OUT")"
