@@ -561,7 +561,10 @@ function boundFiles(): BindPair[] {
  * /etc/resolv.conf joins only when the host has it as a regular file. The
  * host path resolves through any symlink, so the guest file holds the target
  * content. JAIL_TOOLS_RESOLV_CONF overrides the host source, for tests with a
- * dummy file. A missing host file skips the bind instead of failing startup. */
+ * dummy file. The CA bundle at /etc/ssl/certs/ca-certificates.crt joins
+ * the same way, with JAIL_TOOLS_CA_CERTS as its test override, and rides
+ * in the etc-ro unit. A missing host file skips the bind instead of
+ * failing startup. */
 function fixedBinds(): BindPair[] {
   const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
     host: p,
@@ -572,6 +575,13 @@ function fixedBinds(): BindPair[] {
     if (fs.statSync(resolvHost).isFile()) binds.push({ host: canonical(resolvHost), guest: "/etc/resolv.conf" });
   } catch {
     /* absent on this host, so the jail starts without name resolution */
+  }
+  const caHost = process.env.JAIL_TOOLS_CA_CERTS || "/etc/ssl/certs/ca-certificates.crt";
+  try {
+    if (fs.statSync(caHost).isFile())
+      binds.push({ host: canonical(caHost), guest: "/etc/ssl/certs/ca-certificates.crt" });
+  } catch {
+    /* absent on this host, so the jail starts without the CA bundle bind */
   }
   return binds;
 }
@@ -932,6 +942,7 @@ export async function startJail(
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
       "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
+      ...(process.env.LANG ? ["--setenv", "LANG", process.env.LANG] : []),
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,
       nodeBin(), "/jail-tools/daemon.ts", path.join(RUNTIME_GUEST, SOCKET_NAME),

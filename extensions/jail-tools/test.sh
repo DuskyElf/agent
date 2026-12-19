@@ -483,6 +483,14 @@ OUT="$TMP/pathprobe-missing.out"
 has "$OUT" "guest path: $(readlink -f "$TMP/store-system")/bin" && pass "a missing profile is skipped in the guest PATH" || fail "guest PATH missing skip" "$(grep -m1 'guest path' "$OUT")"
 if ! grep -q 'const cmds' "$HERE/host.ts" && ! grep -q '"mkdir", "sleep"' "$HERE/host.ts" && ! grep -q '"tr", "sort", "uniq", "awk", "stat", "printf", "env", "kill", "wc"' "$HERE/host.ts"; then pass "no hard-coded command list remains in host.ts"; else fail "command list remains" "$(grep -n 'const cmds' "$HERE/host.ts")"; fi
 
+if [ -f /etc/ssl/certs/ca-certificates.crt ]; then
+  has "$OUT" "ca probe: CA_BOUND" && pass "CA bundle is bound read-only in the guest" || fail "ca bind" "$(grep -m1 'ca probe' "$OUT")"
+else
+  has "$OUT" "ca probe: NO_CA" && pass "missing CA bundle is skipped without failing" || fail "ca skip" "$(grep -m1 'ca probe' "$OUT")"
+fi
+if [ -n "$LANG" ]; then
+  has "$OUT" "guest lang: $LANG" && pass "guest LANG passes through from the host env" || fail "guest lang" "$(grep -m1 'guest lang' "$OUT")"
+fi
 if ! grep -rn "/home/duskyelf" "$HERE"/*.ts >/dev/null && ! grep -rn '"duskyelf"' "$HERE"/*.ts >/dev/null; then pass "no pinned home or username literal in the TypeScript sources"; else fail "pinned literal remains" "$(grep -rn duskyelf "$HERE"/*.ts | head -3)"; fi
 
 # --- failed jail never falls back -------------------------------------------

@@ -268,6 +268,10 @@ if (MODE === "pathprobe") {
   await emit("session_start");
   const probe = await call("bash", { command: "printf '%s' \"$PATH\"" });
   console.log(`guest path: ${text(probe).trim()}`);
+  const ca = await call("bash", { command: "test -f /etc/ssl/certs/ca-certificates.crt && echo CA_BOUND || echo NO_CA" });
+  console.log(`ca probe: ${text(ca).trim()}`);
+  const lang = await call("bash", { command: "printf '%s' \"$LANG\"" });
+  console.log(`guest lang: ${text(lang).trim()}`);
   await emit("session_shutdown");
   process.exit(0);
 }

@@ -189,6 +189,7 @@ key. A dedicated-only selection fails closed instead.
 | `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | detected or pinned store paths |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
+| `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
 | `JAIL_TOOLS_PROFILE_UNITS` | built-in default selection |
 | `JAIL_TOOLS_USER_PROFILE` | `~/.nix-profile` |
 | `JAIL_TOOLS_SYSTEM_PROFILE` | `/run/current-system/sw` |

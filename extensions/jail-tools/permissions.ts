@@ -42,6 +42,9 @@ export function hostUsername(): string {
 export const GUEST_WORKSPACE = "/workspace";
 export const GUEST_HOME = hostHomeDir();
 export const RUNTIME_GUEST = "/run/jail-tools";
+/** Cap for the guest /tmp tmpfs, 256 MiB. bubblewrap --size sets the size
+ * of the next --tmpfs mount. */
+export const TMP_SIZE_BYTES = 256 * 1024 * 1024;
 export const ENV_UNITS_VAR = "JAIL_TOOLS_PROFILE_UNITS";
 export const AGENT_SOCKET_NAME = "agent.sock";
 
@@ -181,8 +184,11 @@ export function tryRwBind(from: string, to: string): Permission {
   return (state) => pushBind(state, "--bind-try", from, to, "rw");
 }
 
-export function tmpfs(p: string): Permission {
-  return (state) => pushArgs(state, ["--tmpfs", p]);
+/** Mount a tmpfs at p. When sizeBytes is given, emit --size before the
+ * --tmpfs token, which sets the size of the next tmpfs mount. */
+export function tmpfs(p: string, sizeBytes?: number): Permission {
+  return (state) =>
+    pushArgs(state, sizeBytes === undefined ? ["--tmpfs", p] : ["--size", String(sizeBytes), "--tmpfs", p]);
 }
 
 export function dir(p: string): Permission {
@@ -282,7 +288,7 @@ export function base(facts: ResolveFacts): Permission {
     rawArgs("--unshare-all"),
     clearEnv,
     rawArgs("--die-with-parent"),
-    tmpfs("/tmp"),
+    tmpfs("/tmp", TMP_SIZE_BYTES),
     dev,
     proc,
     tmpfs(GUEST_HOME),
@@ -396,7 +402,7 @@ export const UNIT_CATALOG: UnitDef[] = [
   },
   {
     name: "etc-ro",
-    description: "read-only /etc/passwd, group, nsswitch.conf, and hosts",
+    description: "read-only /etc/passwd, group, nsswitch.conf, hosts, and CA certificates",
     locked: false,
     rwBinds: false,
     build: etcRo,

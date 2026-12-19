@@ -83,6 +83,7 @@ const facts = {
     { host: "/etc/nsswitch.conf", guest: "/etc/nsswitch.conf" },
     { host: "/etc/hosts", guest: "/etc/hosts" },
     { host: "/resolv.conf", guest: "/etc/resolv.conf" },
+    { host: "/ca-certificates.crt", guest: "/etc/ssl/certs/ca-certificates.crt" },
   ],
   skillsBinds: [{ host: "/skills", guest: "/skills" }],
   linkedGitBinds: [
@@ -174,7 +175,7 @@ check("finalizeArgs puts env pairs after leaf tokens", () =>
 // Golden argv per profile.
 const BASE = [
   "--unshare-all", "--clearenv", "--die-with-parent",
-  "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
+  "--size", "268435456", "--tmpfs", "/tmp", "--dev", "/dev", "--proc", "/proc",
   "--tmpfs", "/home/duskyelf",
   "--dir", "/home/duskyelf/.ssh",
   "--dir", "/home/duskyelf/.config",
@@ -187,6 +188,7 @@ const ETC = [
   "--ro-bind", "/etc/group", "/etc/group",
   "--ro-bind", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
   "--ro-bind", "/etc/hosts", "/etc/hosts",
+  "--ro-bind", "/ca-certificates.crt", "/etc/ssl/certs/ca-certificates.crt",
 ];
 const NIX = ["--ro-bind", "/nix/store", "/nix/store"];
 const GIT_RW = ["--bind", "/gd", "/gd", "--bind", "/common", "/common"];
