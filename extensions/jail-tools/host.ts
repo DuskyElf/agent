@@ -224,7 +224,31 @@ export function classifyIdentity(cwd: string): Classification {
     superbotHome: canonical(PASSTHROUGH_CWD),
     tokenEnvVar: presentEnvVar([BOT_TOKEN_ENV, ORCA_BOT_TOOLS_TOKEN_ENV]),
     botIdEnvVar: presentEnvVar([BOT_ID_ENV]),
+    botIdValue: (process.env[BOT_ID_ENV] || "").trim() || null,
   });
+}
+
+/** Guest path of Puck's credential env file. Production binds the
+ * host file at this same absolute path, derived from the host home
+ * the guest home already uses. */
+const PUCK_PDS_ENV_GUEST = path.join(HOST_HOME, ".pi", "user", "puck-pds.env");
+
+/** The single-file bind fact for the puck-pds-env-ro grant in
+ * config.ts. host.ts consumes the config-owned Puck identity
+ * decision and adds the bind only for it. A missing host file reads
+ * as absent, so Puck sessions fail exactly as they did before this
+ * grant existed. JAIL_TOOLS_PUCK_PDS_ENV overrides the host source
+ * for tests with a dummy file. The guest path never moves, and no
+ * directory bind happens here. */
+export function readPuckPdsEnvBind(puckBot: boolean): BindPair | null {
+  if (!puckBot) return null;
+  const host = process.env.JAIL_TOOLS_PUCK_PDS_ENV || PUCK_PDS_ENV_GUEST;
+  try {
+    if (!fs.statSync(host).isFile()) return null;
+  } catch {
+    return null;
+  }
+  return { host, guest: PUCK_PDS_ENV_GUEST };
 }
 
 export function isPassthrough(cwd: string): boolean {
@@ -442,6 +466,7 @@ export function resolveFacts(
     agentBind: agent.bind,
     orcaRuntimeFile: orca.runtimeFile,
     orcaSocket: orca.socket,
+    puckPdsEnvBind: readPuckPdsEnvBind(classifyIdentity(localCwd).puckBot),
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),

@@ -76,6 +76,11 @@ export interface ResolveFacts {
    * absolute paths. */
   orcaRuntimeFile: string;
   orcaSocket: string;
+  /** Host and guest paths of Puck's single credential env file, or null
+   * when this session is not Puck's bot session or the host file is
+   * absent. host.ts sets it from the config-owned Puck identity
+   * decision, so the bind lands read-only at the same absolute path. */
+  puckPdsEnvBind: RawBind | null;
   boundFiles: RawBind[];
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
@@ -420,6 +425,18 @@ export function orcaRuntime(facts: ResolveFacts): Permission {
     roBind(facts.orcaRuntimeFile, facts.orcaRuntimeFile),
     ...parentDirs(facts.orcaSocket).map((p) => dir(p)),
     rwBind(facts.orcaSocket, facts.orcaSocket),
+  );
+}
+
+/** Puck's credential env file, read-only at its host path in the guest.
+ * The fact is null for every session that is not Puck's bot session
+ * and when the host file is missing, so this composite then emits
+ * nothing. The bind is one file only, never its parent directory. */
+export function puckPdsEnvRo(facts: ResolveFacts): Permission {
+  if (!facts.puckPdsEnvBind) return compose();
+  return compose(
+    ...parentDirs(facts.puckPdsEnvBind.guest).map((p) => dir(p)),
+    roBind(facts.puckPdsEnvBind.host, facts.puckPdsEnvBind.guest),
   );
 }
 

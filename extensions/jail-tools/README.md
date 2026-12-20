@@ -152,7 +152,8 @@ Everything is made of combinators. `permissions.ts` is the generic
 engine. Its leaves emit raw argv tokens, binds, and env pairs over a
 jail state. Its composites (`base`, `etcRo`, `nixStoreRo`, `network`,
 `workspaceRw`, `skillsRo`, `sshFilesRo`, `gitConfigRo`,
-`sshAgentDedicated`, `sshAgentShared`, `jailChannel`) build only from
+`sshAgentDedicated`, `sshAgentShared`, `jailChannel`, `puckPdsEnvRo`) build
+only from
 leaves and `compose`. `resolvePermission(permission, facts)` folds one
 composed permission into the frozen resolved value. Its argv feeds the
 bwrap spawn. Its ordered bind list drives the host path mapper, the
@@ -165,7 +166,8 @@ combinators, and labeled editable grants for `/jail-edit`. Base grants
 (`base`, `etc-ro`, `nix-store-ro`, `jail-channel`) underlay every jailed
 profile. Bot grants are the network composite, `workspace-rw` with
 protected git metadata inside it, `git-rw`, `skills-ro`,
-`ssh-files-ro`, and `git-config-ro`, and no agent grant by default.
+`ssh-files-ro`, `git-config-ro`, and `puck-pds-env-ro`, and no agent grant by
+default.
 Worker adds the dedicated agent grant. Superbot is passthrough data,
 not a permission: its build emits nothing and starts no jail. Session
 classification also lives in `config.ts`, called by host.ts with plain
@@ -208,6 +210,18 @@ metadata, or a socket path that no longer exists, starts the jail with
 no runtime binds and no CLI access, fail-safe.
 The metadata file contains the runtime auth token, so any process in the jail can read it and call the runtime as the host user, and that tradeoff is accepted for worker and bot sessions.
 The binds capture the socket path at jail start, so after Orca restarts and publishes a new socket path the session needs a restart to pick it up.
+
+The `puck-pds-env-ro` grant is a bot default only, and it binds only for
+Puck's own bot session. `config.ts` decides that identity: the exact
+Puck bot home under the bots root, classified as bot, with the trusted
+Puck bot id in the bot id env var. `host.ts` consumes that decision and
+passes one fact, the host `~/.pi/user/puck-pds.env` file bound read-only
+at that same absolute guest path. It is a single file bind, never the
+directory. Every other bot, worker, and default session gets no fact
+and no bind, and a missing host file also gets no bind, so Puck sessions
+then fail exactly as they did before the grant existed.
+`JAIL_TOOLS_PUCK_PDS_ENV` overrides the host source, for tests with a
+dummy file. The guest path never moves.
 The suite tests bind placement, the private guest parent dir modes, and a
 raw socket connect against a fake server. It does not run the
 `orca-ide` CLI binary inside the guest, so CLI protocol behaviour
@@ -286,6 +300,7 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
 | `JAIL_TOOLS_PROFILE` | classified profile; host launch override by profile name |
+| `JAIL_TOOLS_PUCK_PDS_ENV` | `~/.pi/user/puck-pds.env`; test override for the host source of the puck-pds-env-ro bind |
 | `JAIL_TOOLS_ORCA_RUNTIME_FILE` | unset by default; test override for the Orca runtime metadata path |
 
 ## Tests
@@ -307,7 +322,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 365 assertions, including 84 pure assertions for the
+temp dir and deletes them on exit. It checks 376 assertions, including 88 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,

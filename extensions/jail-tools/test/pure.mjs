@@ -27,6 +27,7 @@ import {
 } from "../permissions.ts";
 import {
   PROFILES,
+  PUCK_BOT_ID,
   agentChoiceForLabels,
   buildProfilePermission,
   classifySession,
@@ -36,7 +37,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { detectImageMime, jailPath, orcaSocketParentDirs, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, jailPath, orcaSocketParentDirs, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -98,6 +99,7 @@ const facts = {
   agentBind: "dedicated",
   orcaRuntimeFile: "/home/duskyelf/.config/orca/orca-runtime.json",
   orcaSocket: "/tmp/orca-test/runtime.sock",
+  puckPdsEnvBind: null,
   boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
@@ -448,7 +450,7 @@ check("only three profiles exist and bot takes no agent by default", () => {
   eq(Object.keys(PROFILES), ["superbot", "bot", "worker"]);
   eq([...PROFILES.bot.defaultLabels], [
     "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw",
-    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime",
+    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime", "puck-pds-env-ro",
   ]);
   eq(agentChoiceForLabels(PROFILES.bot, PROFILES.bot.defaultLabels), "off");
 });
@@ -470,7 +472,7 @@ check("no grant label names dns separately from network", () => {
 check("classification maps homes and env presence to profiles", () => {
   const home = "/home/x/.orca/bots/superbot";
   const classify = (resolvedCwd, tokenEnvVar, botIdEnvVar) =>
-    classifySession({ resolvedCwd, superbotHome: home, tokenEnvVar, botIdEnvVar }).profileKey;
+    classifySession({ resolvedCwd, superbotHome: home, tokenEnvVar, botIdEnvVar, botIdValue: null }).profileKey;
   eq(classify(home, "TOK", null), "superbot");
   eq(classify(home, "TOK", "BID"), "bot");
   eq(classify(home, null, "BID"), "bot");
@@ -489,7 +491,9 @@ check("report eligibility rides on profile data, worker only", () => {
     superbotHome: "/home/x/.orca/bots/superbot",
     tokenEnvVar: "TOK",
     botIdEnvVar: null,
+    botIdValue: null,
   });
+  eq(classified.puckBot, false);
   eq(classified.reportEligible, false);
   eq(classified.passthrough, true);
 });
@@ -979,6 +983,70 @@ check("host reads the orca runtime fact from metadata transports", async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Puck bot identity and the puck-pds-env-ro grant. Dummy paths and a
+// dummy env file only. No real credential file is opened.
+check("puckBot needs the exact puck home, bot classification, and the trusted puck bot id", () => {
+  const home = "/home/x/.orca/bots/superbot";
+  const puckHome = "/home/x/.orca/bots/puck";
+  const decide = (resolvedCwd, tokenEnvVar, botIdEnvVar, botIdValue) =>
+    classifySession({ resolvedCwd, superbotHome: home, tokenEnvVar, botIdEnvVar, botIdValue });
+  eq(decide(puckHome, null, "BID", PUCK_BOT_ID).puckBot, true);
+  eq(decide(puckHome, "TOK", "BID", PUCK_BOT_ID).puckBot, true);
+  eq(decide(puckHome, null, "BID", "dummy-bot-id").puckBot, false);
+  eq(decide(puckHome, null, "BID", null).puckBot, false);
+  eq(decide(puckHome, "TOK", null, null).puckBot, false);
+  eq(decide("/home/x/.orca/bots/other", null, "BID", PUCK_BOT_ID).puckBot, false);
+  eq(decide(home, null, "BID", PUCK_BOT_ID).puckBot, false);
+  eq(decide("/home/x/work/ws", null, "BID", PUCK_BOT_ID).puckBot, false);
+  eq(decide("/home/x/.orca/bots/puck/sub", null, "BID", PUCK_BOT_ID).puckBot, false);
+});
+check("puck-pds-env-ro is a bot default only and binds one file read-only at the same path", () => {
+  assert.ok(PROFILES.bot.defaultLabels.includes("puck-pds-env-ro"));
+  assert.ok(!PROFILES.worker.defaultLabels.includes("puck-pds-env-ro"));
+  assert.ok(!PROFILES.superbot.defaultLabels.includes("puck-pds-env-ro"));
+  const guest = "/home/duskyelf/.pi/user/puck-pds.env";
+  const puckFacts = { ...facts, puckPdsEnvBind: { host: guest, guest } };
+  const resolved = resolvedProfile("bot", puckFacts);
+  eq(resolved.binds.filter((bind) => bind.unit === "puck-pds-env-ro"), [
+    { host: guest, guest, mode: "ro", unit: "puck-pds-env-ro" },
+  ]);
+  const argv = [...resolved.argv];
+  eq(countTriple(argv, "--ro-bind", guest, guest), 1);
+  eq(countTriple(argv, "--bind", guest, guest), 0);
+  assert.ok(!resolved.binds.some((bind) => bind.guest === "/home/duskyelf/.pi/user"));
+  assert.ok(arrvIncludesDirs(argv));
+  function arrvIncludesDirs(a) {
+    return a.includes("/home/duskyelf/.pi") && a.includes("/home/duskyelf/.pi/user");
+  }
+  const withoutGrant = resolvedProfile("bot", puckFacts, PROFILES.bot.defaultLabels.filter((l) => l !== "puck-pds-env-ro"));
+  assert.ok(!withoutGrant.binds.some((bind) => bind.unit === "puck-pds-env-ro"));
+});
+check("puck-pds-env-ro emits nothing without the fact, and a worker default emits nothing with it", () => {
+  const guest = "/home/duskyelf/.pi/user/puck-pds.env";
+  assert.ok(!resolvedProfile("bot").binds.some((bind) => bind.unit === "puck-pds-env-ro"));
+  const puckFacts = { ...facts, puckPdsEnvBind: { host: guest, guest } };
+  assert.ok(!resolvedProfile("worker", puckFacts).binds.some((bind) => bind.unit === "puck-pds-env-ro"));
+  assert.ok(!resolvedProfile("superbot", puckFacts).binds.some((bind) => bind.unit === "puck-pds-env-ro"));
+});
+check("host puck bind fact needs the puck identity and a present host file", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "puck-env-test-"));
+  const prev = process.env.JAIL_TOOLS_PUCK_PDS_ENV;
+  try {
+    const dummy = path.join(dir, "puck-pds.env");
+    fs.writeFileSync(dummy, "PUCK_PDS_ENV=dummy-value-for-tests\n");
+    process.env.JAIL_TOOLS_PUCK_PDS_ENV = dummy;
+    const guest = path.join(hostHomeDir(), ".pi", "user", "puck-pds.env");
+    eq(readPuckPdsEnvBind(true), { host: dummy, guest });
+    eq(readPuckPdsEnvBind(false), null);
+    process.env.JAIL_TOOLS_PUCK_PDS_ENV = path.join(dir, "missing.env");
+    eq(readPuckPdsEnvBind(true), null);
+  } finally {
+    if (prev === undefined) delete process.env.JAIL_TOOLS_PUCK_PDS_ENV; else process.env.JAIL_TOOLS_PUCK_PDS_ENV = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 check("orca socket parent dirs are the two parents above the socket, never root or tmp", () => {
   eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
   eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);

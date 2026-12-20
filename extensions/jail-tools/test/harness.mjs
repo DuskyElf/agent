@@ -401,6 +401,26 @@ if (MODE === "pathprobe") {
   process.exit(0);
 }
 
+if (MODE === "puckenv") {
+  console.log("=== puck pds env single-file bind ===");
+  await emit("session_start");
+  console.log(`agent mode: ${agentMode()}`);
+  console.log(`passthrough flag: ${passthroughFlag()}`);
+  const guestPath = process.env.JT_PUCK_ENV_GUEST || "";
+  const viaBash = await call("bash", {
+    command: `test -f ${JSON.stringify(guestPath)} && cat ${JSON.stringify(guestPath)} || echo NOFILE; (echo puck-write-probe >> ${JSON.stringify(guestPath)}) 2>/dev/null && echo WRITE_OK || echo WRITE_FAIL`,
+  });
+  console.log(`puck env bash: ${text(viaBash).trim().replace(/\n/g, ",")}`);
+  try {
+    const viaRead = await call("read", { path: guestPath });
+    console.log(`puck env read: ${text(viaRead).trim().split("\n")[0]}`);
+  } catch (error) {
+    console.log(`puck env read: ${error.message}`);
+  }
+  await emit("session_shutdown");
+  process.exit(0);
+}
+
 if (MODE === "bot") {
   console.log("=== bot identity runs jailed under the bot profile ===");
   await emit("session_start");
@@ -421,7 +441,7 @@ if (MODE === "bot") {
   await runCommand("jail-edit", "toggle superbot-passthrough --dry-run");
   console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await runCommand("jail-edit", "menu");
-  await emitInput("14");
+  await emitInput("15"); // passthrough is row 15, after puck-pds-env-ro at 14
   console.log(`jail edit bot passthrough menu row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
   await emitInput("done");
   console.log(`jail edit bot passthrough menu: ${lastMessageText().trim().replace(/\n/g, ",")}`);

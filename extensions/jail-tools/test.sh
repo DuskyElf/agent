@@ -86,6 +86,7 @@ export JAIL_TEST_SECRET="not-a-real-secret"
 # Dummy secret paths only. No real key or ~/.pi/user file is ever opened.
 mkdir -p "$TMP/dummy-secrets"
 printf 'DUMMY_KEY_SENTINEL\n' > "$TMP/dummy-secrets/id_ed25519"
+printf 'PUCK_PDS_ENV=DUMMY_PUCK_PDS_VALUE\n' > "$TMP/dummy-secrets/puck-pds.env"
 export JT_FAKE_KEY="$TMP/dummy-secrets/id_ed25519"
 mkdir -p "$TMP/isolated-skills"
 export JAIL_TOOLS_SKILLS_DIR="$TMP/isolated-skills"
@@ -190,7 +191,7 @@ export JT_SSH_PORT="$PORT"
 export JT_REMOTE_URL="$URL"
 export JAIL_TOOLS_SSH_KEYS="$TMP/client_key"
 export JAIL_TOOLS_PASSTHROUGH_CWD="$TMP/botdir"
-mkdir -p "$TMP/botdir" "$TMP/otherbot/sub" "$TMP/workers/ws1"
+mkdir -p "$TMP/botdir" "$TMP/puck" "$TMP/otherbot/sub" "$TMP/workers/ws1"
 ln -sfn "$TMP/botdir" "$TMP/botlink"
 # source for /workspace. The bot file names the temp bot home, the worker
 # file names the scratch workspace. Host path cwds never consult these.
@@ -243,7 +244,7 @@ has "$OUT" "grep hit: ops.txt:1: beta" && pass "daemon grep finds a line" || fai
 has "$OUT" "grep none: No matches found" && pass "daemon grep reports no matches" || fail "grep none" "$(grep -m1 'grep none' "$OUT")"
 has "$OUT" "grep ignoreCase: ops.txt:1: beta" && pass "daemon grep honors ignoreCase" || fail "grep ignoreCase" "$(grep -m1 'grep ignoreCase' "$OUT")"
 has "$OUT" "find hit: ops.txt" && pass "find goes through the daemon" || fail "find" "$(grep -m1 'find hit' "$OUT")"
-has "$OUT" "guest ssh files: client_key.pub,known_hosts" && pass "only public ssh files are bound" || fail "guest ssh" "$(grep -m1 'guest ssh files' "$OUT")"
+if grep -Eq 'guest ssh files: (allowed_signers,)?client_key\.pub,known_hosts' "$OUT"; then pass "only public ssh files are bound"; else fail "guest ssh" "$(grep -m1 'guest ssh files' "$OUT")"; fi
 has "$OUT" "bg start: started" && pass "background job starts" || fail "bg start" "$(grep -m1 'bg start' "$OUT")"
 grep -q 'bg check: ALIVE' "$OUT" && pass "background job survives to next call" || fail "bg survival" "$(grep -m1 'bg check' "$OUT")"
 CAP_N=$(grep -m1 'cap rejections:' "$OUT" | awk '{print $3}')
@@ -508,7 +509,7 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel","orca-runtime"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel","orca-runtime","puck-pds-env-ro"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 grep -q 'jail view unit superbot-passthrough: Unit superbot-passthrough,State: off,Effect:' "$OUT" && pass "/jail unit view shows the no-jail unit off and unlocked for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 if grep -Eq 'jail view passthrough row:.*superbot-passthrough \| off.*\| locked' "$OUT" || grep -Eq 'jail edit bot passthrough menu row:.*superbot-passthrough.*\| locked' "$OUT"; then fail "guest bot locked display" "$(grep -m1 'passthrough row' "$OUT")"; else pass "/jail and menu rows show the no-jail unit unlocked for a bot session"; fi
@@ -519,6 +520,27 @@ has "$OUT" "bot read outside marker: jail-tools: confinement error" && pass "bot
 if ! has "$OUT" "HOST_ONLY_SENTINEL"; then pass "bot session never reads host files locally"; else fail "guest bot local read" "marker read locally"; fi
 has "$OUT" "user_bash local: false" && pass "bot bang stays in the jail" || fail "guest bot bang" "$(cat "$OUT")"
 has "$OUT" "ETC_BOUND" && pass "bot jail bash runs inside the jail" || fail "guest bot bash probe" "$(cat "$OUT")"
+# --- puck-pds-env-ro: single dummy env file, puck bot identity only ----------
+PUCK_BOT_ID_VALUE="4262f0b8-0c10-4b06-928b-e0d3a0ab5b31"
+PUCK_ENV_GUEST="$HOME/.pi/user/puck-pds.env"
+OUT="$TMP/puckenv.out"
+( cd "$TMP/puck" && JT_BOT_ID_VALUE="$PUCK_BOT_ID_VALUE" JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_PUCK_PDS_ENV="$TMP/dummy-secrets/puck-pds.env" JT_PUCK_ENV_GUEST="$PUCK_ENV_GUEST" node "$HERE/test/harness.mjs" puckenv ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: false" && pass "puck bot session stays jailed with the env grant" || fail "puck env jailed flag" "$(cat "$OUT")"
+has "$OUT" "puck env bash: PUCK_PDS_ENV=DUMMY_PUCK_PDS_VALUE,WRITE_FAIL" && pass "puck bot jailed bash reads the dummy env file read-only at the guest path" || fail "puck env bash" "$(grep -m1 'puck env bash' "$OUT")"
+has "$OUT" "puck env read: PUCK_PDS_ENV=DUMMY_PUCK_PDS_VALUE" && pass "puck bot read tool reads the dummy env file at the guest path" || fail "puck env read" "$(grep -m1 'puck env read' "$OUT")"
+OUT="$TMP/puckenv-wrongid.out"
+( cd "$TMP/puck" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_PUCK_PDS_ENV="$TMP/dummy-secrets/puck-pds.env" JT_PUCK_ENV_GUEST="$PUCK_ENV_GUEST" node "$HERE/test/harness.mjs" puckenv ) >"$OUT" 2>&1
+has "$OUT" "puck env bash: NOFILE,WRITE_FAIL" && pass "puck home with a wrong bot id sees no env file" || fail "puck env wrong id" "$(grep -m1 'puck env bash' "$OUT")"
+OUT="$TMP/puckenv-otherbot.out"
+( cd "$TMP/otherbot" && JT_BOT_ID_VALUE="$PUCK_BOT_ID_VALUE" JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/otherbot" JAIL_TOOLS_PUCK_PDS_ENV="$TMP/dummy-secrets/puck-pds.env" JT_PUCK_ENV_GUEST="$PUCK_ENV_GUEST" node "$HERE/test/harness.mjs" puckenv ) >"$OUT" 2>&1
+has "$OUT" "puck env bash: NOFILE,WRITE_FAIL" && pass "another bot home with the puck bot id sees no env file" || fail "puck env other bot" "$(grep -m1 'puck env bash' "$OUT")"
+OUT="$TMP/puckenv-worker.out"
+( cd "$TMP/scratch" && JT_BOT_ID_VALUE="$PUCK_BOT_ID_VALUE" JAIL_TOOLS_PUCK_PDS_ENV="$TMP/dummy-secrets/puck-pds.env" JT_PUCK_ENV_GUEST="$PUCK_ENV_GUEST" node "$HERE/test/harness.mjs" puckenv ) >"$OUT" 2>&1
+has "$OUT" "puck env bash: NOFILE,WRITE_FAIL" && pass "worker session with the puck bot id sees no env file" || fail "puck env worker" "$(grep -m1 'puck env bash' "$OUT")"
+OUT="$TMP/puckenv-missing.out"
+( cd "$TMP/puck" && JT_BOT_ID_VALUE="$PUCK_BOT_ID_VALUE" JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_PUCK_PDS_ENV="$TMP/no-puck-env.env" JT_PUCK_ENV_GUEST="$PUCK_ENV_GUEST" node "$HERE/test/harness.mjs" puckenv ) >"$OUT" 2>&1
+has "$OUT" "passthrough flag: false" && has "$OUT" "puck env bash: NOFILE,WRITE_FAIL" && pass "missing host env file starts the puck jail with no bind" || fail "puck env missing source" "$(cat "$OUT")"
+
 OUT="$TMP/guest-botfail.out"
 ( cd "$TMP/botdir" && JT_BOT_ID_VALUE=dummy-bot-id JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/botdir" JAIL_TOOLS_PROFILE="superbot" node "$HERE/test/harness.mjs" botfail ) >"$OUT" 2>&1
 has "$OUT" "session_start: jail-tools: confinement error" && pass "env no-jail selection is refused for a bot session" || fail "guest bot env refusal" "$(cat "$OUT")"

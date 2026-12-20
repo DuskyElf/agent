@@ -21,6 +21,7 @@ import {
   network,
   nixStoreRo,
   orcaRuntime,
+  puckPdsEnvRo,
   rwBind,
   skillsRo,
   policyError,
@@ -187,6 +188,23 @@ const ORCA_RUNTIME_GRANT: GrantDef = {
   build: (facts) => orcaRuntime(facts),
 };
 
+/** Puck is the one bot whose authed session script reads her own
+ * credential env file. The grant lives here in the bot permission
+ * settings and is a bot default only. It still binds nothing unless
+ * host.ts passes the fact, and host.ts passes the fact only for the
+ * Puck identity classifySession decides below. A worker or any other
+ * bot selecting the label by hand therefore still gets no bind. */
+export const PUCK_BOT_ID = "4262f0b8-0c10-4b06-928b-e0d3a0ab5b31";
+export const PUCK_BOT_HOME_NAME = "puck";
+
+const PUCK_PDS_ENV_GRANT: GrantDef = {
+  label: "puck-pds-env-ro",
+  description: "read-only bind of Puck's single PDS credential env file at its host path; Puck bot sessions only",
+  locked: false,
+  rwBinds: false,
+  build: (facts) => puckPdsEnvRo(facts),
+};
+
 const PASSTHROUGH_GRANT: GrantDef = {
   label: "superbot-passthrough",
   noJail: true,
@@ -211,6 +229,7 @@ const JAILED_GRANTS: GrantDef[] = [
   AGENT_SHARED_GRANT,
   JAIL_CHANNEL_GRANT,
   ORCA_RUNTIME_GRANT,
+  PUCK_PDS_ENV_GRANT,
   PASSTHROUGH_GRANT,
 ];
 
@@ -228,6 +247,7 @@ const BOT_DEFAULT_LABELS: readonly string[] = [
   "git-config-ro",
   "jail-channel",
   "orca-runtime",
+  "puck-pds-env-ro",
 ];
 
 const WORKER_DEFAULT_LABELS: readonly string[] = [
@@ -418,6 +438,10 @@ export interface ClassificationInput {
   superbotHome: string;
   tokenEnvVar: string | null;
   botIdEnvVar: string | null;
+  /** The bot id env var value, or null when absent. Only host.ts reads
+   * it from the process env. classifySession compares it against the
+   * one trusted bot id for the Puck bind decision and never exposes it. */
+  botIdValue: string | null;
 }
 
 export interface Classification {
@@ -428,6 +452,10 @@ export interface Classification {
   cwdMatch: boolean;
   resolvedCwd: string;
   identityEnvVar: string | null;
+  /** True only for Puck's own bot session: the exact Puck bot home
+   * under the bots root, classified as bot, with the trusted Puck bot
+   * id present. This is the carrier for the puck-pds-env-ro fact. */
+  puckBot: boolean;
 }
 
 /** The session identity decision. Passthrough is the exact Superbot home
@@ -436,7 +464,9 @@ export interface Classification {
  * home, with a bot id or a token present, and also the Superbot home
  * with a bot id present even when a token is present too. Worker is
  * everything else. Inputs are plain canonical paths and env presence
- * names only. Env values never enter this function. */
+ * names only, plus the bot id value host.ts read from the bot id env
+ * var for the one Puck identity comparison. No other env value enters
+ * this function, and the bot id value never leaves it. */
 export function classifySession(input: ClassificationInput): Classification {
   const botsRoot = path.dirname(input.superbotHome);
   const isSuperbotHome = input.resolvedCwd === input.superbotHome;
@@ -447,6 +477,11 @@ export function classifySession(input: ClassificationInput): Classification {
   else if (isOtherBotHome && (input.botIdEnvVar || input.tokenEnvVar)) key = "bot";
   const profile = PROFILES[key];
   const cwdMatch = isSuperbotHome || isOtherBotHome;
+  const puckBot =
+    key === "bot" &&
+    input.botIdEnvVar !== null &&
+    input.botIdValue === PUCK_BOT_ID &&
+    input.resolvedCwd === path.join(botsRoot, PUCK_BOT_HOME_NAME);
   return {
     profileKey: key,
     label: profile.label,
@@ -455,5 +490,6 @@ export function classifySession(input: ClassificationInput): Classification {
     cwdMatch,
     resolvedCwd: input.resolvedCwd,
     identityEnvVar: cwdMatch ? (input.tokenEnvVar ?? input.botIdEnvVar) : null,
+    puckBot,
   };
 }
