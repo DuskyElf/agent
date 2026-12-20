@@ -72,8 +72,8 @@ function realBin(cmd: string): string | null {
   return null;
 }
 
-function profileToolBin(cmd: string): string | null {
-  for (const dir of profileBinDirs()) {
+function profileToolBinInDirs(cmd: string, dirs: readonly string[]): string | null {
+  for (const dir of dirs) {
     const candidate = path.join(dir, cmd);
     try {
       const st = fs.statSync(candidate);
@@ -86,17 +86,23 @@ function profileToolBin(cmd: string): string | null {
   return null;
 }
 
-/** One host tool the jail needs by absolute path, searched in the Nix
- * profile bin dirs only, user profile first, then the system profile.
- * PATH is never consulted, so a stray tool on the Pi process PATH cannot
- * take over the jail binaries. A consumer with no Nix profiles gets no
- * jail tools and a clear policy error naming the searched dirs. */
-function jailToolBin(cmd: string): string {
-  const found = profileToolBin(cmd);
+/** Resolve one host tool by absolute path from two profile paths, user
+ * first, then system. PATH and the process env are never consulted, so a
+ * stray tool on the Pi process PATH cannot take over the jail binaries.
+ * A miss throws a policy error naming the command and the searched
+ * profile bin dirs. Production passes only the default profile paths.
+ * Tests pass fixture profiles directly. */
+export function resolveJailTool(cmd: string, userProfile: string, systemProfile: string): string {
+  const dirs = resolveProfileBinDirs(userProfile, systemProfile);
+  const found = profileToolBinInDirs(cmd, dirs);
   if (found) return found;
   throw policyError(
-    `${cmd} binary not found in the Nix profile bin dirs (searched: ${profileBinDirs().join(", ") || "no profiles"})`,
+    `${cmd} binary not found in the Nix profile bin dirs (searched: ${dirs.join(", ") || "no profiles"})`,
   );
+}
+
+function jailToolBin(cmd: string): string {
+  return resolveJailTool(cmd, DEFAULT_USER_PROFILE, DEFAULT_SYSTEM_PROFILE);
 }
 
 export function bwrapBin(): string {
@@ -119,17 +125,11 @@ const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
 const DEFAULT_USER_PROFILE = path.join(HOST_HOME, ".nix-profile");
 const DEFAULT_SYSTEM_PROFILE = "/run/current-system/sw";
-/** The user and system Nix profile paths, read at call time. The env
- * overrides stay as test seams, so a test can point resolution at a
- * fixture profile instead of the host profiles. */
-function userProfile(): string {
-  return process.env.JAIL_TOOLS_USER_PROFILE || DEFAULT_USER_PROFILE;
-}
-function systemProfile(): string {
-  return process.env.JAIL_TOOLS_SYSTEM_PROFILE || DEFAULT_SYSTEM_PROFILE;
-}
+/** The bin dirs of the two default Nix profiles. These are the only
+ * profile paths production resolution uses. No env var can redirect
+ * them. */
 function profileBinDirs(): string[] {
-  return resolveProfileBinDirs(userProfile(), systemProfile());
+  return resolveProfileBinDirs(DEFAULT_USER_PROFILE, DEFAULT_SYSTEM_PROFILE);
 }
 
 /** One profile bin dir, resolved through the profile symlink and then
@@ -137,8 +137,9 @@ function profileBinDirs(): string[] {
  * dir must sit under /nix/store, because a default profile resolving
  * outside the store would put an unbound host path into the guest PATH.
  * A confined profile outside the store returns null and is skipped like
- * a missing profile. Env override profiles pass confine false and stay
- * exempt as explicit host-owner config. */
+ * a missing profile. Tests pass confine false for fixture profiles
+ * outside the store. Production always confines, because it only ever
+ * passes the default profile paths. */
 export function resolveProfileBin(profile: string, confine: boolean): string | null {
   try {
     const bin = fs.realpathSync(path.join(fs.realpathSync(profile), "bin"));
@@ -150,9 +151,11 @@ export function resolveProfileBin(profile: string, confine: boolean): string | n
   }
 }
 
-/** The bin dirs of the two Nix profiles, user first then system. A
- * profile at its default path is confined to /nix/store. A profile whose
- * path came from the env override is exempt. The resolved store paths go
+/** The bin dirs of two Nix profiles, user first then system. An
+ * argument equal to a default profile path is confined to /nix/store.
+ * Any other argument is a test fixture profile and is not confined.
+ * Production passes only the default paths, so production profiles are
+ * always confined. The resolved store paths go
  * into the guest PATH because the whole /nix/store is bound read-only
  * into the guest, while the symlink paths such as ~/.nix-profile and
  * /run/current-system/sw are not bound. This stops working if the

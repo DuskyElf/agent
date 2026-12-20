@@ -10,10 +10,10 @@ PI=$(ls -d /nix/store/*-pi-coding-agent-1.10.0/lib/node_modules/pi-monorepo 2>/d
 if [ -z "$PI" ]; then echo "pi 1.10 package not found in nix store" >&2; exit 2; fi
 
 # The script's own node, for the fixture wrappers it generates. The jail
-# itself resolves its node and bwrap from the Nix profile bin dirs (the
-# profile env vars stay as the test seam), so this script sets no tool
-# env vars for the harness. Fall back to the profile bins when node is
-# not on PATH.
+# itself resolves its node and bwrap from the default Nix profile bin
+# dirs and reads no env var for them, so this script sets no tool env
+# vars for the harness. Fall back to the profile bins when node is not
+# on PATH.
 NODE_BIN=$(command -v node || true)
 if [ -z "$NODE_BIN" ]; then
   for cand in "$HOME/.nix-profile/bin/node" /run/current-system/sw/bin/node; do
@@ -21,18 +21,6 @@ if [ -z "$NODE_BIN" ]; then
   done
 fi
 NODE_BIN=$(readlink -f "$NODE_BIN")
-# The script's own bwrap, resolved the same way. Only the guest PATH
-# fixture profiles below consume it.
-BWRAP_BIN=$(command -v bwrap || true)
-if [ -z "$BWRAP_BIN" ]; then
-  for cand in "$HOME/.nix-profile/bin/bwrap" /run/current-system/sw/bin/bwrap; do
-    if [ -x "$cand" ]; then BWRAP_BIN="$cand"; break; fi
-  done
-fi
-if [ -z "$BWRAP_BIN" ]; then
-  BWRAP_BIN=$(ls -d /nix/store/*-bubblewrap-*/bin/bwrap 2>/dev/null | head -1)
-fi
-BWRAP_BIN=$(readlink -f "$BWRAP_BIN")
 SSHD=${SSHD:-$(command -v sshd || echo /run/current-system/sw/bin/sshd)}
 
 PASS=0
@@ -600,22 +588,21 @@ has "$OUT" "identity kind: worker" && pass "worker workspace classifies as worke
 has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the worker decision" || fail "worker identity line" "$(cat "$OUT")"
 
 # --- guest PATH from the two Nix profiles -----------------------------------
-# The fixture bins carry node and bwrap symlinks, because profile
-# resolution is the only source now and the pathprobe jail must start.
-mkdir -p "$TMP/store-user/bin" "$TMP/store-system/bin"
-ln -sfn "$NODE_BIN" "$TMP/store-user/bin/node"
-ln -sfn "$NODE_BIN" "$TMP/store-system/bin/node"
-ln -sfn "$BWRAP_BIN" "$TMP/store-user/bin/bwrap"
-ln -sfn "$BWRAP_BIN" "$TMP/store-system/bin/bwrap"
-ln -sfn "$TMP/store-user" "$TMP/fake-user-profile"
-ln -sfn "$TMP/store-system" "$TMP/fake-system-profile"
+# Production resolution reads only the default profile paths. Compute
+# the expected guest PATH through host.ts in the RUN layout, then
+# compare it with the PATH guest bash actually sees. The missing and
+# empty profile skip cases are covered in pure.mjs through
+# resolveProfileBinDirs and resolveJailTool with explicit fixture
+# profile arguments.
+cat > "$TMP/expected-path.mjs" <<EOF
+import { jailPath } from "$RUN/host.ts";
+console.log(jailPath());
+EOF
+EXPECTED_GUEST_PATH=$(cd "$RUN" && "$NODE_BIN" "$TMP/expected-path.mjs")
 OUT="$TMP/pathprobe.out"
-( cd "$TMP/scratch" && JT_BIG_FILE="$TMP/scratch/bigfile" JAIL_TOOLS_USER_PROFILE="$TMP/fake-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
-has "$OUT" "guest path: $(readlink -f "$TMP/store-user")/bin:$(readlink -f "$TMP/store-system")/bin" && pass "guest PATH holds both resolved profile bin dirs in order" || fail "guest PATH order" "$(grep -m1 'guest path' "$OUT")"
-if ! has "$OUT" "fake-user-profile" && ! has "$OUT" "fake-system-profile"; then pass "guest PATH uses resolved store paths, not symlink paths"; else fail "guest PATH symlink leak" "$(cat "$OUT")"; fi
-OUT="$TMP/pathprobe-missing.out"
-( cd "$TMP/scratch" && JT_BIG_FILE="$TMP/scratch/bigfile" JAIL_TOOLS_USER_PROFILE="$TMP/missing-user-profile" JAIL_TOOLS_SYSTEM_PROFILE="$TMP/fake-system-profile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
-has "$OUT" "guest path: $(readlink -f "$TMP/store-system")/bin" && pass "a missing profile is skipped in the guest PATH" || fail "guest PATH missing skip" "$(grep -m1 'guest path' "$OUT")"
+( cd "$TMP/scratch" && JT_BIG_FILE="$TMP/scratch/bigfile" node "$HERE/test/harness.mjs" pathprobe ) >"$OUT" 2>&1
+has "$OUT" "guest path: $EXPECTED_GUEST_PATH" && pass "guest PATH holds the resolved default profile bin dirs in order" || fail "guest PATH order" "$(grep -m1 'guest path' "$OUT")"
+if ! has "$OUT" ".nix-profile" && ! has "$OUT" "current-system/sw"; then pass "guest PATH uses resolved store paths, not symlink paths"; else fail "guest PATH symlink leak" "$(cat "$OUT")"; fi
 has "$OUT" "tmp probe:" && has "$OUT" "size=262144k" && pass "guest /tmp tmpfs is capped at 262144k at runtime" || fail "tmp cap probe" "$(grep -m1 'tmp probe' "$OUT")"
 has "$OUT" "gitbinds probe: NO_GITBINDS" && pass "gitbinds.ts is not bound into the guest" || fail "gitbinds bound" "$(grep -m1 'gitbinds probe' "$OUT")"
 has "$OUT" "big read: jail-tools: readFile refused" && has "$OUT" "over the 10485760 byte cap" && pass "daemon readFile refuses a file over the cap" || fail "big read cap" "$(grep -m1 'big read' "$OUT")"

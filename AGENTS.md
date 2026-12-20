@@ -34,8 +34,8 @@ params in `extensions/jail-tools/`.
 
 `nix/package.nix` is the one definition. Its `agent` output is a `pi`
 wrapper with every runtime tool the Pi-process extensions spawn declared
-and put on PATH for the Pi process. The wrapper PATH carries bubblewrap,
-openssh (ssh-agent, ssh-add, ssh-keygen), git, bash, node, systemd
+and put on PATH for the Pi process. The wrapper PATH carries openssh
+(ssh-agent, ssh-add, ssh-keygen), git, bash, node, systemd
 (systemctl), coreutils, util-linux and Orca, and the wrapper sets no
 jail-tools variables. `extensions/jail-tools/host.ts` resolves bwrap and
 node strictly from the resolved Nix profile bin dirs, user profile

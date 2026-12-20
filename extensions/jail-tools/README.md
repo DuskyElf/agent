@@ -287,8 +287,6 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
 | `JAIL_TOOLS_PROFILE` | classified profile; host launch override by profile name |
 | `JAIL_TOOLS_ORCA_RUNTIME_FILE` | unset by default; test override for the Orca runtime metadata path |
-| `JAIL_TOOLS_USER_PROFILE` | `~/.nix-profile` |
-| `JAIL_TOOLS_SYSTEM_PROFILE` | `/run/current-system/sw` |
 
 ## Tests
 
@@ -309,7 +307,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 366 assertions, including 84 pure assertions for the
+temp dir and deletes them on exit. It checks 365 assertions, including 84 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,
@@ -331,12 +329,13 @@ the user and system Nix profiles, resolved host side to their store
 paths, user first. The host bwrap and node binaries resolve from those
 same profile bin dirs. Profiles are the only source. A consumer with no
 Nix profiles gets no jail binaries and an empty guest PATH, and the jail
-fails with a policy error. That cost is accepted. A profile at its default path must resolve under
-`/nix/store` or it
-is skipped like a missing profile. A profile from the
-`JAIL_TOOLS_USER_PROFILE` or `JAIL_TOOLS_SYSTEM_PROFILE` env overrides is
-exempt from that check as explicit host-owner config. A profile that does
-not resolve or has no bin dir is skipped. This
+fails with a policy error. That cost is accepted. Production resolution
+uses only the default profile paths, `~/.nix-profile` and
+`/run/current-system/sw`, and no env var can redirect them. Each default
+profile must resolve under `/nix/store` or it is skipped like a missing
+profile. Tests pass fixture profile paths directly to the resolver
+helpers instead. A profile that does not resolve or has no bin dir is
+skipped. This
 stops working if the whole-store bind is replaced by a fixed closure set,
 unless that set includes both profiles. Guest `/tmp` is capped at 256 MiB.
 Daemon `readFile` refuses files over 10 MiB with a clear error, so Pi read

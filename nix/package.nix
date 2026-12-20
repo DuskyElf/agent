@@ -48,7 +48,6 @@
   coreutils,
   util-linux,
   bash,
-  bubblewrap,
   openssh,
   git,
   systemd,
@@ -117,11 +116,12 @@ let
   # extensions/custom-tooling.ts unitState, and orca-ide and orca through
   # PATH in worker-report.ts findCliBin, and bun through PATH for
   # skills/poteto-mode/scripts/watch-pr, which the babysit and shipping
-  # playbooks invoke. bwrap and node are not found through this PATH:
-  # host.ts jailToolBin searches the Nix profile bin dirs only, and the
-  # guest PATH is those profile dirs joined, so the packages below carry
-  # bwrap and node for the Pi process itself while the profiles carry
-  # them for the jail. coreutils and util-linux ride along for guest and
+  # playbooks invoke. bwrap is not on this PATH at all, because nothing
+  # spawns it by name. host.ts spawns the profile resolved bwrap by
+  # absolute path, resolves node the same way for the jail daemon, and
+  # sets the guest PATH to the profile bin dirs joined. Node stays
+  # below for the Pi process itself. The profiles carry both binaries
+  # for the jail. coreutils and util-linux ride along for guest and
   # service shell use. The daemon read, write,
   # edit, ls, find and grep ops are node fs calls and spawn nothing; the
   # bash op runs JAIL_SHELL, which host.ts sets from PATH. The WSL hook
@@ -129,7 +129,6 @@ let
   # which no Linux package provides, so nothing here claims to serve it.
   agentTools =
     [
-      bubblewrap
       openssh
       git
       bash
@@ -193,10 +192,13 @@ in
   # The complete whole: a `pi` wrapper binary. It puts every declared
   # runtime tool on PATH for the Pi process. It sets no jail-tools
   # variables: jail-tools finds bwrap, node and the guest PATH in the Nix
-  # profile bin dirs. Then it execs the caller's Pi. One home.packages
-  # entry for this output replaces piecemeal pi-coding-agent and
-  # bubblewrap entries. The agent config tree (extensions, settings,
-  # auth) stays the live checkout Pi already defaults to. The wrapper
+  # profile bin dirs. Then it execs the caller's Pi. Installing this
+  # output with one home.packages entry (see the agent.enable option in
+  # nix/hm-module.nix) puts the pi wrapper in the user profile, but it
+  # does not put bubblewrap or node in the profile bin dirs. The
+  # consuming profile must carry bubblewrap and node itself. The agent
+  # config tree (extensions, settings, auth) stays the live checkout Pi
+  # already defaults to. The wrapper
   # does not set PI_CODING_AGENT_DIR, because the store is read-only and
   # the agent dir holds mutable state.
   agent =

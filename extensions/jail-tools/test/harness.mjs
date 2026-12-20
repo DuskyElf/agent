@@ -647,9 +647,11 @@ if (MODE === "failrestart") {
   // Isolate this harness jail's node daemon by pid. A bwrap monitor
   // carries the daemon path later in its argv, so a substring scan
   // cannot tell monitor from daemon. Require args[1] to be the daemon
-  // file, /proc/<pid>/exe to resolve to the NODE binary the harness
-  // launched, and an ancestor chain that reaches this harness process.
-  const nodeExe = fs.realpathSync(process.execPath);
+  // file, /proc/<pid>/exe to resolve to the profile-resolved node binary
+  // host.ts spawned the daemon with, and an ancestor chain that reaches
+  // this harness process.
+  const hostMod = await import(path.join(RUN_DIR, "host.ts"));
+  const nodeExe = fs.realpathSync(hostMod.nodeBin());
   const ppidOf = (pid) => {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     const rest = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");

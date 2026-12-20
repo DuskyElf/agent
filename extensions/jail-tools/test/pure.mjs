@@ -36,7 +36,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { bwrapBin, detectImageMime, jailPath, nodeBin, orcaSocketParentDirs, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, jailPath, orcaSocketParentDirs, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -587,7 +587,7 @@ check("two profiles resolving to the same bin dir dedupe to one entry", () =>
   eq(resolveProfileBinDirs(userProfileLink, userProfileLink), [path.join(fs.realpathSync(userStore), "bin")]));
 check("a confined profile resolving outside the store is skipped", () =>
   eq(resolveProfileBin(userProfileLink, true), null));
-check("an env override profile outside the store stays exempt and resolves", () =>
+check("an unconfined fixture profile outside the store resolves", () =>
   eq(resolveProfileBin(userProfileLink, false), path.join(fs.realpathSync(userStore), "bin")));
 check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
@@ -595,10 +595,11 @@ fs.rmSync(profileTmp, { recursive: true, force: true });
 
 // Host tool resolution contract: bwrap and node resolve from the Nix
 // profile bin dirs only, user profile first, then the system profile.
-// The profile env vars point resolution at fixture profiles. PATH is
-// never consulted, so a fake tool that exists only on PATH must not be
-// picked up, and a user profile with no bin dir or no tool falls through
-// to the system profile.
+// Production passes only the default profile paths and reads no env var
+// for them. Tests pass fixture profile paths to resolveJailTool
+// directly. PATH is never consulted, so a fake tool that exists only on
+// PATH must not be picked up, and a user profile with no bin dir or no
+// tool falls through to the system profile.
 function toolFixture(root, label, tools) {
   const store = path.join(root, label);
   const bin = path.join(store, "bin");
@@ -614,121 +615,76 @@ function toolFixture(root, label, tools) {
   fs.symlinkSync(store, link);
   return { store, bin: fs.realpathSync(bin), link, files };
 }
-function withProfileEnv(overrides, run) {
-  const keys = ["PATH", "JAIL_TOOLS_USER_PROFILE", "JAIL_TOOLS_SYSTEM_PROFILE"];
-  const saved = {};
-  for (const key of keys) saved[key] = process.env[key];
+function withPathOnly(binDir, run) {
+  const savedPath = process.env.PATH;
+  process.env.PATH = binDir;
   try {
-    for (const [key, value] of Object.entries(overrides)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
     run();
   } finally {
-    for (const key of keys) {
-      if (saved[key] === undefined) delete process.env[key];
-      else process.env[key] = saved[key];
-    }
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
   }
 }
-check("bwrapBin and nodeBin resolve from the user profile first, then the system profile", () => {
+check("resolveJailTool finds bwrap and node in the user profile first, then the system profile", () => {
   const toolTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-toolbin-test-"));
   try {
     const user = toolFixture(toolTmp, "user-store", ["bwrap", "node"]);
     const system = toolFixture(toolTmp, "system-store", ["bwrap", "node"]);
     const emptyUser = toolFixture(toolTmp, "empty-user-store", []);
     const pathOnly = toolFixture(toolTmp, "path-only-store", ["bwrap", "node"]);
-    withProfileEnv(
-      {
-        PATH: pathOnly.bin,
-        JAIL_TOOLS_USER_PROFILE: user.link,
-        JAIL_TOOLS_SYSTEM_PROFILE: system.link,
-      },
-      () => {
-        eq(bwrapBin(), user.files.bwrap);
-        eq(nodeBin(), user.files.node);
-      },
-    );
-    withProfileEnv(
-      {
-        PATH: pathOnly.bin,
-        JAIL_TOOLS_USER_PROFILE: path.join(toolTmp, "missing-user-profile"),
-        JAIL_TOOLS_SYSTEM_PROFILE: system.link,
-      },
-      () => {
-        eq(bwrapBin(), system.files.bwrap);
-        eq(nodeBin(), system.files.node);
-      },
-    );
-    withProfileEnv(
-      {
-        PATH: pathOnly.bin,
-        JAIL_TOOLS_USER_PROFILE: emptyUser.link,
-        JAIL_TOOLS_SYSTEM_PROFILE: system.link,
-      },
-      () => {
-        eq(bwrapBin(), system.files.bwrap);
-        eq(nodeBin(), system.files.node);
-      },
-    );
+    const missingUser = path.join(toolTmp, "missing-user-profile");
+    withPathOnly(pathOnly.bin, () => {
+      eq(resolveJailTool("bwrap", user.link, system.link), user.files.bwrap);
+      eq(resolveJailTool("node", user.link, system.link), user.files.node);
+      eq(resolveJailTool("bwrap", missingUser, system.link), system.files.bwrap);
+      eq(resolveJailTool("node", missingUser, system.link), system.files.node);
+      eq(resolveJailTool("bwrap", emptyUser.link, system.link), system.files.bwrap);
+      eq(resolveJailTool("node", emptyUser.link, system.link), system.files.node);
+    });
   } finally {
     fs.rmSync(toolTmp, { recursive: true, force: true });
   }
 });
-check("bwrapBin and nodeBin refuse PATH-only tools and name the searched profile dirs", () => {
+check("resolveJailTool refuses PATH-only tools and names the searched profile dirs", () => {
   const toolTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-toolbin-test-"));
   try {
     const pathOnly = toolFixture(toolTmp, "path-only-store", ["bwrap", "node"]);
     const emptyUser = toolFixture(toolTmp, "empty-user-store", []);
+    const missingA = path.join(toolTmp, "missing-a");
+    const missingB = path.join(toolTmp, "missing-b");
     const cases = [
-      [bwrapBin, "bwrap", path.join(toolTmp, "missing-a"), path.join(toolTmp, "missing-b"), "no profiles"],
-      [nodeBin, "node", path.join(toolTmp, "missing-a"), path.join(toolTmp, "missing-b"), "no profiles"],
-      [bwrapBin, "bwrap", emptyUser.link, path.join(toolTmp, "missing-b"), emptyUser.bin],
-      [nodeBin, "node", emptyUser.link, path.join(toolTmp, "missing-b"), emptyUser.bin],
+      ["bwrap", missingA, missingB, "no profiles"],
+      ["node", missingA, missingB, "no profiles"],
+      ["bwrap", emptyUser.link, missingB, emptyUser.bin],
+      ["node", emptyUser.link, missingB, emptyUser.bin],
     ];
-    for (const [resolve, name, userProfile, systemProfile, searched] of cases) {
-      withProfileEnv(
-        { PATH: pathOnly.bin, JAIL_TOOLS_USER_PROFILE: userProfile, JAIL_TOOLS_SYSTEM_PROFILE: systemProfile },
-        () => {
-          assert.throws(resolve, (error) => {
+    for (const [name, userProfile, systemProfile, searched] of cases) {
+      withPathOnly(pathOnly.bin, () => {
+        assert.throws(
+          () => resolveJailTool(name, userProfile, systemProfile),
+          (error) => {
             assert.ok(error.message.includes(`${name} binary not found`), error.message);
             assert.ok(error.message.includes(searched), error.message);
             assert.ok(!error.message.includes(pathOnly.files[name]), error.message);
             return true;
-          });
-        },
-      );
+          },
+        );
+      });
     }
   } finally {
     fs.rmSync(toolTmp, { recursive: true, force: true });
   }
 });
 
-// Guest PATH: always the resolved profile bin dirs joined, user first.
-// Empty profile env vars fall back to the default profile paths.
-check("jailPath joins the user then system profile bin dirs", () => {
-  const toolTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-path-env-test-"));
-  try {
-    const user = toolFixture(toolTmp, "user-store", []);
-    const system = toolFixture(toolTmp, "system-store", []);
-    withProfileEnv(
-      { JAIL_TOOLS_USER_PROFILE: user.link, JAIL_TOOLS_SYSTEM_PROFILE: system.link },
-      () => eq(jailPath(), `${user.bin}:${system.bin}`),
-    );
-    withProfileEnv(
-      { JAIL_TOOLS_USER_PROFILE: path.join(toolTmp, "missing-user"), JAIL_TOOLS_SYSTEM_PROFILE: system.link },
-      () => eq(jailPath(), system.bin),
-    );
-    withProfileEnv({ JAIL_TOOLS_USER_PROFILE: "", JAIL_TOOLS_SYSTEM_PROFILE: "" }, () =>
-      eq(
-        jailPath(),
-        resolveProfileBinDirs(path.join(hostHomeDir(), ".nix-profile"), "/run/current-system/sw").join(":"),
-      ),
-    );
-  } finally {
-    fs.rmSync(toolTmp, { recursive: true, force: true });
-  }
-});
+// bwrapBin and nodeBin resolve through the same profile dirs jailPath
+// uses. jailPath returns the two default profile bin dirs joined. The
+// join, dedupe and skip cases for explicit profile arguments are
+// covered above through resolveProfileBinDirs.
+check("jailPath returns the default profile bin dirs joined", () =>
+  eq(
+    jailPath(),
+    resolveProfileBinDirs(path.join(hostHomeDir(), ".nix-profile"), "/run/current-system/sw").join(":"),
+  ));
 
 // worker_report validation, gate, and CLI call shape. The fake exec
 // records calls, so rejection paths prove the CLI was never reached.
