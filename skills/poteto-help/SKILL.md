@@ -30,18 +30,19 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
+- Mention `/setup-pstack` when the question is about model choices, panel size, or budget, and no budget is recorded in [`model-roles.md`](../poteto-mode/references/model-roles.md). Setup runs under the bot-rules invariants and records the choices there.
 - Mention `/create-verification-skill` when the question is about proving a change works and the project has no verification skill.
 - Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit and the project has no formal verification skill. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
 ## Get set up
 
-1. These skills live in this repo under `skills/`. A checkout of this repo puts them in place. There is no plugin install step and no setup skill to run.
-2. Models need no setup here. Read bot-rules before you dispatch review work.
+1. These skills live in this repo under `skills/`. A checkout of this repo puts them in place. There is no plugin install step.
+2. Set models up with [`/setup-pstack`](../setup-pstack/SKILL.md). It runs under the bot-rules invariants, which setup may never override. It asks for a budget, shows the roles, and writes the choices the owner changed to [`model-roles.md`](../poteto-mode/references/model-roles.md). Read bot-rules before you dispatch review work, and bot-rules wins on conflict.
 3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
 
 Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
-If cost is the worry, name the token drivers, workers and review panels, and the cheaper option bot-rules allows at that hour. A shorter panel runs fewer workers, one for each seat. Save `/poteto-mode` for work that needs rigor. Check the peak-hour rule before you promise a saving.
+If cost is the worry, name the token drivers, workers and review panels, and the cheaper option bot-rules allows at that hour. A shorter panel runs fewer workers, one for each seat. The `setup-pstack` budgets control this directly. `large` runs the full seats at up to `xhigh` effort, `medium` cuts panel seats first and keeps effort, and `small` cuts to a single panel runner plus the coordinator review. Save `/poteto-mode` for work that needs rigor. Check the peak-hour rule before you promise a saving.
 
 ## Start a task with `/poteto-mode`
 
@@ -77,6 +78,7 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Write docs, an RFC, a README, a PR description, or a commit message to a standard | [`/technical-writing`](../technical-writing/SKILL.md) |
 | Hear the last reply again in plain words | [`/bro`](../bro/SKILL.md) |
 | Give agents a scripted way to drive the app and prove behavior | [`/create-verification-skill`](../create-verification-skill/SKILL.md) |
+| Build a page, dashboard, or buttons that wake an Orca bot over a webhook, with the sender key held on a local server and the page exposed on Tailscale | [`/make-bot-ui`](../make-bot-ui/SKILL.md) |
 | Bring a verification skill and its feature map back in line with the app | [`/maintain-verification-skill`](../maintain-verification-skill/SKILL.md) |
 | Formally verify a race, invariant, or other property that tests rarely reach | [`/create-formal-verification-skill`](../create-formal-verification-skill/SKILL.md) |
 | Bring a formal verification back in line after the code it covers changed, and learn whether a failure is drift or a bug | [`/maintain-formal-verification-skill`](../maintain-formal-verification-skill/SKILL.md) |
@@ -87,6 +89,7 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Turn what a finished task taught into skill edits | [`/reflect`](../reflect/SKILL.md) |
 | Stop agents from repeating the same mistakes in this repo | [`/correct`](../correct/SKILL.md) |
 | Audit agent-facing prose, replace enforceable rules with code and checks, and prune the rest by blinded ablation | [`/no-prose`](../no-prose/SKILL.md) |
+| Choose the model for each role, set the budget, or make panels cheaper | [`/setup-pstack`](../setup-pstack/SKILL.md) |
 | Find their way around pstack | `/poteto-help` |
 
 If a skill directory next to this one is missing from the table, read its frontmatter and route by its description. The `principle-*` directories are covered under principles below.
@@ -131,7 +134,7 @@ Principles are one-rule skills that `/poteto-mode` reads and cites in its replie
 |---|---|
 | The mode stopped applying after a few turns | It attached to one task. Start each new task with `/poteto-mode` named. |
 | A question got treated as the next step of the last task | Say "new task", or say the turn doesn't need the mode. |
-| A model choice had no effect | Models come from bot-rules. Check the dispatch followed bot-rules, including the reviewer rule and the peak-hour rule. |
+| A model choice had no effect | Models come from bot-rules and the choices `setup-pstack` recorded in [`model-roles.md`](../poteto-mode/references/model-roles.md). Check the dispatch followed bot-rules, including the reviewer rule and the peak-hour rule, and that it read the recorded choices after bot-rules. |
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Skills load when the user types them or when `/poteto-mode` runs them, and it doesn't run every skill. |
 | Parallel workers overwrote each other | Give each worker its own Orca worktree. |
