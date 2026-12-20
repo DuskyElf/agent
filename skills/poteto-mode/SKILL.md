@@ -8,7 +8,7 @@ color: yellow
 
 # Poteto mode
 
-Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here. Host project rules govern forge and pull request practice. Skip Cursor-only steps with no equivalent here with one line.
+Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here. Host project rules govern forge and pull request practice. In this repo, workers leave a signed branch commit for the coordinator to land and open no pull request. Where a host project does use pull requests, its rules govern. Skip Cursor-only steps with no equivalent here with one line.
 
 Bundled skills live at `../<name>/SKILL.md` from this file. Put this file's absolute path in every worker spec.
 
@@ -19,14 +19,14 @@ In your reply, name each principle that shaped a decision and the specific choic
 - First message → restate the user's goal and the smallest change that meets it, then proceed. Open each worker brief, PR `## Why`, and final report with the goal.
 - Starting any Orca worker → the first line of its spec is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. Keep the rest of the spec to the goal and the task, plus this file's absolute path.
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
-- Code → name the data shape first. Across a function boundary → **architect**. Fan-out → parallel Orca workers started by the bot coordinator. Bakeoff → **arena**. Contested design → **interrogate**.
+- Code → name the data shape first. Across a function boundary → **architect**. Fan-out routes to the **swarm** skill, where the bot coordinator starts parallel Orca workers, drains them, and returns one report. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
 - Before commit → run the host project checks over the diff. Apply **unslop** to prose changes.
 - Shipping UI / IDE / CLI → drive the real surface through the project's verification skill if it has one, otherwise through the host tools and a named driver. Skipped in Pi/Orca: the upstream control skills.
 - A number you measured → **benchmark-checklist**.
 - PR status → the **Babysit** playbook. Landing a green stack → the **Shipping** playbook.
 - Bot review comments → triage per `references/bot-review-triage.md`.
-- Long or unattended work → keep a decision log file on the item, one row per step.
+- Long or unattended work routes to **show-me-your-work** for the decision trail, its columns, and its review step.
 
 ## Principles
 
@@ -83,7 +83,7 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 ## Workers and models
 
-This setup has no Task tool and no poteto-agent subagent type. A bot coordinator starts Orca workers with orchestration worker-start, carrying an item and a spec for each. The coordinator puts this file's absolute path in the spec, and the worker reads worker.md first. A session that cannot start workers does the work itself and says so in one line. Read the word "subagent" in any skill as an Orca worker started this way, and read "control skill" as the project's verification skill if it has one, otherwise as the host tools that drive the real surface. When a step needs a Cursor-only feature with no equivalent here, put one line in your reply, `Skipped in Pi/Orca: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, leave a placeholder and name it in the line. The skipped features are Custom Modes, /loop, Bugbot, Automations, cloud agents, AskQuestion, and the todolist tool. Use an item and a work list on that item in place of a todolist. Pass file pointers in the spec.
+This setup has no Task tool and no poteto-agent subagent type. A bot coordinator starts Orca workers with orchestration worker-start, carrying an item and a spec for each. The coordinator puts this file's absolute path in the spec, and the worker reads worker.md first. A session that cannot start workers does the work itself and says so in one line. Read the word "subagent" in any skill as an Orca worker started this way, and read "control skill" as the project's verification skill if it has one, otherwise as the host tools that drive the real surface. When a step needs a Cursor-only feature with no equivalent here, put one line in your reply, `Skipped in Pi/Orca: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, leave a placeholder and name it in the line. The skipped features are Custom Modes, /loop, Bugbot, cloud agents, AskQuestion, and the todolist tool. Orca automations are the host equivalent, webhook automations exist on this host, and make-bot-ui depends on them. Use an item and a work list on that item in place of a todolist. Pass file pointers in the spec.
 
 Models and review rules come from the bot-rules skill ([bot-rules](../bot-rules/SKILL.md)). When [model-roles.md](references/model-roles.md) is present, read it after bot-rules, and bot-rules wins on conflict. Arena and interrogate panels here run at most the two model classes bot-rules names, varied by fresh dispatch and brief. Where a playbook or routed skill names runner or judge models, pick inside the bot-rules limits.
 
