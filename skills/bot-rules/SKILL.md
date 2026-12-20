@@ -58,7 +58,10 @@ the phrase.
 
 A coordinator always looks over every workspace it starts, and merges or
 deletes each workspace or takes whatever other action is deemed necessary. It
-does this check especially before marking an item done.
+does this check especially before marking an item done. The same goes for
+every stale branch it starts: it looks the branch over and merges or deletes
+it or takes whatever other action is deemed necessary, especially before
+marking an item done.
 
 ## Jail limits for workers
 
