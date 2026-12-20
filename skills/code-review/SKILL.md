@@ -1,8 +1,6 @@
 ---
 name: code-review
-description: >-
-  Use before calling a coding task done, or when asked to review changes
-  since a fixed point.
+description: Use this skill automatically when you feel your code ready for human review. This means the code works and achieves a standard goal, verified by your own tests and/or, if you deem it necessary, human testing.
 ---
 
 # Code review
@@ -10,14 +8,6 @@ description: >-
 The author trusts their own assumptions. A reviewer with a fresh
 context does not share them, so the reviewer sees what the author
 missed. A reviewer from a different model class sees different things.
-SYSTEM.md owns the model allowlist, plain-words rules, and the loop rule.
-
-## Who reviews whom
-
-The reviewer is a separate fresh dispatch, never the author, and never
-the author's model class when a different class is available. Tell the
-reviewer not to spawn further reviewers. Our pairing is Muse Ember 1.1
-authoring and DeepSeek V4.1 flash reviewing.
 
 ## What the reviewer gets
 
@@ -36,7 +26,7 @@ or dismissed, so the reviewer builds on that work.
 
 ## What the reviewer answers
 
-The reviewer answers two questions in separate sections. Do not merge
+The reviewer answers three questions in separate sections. Do not merge
 them into one verdict or rerank across them.
 
 1. Spec. Does the change meet the spec? Name missing or partial
@@ -47,10 +37,13 @@ them into one verdict or rerank across them.
    the reviewer may also flag Fowler smells in _Refactoring_ chapter 3
    as judgement calls, naming the smell and quoting the hunk. A
    documented standard always wins over a smell. Skip anything tooling
-   enforces.
-
-Big-picture check. What else had to change alongside, and did the
-change miss any of it?
+   enforces. Big-picture check. What else had to change alongside, and did the
+   change miss any of it?
+3. Simplicity. This comes the last after the code is proven to already satisfy
+   the spec. Is this change the best way to implement this spec? Can it
+   be hugely simplified by a later refactor? Refactors within the change itself
+   are blocking while broader ideas are non-blocking and should be stated to
+   the user instead, proactively.
 
 ## What comes back
 

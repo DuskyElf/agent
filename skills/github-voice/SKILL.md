@@ -1,8 +1,6 @@
 ---
 name: github-voice
-description: >-
-  Use before writing anything that will live on GitHub under DuskyElf: a
-  comment, review, issue, PR title or body, or reply on his own PR.
+description: Use automatically before writing anything that will live on GitHub under DuskyElf: a comment, review, issue, PR title or body, or reply on his own PR.
 ---
 
 # GitHub voice

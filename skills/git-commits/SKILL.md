@@ -1,8 +1,6 @@
 ---
 name: git-commits
-description: >-
-  Use before committing, drafting a commit message, splitting a change into
-  commits, pushing, or rewriting history.
+description: Use automatically when writing or drafting a commit message or changing history.
 ---
 
 # Git commits
@@ -59,9 +57,6 @@ the title does not mention is two commits.
 
 Sign with `git commit -S` when a key is configured. Without one, say the
 commit is unsigned instead of leaving it silent.
-
-Push only when asked. A commit on main is local work. The remote is a
-decision DuskyElf makes, and so is a force push.
 
 ## History rewrites
 

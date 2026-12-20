@@ -1,9 +1,6 @@
 ---
 name: catch-up
-description: >-
-  Use when the user says catch up or catch me up on an old thread, PR, or
-  item, to decide whether the work is still needed and to bring the user
-  back into flow or clear the work out.
+description: Use when the user says "catch up" or "catch me up"
 ---
 
 # Catch up
