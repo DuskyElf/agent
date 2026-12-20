@@ -1,0 +1,55 @@
+# Skills
+
+This folder holds 63 skills. 48 came from pstack, 10 from Matt Pocock's
+skills repo, and 5 are local. Poteto-mode is the main mode here.
+Everything poteto carries has model invocation off, so it loads only when
+you invoke it or a worker spec points at the file.
+
+## Poteto
+
+Pstack lives in [cursor/plugins](https://github.com/cursor/plugins) at
+pstack/skills. We vendored version 0.15.51 from commit
+[aa9d1df](https://github.com/cursor/plugins/commit/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb)
+in local commit bdb7f1c. [pstack-upstream.md](pstack-upstream.md) lists
+the 48 names and the small fixes from that copy.
+
+We rewrote poteto-mode and poteto-help for Orca and Pi. Workers are Orca
+workers started by a bot coordinator. Model choice and review rules live
+in bot-rules, a local skill. Cursor-only steps get one skipped line.
+
+## Matt Pocock
+
+Matt's repo is [mattpocock/skills](https://github.com/mattpocock/skills).
+We vendored from commit
+[6634aff](https://github.com/mattpocock/skills/commit/6634aff3416b6cd9cc6ac825ab68349096ff35eb),
+confirmed as main HEAD at the time in df15c43. Twenty-five skills came
+over that pin across three local commits. Ten stay.
+
+What's left is codebase-design, domain-modeling, grill-me,
+grill-with-docs, grilling, handoff, research, to-questionnaire, to-spec,
+and wait-what. They stay verbatim, with one edit. To-spec publishes to
+one Orca item instead of an external tracker. Grilling alone gained a
+frontmatter flag. It is user-invoked now, for fuzzy calls that need your
+brain. Interrogate is the autonomous twin. It attacks a diff with
+workers and proves each finding.
+
+The other fifteen were deleted. Poteto now covers their jobs, ask-matt
+dead-ended at the copy, and the owner killed pr, tdd, and wizard
+outright. Their names sit in the removal commits.
+
+## Local
+
+Five skills were written here. Bot-rules is the model and review
+authority, and a new bot copies its rules into its own SOUL.md when the
+owner invokes it once. Superbot asks every other bot to update its soul
+when a rule changes. Code-review stays off by default and bot-rules
+hands it to reviewers. Git-commits, github-voice, and
+typescript-best-practices stay model-invocable, along with
+codebase-design, domain-modeling, and research. Six in total.
+
+## Updating
+
+An update is never autonomous. Diff old pin to new pin inside the
+copied paths, bring the owner that diff, and talk through what upstream
+pushed. Copy only what the owner agrees to take, reapply the changes
+above, and update the two pins here.
