@@ -1,6 +1,6 @@
 # Skills
 
-This folder holds 63 skills. 48 came from pstack, 10 from Matt Pocock's
+This folder holds 72 skills. 57 came from pstack, 10 from Matt Pocock's
 skills repo, and 5 are local. Poteto-mode is the main mode here.
 Everything poteto carries has model invocation off, so it loads only when
 you invoke it or a worker spec points at the file.
@@ -10,8 +10,9 @@ you invoke it or a worker spec points at the file.
 Pstack lives in [cursor/plugins](https://github.com/cursor/plugins) at
 pstack/skills. We vendored version 0.15.51 from commit
 [aa9d1df](https://github.com/cursor/plugins/commit/aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb)
-in local commit bdb7f1c. [pstack-upstream.md](pstack-upstream.md) lists
-the 48 names and the small fixes from that copy.
+in local commit bdb7f1c, then landed the remaining nine names in a
+later reviewed copy at the same pin. [pstack-upstream.md](pstack-upstream.md)
+lists the 57 names and the fixes from those copies.
 
 We rewrote poteto-mode and poteto-help for Orca and Pi. Workers are Orca
 workers started by a bot coordinator. Model choice and review rules live

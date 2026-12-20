@@ -1,6 +1,7 @@
 ---
 name: setup-pstack
 description: Configure which models pstack uses per role and at what budget. Use for /setup-pstack, "configure pstack models", "pstack budget", "cheaper panels", or changing the model choices or panel size.
+disable-model-invocation: true
 ---
 
 # Setup pstack

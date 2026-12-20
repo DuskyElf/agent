@@ -13,11 +13,11 @@ architect, arena, automate-me, benchmark-checklist, blast-radius, bro, correct, 
 
 Total: 57 skills.
 
-make-bot-ui and setup-pstack joined last, in the pack completion copy. All 60 upstream pstack skill names now exist in this repo. The local tdd, teach, and typescript-best-practices fill the other three names.
+make-bot-ui and setup-pstack joined last, in the pack completion copy. All 60 upstream pstack skill names existed in this repo when the set was completed. The local tdd, teach, and typescript-best-practices filled the other three names then. The owner deleted tdd and teach later on 2026-12-20, so 58 upstream names are present now. The local typescript-best-practices still fills its name.
 
 ## Not copied
 
-From pstack: the pstack versions of tdd, teach, and typescript-best-practices. The local tdd, teach, and typescript-best-practices skills in this repo predate this copy and stay as they are.
+From pstack: the pstack versions of tdd, teach, and typescript-best-practices. The local versions predated this copy. Tdd and teach were deleted at owner direction on 2026-12-20. The local typescript-best-practices stays as it was.
 
 pstack agents were not added as registered agent types. poteto-mode/worker.md shipped inside the poteto-mode folder upstream and was copied with it. The comment-sicko agent upstream was copied into skills/no-comments/references/comment-sicko.md at the second copy, with a provenance line, and no-comments rewrites its spawn as a fresh Orca worker brief pointing at that file.
 
