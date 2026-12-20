@@ -8,7 +8,9 @@
   # from the llm-agents input below, because nixpkgs has no Orca IDE
   # package (pkgs.orca is the GNOME screen reader).
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
-  inputs.llm-agents.url = "github:numtide/llm-agents.nix";
+  # Rev-pinned to match .tack/pins.toml (Orca 1.4.315 at this rev). No
+  # flake.lock is tracked here, so the URL rev is the pin.
+  inputs.llm-agents.url = "github:numtide/llm-agents.nix/413e23fe4d8be2d4316dfb80a2049beefc77c26a";
 
   outputs =
     {

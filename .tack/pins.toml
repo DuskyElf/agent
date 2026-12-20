@@ -18,4 +18,8 @@ gh = "github:{path}"
 url = "gh:NixOS/nixpkgs/nixos-26.11"
 
 [inputs.llm-agents]
-url = "gh:numtide/llm-agents.nix"
+# Rev-pinned in the URL (Orca 1.4.315 at this rev), matching the dotfiles pin
+# that supplies orcaCli on the asus host. A bump names the new rev here and in
+# flake.nix, then runs `tack update llm-agents` to relock. The tracked URL is
+# the record, because the lock is gitignored.
+url = "gh:numtide/llm-agents.nix/413e23fe4d8be2d4316dfb80a2049beefc77c26a"
