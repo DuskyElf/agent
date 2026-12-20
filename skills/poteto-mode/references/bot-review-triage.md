@@ -1,6 +1,6 @@
 # Bot review triage
 
-Use this reference when the Babysit playbook (`../playbooks/babysit.md`) handles bot review or review-automation comments. The goal is not to ignore bot review by default. The goal is to stop treating every comment as a required code change.
+Use this reference when the Babysit playbook (`../playbooks/babysit.md`) handles bot review or review-automation comments. Classify each thread before acting.
 
 ## Decision rubric
 
@@ -10,7 +10,7 @@ Classify each bot review thread before acting:
 - `dismiss`: The comment matches a documented low-risk noisy pattern, and the current code/context proves the concern does not need a code change. Reply with a short reason and resolve the thread.
 - `ask`: The comment is novel, high-severity, security/privacy/data-related, or ambiguous. Ask the user instead of guessing.
 
-When in doubt, ask. Skipping a noisy code-quality comment is cheap; skipping a real data or security bug is not.
+When in doubt, ask.
 
 ## Learned pattern format
 
@@ -81,7 +81,7 @@ Do not auto-skip these categories, even if a previous PR dismissed something sim
 - Migration, schema, idempotency, concurrency, and cross-system behavior findings.
 - Comments where the suggested fix is small and clearly reduces risk without changing product intent.
 
-Historical data showed humans sometimes dismiss security/data-flow comments. Treat those as owner judgment calls, not team-wide skip rules.
+Treat a human dismissal of a security or data-flow comment as an owner judgment call for that thread.
 
 ## Candidate learnings from recent babysits
 

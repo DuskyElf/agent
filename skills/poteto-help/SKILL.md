@@ -1,26 +1,22 @@
 ---
 name: poteto-help
-description: Guides users through pstack setup, /poteto-mode, and picking the skill, playbook, or principle for a task. Type /poteto-help with a question.
+description: Guides users through pstack setup, /poteto-mode, and picking the skill, playbook, or principle for a task.
 disable-model-invocation: true
 ---
 
 # Poteto help
 
-Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here, and the host project rules govern forge and pull request practice. The babysit and shipping playbooks assume pull requests. Pull request practice follows the host project rules, since some repos here forbid pull requests for worker changes. Cursor-only steps with no equivalent here are skipped with one line, following the pattern in upstream docs/harness/claude-code.md.
+Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here. Host project rules govern forge and pull request practice. Skip Cursor-only steps with no equivalent here with one line.
 
-Answer the user's question about pstack, hand them a prompt they can send, and link the file the answer came from. For a help question, don't start the work. The user asked how, and a pstack run spends real tokens, so let them send the prompt.
+For a help question, answer the question, hand them a prompt they can send, and link the file the answer came from.
 
-A message that asks for work, such as "use pstack to fix this bug", is not a help question. Read [`poteto-mode`](../poteto-mode/SKILL.md), do the work under it, and mention once that each new task starts the mode fresh. This setup has no Custom Mode that keeps it on.
+A message that asks for work, such as "use pstack to fix this bug", is not a help question. Read [`poteto-mode`](../poteto-mode/SKILL.md), do the work under it, and mention once that each new task starts the mode fresh.
 
 This file maps questions to the skills in this repo that hold the answers. Those files own the details. Read the file you route to before you quote it, and trust it when it disagrees with this map. Links here point to files in this repo, under `skills/`.
 
 ## How work runs here
 
-This setup has no Task tool and no poteto-agent subagent type. A bot coordinator starts Orca workers with orchestration worker-start, carrying an item and a spec for each. The coordinator puts the poteto-mode file's absolute path in the spec, and the worker reads worker.md first. A session that cannot start workers does the work itself and says so in one line. Read the word "subagent" in any skill as an Orca worker started this way.
-
-Models come from the bot-rules skill, which is the model authority here. Runtime roles in this repo are Muse Ember 1.1 for working and DeepSeek V4.1 flash for review. A reviewer always comes from the opposite model class to the author. Fresh context comes from a fresh dispatch and brief, not from a new model family. DeepSeek follows the peak-hour rule in bot-rules. Arena and interrogate panels here run at most those two model classes, varied by fresh dispatch and brief.
-
-When a step needs a Cursor-only feature with no equivalent here, put one line in your reply, `Skipped in Pi/Orca: <step>. <reason>.`, then go on to the next step. The skipped features are Custom Modes, /loop, Bugbot, Automations, cloud agents, AskQuestion, and the todolist tool. Use an item and a work list on that item in place of a todolist. The slop-strip step, the control skills, and the comment-strip skill from upstream ship in a different Cursor plugin and are not available here. Use **unslop** for prose and the host project checks before a commit.
+Orca workers, models, and skipped Cursor steps follow [`poteto-mode`](../poteto-mode/SKILL.md) Workers and models. Use **unslop** for prose and the host project checks before a commit.
 
 ## Find out what they need
 
@@ -34,24 +30,22 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
-- No verification skill in the project means agents have no scripted way to drive the app. Mention `/create-verification-skill` when the question is about proving a change works.
-- No formal verification skill in the project means no property is checked past what tests reach. Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
+- Mention `/create-verification-skill` when the question is about proving a change works and the project has no verification skill.
+- Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit and the project has no formal verification skill. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
 ## Get set up
 
 1. These skills live in this repo under `skills/`. A checkout of this repo puts them in place. There is no plugin install step and no setup skill to run.
-2. Models need no setup here. The bot-rules skill names the two model classes, the reviewer rule, and the DeepSeek peak-hour rule. Read it before you dispatch review work.
+2. Models need no setup here. Read bot-rules before you dispatch review work.
 3. Start a real task with `/poteto-mode`, a goal, and a check that can pass or fail.
 
-Installing changes nothing until the user invokes a skill. Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
+Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
-If cost is the worry, say where the tokens go and how to spend fewer. pstack spends extra tokens on workers and review panels. A shorter panel runs fewer workers, one for each seat. Save `/poteto-mode` for work that needs rigor. Fresh dispatch favors the cheaper review class only when bot-rules allows it at that hour, so check the peak-hour rule before you promise a saving.
+If cost is the worry, name the token drivers, workers and review panels, and the cheaper option bot-rules allows at that hour. A shorter panel runs fewer workers, one for each seat. Save `/poteto-mode` for work that needs rigor. Check the peak-hour rule before you promise a saving.
 
 ## Start a task with `/poteto-mode`
 
-`/poteto-mode` matches the task to a playbook, copies the playbook's steps into a work list on the item, and runs the other skills as the steps need them. A good prompt states the goal and how to tell it's done. It doesn't list skills, because a hand-written sequence tends to drop or reorder steps the playbook would keep. Read [`references/prompting.md`](references/prompting.md) before you help word one.
-
-Whether `/poteto-mode` is in play depends on how the user starts the task. Naming the skill attaches it to that task. Each new task starts fresh. Mid-chat, "new task" makes the mode match a fresh playbook. Skipped in Pi/Orca: Custom Modes. This host has no Custom Mode, so start each task with `/poteto-mode` named.
+`/poteto-mode` matches the task to a playbook, copies the playbook's steps into a work list on the item, and runs the other skills as the steps need them. A good prompt states the goal and how to tell it's done. Name skills only to override one choice. Read [`references/prompting.md`](references/prompting.md) before you help word one.
 
 ## Pick a skill
 
@@ -121,7 +115,7 @@ The Playbooks section of [`poteto-mode`](../poteto-mode/SKILL.md) lists every pl
 
 For work that spans phases or stacked PRs, asking `/poteto-mode` for a plan runs the [Multi-phase plan playbook](../poteto-mode/playbooks/multi-phase-plan.md), which writes the plan and doesn't implement it. For a design question, the Prototype playbook or `/architect` settles it in code first.
 
-Principles are one-rule skills that `/poteto-mode` reads and cites in its replies. The user rarely invokes one. They steer with the names instead, as in "apply prove it works. show me the real output." Typing `/principle-<name>` still loads one on demand.
+Principles are one-rule skills that `/poteto-mode` reads and cites in its replies. Users steer with the names instead, as in "apply prove it works. show me the real output." Typing `/principle-<name>` still loads one on demand.
 
 ## Fix a run that went wrong
 
@@ -133,7 +127,7 @@ Principles are one-rule skills that `/poteto-mode` reads and cites in its replie
 | Runs cost more than expected | See the cost paragraph under Get set up. |
 | A skill didn't load on its own | Skills load when the user types them or when `/poteto-mode` runs them, and it doesn't run every skill. |
 | Parallel workers overwrote each other | Give each worker its own Orca worktree. |
-| An overnight run moved but finished nothing | A long run needs a check that can pass or fail, not a duration. Keep the predicate on the work list and check back on a cadence the coordinator sets. |
+| An overnight run moved but finished nothing | Keep a done check that can pass or fail on the work list. Check back on a cadence the coordinator sets. |
 | The reply claims success from a green build | Ask for the real command, flow, stored value, or profile. That's the prove-it-works principle. |
 
 For a run that drifts, [`references/prompting.md`](references/prompting.md) has one-line steers. [`references/recipes.md`](references/recipes.md) has the recipes worth copying.
@@ -142,7 +136,7 @@ For a run that drifts, [`references/prompting.md`](references/prompting.md) has 
 
 - [`/reflect`](../reflect/SKILL.md) after a session turns its lessons into skill edits the user approves.
 - `/poteto-mode write a skill for <workflow>` runs the authoring playbook. The eval playbook tests a skill change blind.
-- Fix a misbehaving skill in its own commit, not inside the feature work where it went wrong. Pull request practice follows the host project rules.
+- Fix a misbehaving skill in its own commit, separate from the feature work where it went wrong.
 
 ## Reply
 

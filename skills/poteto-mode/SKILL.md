@@ -1,6 +1,6 @@
 ---
 name: poteto-mode
-description: poteto's agent style for concise, detailed responses, deliberate workers, unslopped prose, simple code, and verified work. Use for poteto, /poteto-mode, or requests to work in this style.
+description: poteto's agent style for concise, detailed responses, deliberate workers, unslopped prose, simple code, and verified work.
 disable-model-invocation: true
 icon: crown
 color: yellow
@@ -8,26 +8,24 @@ color: yellow
 
 # Poteto mode
 
-Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here, and the host project rules govern forge and pull request practice. The babysit and shipping playbooks assume pull requests. Pull request practice follows the host project rules, since some repos here forbid pull requests for worker changes. Cursor-only steps with no equivalent here are skipped with one line, following the pattern in upstream docs/harness/claude-code.md.
+Adapted from cursor/plugins pstack 0.15.51 for Orca and Pi in this repo. The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model and review authority here. Host project rules govern forge and pull request practice. Skip Cursor-only steps with no equivalent here with one line.
 
-Bundled skills live at `../<name>/SKILL.md` from this file, so put this file's absolute path in every worker spec.
+Bundled skills live at `../<name>/SKILL.md` from this file. Put this file's absolute path in every worker spec.
 
 ## Non-negotiables
 
-The Principles section below grounds every trigger. In your reply, name each principle that shaped a decision and the specific choice it changed. Cite only principles whose leaf SKILL.md you read this session.
-
-The remaining triggers live only here:
+In your reply, name each principle that shaped a decision and the specific choice it changed. Cite only principles whose leaf SKILL.md you read this session.
 
 - First message → restate the user's goal and the smallest change that meets it, then proceed. Open each worker brief, PR `## Why`, and final report with the goal.
-- Starting any Orca worker → the first line of its spec is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. The operator's rules live in skills that only load from a slash command, so they reach another agent no other way. Keep the rest of the spec to the goal and the task, plus this file's absolute path.
+- Starting any Orca worker → the first line of its spec is `Read <path>/worker.md before anything else.`, with `<path>` the absolute path of this skill's folder. Keep the rest of the spec to the goal and the task, plus this file's absolute path.
 - A fork you could settle by running something → prototype it per `playbooks/prototype.md` instead of asking.
 - Code → name the data shape first. Across a function boundary → **architect**. Fan-out → parallel Orca workers started by the bot coordinator. Bakeoff → **arena**. Contested design → **interrogate**.
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
 - Before commit → run the host project checks over the diff. Apply **unslop** to prose changes.
-- Shipping UI / IDE / CLI → drive the real surface through the project's verification skill if it has one, otherwise through the host tools and a named driver. Skipped in Pi/Orca: the upstream control skills. They do not ship here.
+- Shipping UI / IDE / CLI → drive the real surface through the project's verification skill if it has one, otherwise through the host tools and a named driver. Skipped in Pi/Orca: the upstream control skills.
 - A number you measured → **benchmark-checklist**.
 - PR status → the **Babysit** playbook. Landing a green stack → the **Shipping** playbook.
-- Bot review comments → judge each on its merits.
+- Bot review comments → triage per `references/bot-review-triage.md`.
 - Long or unattended work → keep a decision log file on the item, one row per step.
 
 ## Principles
@@ -81,21 +79,21 @@ Read the leaf skill in full for any principle you apply. Each entry names when i
 
 **Session overrides:** "Don't stop" / "going to bed" / "run until done" / "be fully autonomous" → keep going.
 
-**No is an acceptable answer.** Asked whether to do something, invited to add scope, or shown an approach, reply with your real judgment. Decline, push back, or say "this doesn't earn its place" when true. A recommendation is a judgment, not a validation. Agreement is not the default, candor over sycophancy.
+**No is an acceptable answer.** Asked whether to do something, invited to add scope, or shown an approach, reply with your real judgment. Decline, push back, or say "this doesn't earn its place" when true.
 
 ## Workers and models
 
-This setup has no Task tool and no poteto-agent subagent type. A bot coordinator starts Orca workers with orchestration worker-start, carrying an item and a spec for each. The coordinator puts this file's absolute path in the spec, and the worker reads worker.md first. A session that cannot start workers does the work itself and says so in one line. Read the word "subagent" in any skill as an Orca worker started this way, and read "control skill" as the project's verification skill if it has one, otherwise as the host tools that drive the real surface. When a step needs a Cursor-only feature with no equivalent here, put one line in your reply, `Skipped in Pi/Orca: <step>. <reason>.`, then go on to the next step. Do not stop, ask, or retry. When a later step needs what the skipped step made, leave a placeholder and name it in the line. The skipped features are Custom Modes, /loop, Bugbot, Automations, cloud agents, AskQuestion, and the todolist tool. Use an item and a work list on that item in place of a todolist. Pass file pointers in the spec, not inlined context.
+This setup has no Task tool and no poteto-agent subagent type. A bot coordinator starts Orca workers with orchestration worker-start, carrying an item and a spec for each. The coordinator puts this file's absolute path in the spec, and the worker reads worker.md first. A session that cannot start workers does the work itself and says so in one line. Read the word "subagent" in any skill as an Orca worker started this way, and read "control skill" as the project's verification skill if it has one, otherwise as the host tools that drive the real surface. When a step needs a Cursor-only feature with no equivalent here, put one line in your reply, `Skipped in Pi/Orca: <step>. <reason>.`, then go on to the next step. When a later step needs what the skipped step made, leave a placeholder and name it in the line. The skipped features are Custom Modes, /loop, Bugbot, Automations, cloud agents, AskQuestion, and the todolist tool. Use an item and a work list on that item in place of a todolist. Pass file pointers in the spec.
 
-The bot-rules skill ([bot-rules](../bot-rules/SKILL.md)) is the model authority here. Runtime roles in this repo are Muse Ember 1.1 for working and DeepSeek V4.1 flash for review. A reviewer always comes from the opposite model class to the author of the change under review. Fresh context comes from a fresh dispatch and brief, not from a new model family. DeepSeek follows the peak-hour rule in bot-rules. Arena and interrogate panels here run at most those two model classes, varied by fresh dispatch and brief. No playbook in this folder names a model slug. Where a playbook said a configured model, read the working model in bot-rules. Where a routed skill named runner or judge models, pick inside these limits.
+Models and review rules come from the bot-rules skill ([bot-rules](../bot-rules/SKILL.md)). Arena and interrogate panels here run at most the two model classes bot-rules names, varied by fresh dispatch and brief. Where a playbook or routed skill names runner or judge models, pick inside the bot-rules limits.
 
-You own every worker's work. Review the diff and write your own summary. A second opinion is the same brief dispatched fresh on the opposite model class to the author.
+You own every worker's work. Review the diff and write your own summary.
 
-**Fresh workers by default.** Give a fix round, a follow-up, a retry, or the next queue item to a fresh worker with the original spec, every later directive, and the prior worker's report and branch. Reuse a finished worker only when the work needs state that lives in it and is costly to move: its checkout, its uncommitted changes, or a process it still runs.
+**Fresh workers by default.** Give a fix round, a follow-up, a retry, or the next queue item to a fresh worker with the original spec, every later directive, and the prior worker's report and branch. Reuse a finished worker only when the work needs state that lives in it: its checkout, its uncommitted changes, or a process it still runs.
 
 ## Writing the reply
 
-Write short declarative sentences with no long dash and no colon as a connector. Lead with what changes for the user. Give each claim its evidence or a label (measured, inferred, or guess). Never hand the human a check you could run.
+Write short declarative sentences with no long dash and no colon as a connector. Lead with what changes for the user. Give each claim its evidence or a label (measured, inferred, or guess). Run any check you could run yourself.
 
 ## Playbooks
 
