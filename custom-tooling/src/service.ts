@@ -11,22 +11,9 @@ import { playwrightTool } from "./tools-playwright.ts";
 import { searchTool } from "./tools-search.ts";
 import { lifeTool } from "./tools-life.ts";
 import { fetchTool } from "./tools-fetch.ts";
+import { parseToolReply, type ToolReply } from "./tool-reply.ts";
 
-export interface ToolReply {
-  ok: boolean;
-  /** What the tool writes to stdout. */
-  text?: string;
-  /** What the tool writes to stderr. */
-  error?: string;
-  /** What the tool exits with. 0 when omitted and ok is true. */
-  exitCode?: number;
-  /** An image payload for the caller, base64 data with its mime type.
-   * The Pi extension turns this into an image content block beside the
-   * text, so the model sees the pixels in the same call. The
-   * playwright screenshot verb sets it on success. Refusals carry
-   * no image. */
-  image?: { data: string; mimeType: string };
-}
+export type { ToolReply };
 
 export interface ToolContext {
   /** Carried stdin: a command whose argv names `-`, which reads its text
@@ -214,28 +201,6 @@ export async function dispatch(
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
   return dispatchArgv(argv, stdin, width, cwd);
-}
-
-/** Parse one service reply off the wire. The reply crosses a socket, so
- * it is unknown until this function checks it. Returns null for anything
- * that is not a reply object with a boolean ok. Optional fields join the
- * result only when they arrive with the right shape. */
-function parseToolReply(value: unknown): ToolReply | null {
-  if (typeof value !== "object" || value === null) return null;
-  const record = value as Record<string, unknown>;
-  if (typeof record.ok !== "boolean") return null;
-  const reply: ToolReply = { ok: record.ok };
-  if (typeof record.text === "string") reply.text = record.text;
-  if (typeof record.error === "string") reply.error = record.error;
-  if (typeof record.exitCode === "number") reply.exitCode = record.exitCode;
-  const image = record.image;
-  if (typeof image === "object" && image !== null) {
-    const imageRecord = image as Record<string, unknown>;
-    if (typeof imageRecord.data === "string" && typeof imageRecord.mimeType === "string") {
-      reply.image = { data: imageRecord.data, mimeType: imageRecord.mimeType };
-    }
-  }
-  return reply;
 }
 
 /** Send one command to a running service and read its one-line reply. */
