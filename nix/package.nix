@@ -6,21 +6,26 @@
 #
 # The `agent` output is the complete working whole: Pi plus every
 # external tool the Pi-process extensions spawn. The wrapper puts the
-# declared tools on PATH and sets JAIL_TOOLS_BWRAP and JAIL_TOOLS_NODE, so
-# jail-tools resolution works from the package alone. The profile bin dir
-# lookup in extensions/jail-tools/host.ts stays as a fallback for existing
-# profile consumers, behind the env overrides.
+# declared tools on PATH for the Pi process, and exports JAIL_TOOLS_BWRAP,
+# JAIL_TOOLS_NODE and JAIL_TOOLS_GUEST_PATH as conditional defaults, so a
+# caller-set override wins and the package values fill in only when unset
+# or empty. jail-tools resolution in extensions/jail-tools/host.ts then
+# works from the package alone: env override first, then the Nix profile
+# bin dirs for consumers that run Pi from a profile install, and the guest
+# PATH comes from JAIL_TOOLS_GUEST_PATH with the profile dirs as fallback.
 #
 # pi-coding-agent is a package input with a floor of 0.81. callPackage fills
 # it from the caller's pkgs when present; a caller whose pkgs carries an
 # older Pi passes its own newer pi-coding-agent. The agent output refuses
-# to build below the floor. orcaCli is the Orca IDE command package,
-# passed by the consumer (dotfiles defines Orca under apps/orca). It is
-# named orcaCli, not orca, because pkgs.orca is the GNOME screen reader
-# and callPackage would silently fill that into an `orca` parameter. This
-# package does not define Orca. A null orcaCli leaves the wrapper PATH
-# without Orca, and worker_report then resolves orca-ide or orca from the
-# inherited PATH, which is how the Orca terminal spawn provides it today.
+# to build below the floor. orcaCli is the Orca IDE command package. The
+# entries supply it from the numtide llm-agents pin (nix/entry.nix through
+# .tack/pins.toml, flake.nix through its llm-agents input), and the
+# home-manager module takes it through its orcaPackage override option.
+# It is named orcaCli, not orca, because pkgs.orca is the GNOME screen
+# reader and callPackage would silently fill that into an `orca`
+# parameter. This package does not define Orca. A null orcaCli leaves the
+# wrapper PATH without Orca, and worker_report then resolves orca-ide or
+# orca from the inherited PATH.
 #
 # The service in custom-tooling/src/service.ts answers every route, and
 # agents reach it through the custom-tooling Pi tool, so there are no
@@ -46,7 +51,6 @@
   openssh,
   git,
   systemd,
-  curl,
   pi-coding-agent ? null,
   orcaCli ? null,
 }:
@@ -106,15 +110,18 @@ let
   # tree, and the service runs the sources with node type stripping, never
   # through it.
   # Every host-side tool the Pi extensions spawn, by where the code looks
-  # for it: bwrap and node through host.ts resolution, ssh-agent, ssh-add
-  # and ssh-keygen through PATH in tryDedicatedAgent, git through PATH in
-  # gitbinds.ts gitBin, bash through PATH in realBin for JAIL_SHELL,
-  # systemctl through PATH in extensions/custom-tooling.ts unitState,
-  # orca-ide and orca through PATH in worker-report.ts findCliBin, and
-  # curl for the WSL-only hook bridge in orca-agent-status.ts. coreutils
-  # and util-linux ride along for guest and service shell use. The daemon
-  # read, write, edit, ls, find and grep ops are node fs calls and spawn
-  # nothing; the bash op runs JAIL_SHELL, which host.ts sets from PATH.
+  # for it: bwrap and node through the env vars the wrapper exports and
+  # host.ts jailToolBin, ssh-agent, ssh-add and ssh-keygen through PATH in
+  # tryDedicatedAgent, git through PATH in gitbinds.ts gitBin, bash through
+  # PATH in realBin for JAIL_SHELL, systemctl through PATH in
+  # extensions/custom-tooling.ts unitState, and orca-ide and orca through
+  # PATH in worker-report.ts findCliBin. coreutils and util-linux ride
+  # along for guest and service shell use, and the same list becomes the
+  # guest PATH through JAIL_TOOLS_GUEST_PATH. The daemon read, write,
+  # edit, ls, find and grep ops are node fs calls and spawn nothing; the
+  # bash op runs JAIL_SHELL, which host.ts sets from PATH. The WSL hook
+  # bridge in orca-agent-status.ts hardcodes Windows curl.exe and wslpath,
+  # which no Linux package provides, so nothing here claims to serve it.
   agentTools =
     [
       bubblewrap
@@ -125,9 +132,10 @@ let
       systemd
       coreutils
       util-linux
-      curl
     ]
     ++ lib.optional (orcaCli != null) orcaCli;
+
+  agentBinPath = lib.makeBinPath agentTools;
 
   serviceSrc = lib.cleanSourceWith {
     src = ../custom-tooling;
@@ -177,9 +185,11 @@ in
   '';
 
   # The complete whole: a `pi` wrapper binary. It puts every declared
-  # runtime tool on PATH and names bwrap and node behind the env vars
-  # jail-tools reads first, then execs the caller's Pi. One home.packages
-  # entry for this output replaces piecemeal pi-coding-agent and bubblewrap
+  # runtime tool on PATH and exports bwrap, node and the guest PATH behind
+  # the env vars jail-tools reads first, as conditional defaults only, so
+  # caller-set overrides are never overwritten. Then it execs the caller's
+  # Pi. One home.packages entry for this output replaces piecemeal
+  # pi-coding-agent and bubblewrap
   # entries. The agent config tree (extensions, settings, auth) stays the
   # live checkout Pi already defaults to; the wrapper does not set
   # PI_CODING_AGENT_DIR, because the store is read-only and the agent dir
@@ -191,9 +201,10 @@ in
       throw "agent package: pi-coding-agent ${pi-coding-agent.version} is below the 0.81 floor; pass pi-coding-agent 0.81 or newer through callPackage"
     else
       writeShellScriptBin "pi" ''
-        export PATH=${lib.makeBinPath agentTools}:$PATH
-        export JAIL_TOOLS_BWRAP=${bubblewrap}/bin/bwrap
-        export JAIL_TOOLS_NODE=${nodejs_24}/bin/node
+        export PATH=${agentBinPath}:$PATH
+        export JAIL_TOOLS_BWRAP=''${JAIL_TOOLS_BWRAP:-${bubblewrap}/bin/bwrap}
+        export JAIL_TOOLS_NODE=''${JAIL_TOOLS_NODE:-${nodejs_24}/bin/node}
+        export JAIL_TOOLS_GUEST_PATH=''${JAIL_TOOLS_GUEST_PATH:-${agentBinPath}}
         exec ${pi-coding-agent}/bin/pi "$@"
       '';
 }

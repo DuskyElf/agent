@@ -12,7 +12,12 @@ let
   pkgs = pins.nixpkgs.legacyPackages.${builtins.currentSystem};
 in
 {
-  packages = pkgs.callPackage ./package.nix { };
+  # Orca comes from the numtide llm-agents pin in .tack/pins.toml, the same
+  # source dotfiles uses. Refresh the gitignored pins.lock.json with
+  # `tack update` after changing pins.toml or this entry cannot evaluate.
+  packages = pkgs.callPackage ./package.nix {
+    orcaCli = pins.llm-agents.packages.${builtins.currentSystem}.orca;
+  };
 
   homeManagerModules.default = import ./hm-module.nix;
 

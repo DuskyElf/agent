@@ -6,12 +6,16 @@
 #
 # The packages come from nix/package.nix called with this consumer's pkgs,
 # so a consumer with stable pkgs builds the package with nodejs_24 pinned
-# inside, keeping the runtime fixed. Set services.custom-tooling.agent.enable
-# to also install the `agent` whole (the pi wrapper with every declared
-# runtime tool) as the one home.packages entry. Pass piPackage when this
-# consumer's pkgs carries a Pi below the 0.81 floor, and orcaPackage with
-# the consumer's Orca IDE command package. The module does not define
-# either Pi or Orca; it forwards them into nix/package.nix.
+# inside, keeping the runtime fixed. Set
+# services.custom-tooling.agent.enable to install the `agent` whole (the
+# pi wrapper with every declared runtime tool) as the one home.packages
+# entry, independently of whether the service is enabled. Pass piPackage
+# when this consumer's pkgs carries a Pi below the 0.81 floor, and
+# orcaPackage with the consumer's Orca IDE command package. The flake and
+# tack entries supply Orca from the numtide llm-agents pin by default;
+# this module has no pin of its own, so orcaPackage is the override a
+# home-manager consumer uses. The module does not define either Pi or
+# Orca; it forwards them into nix/package.nix.
 {
   config,
   lib,
@@ -70,9 +74,12 @@ in
       type = lib.types.nullOr lib.types.package;
       default = null;
       description = ''
-        The Orca IDE command package for the agent whole. Null leaves Orca
-        to the inherited PATH, the way the Orca terminal spawn provides it.
-        This is not pkgs.orca, which is the GNOME screen reader.
+        The Orca IDE command package for the agent whole. The flake and
+        tack entries supply Orca from the numtide llm-agents pin by
+        default; a home-manager consumer passes its Orca package here.
+        Null leaves the wrapper PATH without Orca, and worker_report then
+        resolves orca-ide or orca from the inherited PATH. This is not
+        pkgs.orca, which is the GNOME screen reader.
       '';
     };
 
@@ -88,31 +95,35 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    home.packages = lib.mkIf cfg.agent.enable [ packageSet.agent ];
+  config = lib.mkMerge [
+    (lib.mkIf cfg.agent.enable {
+      home.packages = [ packageSet.agent ];
+    })
 
-    # Activation puts a gcroot symlink on the service package, so a
-    # garbage collection cannot delete the store path the unit starts.
-    home.activation.customToolingServiceGcroot = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-      mkdir -p ${config.home.homeDirectory}/.local/state/nix/gcroots
-      ln -sfn ${servicePkg} ${config.home.homeDirectory}/.local/state/nix/gcroots/custom-tooling-service
-    '';
+    (lib.mkIf cfg.enable {
+      # Activation puts a gcroot symlink on the service package, so a
+      # garbage collection cannot delete the store path the unit starts.
+      home.activation.customToolingServiceGcroot = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+        mkdir -p ${config.home.homeDirectory}/.local/state/nix/gcroots
+        ln -sfn ${servicePkg} ${config.home.homeDirectory}/.local/state/nix/gcroots/custom-tooling-service
+      '';
 
-    systemd.user.services.custom-tooling = {
-      Unit = {
-        Description = "custom-tooling service (Pi tool socket)";
-        After = [ "network-online.target" ];
-        Wants = [ "network-online.target" ];
+      systemd.user.services.custom-tooling = {
+        Unit = {
+          Description = "custom-tooling service (Pi tool socket)";
+          After = [ "network-online.target" ];
+          Wants = [ "network-online.target" ];
+        };
+        Service = {
+          ExecStart = "${servicePkg}";
+          Environment = envList hostEnv;
+          WorkingDirectory = cfg.agentDir;
+          Restart = "always";
+          RestartSec = 10;
+          Umask = "0077";
+        };
+        Install.WantedBy = [ "default.target" ];
       };
-      Service = {
-        ExecStart = "${servicePkg}";
-        Environment = envList hostEnv;
-        WorkingDirectory = cfg.agentDir;
-        Restart = "always";
-        RestartSec = 10;
-        Umask = "0077";
-      };
-      Install.WantedBy = [ "default.target" ];
-    };
-  };
+    })
+  ];
 }

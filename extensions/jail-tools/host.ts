@@ -86,29 +86,28 @@ function profileToolBin(cmd: string): string | null {
   return null;
 }
 
-/** The bwrap binary: the JAIL_TOOLS_BWRAP override first, then PATH (the
- * nix package wrapper puts its declared bubblewrap on the Pi process PATH),
- * then the Nix profile bin dirs for consumers that run Pi from a profile. */
-export function bwrapBin(): string {
-  const override = process.env.JAIL_TOOLS_BWRAP;
+/** One host tool the jail needs by absolute path: the env override first
+ * (the agent package wrapper sets it to its declared store path, filling in
+ * only when the caller has not set it), then the Nix profile bin dirs for
+ * consumers that run Pi from a profile install. PATH is never consulted, so
+ * a stray tool on the Pi process PATH cannot take over the jail binaries. */
+function jailToolBin(cmd: string, envName: string): string {
+  const override = process.env[envName];
   if (override) return override;
-  const found = realBin("bwrap") || profileToolBin("bwrap");
+  const found = profileToolBin(cmd);
   if (found) return found;
   throw policyError(
-    "bwrap binary not found on PATH or in the Nix profile bin dirs and JAIL_TOOLS_BWRAP is unset",
+    `${cmd} binary not found: set ${envName} to its path or add it to a Nix profile bin dir (searched: ${resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(", ") || "no profiles"})`,
   );
 }
 
-/** The node binary for the jail daemon, resolved the same way as bwrapBin:
- * JAIL_TOOLS_NODE, then PATH, then the Nix profile bin dirs. */
+export function bwrapBin(): string {
+  return jailToolBin("bwrap", "JAIL_TOOLS_BWRAP");
+}
+
+/** The node binary for the jail daemon, resolved like bwrapBin. */
 export function nodeBin(): string {
-  const override = process.env.JAIL_TOOLS_NODE;
-  if (override) return override;
-  const found = realBin("node") || profileToolBin("node");
-  if (found) return found;
-  throw policyError(
-    "node binary not found on PATH or in the Nix profile bin dirs and JAIL_TOOLS_NODE is unset",
-  );
+  return jailToolBin("node", "JAIL_TOOLS_NODE");
 }
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
@@ -163,7 +162,14 @@ export function resolveProfileBinDirs(userProfile: string, systemProfile: string
   return dirs;
 }
 
+/** The guest PATH. JAIL_TOOLS_GUEST_PATH wins when set and non-empty (the
+ * agent package wrapper exports its declared tools bin dirs there, filling
+ * in only when the caller has not set it), so a package-only consumer with
+ * no Nix profiles still gets a working guest PATH. Otherwise the resolved
+ * Nix profile bin dirs, as before. */
 export function jailPath(): string {
+  const guestPath = process.env.JAIL_TOOLS_GUEST_PATH;
+  if (guestPath) return guestPath;
   return resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(":");
 }
 

@@ -8,3 +8,6 @@ gh = "github:{path}"
 
 [inputs.nixpkgs]
 url = "gh:NixOS/nixpkgs/nixos-26.11"
+
+[inputs.llm-agents]
+url = "gh:numtide/llm-agents.nix"
