@@ -41,6 +41,7 @@
   writeShellScript,
   writeShellScriptBin,
   nodejs_24,
+  bun,
   gh,
   chromium,
   playwright-driver,
@@ -115,7 +116,9 @@ let
   # tryDedicatedAgent, git through PATH in gitbinds.ts gitBin, bash through
   # PATH in realBin for JAIL_SHELL, systemctl through PATH in
   # extensions/custom-tooling.ts unitState, and orca-ide and orca through
-  # PATH in worker-report.ts findCliBin. coreutils and util-linux ride
+  # PATH in worker-report.ts findCliBin, and bun through PATH for
+  # skills/poteto-mode/scripts/watch-pr, which the babysit and shipping
+  # playbooks invoke. coreutils and util-linux ride
   # along for guest and service shell use, and the same list becomes the
   # guest PATH through JAIL_TOOLS_GUEST_PATH. The daemon read, write,
   # edit, ls, find and grep ops are node fs calls and spawn nothing; the
@@ -129,6 +132,7 @@ let
       git
       bash
       nodejs_24
+      bun
       systemd
       coreutils
       util-linux
