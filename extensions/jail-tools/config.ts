@@ -137,7 +137,7 @@ const SKILLS_GRANT: GrantDef = {
 
 const SSH_FILES_GRANT: GrantDef = {
   label: "ssh-files-ro",
-  description: "read-only ssh config, known_hosts, and public keys",
+  description: "read-only ssh config, known_hosts, allowed_signers, and public keys",
   locked: false,
   rwBinds: false,
   build: (facts) => sshFilesRo(facts),

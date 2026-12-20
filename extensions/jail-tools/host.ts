@@ -288,6 +288,7 @@ function boundFiles(): BindPair[] {
   add(path.join(HOST_HOME, ".config", "git", "config"), path.join(GUEST_HOME, ".config", "git", "config"));
   add(path.join(HOST_HOME, ".ssh", "config"), path.join(GUEST_HOME, ".ssh", "config"), true);
   add(path.join(HOST_HOME, ".ssh", "known_hosts"), path.join(GUEST_HOME, ".ssh", "known_hosts"));
+  add(path.join(HOST_HOME, ".ssh", "allowed_signers"), path.join(GUEST_HOME, ".ssh", "allowed_signers"));
   for (const key of configuredKeys()) {
     const pub = `${key}.pub`;
     add(pub, path.join(GUEST_HOME, ".ssh", path.basename(pub)));

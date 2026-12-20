@@ -102,6 +102,7 @@ const facts = {
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
     { host: "/h/.ssh/known_hosts", guest: "/home/duskyelf/.ssh/known_hosts" },
+    { host: "/h/.ssh/allowed_signers", guest: "/home/duskyelf/.ssh/allowed_signers" },
     { host: "/h/.ssh/id.pub", guest: "/home/duskyelf/.ssh/id.pub" },
   ],
   fixedBinds: [
@@ -217,6 +218,7 @@ const SKILLS = ["--ro-bind", "/skills", "/skills"];
 const SSH_FILES = [
   "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config",
   "--ro-bind", "/h/.ssh/known_hosts", "/home/duskyelf/.ssh/known_hosts",
+  "--ro-bind", "/h/.ssh/allowed_signers", "/home/duskyelf/.ssh/allowed_signers",
   "--ro-bind", "/h/.ssh/id.pub", "/home/duskyelf/.ssh/id.pub",
 ];
 const GIT_CONFIG = ["--ro-bind", "/h/.config/git/config", "/home/duskyelf/.config/git/config"];
@@ -265,6 +267,19 @@ check("bot profile is jailed data with the workspace bind, public ssh binds, and
   eq(countTriple(argv, "--ro-bind", "/h/.ssh/config", "/home/duskyelf/.ssh/config"), 1);
   assert.ok(!argv.includes("/run/user/1000/gcr/ssh"));
   assert.ok(!argv.includes("/run/jail-tools/agent.sock"));
+});
+check("allowed_signers binds read-only at the guest ssh path in jailed profiles", () => {
+  for (const name of ["bot", "worker"]) {
+    const resolved = resolvedProfile(name);
+    const binds = resolved.binds.filter((bind) => bind.guest === "/home/duskyelf/.ssh/allowed_signers");
+    eq(binds.length, 1);
+    eq(binds[0], { host: "/h/.ssh/allowed_signers", guest: "/home/duskyelf/.ssh/allowed_signers", mode: "ro", unit: "ssh-files-ro" });
+    eq(countTriple([...resolved.argv], "--ro-bind", "/h/.ssh/allowed_signers", "/home/duskyelf/.ssh/allowed_signers"), 1);
+    eq(countTriple([...resolved.argv], "--bind", "/h/.ssh/allowed_signers", "/home/duskyelf/.ssh/allowed_signers"), 0);
+    assert.ok(!resolved.binds.some((bind) => bind.guest === "/home/duskyelf/.ssh" && bind.host === "/h/.ssh"));
+  }
+  const withoutSshFiles = resolvedProfile("worker", facts, PROFILES.worker.defaultLabels.filter((l) => l !== "ssh-files-ro"));
+  assert.ok(!withoutSshFiles.binds.some((bind) => bind.guest === "/home/duskyelf/.ssh/allowed_signers"));
 });
 check("base underlay binds appear exactly once per jailed profile", () => {
   for (const name of ["bot", "worker"]) {
