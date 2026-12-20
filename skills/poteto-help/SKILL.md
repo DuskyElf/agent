@@ -60,7 +60,7 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Learn the expert words for what they're building, including words borrowed from neighboring fields, with every cited source checked, and get their description rewritten with them | [`/reframe`](../reframe/SKILL.md) |
 | Know how code works now, or where new code should live | [`/how`](../how/SKILL.md) |
 | Know why code is shaped this way, or where a number came from | [`/why`](../why/SKILL.md) |
-| Understand a change or subsystem, explained plainly | [`/how`](../how/SKILL.md) and [`/why`](../why/SKILL.md) |
+| Understand a change or subsystem, explained plainly | [`/teach`](../teach/SKILL.md) |
 | Catch up on what changed in this chat since their last message, in plain words and small visuals, with every item waiting on them listed and decidable from the reply alone | [`/ketchup`](../ketchup/SKILL.md) |
 | Catch up in the same way as `/ketchup`, with a short subtitled video of slides instead of the written summary | [`/ketchup-video`](../ketchup-video/SKILL.md) |
 | Know what a small diff could break outside itself | [`/blast-radius`](../blast-radius/SKILL.md) |
@@ -72,7 +72,7 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Reconstruct recent working context across recent chats, live state, and the shared record before resuming work | [`/recall`](../recall/SKILL.md) |
 | Keep a reviewable decision trail for a long or unattended run, one row per decision with evidence | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
 | Turn working conventions and preferences into a personal `-mode` skill agents follow | [`/automate-me`](../automate-me/SKILL.md) |
-| Fix a bug test-first when a cheap local test exists | [`bug-fix playbook`](../poteto-mode/playbooks/bug-fix.md) |
+| Fix a bug test-first when a cheap local test exists | [`/tdd`](../tdd/SKILL.md) |
 | Apply TypeScript rules to `.ts` or `.tsx` work | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
 | Clean AI tells out of prose | [`/unslop`](../unslop/SKILL.md) |
 | Write docs, an RFC, a README, a PR description, or a commit message to a standard | [`/technical-writing`](../technical-writing/SKILL.md) |
@@ -96,7 +96,7 @@ If a skill directory next to this one is missing from the table, read its frontm
 
 Close calls:
 
-- `/how` explains what the code does. `/why` explains the reasons.
+- `/how` explains what the code does. `/why` explains the reasons. `/teach` runs one or both and explains the result plainly.
 - `/arena` gives every worker the same brief and grafts the strongest parts of the losers into the winner. `/swarm` splits one job into slices or race arms, drains the workers, and returns one report under the race rule declared up front. It does not graft.
 - `/recall` rebuilds working context across recent chats on a topic before work starts. `/ketchup` covers what changed in this chat since the user's last message, and `/ketchup-video` is its video form. Resuming one specific chat or branch is the Session pickup playbook.
 - `/no-comments` sends a fresh worker into code comments in a diff. `/unslop` cleans AI tells out of prose.

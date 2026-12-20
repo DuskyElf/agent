@@ -21,7 +21,7 @@ A prompt states the intent and the check for done. The playbook supplies the ste
 - For a noisy report, ask the agent to restate the underlying issue in its own words and in plain English before it does anything else.
 - In a fresh chat, use `/recall` for earlier work on a topic across recent chats, or the Session pickup playbook for one specific prior chat or branch.
 - Before a change to unfamiliar code, ask `/how` for the mechanics and `/why` for the reasons.
-- Ask `/why` to make the case for a choice, as in "convince me it fixes the cause and not the symptom".
+- Ask `/teach` to make the case for a choice, as in "convince me it fixes the cause and not the symptom".
 
 ## Design before the plan
 
