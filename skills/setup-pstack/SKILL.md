@@ -36,8 +36,8 @@ Done when every kept line names a role in the table and a model inside the allow
 Ask for a budget in plain text. Offer these three options, and name the current budget when the loaded file records one. With no file, say that `large` matches the defaults below.
 
 - `large`. Full panel seats. Each role runs at the effort in the table, up to `xhigh`.
-- `medium`. Panel seats first. Arena runners and interrogate reviewers run one seat per model class. Effort stays as the table gives it.
-- `small`. One panel runner in total for arena runners and interrogate reviewers, plus the coordinator review in place of a separate cross-judge dispatch. Non-panel effort drops one step on the ladder in the table, and never below `low`.
+- `medium`. Panel seats first. Arena runners run one seat per model class. Interrogate reviewers run one seat on the class opposite the author. Effort stays as the table gives it.
+- `small`. Arena runners stay at two seats. Interrogate reviewers run one seat on the class opposite the author. The coordinator review replaces a separate cross-judge dispatch. Non-panel effort drops one step on the ladder in the table, and never below `low`.
 
 Effort values are the Pi `worker-start` effort levels, `low`, `medium`, `high`, and `xhigh`. No role runs above `xhigh` at any budget.
 
@@ -53,17 +53,17 @@ Defaults at `large`. The model column names a class inside the allowlist. The se
 | hillclimb workers | Muse Ember 1.1 | 1 | xhigh |
 | judgment and prose workers | Muse Ember 1.1 | 1 | xhigh |
 | arena runners | Either allowlisted class, per brief. Repeat one class when the work is generation-bound. | The seat count the arena skill asks for, at least 2 | high |
-| arena cross-judge pool | Opposite class to the author first. DeepSeek V4.1 flash when the author is Muse, Muse Ember 1.1 when the author is DeepSeek. | 1 judge | xhigh |
+| arena cross-judge pool | Opposite class to the author. DeepSeek V4.1 flash when the author is Muse, Muse Ember 1.1 when the author is DeepSeek. | 1 judge | xhigh |
 | swarm workers | Muse Ember 1.1 unless a race arm names another allowlisted class | One per slice the swarm skill frames | high |
 | interrogate reviewers | Opposite class to the author of the work under review | The seat count the interrogate skill asks for | high |
 
-At `medium`, arena runners and interrogate reviewers run one seat per model class. A seat count the routed skill asks for above two comes down to two. At `small`, each of those roles runs one seat in total, the arena cross-judge dispatch is replaced by the coordinator review, and non-panel effort drops one step. Swarm slices are the job partition, not panel seats. Small keeps one worker per required slice and drops effort one step.
+At `medium`, arena runners run one seat per model class. Interrogate reviewers run one seat on the class opposite the author. An arena seat count the routed skill asks for above two comes down to two. At `small`, arena runners stay at two seats. Interrogate reviewers run one seat on the class opposite the author. The arena cross-judge dispatch is replaced by the coordinator review, and non-panel effort drops one step. Swarm slices are the job partition, not panel seats. Small keeps one worker per required slice and drops effort one step.
 
 ## Confirm
 
 Show every role with its model class, its seat count at the chosen budget, and its effort. Mark each line that differs from the table above. List each retired line you dropped. Ask in plain text whether to accept as-is or change specific roles. Offer only the two allowlisted models as choices.
 
-The arena cross-judge pool is a class order, not a fixed model. Keep the opposite class to the author first, whatever class the author ran on.
+The arena cross-judge pool is a class order, not a fixed model. The arena cross-judge is always the class opposite the author, whatever class the author ran on. There is no same-class fallback. When the opposite class is unavailable, skip the judge per arena.
 
 Done when the owner has accepted the table or named the role changes to make, and every line in it passes the hard invariants above.
 

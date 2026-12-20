@@ -30,7 +30,7 @@ Infer the need from the message and the conversation. A named situation, such as
 
 Check the state that changes the answer, and mention it only when it does:
 
-- Mention `/setup-pstack` when the question is about model choices, panel size, or budget, and no budget is recorded in [`model-roles.md`](../poteto-mode/references/model-roles.md). Setup runs under the bot-rules invariants and records the choices there.
+- Mention `/setup-pstack` when the question is about model choices, panel size, or budget. Setup runs under the bot-rules invariants and records the choices there.
 - Mention `/create-verification-skill` when the question is about proving a change works and the project has no verification skill.
 - Mention `/create-formal-verification-skill` when the question is about a race, an invariant, or another case tests rarely hit and the project has no formal verification skill. When one exists and the code it covers changed after the commit it records as last in sync, mention `/maintain-formal-verification-skill` if the question touches that code.
 
@@ -42,7 +42,7 @@ Check the state that changes the answer, and mention it only when it does:
 
 Offer to word their first prompt with them, per [`references/prompting.md`](references/prompting.md).
 
-If cost is the worry, name the token drivers, workers and review panels, and the cheaper option bot-rules allows at that hour. A shorter panel runs fewer workers, one for each seat. The `setup-pstack` budgets control this directly. `large` runs the full seats at up to `xhigh` effort, `medium` cuts panel seats first and keeps effort, and `small` cuts to a single panel runner plus the coordinator review. Save `/poteto-mode` for work that needs rigor. Check the peak-hour rule before you promise a saving.
+If cost is the worry, name the token drivers, workers and review panels, and the cheaper option bot-rules allows at that hour. A shorter panel runs fewer workers, one for each seat. The `setup-pstack` budgets control this directly. `large` runs the full seats at up to `xhigh` effort, `medium` cuts panel seats first and keeps effort, and `small` keeps two arena runners and runs one interrogate reviewer on the class opposite the author, plus the coordinator review. Save `/poteto-mode` for work that needs rigor. Check the peak-hour rule before you promise a saving.
 
 ## Start a task with `/poteto-mode`
 
