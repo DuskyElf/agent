@@ -284,6 +284,7 @@ export function base(facts: ResolveFacts): Permission {
 
 export const CA_GUEST_PATH = "/etc/ssl/certs/ca-certificates.crt";
 export const ENV_GUEST_PATH = "/usr/bin/env";
+export const SH_GUEST_PATH = "/bin/sh";
 
 export function etcRo(facts: ResolveFacts): Permission {
   const binds = facts.fixedBinds
@@ -292,7 +293,8 @@ export function etcRo(facts: ResolveFacts): Permission {
         bind.guest !== "/nix/store" &&
         bind.guest !== "/etc/resolv.conf" &&
         bind.guest !== CA_GUEST_PATH &&
-        bind.guest !== ENV_GUEST_PATH,
+        bind.guest !== ENV_GUEST_PATH &&
+        bind.guest !== SH_GUEST_PATH,
     )
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
@@ -316,6 +318,18 @@ export function usrBinEnvRo(facts: ResolveFacts): Permission {
     .map((bind) => roBind(bind.host, bind.guest));
   if (binds.length === 0) return compose();
   return compose(dir("/usr"), dir("/usr/bin"), ...binds);
+}
+
+/** The host shell bound read-only at /bin/sh, so scripts with an sh
+ * shebang run in the guest. host.ts resolves the host /bin/sh symlink
+ * to its store bash-interactive target, so the source sits under the
+ * /nix/store bind that lands before this leaf in the nix-store-ro grant. */
+export function binShRo(facts: ResolveFacts): Permission {
+  const binds = facts.fixedBinds
+    .filter((bind) => bind.guest === SH_GUEST_PATH)
+    .map((bind) => roBind(bind.host, bind.guest));
+  if (binds.length === 0) return compose();
+  return compose(dir("/bin"), ...binds);
 }
 
 export function dnsResolvTry(facts: ResolveFacts): Permission {

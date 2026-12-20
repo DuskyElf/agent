@@ -305,7 +305,10 @@ function boundFiles(): BindPair[] {
  * in the etc-ro unit. The host env binary at /usr/bin/env joins the same
  * way, with JAIL_TOOLS_ENV_BIN as its test override. Its host path
  * resolves through the /usr/bin/env symlink to the store coreutils env,
- * and the guest bind lands at /usr/bin/env in the nix-store-ro unit. A
+ * and the guest bind lands at /usr/bin/env in the nix-store-ro unit. The
+ * host shell at /bin/sh joins the same way, with JAIL_TOOLS_SH_BIN as
+ * its test override, resolving through the /bin/sh symlink to the store
+ * bash-interactive sh, and lands at /bin/sh in the same unit. A
  * missing host file skips the bind instead of failing startup. */
 function fixedBinds(): BindPair[] {
   const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
@@ -330,6 +333,12 @@ function fixedBinds(): BindPair[] {
     if (fs.statSync(envHost).isFile()) binds.push({ host: canonical(envHost), guest: "/usr/bin/env" });
   } catch {
     /* absent on this host, so the jail starts without an env shebang target */
+  }
+  const shHost = process.env.JAIL_TOOLS_SH_BIN || "/bin/sh";
+  try {
+    if (fs.statSync(shHost).isFile()) binds.push({ host: canonical(shHost), guest: "/bin/sh" });
+  } catch {
+    /* absent on this host, so the jail starts without a sh shebang target */
   }
   return binds;
 }

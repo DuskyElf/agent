@@ -12,6 +12,7 @@ import path from "node:path";
 import {
   asUnit,
   base,
+  binShRo,
   compose,
   etcRo,
   gitConfigRo,
@@ -86,12 +87,12 @@ const BASE_GRANTS: GrantDef[] = [
   },
   {
     label: "nix-store-ro",
-    description: "read-only host nix store, with /usr/bin/env bound read-only from the store",
+    description: "read-only host nix store, with /usr/bin/env and /bin/sh bound read-only from the store",
     locked: false,
     rwBinds: false,
-    // The env bind rides here because its host source is a store path under
-    // the store bind, so it lands after that bind and goes with it.
-    build: (facts) => compose(nixStoreRo(facts), usrBinEnvRo(facts)),
+    // The env and sh binds ride here because their host sources are store
+    // paths under the store bind, so they land after that bind and go with it.
+    build: (facts) => compose(nixStoreRo(facts), usrBinEnvRo(facts), binShRo(facts)),
   },
 ];
 

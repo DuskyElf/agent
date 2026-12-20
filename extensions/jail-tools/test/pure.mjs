@@ -114,6 +114,7 @@ const facts = {
     { host: "/resolv.conf", guest: "/etc/resolv.conf" },
     { host: "/ca-certificates.crt", guest: "/etc/ssl/certs/ca-certificates.crt" },
     { host: "/nix/store/coreutils/bin/env", guest: "/usr/bin/env" },
+    { host: "/nix/store/bash-interactive/bin/sh", guest: "/bin/sh" },
   ],
   skillsBinds: [{ host: "/skills", guest: "/skills" }],
   linkedGitBinds: [
@@ -206,6 +207,8 @@ const NIX = [
   "--ro-bind", "/nix/store", "/nix/store",
   "--dir", "/usr", "--dir", "/usr/bin",
   "--ro-bind", "/nix/store/coreutils/bin/env", "/usr/bin/env",
+  "--dir", "/bin",
+  "--ro-bind", "/nix/store/bash-interactive/bin/sh", "/bin/sh",
 ];
 const NETWORK = [
   "--share-net",
@@ -326,6 +329,39 @@ check("/usr/bin/env binds read-only from the store, once, after the store bind a
   );
   assert.ok(!withoutStore.binds.some((bind) => bind.guest === "/usr/bin/env"));
   assert.ok(![...withoutStore.argv].includes("/usr/bin/env"));
+});
+check("/bin/sh binds read-only from the store, once, after the store bind and its parent dir", () => {
+  for (const name of ["bot", "worker"]) {
+    const resolved = resolvedProfile(name);
+    const argv = [...resolved.argv];
+    eq(resolved.binds.filter((bind) => bind.guest === "/bin/sh"), [
+      { host: "/nix/store/bash-interactive/bin/sh", guest: "/bin/sh", mode: "ro", unit: "nix-store-ro" },
+    ]);
+    eq(countTriple(argv, "--ro-bind", "/nix/store/bash-interactive/bin/sh", "/bin/sh"), 1);
+    eq(countTriple(argv, "--bind", "/nix/store/bash-interactive/bin/sh", "/bin/sh"), 0);
+    const storeAt = argv.indexOf("/nix/store");
+    const binAt = argv.indexOf("/bin");
+    const shAt = argv.indexOf("/bin/sh");
+    assert.ok(storeAt >= 0 && binAt > storeAt && shAt > binAt, `order ${storeAt} ${binAt} ${shAt}`);
+    eq(argv[shAt - 1], "/nix/store/bash-interactive/bin/sh");
+    eq(argv[shAt - 2], "--ro-bind");
+  }
+  // The sh bind rides the nix-store-ro grant, because its source is a
+  // store path. Removing that grant removes the sh bind with it.
+  const withoutStore = resolvedProfile(
+    "worker",
+    facts,
+    PROFILES.worker.defaultLabels.filter((label) => label !== "nix-store-ro"),
+  );
+  assert.ok(!withoutStore.binds.some((bind) => bind.guest === "/bin/sh"));
+  assert.ok(![...withoutStore.argv].includes("/bin/sh"));
+});
+check("a missing host sh fact emits no /bin dir and no sh bind", () => {
+  const noShFacts = { ...facts, fixedBinds: facts.fixedBinds.filter((bind) => bind.guest !== "/bin/sh") };
+  const resolved = resolvedProfile("worker", noShFacts);
+  assert.ok(!resolved.binds.some((bind) => bind.guest === "/bin/sh"));
+  assert.ok(![...resolved.argv].includes("/bin/sh"));
+  assert.ok(![...resolved.argv].includes("/bin"));
 });
 check("a missing host env fact emits no /usr dirs and no env bind", () => {
   const noEnvFacts = { ...facts, fixedBinds: facts.fixedBinds.filter((bind) => bind.guest !== "/usr/bin/env") };
