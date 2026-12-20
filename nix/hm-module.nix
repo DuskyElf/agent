@@ -1,12 +1,17 @@
-# Home-manager module for custom-tooling. The interface is three options:
-# enable, agentDir and environment.
+# Home-manager module for custom-tooling. The interface is enable,
+# agentDir and environment, plus the agent whole options below.
 #
 # enable runs the one service on this machine. There is no client role and
 # no ssh tunnel: the client and the service share a local socket.
 #
 # The packages come from nix/package.nix called with this consumer's pkgs,
 # so a consumer with stable pkgs builds the package with nodejs_24 pinned
-# inside, keeping the runtime fixed.
+# inside, keeping the runtime fixed. Set services.custom-tooling.agent.enable
+# to also install the `agent` whole (the pi wrapper with every declared
+# runtime tool) as the one home.packages entry. Pass piPackage when this
+# consumer's pkgs carries a Pi below the 0.81 floor, and orcaPackage with
+# the consumer's Orca IDE command package. The module does not define
+# either Pi or Orca; it forwards them into nix/package.nix.
 {
   config,
   lib,
@@ -16,7 +21,14 @@
 let
   cfg = config.services.custom-tooling;
 
-  packageSet = pkgs.callPackage ./package.nix { };
+  packageSet = pkgs.callPackage ./package.nix (
+    lib.optionalAttrs (cfg.orcaPackage != null) {
+      orcaCli = cfg.orcaPackage;
+    }
+    // lib.optionalAttrs (cfg.piPackage != null) {
+      pi-coding-agent = cfg.piPackage;
+    }
+  );
   servicePkg = packageSet.custom-tooling-service;
 
   envList = attrs: lib.mapAttrsToList (name: value: "${name}=${value}") attrs;
@@ -45,6 +57,27 @@ in
       description = "Path to the agent checkout. The default socket dir is agentDir/.tmp/custom-tooling.";
     };
 
+    piPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        The pi-coding-agent package for the agent whole, version 0.81 or
+        newer. Null uses this consumer's pkgs pi-coding-agent when present.
+      '';
+    };
+
+    orcaPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        The Orca IDE command package for the agent whole. Null leaves Orca
+        to the inherited PATH, the way the Orca terminal spawn provides it.
+        This is not pkgs.orca, which is the GNOME screen reader.
+      '';
+    };
+
+    agent.enable = lib.mkEnableOption "install the agent whole (the pi wrapper with every declared runtime tool) into home.packages";
+
     environment = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       default = { };
@@ -56,6 +89,8 @@ in
   };
 
   config = lib.mkIf cfg.enable {
+    home.packages = lib.mkIf cfg.agent.enable [ packageSet.agent ];
+
     # Activation puts a gcroot symlink on the service package, so a
     # garbage collection cannot delete the store path the unit starts.
     home.activation.customToolingServiceGcroot = lib.hm.dag.entryAfter [ "writeBoundary" ] ''

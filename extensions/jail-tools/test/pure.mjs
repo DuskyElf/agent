@@ -36,7 +36,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { detectImageMime, orcaSocketParentDirs, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { bwrapBin, detectImageMime, nodeBin, orcaSocketParentDirs, removeOwnedArtifacts, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -501,6 +501,43 @@ check("an env override profile outside the store stays exempt and resolves", () 
 check("no profiles resolve to an empty guest PATH instead of failing", () =>
   eq(resolveProfileBinDirs(path.join(profileTmp, "missing-a"), path.join(profileTmp, "missing-b")), []));
 fs.rmSync(profileTmp, { recursive: true, force: true });
+
+// Host tool resolution for the package wrapper: PATH (where the wrapper
+// puts its declared bubblewrap and node) beats the profile bin dirs, and
+// the env overrides beat PATH. The fake bin dir holds executable files
+// with the tool names, so the lookup proof needs no real tools.
+check("bwrapBin and nodeBin resolve from PATH when no override is set", () => {
+  const toolTmp = fs.mkdtempSync(path.join(os.tmpdir(), "jail-toolbin-test-"));
+  const fakeBin = path.join(toolTmp, "bin");
+  fs.mkdirSync(fakeBin);
+  for (const name of ["bwrap", "node"]) {
+    const file = path.join(fakeBin, name);
+    fs.writeFileSync(file, "#!/bin/sh\nexit 0\n");
+    fs.chmodSync(file, 0o755);
+  }
+  const savedPath = process.env.PATH;
+  const savedBwrap = process.env.JAIL_TOOLS_BWRAP;
+  const savedNode = process.env.JAIL_TOOLS_NODE;
+  delete process.env.JAIL_TOOLS_BWRAP;
+  delete process.env.JAIL_TOOLS_NODE;
+  process.env.PATH = fakeBin;
+  try {
+    eq(bwrapBin(), fs.realpathSync(path.join(fakeBin, "bwrap")));
+    eq(nodeBin(), fs.realpathSync(path.join(fakeBin, "node")));
+    process.env.JAIL_TOOLS_BWRAP = "/override/bwrap";
+    process.env.JAIL_TOOLS_NODE = "/override/node";
+    eq(bwrapBin(), "/override/bwrap");
+    eq(nodeBin(), "/override/node");
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH;
+    else process.env.PATH = savedPath;
+    if (savedBwrap === undefined) delete process.env.JAIL_TOOLS_BWRAP;
+    else process.env.JAIL_TOOLS_BWRAP = savedBwrap;
+    if (savedNode === undefined) delete process.env.JAIL_TOOLS_NODE;
+    else process.env.JAIL_TOOLS_NODE = savedNode;
+    fs.rmSync(toolTmp, { recursive: true, force: true });
+  }
+});
 
 // worker_report validation, gate, and CLI call shape. The fake exec
 // records calls, so rejection paths prove the CLI was never reached.

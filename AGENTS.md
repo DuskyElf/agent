@@ -30,6 +30,29 @@ goes to the suite. It names the suites to run and skips the main body, as
 The check gate is green since 234b49f typed the Pi contexts and tool
 params in `extensions/jail-tools/`.
 
+## The nix package is the whole
+
+`nix/package.nix` is the one definition. Its `agent` output is a `pi`
+wrapper with every runtime tool the Pi-process extensions spawn declared
+and put on PATH, plus `JAIL_TOOLS_BWRAP` and `JAIL_TOOLS_NODE` set for
+jail-tools resolution. The wrapper PATH carries bubblewrap, openssh
+(ssh-agent, ssh-add, ssh-keygen), git, bash, node, systemd (systemctl),
+coreutils, util-linux and curl. `extensions/jail-tools/host.ts` resolves
+bwrap and node from the env override, then PATH, then the Nix profile
+bin dirs. The profile lookup stays for consumers that run Pi from a
+profile install.
+
+`pi-coding-agent` is a callPackage input with a 0.81 floor. The entries
+fill it from their own pkgs, and a consumer whose pkgs carries an older
+Pi passes its own newer package. Orca is the `orcaCli` callPackage
+input, passed by the consumer. This repo does not define Orca, and
+`pkgs.orca` must never fill the slot because that package is the GNOME
+screen reader. A consumer installs the whole thing with one
+`home.packages` entry for `.agent`, or with
+`services.custom-tooling.agent.enable` in the home-manager module.
+The agent config tree stays the live checkout Pi defaults to. The
+wrapper does not set `PI_CODING_AGENT_DIR`.
+
 ## The Orca-managed files are exempt from check
 
 Three files in `extensions/` are managed by Orca and Orca may overwrite

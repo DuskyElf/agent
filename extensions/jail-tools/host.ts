@@ -86,20 +86,29 @@ function profileToolBin(cmd: string): string | null {
   return null;
 }
 
-function bwrapBin(): string {
+/** The bwrap binary: the JAIL_TOOLS_BWRAP override first, then PATH (the
+ * nix package wrapper puts its declared bubblewrap on the Pi process PATH),
+ * then the Nix profile bin dirs for consumers that run Pi from a profile. */
+export function bwrapBin(): string {
   const override = process.env.JAIL_TOOLS_BWRAP;
   if (override) return override;
-  const found = profileToolBin("bwrap");
+  const found = realBin("bwrap") || profileToolBin("bwrap");
   if (found) return found;
-  throw policyError("bwrap binary not found in the Nix profile bin dirs and JAIL_TOOLS_BWRAP is unset");
+  throw policyError(
+    "bwrap binary not found on PATH or in the Nix profile bin dirs and JAIL_TOOLS_BWRAP is unset",
+  );
 }
 
-function nodeBin(): string {
+/** The node binary for the jail daemon, resolved the same way as bwrapBin:
+ * JAIL_TOOLS_NODE, then PATH, then the Nix profile bin dirs. */
+export function nodeBin(): string {
   const override = process.env.JAIL_TOOLS_NODE;
   if (override) return override;
-  const found = profileToolBin("node");
+  const found = realBin("node") || profileToolBin("node");
   if (found) return found;
-  throw policyError("node binary not found in the Nix profile bin dirs and JAIL_TOOLS_NODE is unset");
+  throw policyError(
+    "node binary not found on PATH or in the Nix profile bin dirs and JAIL_TOOLS_NODE is unset",
+  );
 }
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
