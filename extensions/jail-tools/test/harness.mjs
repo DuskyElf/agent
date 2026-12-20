@@ -540,6 +540,12 @@ if (MODE === "nonet") {
   process.exit(0);
 }
 
+if (MODE === "dedicated-fail") {
+  // Worker defaults now grant shared explicitly, so preset a dedicated-only
+  // selection to keep proving that path fails closed on a protected key.
+  presetBranch(jtConfig.PROFILES.worker.defaultLabels.filter((label) => label !== jtConfig.PROFILES.worker.agentLabels.shared));
+}
+
 if (MODE === "dedicated-fail" || MODE === "unknown" || MODE === "dnsfail") {
   console.log(`=== ${MODE} fails startup closed ===`);
   await expectReject("session_start", () => emit("session_start"));

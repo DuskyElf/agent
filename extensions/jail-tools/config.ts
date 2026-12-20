@@ -237,6 +237,7 @@ const WORKER_DEFAULT_LABELS: readonly string[] = [
   "ssh-files-ro",
   "git-config-ro",
   AGENT_LABELS.dedicated,
+  AGENT_LABELS.shared,
   "jail-channel",
   "orca-runtime",
 ];

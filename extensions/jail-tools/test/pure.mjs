@@ -361,13 +361,14 @@ check("only three profiles exist and bot takes no agent by default", () => {
   ]);
   eq(agentChoiceForLabels(PROFILES.bot, PROFILES.bot.defaultLabels), "off");
 });
-check("worker defaults keep dedicated and leave shared opt-in", () => {
-  eq(agentChoiceForLabels(PROFILES.worker, PROFILES.worker.defaultLabels), "dedicated");
+check("worker defaults grant dedicated and shared explicitly", () => {
+  eq(agentChoiceForLabels(PROFILES.worker, PROFILES.worker.defaultLabels), "dedicated+shared");
   eq(
-    agentChoiceForLabels(PROFILES.worker, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]),
-    "dedicated+shared",
+    agentChoiceForLabels(PROFILES.worker, PROFILES.worker.defaultLabels.filter((label) => label !== PROFILES.worker.agentLabels.shared)),
+    "dedicated",
   );
-  assert.ok(!PROFILES.worker.defaultLabels.includes(PROFILES.worker.agentLabels.shared));
+  assert.ok(PROFILES.worker.defaultLabels.includes(PROFILES.worker.agentLabels.dedicated));
+  assert.ok(PROFILES.worker.defaultLabels.includes(PROFILES.worker.agentLabels.shared));
 });
 check("no grant label names dns separately from network", () => {
   for (const profile of Object.values(PROFILES)) {
@@ -741,7 +742,11 @@ check("renaming the agent grant labels in profile data keeps the agent bind", ()
       return grant;
     }),
     defaultLabels: PROFILES.worker.defaultLabels.map((label) =>
-      label === PROFILES.worker.agentLabels.dedicated ? "renamed-dedicated" : label,
+      label === PROFILES.worker.agentLabels.dedicated
+        ? "renamed-dedicated"
+        : label === PROFILES.worker.agentLabels.shared
+          ? "renamed-shared"
+          : label,
     ),
   };
   const resolved = resolvePermission(buildProfilePermission({ profile: renamed, labels: renamed.defaultLabels, facts }), facts, {});

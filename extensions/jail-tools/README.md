@@ -230,11 +230,16 @@ mode changes and undo or reset back toward the session-start labels.
 The real signing key at `~/.ssh/id_ed25519_signing` is passphrase protected.
 `ssh-keygen -y -P '' -f <key>` reports "incorrect passphrase supplied to
 decrypt private key", so a dedicated agent cannot load it without a prompt.
-The worker profile default names that limit and fails closed,
-because it selects only `ssh-agent-dedicated`. When a user explicitly
-selects both agent grants, the dedicated failure falls back to the shared socket
-and warns. A shared agent
-gives the jail a signing oracle for both loaded keys, which is narrower than
+The worker profile default selects both agent grants. The owner
+granted the shared unit to coding workers explicitly on 2026-12-20,
+because a dedicated-only worker jail fails closed on this machine
+before any tool can run, and workers must never receive the key or
+its passphrase. In either mode the guest gets only a socket bind.
+It asks an agent to sign, and the private key stays in the host
+agent process. On this machine the dedicated attempt cannot load
+the passphrase protected key, so the explicit shared grant runs the
+host agent socket as fallback and warns. A shared agent gives the
+jail a signing oracle for both loaded keys, which is narrower than
 a private key file but is not the dedicated-agent guarantee. A key without a
 passphrase uses the dedicated agent, as the suite proves with a throwaway
 key. A dedicated-only grant set fails closed instead.
