@@ -216,6 +216,28 @@ export async function dispatch(
   return dispatchArgv(argv, stdin, width, cwd);
 }
 
+/** Parse one service reply off the wire. The reply crosses a socket, so
+ * it is unknown until this function checks it. Returns null for anything
+ * that is not a reply object with a boolean ok. Optional fields join the
+ * result only when they arrive with the right shape. */
+function parseToolReply(value: unknown): ToolReply | null {
+  if (typeof value !== "object" || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.ok !== "boolean") return null;
+  const reply: ToolReply = { ok: record.ok };
+  if (typeof record.text === "string") reply.text = record.text;
+  if (typeof record.error === "string") reply.error = record.error;
+  if (typeof record.exitCode === "number") reply.exitCode = record.exitCode;
+  const image = record.image;
+  if (typeof image === "object" && image !== null) {
+    const imageRecord = image as Record<string, unknown>;
+    if (typeof imageRecord.data === "string" && typeof imageRecord.mimeType === "string") {
+      reply.image = { data: imageRecord.data, mimeType: imageRecord.mimeType };
+    }
+  }
+  return reply;
+}
+
 /** Send one command to a running service and read its one-line reply. */
 export function sendCommand(
   command: string,
@@ -247,12 +269,13 @@ export function sendCommand(
       clearTimeout(timer);
       sock.end();
       try {
-        const reply = JSON.parse(buffer.slice(0, at));
-        if (typeof reply !== "object" || reply === null || typeof reply.ok !== "boolean") {
+        const parsed: unknown = JSON.parse(buffer.slice(0, at));
+        const reply = parseToolReply(parsed);
+        if (reply === null) {
           reject(new Error("the service sent a bad reply"));
           return;
         }
-        resolve(reply as ToolReply);
+        resolve(reply);
       } catch {
         reject(new Error("the service sent a bad reply"));
       }

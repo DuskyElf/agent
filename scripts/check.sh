@@ -25,7 +25,6 @@ stage() {
 stage "tsc custom-tooling" ./node_modules/.bin/tsc -p custom-tooling/tsconfig.json
 stage "tsc custom-tooling tests" ./node_modules/.bin/tsc -p custom-tooling/test/tsconfig.json
 stage "tsc extensions" ./node_modules/.bin/tsc -p extensions/tsconfig.json
-stage "tsc orca extensions" ./node_modules/.bin/tsc -p extensions/tsconfig.orca.json
 stage "eslint" ./node_modules/.bin/eslint \
   "custom-tooling/**/*.ts" \
   "extensions/**/*.ts" \

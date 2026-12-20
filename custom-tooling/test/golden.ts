@@ -31,11 +31,33 @@ import { pyRepr } from "../src/py-text.ts";
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
+/** A parsed JSON document holds only JsonValues, and this guard proves a
+ * value taken from one has that shape before code treats it as one. */
+function isJsonValue(value: unknown): value is JsonValue {
+  if (value === null || typeof value === "boolean" || typeof value === "number" || typeof value === "string") {
+    return true;
+  }
+  if (Array.isArray(value)) return value.every((item) => isJsonValue(item));
+  if (typeof value === "object") {
+    return Object.values(value).every((item) => isJsonValue(item));
+  }
+  return false;
+}
+
+function isJsonRecord(value: unknown): value is Record<string, JsonValue> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every((item) => isJsonValue(item))
+  );
+}
+
 function load(golden: string): Record<string, JsonValue> {
   try {
     const parsed: unknown = JSON.parse(fs.readFileSync(golden, "utf-8"));
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, JsonValue>;
+    if (isJsonRecord(parsed)) {
+      return parsed;
     }
     return {};
   } catch {
@@ -124,7 +146,10 @@ function entry(code: string, outPath: string, errPath: string, extraPath?: strin
     out: read(outPath),
     err: read(errPath),
   };
-  if (extraPath) result["extra"] = JSON.parse(read(extraPath)) as JsonValue;
+  if (extraPath) {
+    const parsedExtra: unknown = JSON.parse(read(extraPath));
+    result["extra"] = isJsonValue(parsedExtra) ? parsedExtra : null;
+  }
   return result;
 }
 

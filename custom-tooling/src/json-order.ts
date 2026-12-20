@@ -85,7 +85,9 @@ function objectKeySlices(raw: string, at: number): KeySlice[] {
     const end = skipString(raw, index);
     let key: string;
     try {
-      key = JSON.parse(raw.slice(index, end));
+      const parsedKey: unknown = JSON.parse(raw.slice(index, end));
+      if (typeof parsedKey !== "string") return slices;
+      key = parsedKey;
     } catch {
       return slices;
     }

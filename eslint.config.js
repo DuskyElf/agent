@@ -7,7 +7,17 @@ import tseslint from "typescript-eslint";
 // debug statements, and similar.
 export default tseslint.config(
   {
-    ignores: ["node_modules/**", "custom-tooling/node_modules/**"],
+    // The three Orca-managed extensions are exempt from lint by name.
+    // Orca may overwrite them at any time, and an overwrite must never
+    // fail the lint stage. They are also excluded from every tsconfig
+    // project, so no check stage reads them.
+    ignores: [
+      "node_modules/**",
+      "custom-tooling/node_modules/**",
+      "extensions/orca-agent-status.ts",
+      "extensions/orca-prefill.ts",
+      "extensions/orca-titlebar-spinner.ts",
+    ],
   },
   ...tseslint.configs.recommended,
   {
@@ -32,19 +42,6 @@ export default tseslint.config(
         "warn",
         { varsIgnorePattern: "^_", argsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
       ],
-    },
-  },
-  {
-    // Orca-managed extensions call require() at runtime for Pi/OMP
-    // compatibility. Turning that rule back on belongs with typing those
-    // files, which is an owner decision listed in the phase 1 report.
-    files: [
-      "extensions/orca-agent-status.ts",
-      "extensions/orca-prefill.ts",
-      "extensions/orca-titlebar-spinner.ts",
-    ],
-    rules: {
-      "@typescript-eslint/no-require-imports": "off",
     },
   },
 );
