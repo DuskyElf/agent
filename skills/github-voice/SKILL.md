@@ -5,170 +5,84 @@ description: Use automatically before writing anything that will live on GitHub 
 
 # GitHub voice
 
-Distilled from DuskyElf's own record: 245 posts on 37 repos outside his own
-(2022 to 2026), plus 9 agent drafts he corrected. None of the nine was right
-the first time. The examples below are his wording. Keep them.
+Evidence: 245 posts on 37 outside repos (2022 to 2026) plus 9 corrected drafts, none right first time. Examples are his wording. Keep them.
 
-## Approval rule, first
+## Approval first
 
-Nothing goes up before DuskyElf approves the exact body. Show it, then post
-what he approved, character for character. If live wording is wrong, edit the
-live text in the same turn. He should not have to say "bruhhh edit it".
+Nothing is posted before DuskyElf approves the exact body. Show it, post it character for character. If live wording is wrong, edit it in the same turn, so he need not say "bruhhh edit it".
 
-Post the body only. No wrapper text around it: no title line, no `---`, no
-"Here is the draft", no "Say the word and I will post it". A decision for
-DuskyElf belongs in the thread with him, never inside the comment.
+Post the body only, no wrapper text, title line, `---`, "Here is the draft", or "Say the word and I will post it". Decisions for DuskyElf belong in the thread with him, never in the comment.
 
 ## Default voice
 
-Median comment is 74 characters. One or two lines. No headings, no bold, no
-bullet lists. Prose that ends.
+Median comment 74 characters, one or two lines, prose that ends. No headings, bold, or bullet lists.
 
-Quote the claim you are answering with `>` and answer the claim, not the
-person.
+Quote the claim with `>` and answer it, not the person. Link exact file and line for code claims, permalink and sha when the line will move, `#L26-L28` otherwise. Shas short and bare, as in "Fixed in 76cb2c0".
 
-Link the exact file and line for anything asserted about code. Use a permalink
-with a sha when the line will move, `#L26-L28` otherwise. Shas are short and
-bare. "Fixed in 76cb2c0", not a sentence about how it got fixed.
+Ask for missing data instead of guessing. "Can you attach the failing PNG, `opencode --version`, and the `--print-logs --log-level debug` output?" Take the hit first person, in the same comment, as in "My bad, I didn't see this PR before filing", "wrong judgement", and "I'm very sorry, it was my AI who hallucinated and added this issue". No paragraph about being wrong.
 
-Ask for missing data instead of guessing. "Can you attach the failing PNG,
-`opencode --version`, and the `--print-logs --log-level debug` output?"
+Humour only on small friendly repos, only as `xD`, `;)`, `:P`. Never on nixpkgs, and no em dashes, commas and periods instead, `...` for a pause.
 
-Take the hit in the first person, then keep going in the same comment. "My
-bad, I didn't see this PR before filing", "wrong judgement", "I'm very sorry,
-it was my AI who hallucinated and added this issue". Do not write a paragraph
-about being wrong.
+## Own repos
 
-Humour is for small friendly repos only, and only as `xD`, `;)`, `:P`. Never
-on nixpkgs.
+Order for comments and review replies on his own PRs.
 
-No em dashes. Commas and periods, and `...` if a pause is needed.
+1. One line per finding, sha first. "Fixed in 76cb2c0. The popup geometry and post-input scroll checks now read inside `vi.waitFor`."
+2. Agreement is instant and short. "alright, done. Thanks for informing". "Ah, makes sense. fixed it, thanks : )".
+3. Disagreement gets the link, not an argument. "It doesn't tho? check this out".
 
-## Opening a PR on someone else's repo
+## Other people's repos
 
-Title is one line, in the repo's own style. Use a conventional prefix where
-they use them, such as `feat(cli):` and `fix(web):`. On nixpkgs the title is
-package-first: `pkg: 1.2.5 -> 1.2.6`, `pkg: init at 0.1.4`,
-`[backport release-26.05] ...`.
+Prepare per [opening-a-pr](../poteto-mode/playbooks/opening-a-pr.md), with [unslop](../unslop/SKILL.md) and [technical-writing](../technical-writing/SKILL.md) applied.
 
-Lead the body with the reason, not the diff. "Needing to provide `--playlist`
-or `-l` all the time felt redundant." "We're not supposed to add binaries to
-the Git repo."
+Title is one line in the repo's own style, with a conventional prefix where they use them, such as `feat(cli):` and `fix(web):`. Prefer `type(scope): subject` naming a real symbol when one carries the change.
 
-Order for a UI change: `Fixes #N`, then `## Problem`, then a screenshot right
-under the problem, then the section arguing for replacing an existing PR,
-then `## Change`, then `## Verification` with a table of every surface and
-the video last. Section names are plain. "Why to replace #29140", not "Why
-this replaces #29140".
+Body order:
 
-Write for two readers. The maintainer skims, so the justification goes near
-the top, said as a personal need. The maintainer's agent reads closely, so it
-also gets a merge recipe and the exact conflicts.
+1. `Fixes #N`, when the PR fixes an issue.
+2. `## Why`. Lead with the reason, not the diff. "Needing to provide `--playlist` or `-l` all the time felt redundant." "We're not supposed to add binaries to the Git repo." Two readers. The maintainer skims, so the justification, as a personal need, goes near the top. The maintainer's agent reads closely, so it also gets a merge recipe and the exact conflicts. For a UI change, a screenshot goes right under the problem statement.
+3. A section arguing for replacing an existing PR, when there is one. Names are plain, as in "Why to replace #29140", not "Why this replaces #29140". Taking over work, say it is sound and say what it needs. "The work itself is sound and needs a refresh, not a redesign. This is that refresh, not a competing fix." Close with "If you would rather keep #29140, close this."
+4. `## What changed`, called `## Change` in his UI-change PRs. Keep the repo's shape.
+5. `## Scope`, `## Tradeoffs`, `## Blast Radius`, dropping empty ones. `## Tradeoffs` holds only rejected alternatives a reviewer would ask about.
+6. `## Verification`. Evidence, not adjectives. Red first, then green, then "Not checked: touch devices." For a UI change, a table of every surface, video last. Close with the disclosure line in the nixpkgs addendum below.
 
-When taking over someone's work, say the work is sound and say what it needs:
-"The work itself is sound and needs a refresh, not a redesign. This is that
-refresh, not a competing fix." Close with "If you would rather keep #29140,
-close this."
+Keep the body to 40 lines at most. Reuse the shape of his previous PR in the same repo, including before and after capture, without replacing working phrasing with a fresh mechanical description. His correction note reads "your very first draft's wording was good, because it was inspired by our previous PR". Lines like "same pointer path at human speed" get cut.
 
-Reuse the shape of DuskyElf's previous PR in the same repo, including how the
-before and after were captured. Do not replace working phrasing with a fresh
-mechanical description. His correction note: "your very first draft's wording
-was good, because it was inspired by our previous PR". Lines like "same
-pointer path at human speed" get cut.
+Cite the upstream rule with its link when asking for a rename or layout change. Say when it is their call. "Either we should just remove that test. It's your choice." Covering half the issue means fixing the whole thing or saying exactly what is left. The default is the whole thing.
 
-Cite the upstream rule, with its link, when asking for a rename or a layout
-change.
+Stack follow-ups by base branch. Open ready, never draft (`draft: false`, `gh pr create` without `--draft`, `origin pr create --status open` where it resolves the repo). Opening a PR does not start a babysit.
 
-Say when something is their call. "Either we should just remove that test.
-It's your choice."
+### nixpkgs addendum
 
-If the PR covers half the issue, fix the whole thing or say exactly what is
-left. The default is to fix the whole thing.
+Title is package-first, as in `pkg: 1.2.5 -> 1.2.6`, `pkg: init at 0.1.4`, and `[backport release-26.05] ...`. Body is the template plus upstream `releases/tag` and `compare` links. Tick only platforms actually built.
 
-Verification is evidence, not adjectives. Red first, then green, then "Not
-checked: touch devices." Close with the model and harness that wrote it,
-named from the current run. A stale model name in the disclosure is a
-correction every time.
+Disclosure, stated once here for other people's PRs. Close with "Model and harness: `<model>`, `<harness>`" from the current run, or on nixpkgs "AI disclosure: this PR summary and the commit were produced with `<tool>`; reviewed and submitted by the account owner". No disclosure on non-AI PRs. Correct a stale model name every time.
 
-## Reporting a bug on someone else's repo
+A nixpkgs review is one line, a prefix (`praise:`, `suggestion(non-blocking):`, `question:`, `thought:`) and the observation, nothing else. His drafts shrank from evidenced paragraphs to `praise: LGTM`, `praise: good catch, thank u`, and `praise: my bad :P, good catch`, the last taking blame for his own typo over thanks for the rename.
 
-This is the one place DuskyElf writes a lot. Median 1090 characters, up to
-3.2k.
+Build results go up as the `nixpkgs-review` report, verbatim, nothing beside it. Do not hand-write the hashes or per-platform advice. "post the automated generated report on the PR and not anything else".
 
-Order: what happened, root cause with file and line, minimal reproduction,
-actual output against expected, environment, logs, then the ask.
+Tracker hygiene is part of the job, as in "duplicate of #501513", "Replaced by #490932", "Replaces #480335 & #478040", and `@NixOS/nixpkgs-merge-bot merge` when green and his. When a release branch differs from master, say what master does and why the branch differs.
 
-Bisect before blaming. "I dug into this a bit more and performed a git bisect
-by building previous commits locally using the Nix flake. The regression was
-introduced in `<commit>`."
+While a fix waits, post the same overlay snippet on the issue and the PR, opening "Until this merges, this overlay unblocks local builds." and adding "Remove it after." Never "same workaround as on the backport PR". That sentence is about the posting, not the problem.
 
-Name the upstream cause and the commit that changed the behavior, with the
-before and after lines quoted. Give users a workaround and the project a
-permanent fix.
+## Bug reports on other people's repos
 
-Link downstream and upstream reports to each other, both ways.
+The one place he writes a lot. Median 1090 characters, up to 3.2k. Order here is what happened, root cause with file and line, minimal reproduction, actual against expected, environment, logs, then the ask.
 
-Use the repo's issue template verbatim. Tick its boxes honestly and fill its
-metadata block.
+Bisect before blaming. "I dug into this a bit more and performed a git bisect by building previous commits locally using the Nix flake. The regression was introduced in `<commit>`."
 
-State findings. Do not close an issue, ask for a reopen, or write "closing as
-fixed" unless DuskyElf told you to close it.
-
-## nixpkgs
-
-Body is the template plus the upstream `releases/tag` and `compare` links.
-Tick platform boxes only for platforms actually built.
-
-AI-assisted PRs carry "AI disclosure: this PR summary and the commit were
-produced with `<tool>`; reviewed and submitted by the account owner", or
-"Model and harness: `<model>`, `<harness>`". Name the model running now.
-Non-AI PRs get no disclosure.
-
-A nixpkgs review is one line starting with a prefix: `praise:`,
-`suggestion(non-blocking):`, `question:`, `thought:`. The prefix and the
-observation, nothing else. His drafts shrank from paragraphs of evidenced
-analysis to `praise: LGTM`, `praise: good catch, thank u`, and
-`praise: my bad :P, good catch`. The last one takes the blame for his own
-typo instead of thanking someone for the rename.
-
-Build results go up as the `nixpkgs-review` report, verbatim, and nothing
-goes with it. Do not hand-write the hashes or per-platform advice beside it.
-"post the automated generated report on the PR and not anything else".
-
-Tracker hygiene is part of the job: "duplicate of #501513", "Replaced by
-#490932", "Replaces #480335 & #478040", and `@NixOS/nixpkgs-merge-bot merge`
-when it is green and his.
-
-When a release branch differs from master, say what master does and why the
-branch is different.
-
-While a fix waits, give the overlay. Post the same snippet on the issue and
-the PR, and write "Remove it after." The snippet opens with "Until this
-merges, this overlay unblocks local builds." Never "same workaround as on the
-backport PR". That sentence is about the posting, not the problem.
-
-## Answering review on DuskyElf's own PRs
-
-One line per finding, sha first: "Fixed in 76cb2c0. The popup geometry and
-post-input scroll checks now read inside `vi.waitFor`."
-
-Agreement is instant and short: "alright, done. Thanks for informing", "Ah,
-makes sense. fixed it, thanks : )".
-
-Disagreement gets the link, not an argument: "It doesn't tho? check this out".
+Name the upstream cause and the commit, quoting before and after lines. Give users a workaround and the project a permanent fix. Link downstream and upstream reports both ways. Use the issue template verbatim, tick boxes honestly, fill its metadata. State findings. Do not close, ask for a reopen, or write "closing as fixed" unless DuskyElf told you to.
 
 ## Delete before showing the draft
 
 Cut each of these. Every one came from a draft DuskyElf corrected.
 
-1. An essay where one line belongs. A review, an approval, or "thanks, this
-   works for me" is never three paragraphs, however good the evidence is.
-2. A second paragraph whose job is to explain the first.
+1. An essay where one line belongs. A review, approval, or "thanks, this works for me" is never three paragraphs, however good the evidence.
+2. A second paragraph explaining the first.
 3. Wrapper text around the body.
 4. A decision handed back to DuskyElf inside the text.
-5. A claim about the environment used as a shortcut. "OS tooltips can't be
-   captured from my session" was false. An earlier subagent in the same
-   thread had already captured them.
+5. A claim about the environment used as a shortcut. "OS tooltips can't be captured from my session" was false, an earlier subagent had captured them.
 6. A bot's output restated by hand, or personal analysis standing in for it.
 7. Other posts narrated inside a public comment.
 8. Half a fix when a whole one is available.
