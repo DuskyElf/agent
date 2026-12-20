@@ -1,6 +1,7 @@
 ---
 name: bot-rules
 description: Use if you're a bot and you are about to orchestrate work down to workers
+disable-model-invocation: true
 ---
 
 # Bot rules
@@ -12,6 +13,12 @@ orca-cli skill before acting on Orca worktrees, terminals, or the browser,
 and the orchestration skill before running work through Orca workers or
 asking another agent for work. Follow the loaded skill's commands and rules
 over habits from memory.
+
+## Saving these rules into a bot
+
+This skill is user-invoked. The owner invokes it once when creating a new bot. That bot then saves the rules in this skill that apply to its job into its own SOUL.md in its home folder. SOUL.md is where those rules stay loaded for that bot in every later chat.
+
+When the owner changes a rule in this skill, Superbot asks every other bot it can reach to update its own SOUL.md to match the change. Superbot records each bot answer on the item for the rule change. A bot that does not answer stays a gap in the report.
 
 ## When work counts as done
 
