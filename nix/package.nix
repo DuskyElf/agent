@@ -6,13 +6,13 @@
 #
 # The `agent` output is the complete working whole: Pi plus every
 # external tool the Pi-process extensions spawn. The wrapper puts the
-# declared tools on PATH for the Pi process, and exports JAIL_TOOLS_BWRAP,
-# JAIL_TOOLS_NODE and JAIL_TOOLS_GUEST_PATH as conditional defaults, so a
-# caller-set override wins and the package values fill in only when unset
-# or empty. jail-tools resolution in extensions/jail-tools/host.ts then
-# works from the package alone: env override first, then the Nix profile
-# bin dirs for consumers that run Pi from a profile install, and the guest
-# PATH comes from JAIL_TOOLS_GUEST_PATH with the profile dirs as fallback.
+# declared tools on PATH for the Pi process. jail-tools resolution in
+# extensions/jail-tools/host.ts works from the Nix profiles alone: the
+# host bwrap and node binaries and the guest PATH all come from the
+# resolved profile bin dirs, user profile first, then the system profile.
+# The wrapper sets no jail-tools variables. A consumer with no Nix
+# profiles loses the jail binary and guest PATH source, and the jail
+# fails with a policy error naming the searched profile dirs.
 #
 # pi-coding-agent is a package input with a floor of 0.81. callPackage fills
 # it from the caller's pkgs when present; a caller whose pkgs carries an
@@ -111,16 +111,18 @@ let
   # tree, and the service runs the sources with node type stripping, never
   # through it.
   # Every host-side tool the Pi extensions spawn, by where the code looks
-  # for it: bwrap and node through the env vars the wrapper exports and
-  # host.ts jailToolBin, ssh-agent, ssh-add and ssh-keygen through PATH in
+  # for it: ssh-agent, ssh-add and ssh-keygen through PATH in
   # tryDedicatedAgent, git through PATH in gitbinds.ts gitBin, bash through
   # PATH in realBin for JAIL_SHELL, systemctl through PATH in
   # extensions/custom-tooling.ts unitState, and orca-ide and orca through
   # PATH in worker-report.ts findCliBin, and bun through PATH for
   # skills/poteto-mode/scripts/watch-pr, which the babysit and shipping
-  # playbooks invoke. coreutils and util-linux ride
-  # along for guest and service shell use, and the same list becomes the
-  # guest PATH through JAIL_TOOLS_GUEST_PATH. The daemon read, write,
+  # playbooks invoke. bwrap and node are not found through this PATH:
+  # host.ts jailToolBin searches the Nix profile bin dirs only, and the
+  # guest PATH is those profile dirs joined, so the packages below carry
+  # bwrap and node for the Pi process itself while the profiles carry
+  # them for the jail. coreutils and util-linux ride along for guest and
+  # service shell use. The daemon read, write,
   # edit, ls, find and grep ops are node fs calls and spawn nothing; the
   # bash op runs JAIL_SHELL, which host.ts sets from PATH. The WSL hook
   # bridge in orca-agent-status.ts hardcodes Windows curl.exe and wslpath,
@@ -189,15 +191,14 @@ in
   '';
 
   # The complete whole: a `pi` wrapper binary. It puts every declared
-  # runtime tool on PATH and exports bwrap, node and the guest PATH behind
-  # the env vars jail-tools reads first, as conditional defaults only, so
-  # caller-set overrides are never overwritten. Then it execs the caller's
-  # Pi. One home.packages entry for this output replaces piecemeal
-  # pi-coding-agent and bubblewrap
-  # entries. The agent config tree (extensions, settings, auth) stays the
-  # live checkout Pi already defaults to; the wrapper does not set
-  # PI_CODING_AGENT_DIR, because the store is read-only and the agent dir
-  # holds mutable state.
+  # runtime tool on PATH for the Pi process. It sets no jail-tools
+  # variables: jail-tools finds bwrap, node and the guest PATH in the Nix
+  # profile bin dirs. Then it execs the caller's Pi. One home.packages
+  # entry for this output replaces piecemeal pi-coding-agent and
+  # bubblewrap entries. The agent config tree (extensions, settings,
+  # auth) stays the live checkout Pi already defaults to. The wrapper
+  # does not set PI_CODING_AGENT_DIR, because the store is read-only and
+  # the agent dir holds mutable state.
   agent =
     if pi-coding-agent == null then
       throw "agent package: no pi-coding-agent input; pass a pi-coding-agent package of version 0.81 or newer through callPackage"
@@ -206,9 +207,6 @@ in
     else
       writeShellScriptBin "pi" ''
         export PATH=${agentBinPath}:$PATH
-        export JAIL_TOOLS_BWRAP=''${JAIL_TOOLS_BWRAP:-${bubblewrap}/bin/bwrap}
-        export JAIL_TOOLS_NODE=''${JAIL_TOOLS_NODE:-${nodejs_24}/bin/node}
-        export JAIL_TOOLS_GUEST_PATH=''${JAIL_TOOLS_GUEST_PATH:-${agentBinPath}}
         exec ${pi-coding-agent}/bin/pi "$@"
       '';
 }

@@ -649,7 +649,7 @@ if (MODE === "failrestart") {
   // cannot tell monitor from daemon. Require args[1] to be the daemon
   // file, /proc/<pid>/exe to resolve to the NODE binary the harness
   // launched, and an ancestor chain that reaches this harness process.
-  const nodeExe = fs.realpathSync(process.env.JAIL_TOOLS_NODE || process.execPath);
+  const nodeExe = fs.realpathSync(process.execPath);
   const ppidOf = (pid) => {
     const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
     const rest = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");

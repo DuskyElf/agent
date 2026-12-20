@@ -73,7 +73,7 @@ function realBin(cmd: string): string | null {
 }
 
 function profileToolBin(cmd: string): string | null {
-  for (const dir of resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE)) {
+  for (const dir of profileBinDirs()) {
     const candidate = path.join(dir, cmd);
     try {
       const st = fs.statSync(candidate);
@@ -86,28 +86,26 @@ function profileToolBin(cmd: string): string | null {
   return null;
 }
 
-/** One host tool the jail needs by absolute path: the env override first
- * (the agent package wrapper sets it to its declared store path, filling in
- * only when the caller has not set it), then the Nix profile bin dirs for
- * consumers that run Pi from a profile install. PATH is never consulted, so
- * a stray tool on the Pi process PATH cannot take over the jail binaries. */
-function jailToolBin(cmd: string, envName: string): string {
-  const override = process.env[envName];
-  if (override) return override;
+/** One host tool the jail needs by absolute path, searched in the Nix
+ * profile bin dirs only, user profile first, then the system profile.
+ * PATH is never consulted, so a stray tool on the Pi process PATH cannot
+ * take over the jail binaries. A consumer with no Nix profiles gets no
+ * jail tools and a clear policy error naming the searched dirs. */
+function jailToolBin(cmd: string): string {
   const found = profileToolBin(cmd);
   if (found) return found;
   throw policyError(
-    `${cmd} binary not found: set ${envName} to its path or add it to a Nix profile bin dir (searched: ${resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(", ") || "no profiles"})`,
+    `${cmd} binary not found in the Nix profile bin dirs (searched: ${profileBinDirs().join(", ") || "no profiles"})`,
   );
 }
 
 export function bwrapBin(): string {
-  return jailToolBin("bwrap", "JAIL_TOOLS_BWRAP");
+  return jailToolBin("bwrap");
 }
 
 /** The node binary for the jail daemon, resolved like bwrapBin. */
 export function nodeBin(): string {
-  return jailToolBin("node", "JAIL_TOOLS_NODE");
+  return jailToolBin("node");
 }
 const DAEMON = path.join(path.dirname(fileURLToPath(import.meta.url)), "daemon.ts");
 const PASSTHROUGH_CWD = process.env.JAIL_TOOLS_PASSTHROUGH_CWD || DEFAULT_PASSTHROUGH_CWD;
@@ -121,8 +119,18 @@ const ORCA_BOT_TOOLS_TOKEN_ENV = "ORCA_BOT_TOOLS_TOKEN";
 const SHARED_AGENT = process.env.JAIL_TOOLS_SHARED_AGENT_SOCKET || DEFAULT_SHARED_AGENT;
 const DEFAULT_USER_PROFILE = path.join(HOST_HOME, ".nix-profile");
 const DEFAULT_SYSTEM_PROFILE = "/run/current-system/sw";
-const USER_PROFILE = process.env.JAIL_TOOLS_USER_PROFILE || DEFAULT_USER_PROFILE;
-const SYSTEM_PROFILE = process.env.JAIL_TOOLS_SYSTEM_PROFILE || DEFAULT_SYSTEM_PROFILE;
+/** The user and system Nix profile paths, read at call time. The env
+ * overrides stay as test seams, so a test can point resolution at a
+ * fixture profile instead of the host profiles. */
+function userProfile(): string {
+  return process.env.JAIL_TOOLS_USER_PROFILE || DEFAULT_USER_PROFILE;
+}
+function systemProfile(): string {
+  return process.env.JAIL_TOOLS_SYSTEM_PROFILE || DEFAULT_SYSTEM_PROFILE;
+}
+function profileBinDirs(): string[] {
+  return resolveProfileBinDirs(userProfile(), systemProfile());
+}
 
 /** One profile bin dir, resolved through the profile symlink and then
  * through the bin symlink itself. When confine is set, the resolved bin
@@ -162,15 +170,11 @@ export function resolveProfileBinDirs(userProfile: string, systemProfile: string
   return dirs;
 }
 
-/** The guest PATH. JAIL_TOOLS_GUEST_PATH wins when set and non-empty (the
- * agent package wrapper exports its declared tools bin dirs there, filling
- * in only when the caller has not set it), so a package-only consumer with
- * no Nix profiles still gets a working guest PATH. Otherwise the resolved
- * Nix profile bin dirs, as before. */
+/** The guest PATH. Always the resolved Nix profile bin dirs, user first,
+ * then system, joined. A consumer with no Nix profiles gets an empty
+ * guest PATH. */
 export function jailPath(): string {
-  const guestPath = process.env.JAIL_TOOLS_GUEST_PATH;
-  if (guestPath) return guestPath;
-  return resolveProfileBinDirs(USER_PROFILE, SYSTEM_PROFILE).join(":");
+  return profileBinDirs().join(":");
 }
 
 /** A clear policy error that names the jail, never a raw ENOENT. */

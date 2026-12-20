@@ -281,8 +281,7 @@ binary resolves at module load from the host PATH, trying
 | `ORCA_TERMINAL_HANDLE` | set by Orca at terminal spawn; `structworker_` prefix gates `worker_report` |
 | `JAIL_TOOLS_OWN_TASK_ID` | unset by default; explicit own-task override for `worker_report` |
 | `JAIL_TOOLS_PASSTHROUGH_CWD` | `<host home>/.orca/bots/superbot` |
-| `JAIL_TOOLS_BWRAP`, `JAIL_TOOLS_NODE` | env var when set (the agent wrapper sets each to its declared store path as a conditional default, so a caller-set value wins), otherwise the Nix profile bin dirs. PATH is never consulted |
-| `JAIL_TOOLS_GUEST_PATH` | unset; the agent wrapper exports its declared tools bin dirs here. When set and non-empty it is the guest PATH, otherwise the profile bin dirs are |
+| bwrap and node binaries | the Nix profile bin dirs only, user profile first, then the system profile. No env override, and PATH is never consulted. A consumer with no Nix profiles gets a policy error naming the searched profile dirs |
 | `JAIL_TOOLS_SKILLS_DIR` | `<agentDir>/skills` |
 | `JAIL_TOOLS_RESOLV_CONF` | `/etc/resolv.conf` |
 | `JAIL_TOOLS_CA_CERTS` | `/etc/ssl/certs/ca-certificates.crt` |
@@ -310,7 +309,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 360 assertions, including 78 pure assertions for the
+temp dir and deletes them on exit. It checks 366 assertions, including 84 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,
@@ -327,11 +326,12 @@ a build that needs the nix daemon reaches the host store. A linked worktree
 binds its git dirs read-write, so a jailed process can change git state in
 that worktree. Turning `nix-store-ro` off in a session whose node binary
 lives in the store stops the daemon from starting. The shared-agent case has
-the credential scope described above. The guest PATH is
-`JAIL_TOOLS_GUEST_PATH` when that var is set and non-empty (the agent
-wrapper exports its declared tools bin dirs there), and otherwise the bin
-dirs of the user and system Nix profiles, resolved host side to their
-store paths, user first. A profile at its default path must resolve under
+the credential scope described above. The guest PATH is the bin dirs of
+the user and system Nix profiles, resolved host side to their store
+paths, user first. The host bwrap and node binaries resolve from those
+same profile bin dirs. Profiles are the only source. A consumer with no
+Nix profiles gets no jail binaries and an empty guest PATH, and the jail
+fails with a policy error. That cost is accepted. A profile at its default path must resolve under
 `/nix/store` or it
 is skipped like a missing profile. A profile from the
 `JAIL_TOOLS_USER_PROFILE` or `JAIL_TOOLS_SYSTEM_PROFILE` env overrides is

@@ -9,8 +9,30 @@ REPO=$(cd "$HERE/../.." && pwd)
 PI=$(ls -d /nix/store/*-pi-coding-agent-1.10.0/lib/node_modules/pi-monorepo 2>/dev/null | head -1)
 if [ -z "$PI" ]; then echo "pi 1.10 package not found in nix store" >&2; exit 2; fi
 
-BWRAP=${JAIL_TOOLS_BWRAP:-$(command -v bwrap || echo /nix/store/6ilvnj7fp3gpgsigkxa23bnvxnxbl0d9-bubblewrap-0.13.1/bin/bwrap)}
-NODE_BIN=${JAIL_TOOLS_NODE:-$(readlink -f "$(command -v node)")}
+# The script's own node, for the fixture wrappers it generates. The jail
+# itself resolves its node and bwrap from the Nix profile bin dirs (the
+# profile env vars stay as the test seam), so this script sets no tool
+# env vars for the harness. Fall back to the profile bins when node is
+# not on PATH.
+NODE_BIN=$(command -v node || true)
+if [ -z "$NODE_BIN" ]; then
+  for cand in "$HOME/.nix-profile/bin/node" /run/current-system/sw/bin/node; do
+    if [ -x "$cand" ]; then NODE_BIN="$cand"; break; fi
+  done
+fi
+NODE_BIN=$(readlink -f "$NODE_BIN")
+# The script's own bwrap, resolved the same way. Only the guest PATH
+# fixture profiles below consume it.
+BWRAP_BIN=$(command -v bwrap || true)
+if [ -z "$BWRAP_BIN" ]; then
+  for cand in "$HOME/.nix-profile/bin/bwrap" /run/current-system/sw/bin/bwrap; do
+    if [ -x "$cand" ]; then BWRAP_BIN="$cand"; break; fi
+  done
+fi
+if [ -z "$BWRAP_BIN" ]; then
+  BWRAP_BIN=$(ls -d /nix/store/*-bubblewrap-*/bin/bwrap 2>/dev/null | head -1)
+fi
+BWRAP_BIN=$(readlink -f "$BWRAP_BIN")
 SSHD=${SSHD:-$(command -v sshd || echo /run/current-system/sw/bin/sshd)}
 
 PASS=0
@@ -72,8 +94,6 @@ else
   exit 1
 fi
 
-export JAIL_TOOLS_BWRAP="$BWRAP"
-export JAIL_TOOLS_NODE="$NODE_BIN"
 export JAIL_TEST_SECRET="not-a-real-secret"
 # Dummy secret paths only. No real key or ~/.pi/user file is ever opened.
 mkdir -p "$TMP/dummy-secrets"
@@ -580,7 +600,13 @@ has "$OUT" "identity kind: worker" && pass "worker workspace classifies as worke
 has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the worker decision" || fail "worker identity line" "$(cat "$OUT")"
 
 # --- guest PATH from the two Nix profiles -----------------------------------
+# The fixture bins carry node and bwrap symlinks, because profile
+# resolution is the only source now and the pathprobe jail must start.
 mkdir -p "$TMP/store-user/bin" "$TMP/store-system/bin"
+ln -sfn "$NODE_BIN" "$TMP/store-user/bin/node"
+ln -sfn "$NODE_BIN" "$TMP/store-system/bin/node"
+ln -sfn "$BWRAP_BIN" "$TMP/store-user/bin/bwrap"
+ln -sfn "$BWRAP_BIN" "$TMP/store-system/bin/bwrap"
 ln -sfn "$TMP/store-user" "$TMP/fake-user-profile"
 ln -sfn "$TMP/store-system" "$TMP/fake-system-profile"
 OUT="$TMP/pathprobe.out"

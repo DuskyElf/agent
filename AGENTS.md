@@ -34,14 +34,17 @@ params in `extensions/jail-tools/`.
 
 `nix/package.nix` is the one definition. Its `agent` output is a `pi`
 wrapper with every runtime tool the Pi-process extensions spawn declared
-and put on PATH, plus conditional defaults for `JAIL_TOOLS_BWRAP`,
-`JAIL_TOOLS_NODE` and `JAIL_TOOLS_GUEST_PATH` (caller-set values win). The
-wrapper PATH carries bubblewrap, openssh (ssh-agent, ssh-add, ssh-keygen),
-git, bash, node, systemd (systemctl), coreutils, util-linux and Orca.
-`extensions/jail-tools/host.ts` resolves bwrap and node from the env
-var, then the Nix profile bin dirs, never from PATH. The guest PATH is
-`JAIL_TOOLS_GUEST_PATH` when set, else the profile bin dirs. The profile
-lookup stays for consumers that run Pi from a profile install.
+and put on PATH for the Pi process. The wrapper PATH carries bubblewrap,
+openssh (ssh-agent, ssh-add, ssh-keygen), git, bash, node, systemd
+(systemctl), coreutils, util-linux and Orca, and the wrapper sets no
+jail-tools variables. `extensions/jail-tools/host.ts` resolves bwrap and
+node strictly from the resolved Nix profile bin dirs, user profile
+`~/.nix-profile` first, then system profile `/run/current-system/sw`,
+never from PATH and never from an env override. The guest PATH is those
+profile dirs joined. A consumer with no Nix profiles loses the jail
+binaries and the guest PATH source. That cost is accepted. This laptop
+always has profiles, and the home profile must carry bubblewrap and node
+for the jail to start.
 
 `pi-coding-agent` is a callPackage input with a 0.81 floor. The entries
 fill it from their own pkgs, and a consumer whose pkgs carries an older
