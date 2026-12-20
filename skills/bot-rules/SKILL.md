@@ -56,6 +56,10 @@ skipped. If work that looked quick turns out large or risky, the coordinator
 stops, says so plainly, and uses the normal worker path instead of stretching
 the phrase.
 
+A coordinator always looks over every workspace it starts, and merges or
+deletes each workspace or takes whatever other action is deemed necessary. It
+does this check especially before marking an item done.
+
 ## Jail limits for workers
 
 A jailed worker's own worktree under ~/orca/workspaces is writable. Host checkouts bind read-only and partial. The Pi agent dir bind carries only the skills folder, so a worker cannot land, merge, or push main, and cannot verify the host worktree is clean. The worker leaves a signed commit on its branch and reports the exact HEAD. The coordinator verifies diff scope from the host and lands it.
