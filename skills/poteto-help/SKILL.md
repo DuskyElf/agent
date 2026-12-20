@@ -60,12 +60,17 @@ The default answer is `/poteto-mode`, which runs most of the others when its ste
 | Know how code works now, or where new code should live | [`/how`](../how/SKILL.md) |
 | Know why code is shaped this way, or where a number came from | [`/why`](../why/SKILL.md) |
 | Understand a change or subsystem, explained plainly | [`/teach`](../teach/SKILL.md) |
-| Catch up on what changed since their last message, in plain words, with every item waiting on them listed and decidable from the reply alone | [`/catch-up`](../catch-up/SKILL.md) |
+| Catch up on what changed in this chat since their last message, in plain words and small visuals, with every item waiting on them listed and decidable from the reply alone | [`/ketchup`](../ketchup/SKILL.md) |
+| Catch up in the same way as `/ketchup`, with a short subtitled video of slides instead of the written summary | [`/ketchup-video`](../ketchup-video/SKILL.md) |
 | Know what a small diff could break outside itself | [`/blast-radius`](../blast-radius/SKILL.md) |
 | Settle types and module shape before code that crosses a function boundary | [`/architect`](../architect/SKILL.md) |
 | Get several attempts at one brief, merged into the best one | [`/arena`](../arena/SKILL.md) |
-| Run parallel checks over slices, or race workers, as parallel Orca workers | [`/arena`](../arena/SKILL.md) for competing attempts at one brief, or ask a bot coordinator to start parallel Orca workers for independent slices |
+| Fan out many parallel workers over slices, coverage, a race, or a gauntlet, and get one consolidated report back | [`/swarm`](../swarm/SKILL.md) |
 | Have different models review a diff and try to break it | [`/interrogate`](../interrogate/SKILL.md) |
+| Have a fresh reviewer kill narration and workaround comments in a diff, fix what it accepts, and offer code encodings for kept constraints | [`/no-comments`](../no-comments/SKILL.md) |
+| Reconstruct recent working context across recent chats, live state, and the shared record before resuming work | [`/recall`](../recall/SKILL.md) |
+| Keep a reviewable decision trail for a long or unattended run, one row per decision with evidence | [`/show-me-your-work`](../show-me-your-work/SKILL.md) |
+| Turn working conventions and preferences into a personal `-mode` skill agents follow | [`/automate-me`](../automate-me/SKILL.md) |
 | Fix a bug test-first when a cheap local test exists | [`/tdd`](../tdd/SKILL.md) |
 | Apply TypeScript rules to `.ts` or `.tsx` work | [`/typescript-best-practices`](../typescript-best-practices/SKILL.md) |
 | Clean AI tells out of prose | [`/unslop`](../unslop/SKILL.md) |
@@ -89,15 +94,18 @@ If a skill directory next to this one is missing from the table, read its frontm
 Close calls:
 
 - `/how` explains what the code does. `/why` explains the reasons. `/teach` runs one or both and explains the result plainly.
-- `/arena` gives every worker the same brief and merges the best parts. Parallel Orca workers split work into independent slices and return one report each.
+- `/arena` gives every worker the same brief and grafts the strongest parts of the losers into the winner. `/swarm` splits one job into slices or race arms, drains the workers, and returns one report under the race rule declared up front. It does not graft.
+- `/recall` rebuilds working context across recent chats on a topic before work starts. `/ketchup` covers what changed in this chat since the user's last message, and `/ketchup-video` is its video form. Resuming one specific chat or branch is the Session pickup playbook.
+- `/no-comments` sends a fresh worker into code comments in a diff. `/unslop` cleans AI tells out of prose.
+- `/automate-me` mines history and asks the owner to build a personal `-mode` skill. `/reflect` turns the lessons of one finished task into edits to existing skills.
+- `/show-me-your-work` owns the decision log format. A run that keeps a trail routes its log there instead of inventing one.
 - `/interrogate` reviews the diff. `/blast-radius` looks for breakage outside the diff and proves the one fact that makes the change safe.
-- `/catch-up` covers what changed since the user's last message. Resuming one specific chat or branch is the Session pickup playbook.
 - `/figure-it-out` designs one rigorous run. The Autonomous run playbook drives one task to a finish condition.
 - `/correct` starts from recurring agent mistakes and encodes fixes. `/no-prose` audits existing docs, rules, and skills top-down and deletes prose that fails blinded ablation.
 
 Not in this repo:
 
-- The slop-strip step, the control skills, and the comment-strip skill ship in a different Cursor plugin and are not available here.
+- The slop-strip step and the control skills ship in a different Cursor plugin and are not available here.
 - There is no loop command or Custom Mode here. Those are Cursor features, skipped as above.
 
 ## Playbooks and principles
