@@ -1,6 +1,7 @@
 ---
 name: code-review
 description: Use this skill automatically when you feel your code ready for human review. This means the code works and achieves a standard goal, verified by your own tests and/or, if you deem it necessary, human testing.
+disable-model-invocation: true
 ---
 
 # Code review

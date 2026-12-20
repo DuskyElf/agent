@@ -27,6 +27,10 @@ deletion proved dead by grep, or a one-line fix with test output beside it.
 The coordinator reads the exact diff instead. When in doubt about size or
 risk, review.
 
+These rules decide when a review round runs. Give each reviewer the
+[code-review](../code-review/SKILL.md) skill to load and let it decide what
+the reviewer answers.
+
 ## How to run workers
 
 Coordinators do not micromanage workers. Write the spec once and let the
