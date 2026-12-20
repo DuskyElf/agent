@@ -421,7 +421,6 @@ export function resolvePermission(
   const extraArgsByUnit = state.extraArgsByUnit.map((entry) =>
     Object.freeze({ unit: entry.unit, args: Object.freeze([...entry.args]) }),
   );
-  const extraBwrapArgs = extraArgsByUnit.flatMap((entry) => [...entry.args]);
   const env = [...state.env.entries()].map(([name, value]) => Object.freeze<[string, string]>([name, value]));
   const resolved: ResolvedPermissions = {
     source: options.source ?? "default",

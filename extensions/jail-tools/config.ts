@@ -10,7 +10,6 @@
  */
 import path from "node:path";
 import {
-  GUEST_WORKSPACE,
   asUnit,
   base,
   compose,
@@ -21,7 +20,6 @@ import {
   network,
   nixStoreRo,
   orcaRuntime,
-  roBind,
   rwBind,
   skillsRo,
   policyError,
@@ -391,7 +389,7 @@ export function normalizeLabels(profile: ProfileDef, labels: readonly string[]):
 export const DEFAULT_PASSTHROUGH_HOME = path.join(hostHomeDir(), ".orca", "bots", "superbot");
 export const PROFILE_ENV_VAR = "JAIL_TOOLS_PROFILE";
 
-let envProfileCache: { read: boolean; name: string | null } = { read: false, name: null };
+const envProfileCache: { read: boolean; name: string | null } = { read: false, name: null };
 
 /** Read JAIL_TOOLS_PROFILE once per process and delete it from the
  * process env so no child inherits the selection text. Pi creates fresh

@@ -17,7 +17,14 @@ import {
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  AgentToolResult,
+  AgentToolUpdateCallback,
+  ExtensionAPI,
+  ExtensionContext,
+  GrepToolInput,
+  InputEvent,
+} from "@earendil-works/pi-coding-agent";
 import {
   JAIL_NAME,
   GUEST_WORKSPACE,
@@ -45,6 +52,16 @@ import { lookupOwnTaskId, runWorkerReport, shouldRegisterWorkerReport, WORKER_RE
 const STATE_TYPE = "jail-perms-state";
 const EDIT_VERBS = ["toggle", "enable", "disable", "set", "undo", "reset", "menu"];
 const EDIT_FLAGS = ["--dry-run", "--yes", "--persist"];
+
+/** Boundary check for data read back from session state entries. State
+ * data arrives as unknown JSON, so each reader narrows it here first. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The context an edit handler runs with. Command handlers carry
+ * waitForIdle. Event handlers may not, so the call stays optional. */
+type JailEditContext = ExtensionContext & { waitForIdle?: () => Promise<void> };
 
 function makeReadOps(jail: Jail) {
   return {
@@ -138,7 +155,7 @@ function makeBashOps(jail: Jail) {
   };
 }
 
-async function executeJailedGrep(jail: Jail, params: any) {
+async function executeJailedGrep(jail: Jail, params: GrepToolInput) {
   const result = (await jail.request("grep", {
     path: jail.mapPath(params.path || "."),
     pattern: params.pattern,
@@ -199,7 +216,7 @@ export default function jailTools(pi: ExtensionAPI): void {
   let pendingConfirm: { target: string[]; label: string; undo: boolean } | null = null;
   let pendingMenu: { scratch: Set<string> } | null = null;
 
-  function setFooter(ctx: any, created: Jail): void {
+  function setFooter(ctx: ExtensionContext | undefined, created: Jail): void {
     ctx?.ui?.setStatus?.(JAIL_NAME, `jail: up agent=${created.agent.mode} units=${created.labels.length}`);
   }
 
@@ -224,19 +241,22 @@ export default function jailTools(pi: ExtensionAPI): void {
     return [...value];
   }
 
-  function branchState(ctx: any): BranchState | null {
+  function branchState(ctx: ExtensionContext | undefined): BranchState | null {
     const manager = ctx?.sessionManager;
-    const entries = manager?.getBranch?.() ?? manager?.getEntries?.() ?? [];
+    const entries = manager?.getBranch() ?? manager?.getEntries() ?? [];
     const selections: string[][] = [];
     let last: BranchState | null = null;
     for (const entry of entries) {
-      if (entry?.type !== "custom" || entry?.customType !== STATE_TYPE) continue;
-      const data = entry.data as Record<string, unknown> | undefined;
-      const selection = parseSelectionList(data?.selection);
+      if (entry.type !== "custom" || entry.customType !== STATE_TYPE) continue;
+      if (!isRecord(entry.data)) continue;
+      const data = entry.data;
+      const selection = parseSelectionList(data.selection);
       if (!selection) continue;
       selections.push(selection);
-      const historyRaw = Array.isArray(data?.history) ? data.history : null;
-      const history = historyRaw?.map((item) => parseSelectionList(item)).filter((item) => item !== null) as string[][] | null;
+      const historyRaw = Array.isArray(data.history) ? data.history : null;
+      const history = historyRaw
+        ? historyRaw.map((item) => parseSelectionList(item)).filter((item): item is string[] => item !== null)
+        : null;
       const cursor = typeof data?.cursor === "number" ? data.cursor : null;
       const profileKey = typeof data?.profileKey === "string" ? data.profileKey : null;
       if (history && cursor !== null) {
@@ -268,7 +288,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     return [...profileByKey(classifyIdentity(cwd).profileKey).defaultLabels];
   }
 
-  function initSelection(ctx?: any): void {
+  function initSelection(ctx?: ExtensionContext): void {
     if (initialLabels) return;
     readEnvOnce();
     const branch = branchState(ctx);
@@ -321,8 +341,26 @@ export default function jailTools(pi: ExtensionAPI): void {
     return defaultLabelsForCwd(localCwd);
   }
 
-  function jailedExecute(localTool: any, makeTool: (j: Jail) => any) {
-    return async (id: string, params: any, signal: AbortSignal | undefined, onUpdate: any, ctx?: ExtensionContext) => {
+  // The built-in tools share one execute shape. The local tool takes a
+  // fifth ctx argument at runtime even though its type stops at four.
+  interface ToolLike<TParams, TDetails> {
+    execute(
+      toolCallId: string,
+      params: TParams,
+      signal: AbortSignal | undefined,
+      onUpdate: AgentToolUpdateCallback<TDetails> | undefined,
+      ctx?: ExtensionContext,
+    ): Promise<AgentToolResult<TDetails>>;
+  }
+
+  function jailedExecute<TParams, TDetails>(localTool: ToolLike<TParams, TDetails>, makeTool: (j: Jail) => ToolLike<TParams, TDetails>) {
+    return async (
+      id: string,
+      params: TParams,
+      signal: AbortSignal | undefined,
+      onUpdate: AgentToolUpdateCallback<TDetails> | undefined,
+      ctx?: ExtensionContext,
+    ) => {
       const active = await ensureJail(ctx);
       if (!active) return localTool.execute(id, params, signal, onUpdate, ctx);
       return makeTool(active).execute(id, params, signal, onUpdate);
@@ -468,7 +506,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     return lines.join("\n");
   }
 
-  async function ensureViewState(ctx: any): Promise<boolean> {
+  async function ensureViewState(ctx: ExtensionContext | undefined): Promise<boolean> {
     if (passthrough || isPassthrough(ctx?.cwd || localCwd)) {
       passthrough = true;
       initPassthroughProfile(classifyIdentity(ctx?.cwd || localCwd));
@@ -538,7 +576,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     return { added, removed, lines };
   }
 
-  async function applySelection(targetRaw: string[], label: string, ctx: any, viaYes: boolean, undo = false): Promise<void> {
+  async function applySelection(targetRaw: string[], label: string, ctx: JailEditContext, viaYes: boolean, undo = false): Promise<void> {
     const profile = currentProfile ?? viewProfile(localCwd);
     const target = normalizeLabels(profile, targetRaw);
     const old = jail;
@@ -622,7 +660,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     sendJailMessage("jail-edit-applied", applied, { applied: true, viaYes, label, view: details });
   }
 
-  async function presentDiff(targetRaw: string[], label: string, ctx: any, opts: { dryRun: boolean; yes: boolean; undo?: boolean }): Promise<void> {
+  async function presentDiff(targetRaw: string[], label: string, ctx: JailEditContext, opts: { dryRun: boolean; yes: boolean; undo?: boolean }): Promise<void> {
     const error = validateTarget(targetRaw);
     if (error) {
       sendJailMessage("jail-edit-error", `Cannot apply (${label}): ${error}`, { error, label });
@@ -744,7 +782,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         required: ["task_id", "status", "report"],
         additionalProperties: false,
       },
-      async execute(_id: string, params: any) {
+      async execute(_id: string, params: unknown) {
         const lookup = await resolveOwnTaskId();
         let ownTaskId: string;
         switch (lookup.kind) {
@@ -760,7 +798,7 @@ export default function jailTools(pi: ExtensionAPI): void {
             throw new Error(`worker_report: unknown lookup result ${String(exhaustive)}`);
           }
         }
-        const text = await runWorkerReport(params, undefined, undefined, ownTaskId);
+        const text = await runWorkerReport(isRecord(params) ? params : {}, undefined, undefined, ownTaskId);
         return { content: [{ type: "text", text }], details: { ok: true } };
       },
     });
@@ -774,7 +812,7 @@ export default function jailTools(pi: ExtensionAPI): void {
       return items.length > 0 ? items : null;
     },
     handler: async (args: string, ctx) => {
-      const cwd = (ctx as any)?.cwd || localCwd;
+      const cwd = ctx.cwd || localCwd;
       await ensureViewState(ctx);
       const trimmed = (args || "").trim();
       if (trimmed === "json") {
@@ -870,7 +908,7 @@ export default function jailTools(pi: ExtensionAPI): void {
         return;
       }
       if (verb === "reset") {
-        const target = initialLabels ?? defaultLabelsForCwd((ctx as any)?.cwd || localCwd);
+        const target = initialLabels ?? defaultLabelsForCwd(ctx.cwd || localCwd);
         await presentDiff([...target], "reset", ctx, { dryRun, yes });
         return;
       }
@@ -913,7 +951,7 @@ export default function jailTools(pi: ExtensionAPI): void {
     },
   });
 
-  pi.on("input", async (event: any, ctx: any) => {
+  pi.on("input", async (event: InputEvent, ctx: ExtensionContext) => {
     if (pendingConfirm) {
       const reply = String(event?.text ?? "").trim().toLowerCase();
       if (reply === "1" || reply === "yes") {
@@ -981,7 +1019,7 @@ export default function jailTools(pi: ExtensionAPI): void {
 
   pi.on("session_tree", async (_event, ctx) => {
     readEnvOnce();
-    if (passthrough || isPassthrough((ctx as any)?.cwd || localCwd)) return;
+    if (passthrough || isPassthrough(ctx.cwd || localCwd)) return;
     const branch = branchState(ctx);
     let restored: string[];
     let restoredSource: SelectionSource;
