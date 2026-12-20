@@ -33,12 +33,12 @@ params in `extensions/jail-tools/`.
 ## The nix package is the whole
 
 `nix/package.nix` is the one definition. Its `agent` output is a `pi`
-wrapper with every runtime tool the Pi-process extensions spawn declared
-and put on PATH for the Pi process. The wrapper PATH carries openssh
-(ssh-agent, ssh-add, ssh-keygen), git, bash, node, systemd
-(systemctl), coreutils, util-linux and Orca, and the wrapper sets no
-jail-tools variables. `extensions/jail-tools/host.ts` resolves bwrap and
-node strictly from the resolved Nix profile bin dirs, user profile
+wrapper. The wrapper PATH carries the other runtime tools the
+Pi-process extensions spawn, openssh (ssh-agent, ssh-add, ssh-keygen),
+git, bash, systemd (systemctl), coreutils, util-linux and Orca, and the
+wrapper sets no jail-tools variables. `extensions/jail-tools/host.ts`
+resolves bwrap and node by absolute path from the resolved Nix
+profile bin dirs, user profile
 `~/.nix-profile` first, then system profile `/run/current-system/sw`,
 never from PATH and never from an env override. The guest PATH is those
 profile dirs joined. A consumer with no Nix profiles loses the jail
