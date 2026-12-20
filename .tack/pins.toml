@@ -3,6 +3,14 @@
 # rewritten locally by `tack update`. `tack undo` rolls a local rewrite
 # back. nix/entry.nix reads the pin through `import ../.tack`.
 
+[tack]
+# The dotfiles consume this repo as a path: pin and override `nixpkgs` through
+# their [all_follow]; this flag is what lets that override reach these pins.
+# Without it, tack takes its blocked branch and interpolates this tree's path
+# into a warning string, which copies the whole tree into the store and fails
+# on the live socket under .tmp/custom-tooling.
+recomposable = true
+
 [shorturls]
 gh = "github:{path}"
 
