@@ -1,6 +1,6 @@
 ---
 name: github-voice
-description: Use automatically before writing anything that will live on GitHub under DuskyElf: a comment, review, issue, PR title or body, or reply on his own PR.
+description: "Use automatically before writing anything that will live on GitHub under DuskyElf: a comment, review, issue, PR title or body, or reply on his own PR."
 ---
 
 # GitHub voice
@@ -17,11 +17,11 @@ Post the body only, no wrapper text, title line, `---`, "Here is the draft", or 
 
 Median comment 74 characters, one or two lines, prose that ends. No headings, bold, or bullet lists.
 
-Quote the claim with `>` and answer it, not the person. Link exact file and line for code claims, permalink and sha when the line will move, `#L26-L28` otherwise. Shas short and bare, as in "Fixed in 76cb2c0".
+Quote the claim with `>` and answer it, not the person. Link exact file and line for code claims, permalink and sha when the line will move, `#L26-L28` otherwise. Shas short and bare, as in "Fixed in 76cb2c0", not a sentence about how it got fixed.
 
 Ask for missing data instead of guessing. "Can you attach the failing PNG, `opencode --version`, and the `--print-logs --log-level debug` output?" Take the hit first person, in the same comment, as in "My bad, I didn't see this PR before filing", "wrong judgement", and "I'm very sorry, it was my AI who hallucinated and added this issue". No paragraph about being wrong.
 
-Humour only on small friendly repos, only as `xD`, `;)`, `:P`. Never on nixpkgs, and no em dashes, commas and periods instead, `...` for a pause.
+Humour only on small friendly repos, only as `xD`, `;)`, `:P`. Never on nixpkgs. No em dashes. Commas and periods instead, and `...` if a pause is needed.
 
 ## Own repos
 
@@ -35,12 +35,12 @@ Order for comments and review replies on his own PRs.
 
 Prepare per [opening-a-pr](../poteto-mode/playbooks/opening-a-pr.md), with [unslop](../unslop/SKILL.md) and [technical-writing](../technical-writing/SKILL.md) applied.
 
-Title is one line in the repo's own style, with a conventional prefix where they use them, such as `feat(cli):` and `fix(web):`. Prefer `type(scope): subject` naming a real symbol when one carries the change.
+Title is one line in the repo's own style, with a conventional prefix where they use them, such as `feat(cli):` and `fix(web):`. The repo's own style stays first; where the repo uses conventional commits, prefer `type(scope): subject` naming a real symbol when one carries the change.
 
 Body order:
 
 1. `Fixes #N`, when the PR fixes an issue.
-2. `## Why`. Lead with the reason, not the diff. "Needing to provide `--playlist` or `-l` all the time felt redundant." "We're not supposed to add binaries to the Git repo." Two readers. The maintainer skims, so the justification, as a personal need, goes near the top. The maintainer's agent reads closely, so it also gets a merge recipe and the exact conflicts. For a UI change, a screenshot goes right under the problem statement.
+2. `## Why`, called `## Problem` in his UI-change PRs. Lead with the reason, not the diff. "Needing to provide `--playlist` or `-l` all the time felt redundant." "We're not supposed to add binaries to the Git repo." Two readers. The maintainer skims, so the justification, as a personal need, goes near the top. The maintainer's agent reads closely, so it also gets a merge recipe and the exact conflicts. For a UI change, a screenshot goes right under the problem statement.
 3. A section arguing for replacing an existing PR, when there is one. Names are plain, as in "Why to replace #29140", not "Why this replaces #29140". Taking over work, say it is sound and say what it needs. "The work itself is sound and needs a refresh, not a redesign. This is that refresh, not a competing fix." Close with "If you would rather keep #29140, close this."
 4. `## What changed`, called `## Change` in his UI-change PRs. Keep the repo's shape.
 5. `## Scope`, `## Tradeoffs`, `## Blast Radius`, dropping empty ones. `## Tradeoffs` holds only rejected alternatives a reviewer would ask about.
