@@ -301,8 +301,11 @@ function boundFiles(): BindPair[] {
  * content. JAIL_TOOLS_RESOLV_CONF overrides the host source, for tests with a
  * dummy file. The CA bundle at /etc/ssl/certs/ca-certificates.crt joins
  * the same way, with JAIL_TOOLS_CA_CERTS as its test override, and rides
- * in the etc-ro unit. A missing host file skips the bind instead of
- * failing startup. */
+ * in the etc-ro unit. The host env binary at /usr/bin/env joins the same
+ * way, with JAIL_TOOLS_ENV_BIN as its test override. Its host path
+ * resolves through the /usr/bin/env symlink to the store coreutils env,
+ * and the guest bind lands at /usr/bin/env in the nix-store-ro unit. A
+ * missing host file skips the bind instead of failing startup. */
 function fixedBinds(): BindPair[] {
   const binds = ["/nix/store", "/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/hosts"].map((p) => ({
     host: p,
@@ -320,6 +323,12 @@ function fixedBinds(): BindPair[] {
       binds.push({ host: canonical(caHost), guest: "/etc/ssl/certs/ca-certificates.crt" });
   } catch {
     /* absent on this host, so the jail starts without the CA bundle bind */
+  }
+  const envHost = process.env.JAIL_TOOLS_ENV_BIN || "/usr/bin/env";
+  try {
+    if (fs.statSync(envHost).isFile()) binds.push({ host: canonical(envHost), guest: "/usr/bin/env" });
+  } catch {
+    /* absent on this host, so the jail starts without an env shebang target */
   }
   return binds;
 }

@@ -283,12 +283,16 @@ export function base(facts: ResolveFacts): Permission {
 }
 
 export const CA_GUEST_PATH = "/etc/ssl/certs/ca-certificates.crt";
+export const ENV_GUEST_PATH = "/usr/bin/env";
 
 export function etcRo(facts: ResolveFacts): Permission {
   const binds = facts.fixedBinds
     .filter(
       (bind) =>
-        bind.guest !== "/nix/store" && bind.guest !== "/etc/resolv.conf" && bind.guest !== CA_GUEST_PATH,
+        bind.guest !== "/nix/store" &&
+        bind.guest !== "/etc/resolv.conf" &&
+        bind.guest !== CA_GUEST_PATH &&
+        bind.guest !== ENV_GUEST_PATH,
     )
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
@@ -300,6 +304,18 @@ export function nixStoreRo(facts: ResolveFacts): Permission {
     .filter((bind) => bind.guest === "/nix/store")
     .map((bind) => roBind(bind.host, bind.guest));
   return compose(...binds);
+}
+
+/** The host env binary bound read-only at /usr/bin/env, so scripts with an
+ * env shebang run in the guest. host.ts resolves the host /usr/bin/env
+ * symlink to its store coreutils target, so the source sits under the
+ * /nix/store bind that lands before this leaf in the nix-store-ro grant. */
+export function usrBinEnvRo(facts: ResolveFacts): Permission {
+  const binds = facts.fixedBinds
+    .filter((bind) => bind.guest === ENV_GUEST_PATH)
+    .map((bind) => roBind(bind.host, bind.guest));
+  if (binds.length === 0) return compose();
+  return compose(dir("/usr"), dir("/usr/bin"), ...binds);
 }
 
 export function dnsResolvTry(facts: ResolveFacts): Permission {

@@ -112,6 +112,7 @@ const facts = {
     { host: "/etc/hosts", guest: "/etc/hosts" },
     { host: "/resolv.conf", guest: "/etc/resolv.conf" },
     { host: "/ca-certificates.crt", guest: "/etc/ssl/certs/ca-certificates.crt" },
+    { host: "/nix/store/coreutils/bin/env", guest: "/usr/bin/env" },
   ],
   skillsBinds: [{ host: "/skills", guest: "/skills" }],
   linkedGitBinds: [
@@ -200,7 +201,11 @@ const ETC = [
   "--ro-bind", "/etc/nsswitch.conf", "/etc/nsswitch.conf",
   "--ro-bind", "/etc/hosts", "/etc/hosts",
 ];
-const NIX = ["--ro-bind", "/nix/store", "/nix/store"];
+const NIX = [
+  "--ro-bind", "/nix/store", "/nix/store",
+  "--dir", "/usr", "--dir", "/usr/bin",
+  "--ro-bind", "/nix/store/coreutils/bin/env", "/usr/bin/env",
+];
 const NETWORK = [
   "--share-net",
   "--ro-bind", "/resolv.conf", "/etc/resolv.conf",
@@ -279,6 +284,41 @@ check("network composite carries namespace, resolv, and CA together, or none", (
   assert.ok(!off.includes("--share-net"));
   assert.ok(!off.includes("/resolv.conf"));
   assert.ok(!off.includes("/ca-certificates.crt"));
+});
+check("/usr/bin/env binds read-only from the store, once, after the store bind and its parent dirs", () => {
+  for (const name of ["bot", "worker"]) {
+    const resolved = resolvedProfile(name);
+    const argv = [...resolved.argv];
+    eq(resolved.binds.filter((bind) => bind.guest === "/usr/bin/env"), [
+      { host: "/nix/store/coreutils/bin/env", guest: "/usr/bin/env", mode: "ro", unit: "nix-store-ro" },
+    ]);
+    eq(countTriple(argv, "--ro-bind", "/nix/store/coreutils/bin/env", "/usr/bin/env"), 1);
+    eq(countTriple(argv, "--bind", "/nix/store/coreutils/bin/env", "/usr/bin/env"), 0);
+    const storeAt = argv.indexOf("/nix/store");
+    const usrAt = argv.indexOf("/usr");
+    const binAt = argv.indexOf("/usr/bin");
+    const envAt = argv.indexOf("/usr/bin/env");
+    assert.ok(storeAt >= 0 && usrAt > storeAt && binAt > usrAt && envAt > binAt, `order ${storeAt} ${usrAt} ${binAt} ${envAt}`);
+    eq(argv[envAt - 1], "/nix/store/coreutils/bin/env");
+    eq(argv[envAt - 2], "--ro-bind");
+  }
+  // The env bind rides the nix-store-ro grant, because its source is a
+  // store path. Removing that grant removes the env bind with it.
+  const withoutStore = resolvedProfile(
+    "worker",
+    facts,
+    PROFILES.worker.defaultLabels.filter((label) => label !== "nix-store-ro"),
+  );
+  assert.ok(!withoutStore.binds.some((bind) => bind.guest === "/usr/bin/env"));
+  assert.ok(![...withoutStore.argv].includes("/usr/bin/env"));
+});
+check("a missing host env fact emits no /usr dirs and no env bind", () => {
+  const noEnvFacts = { ...facts, fixedBinds: facts.fixedBinds.filter((bind) => bind.guest !== "/usr/bin/env") };
+  const resolved = resolvedProfile("worker", noEnvFacts);
+  assert.ok(!resolved.binds.some((bind) => bind.guest === "/usr/bin/env"));
+  assert.ok(![...resolved.argv].includes("/usr/bin/env"));
+  assert.ok(![...resolved.argv].includes("/usr"));
+  assert.ok(![...resolved.argv].includes("/usr/bin"));
 });
 check("removing one grant removes exactly its subtree binds", () => {
   const full = resolvedProfile("worker");

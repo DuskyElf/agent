@@ -26,6 +26,7 @@ import {
   sshAgentDedicated,
   sshAgentShared,
   sshFilesRo,
+  usrBinEnvRo,
   workspaceRw,
   type AgentBindKind,
   type AgentChoice,
@@ -85,10 +86,12 @@ const BASE_GRANTS: GrantDef[] = [
   },
   {
     label: "nix-store-ro",
-    description: "read-only host nix store",
+    description: "read-only host nix store, with /usr/bin/env bound read-only from the store",
     locked: false,
     rwBinds: false,
-    build: (facts) => nixStoreRo(facts),
+    // The env bind rides here because its host source is a store path under
+    // the store bind, so it lands after that bind and goes with it.
+    build: (facts) => compose(nixStoreRo(facts), usrBinEnvRo(facts)),
   },
 ];
 
