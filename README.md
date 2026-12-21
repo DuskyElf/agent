@@ -3,7 +3,8 @@
 It is a DIY setup built from Orca bots, a Pi extension for jailed workers,
 a small custom-tooling service for search and fetch, and the Ardia
 browser that bots drive through a pinned CLI for web work needing real
-tabs and logins. Practical and easy to tweak, rather than a polished platform.
+tabs and logins. Everything installs as one nix agent whole. Practical and
+easy to tweak, rather than a polished platform.
 
 It has been really helpful for getting things done. I tend to have lots of
 ideas but no clear order for them. It keeps worker agents running in Orca
