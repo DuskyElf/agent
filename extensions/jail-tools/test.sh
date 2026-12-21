@@ -662,7 +662,8 @@ has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the wor
 # profile arguments.
 cat > "$TMP/expected-path.mjs" <<EOF
 import { jailPath } from "$RUN/host.ts";
-console.log(jailPath());
+import { ARDIA_BIN_GUEST } from "$RUN/permissions.ts";
+console.log(ARDIA_BIN_GUEST + ":" + jailPath());
 EOF
 EXPECTED_GUEST_PATH=$(cd "$RUN" && "$NODE_BIN" "$TMP/expected-path.mjs")
 OUT="$TMP/pathprobe.out"
