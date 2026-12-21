@@ -358,18 +358,28 @@ type DaemonHandler = (args: Record<string, unknown>) => Promise<unknown>;
 const handlers: Record<string, DaemonHandler> = {
   ping: async () => ({ ok: true }),
   // Relay the host-maintained shared Ardia endpoint to the guest
-  // launcher shim at CLI invocation time. The file sits beside this
-  // daemon's socket in the runtime dir bound rw from the host; the
-  // host writes it only from a control file it validated itself
-  // (regular non-symlink, user-owned, 0600, live pid) and removes it
-  // when validation fails, so this op only shape-checks and relays.
-  // The file name mirrors ARDIA_WS_FILE_NAME in permissions.ts; the
-  // daemon imports no host modules, so the literal lives in both.
+  // launcher shim at CLI invocation time. The host file lives
+  // outside every guest bind and ro-binds over this fixed name in
+  // the runtime dir, so the guest can read it but never write it;
+  // the host updates that one inode in place only from a control
+  // file it validated itself (regular non-symlink, user-owned,
+  // 0600, live pid) and truncates it when validation fails. This op
+  // only caps, shape-checks (including the port range), and relays.
+  // It triggers no host refresh: revocation is refresh-driven by
+  // host requests, so a stale endpoint can be served briefly after
+  // the app dies. A guest reading a token its own CLI invocation
+  // would receive anyway is accepted exposure; writing the endpoint
+  // is not possible through the ro bind. The file name mirrors
+  // ARDIA_WS_FILE_NAME in permissions.ts; the daemon imports no
+  // host modules, so the literal lives in both.
   ardiaWs: async () => {
     try {
-      const raw = await fsp.readFile(path.join(path.dirname(socketPath), "ardia-ws"), "utf8");
-      const url = raw.trim();
-      return /^ws:\/\/127\.0\.0\.1:\d{1,5}\/devtools\/browser\/[0-9A-Za-z-]{1,128}\?token=[!-~]+$/.test(url) ? url : "";
+      const buf = await fsp.readFile(path.join(path.dirname(socketPath), "ardia-ws"));
+      if (buf.length > 4096) return "";
+      const url = buf.toString("utf8").trim();
+      const m = /^ws:\/\/127\.0\.0\.1:(\d{1,5})\/devtools\/browser\/[0-9A-Za-z-]{1,128}\?token=[!-~]+$/.exec(url);
+      if (!m || Number(m[1]) > 65535) return "";
+      return url;
     } catch {
       return "";
     }

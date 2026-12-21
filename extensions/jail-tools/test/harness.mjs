@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { spawn } from "node:child_process";
 
 const RUN_DIR = process.env.JT_RUN_DIR;
 if (!RUN_DIR) {
@@ -993,11 +994,14 @@ if (MODE === "ardialate") {
   // The jail starts with NO app running: no control socket, no
   // control file, so the start-time fact carries no endpoint. The
   // fake app then appears host-side (control file plus a listening
-  // socket). The next guest CLI call must still succeed by name
-  // through the launcher shim, which asks the jail daemon for the
-  // endpoint the host re-validated after the app appeared. Finally
-  // the fake app dies leaving a stale socket file; after the
-  // refresh throttle window the CLI must get no endpoint again.
+  // socket in a child process). The next guest CLI call must still
+  // succeed by name through the launcher shim, which asks the jail
+  // daemon for the endpoint the host re-validated after the app
+  // appeared. A guest attempt to write the endpoint file directly
+  // must fail through the read-only bind. Finally the fake app is
+  // SIGKILLed, leaving a real stale socket inode behind (a clean
+  // server close would unlink the path and prove nothing); after
+  // the refresh throttle window the CLI must get no endpoint again.
   console.log("=== ardia late-start endpoint via launcher shim ===" );
   const dataDir = process.env.JT_ARDIA_DATA || "";
   const sock = path.join(dataDir, "ArdiaControl.sock");
@@ -1013,17 +1017,35 @@ if (MODE === "ardialate") {
     return sink.join("").trim().replace(/\n/g, ",");
   };
   console.log(`ardia late first: ${await probe()}`);
-  // The app appears after the jail exists.
+  // The app appears after the jail exists, as a child listener so
+  // the kill below leaves its socket inode behind.
   fs.mkdirSync(path.dirname(controlFile), { recursive: true });
   fs.writeFileSync(controlFile, JSON.stringify({ port: 45987, browser: "/devtools/browser/dummy-browser-id", token: "dummy-token-value-1234567890", pid: process.pid, generation: 1 }) + "\n", { mode: 0o600 });
-  const server = net.createServer((conn) => { conn.end(); });
-  await new Promise((resolve) => server.listen(sock, resolve));
-  console.log(`ardia late app on host: socket=${fs.existsSync(sock)}`);
+  const child = spawn(process.execPath, ["-e", "require('net').createServer((c) => c.end()).listen(process.argv[1], () => setInterval(() => {}, 10000))", sock], { stdio: "ignore" });
+  const deadline = Date.now() + 3000;
+  let live = false;
+  while (Date.now() < deadline && !live) {
+    live = await new Promise((resolve) => {
+      const conn = net.createConnection({ path: sock });
+      conn.on("connect", () => { conn.end(); resolve(true); });
+      conn.on("error", () => resolve(false));
+    });
+    if (!live) await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  console.log(`ardia late app on host: socket=${live && fs.existsSync(sock)}`);
   await new Promise((resolve) => setTimeout(resolve, 1100));
   console.log(`ardia late second: ${await probe()}`);
-  // Hard kill: server dies, socket file stays. Stale earns nothing.
-  await new Promise((resolve) => server.close(resolve));
-  console.log(`ardia late stale on host: socket=${fs.existsSync(sock)}`);
+  // The guest cannot write the endpoint: the host file ro-binds over
+  // the fixed guest path inside the otherwise rw runtime dir.
+  const writeSink = [];
+  await jail.send(jail.nextId(), "bash", { command: `(echo forged > /run/jail-tools/ardia-ws) && echo WRITE_OK || echo WRITE_FAIL; ardia --version`, cwd: "/workspace", timeout: 30 }, (chunk) => writeSink.push(chunk.toString("utf8")));
+  console.log(`ardia late guest write: ${writeSink.join("").trim().replace(/\n/g, ",")}`);
+  // Hard kill: the listener dies, its socket file stays as a stale
+  // socket-shaped entry. Stale earns nothing.
+  child.kill("SIGKILL");
+  await new Promise((resolve) => child.on("exit", resolve));
+  const staleSocket = fs.existsSync(sock) && fs.lstatSync(sock).isSocket();
+  console.log(`ardia late stale on host: socket=${fs.existsSync(sock)} socketStale=${staleSocket}`);
   await new Promise((resolve) => setTimeout(resolve, 1100));
   console.log(`ardia late stale: ${await probe()}`);
   await jail.shutdown();

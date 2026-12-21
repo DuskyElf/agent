@@ -442,6 +442,15 @@ function ardiaCanonicalDirs(dataDir: string): { canonicalDataDir: string; canoni
 export async function refreshArdiaWsUrl(fact: ArdiaBrowserFact): Promise<string> {
   const canonical = ardiaCanonicalDirs(fact.dataDir);
   if (canonical === null) return "";
+  // Repeat the jail-start data dir checks before reading anything
+  // under it: a real user-owned directory, never a symlink. The dir
+  // was accepted at jail start, but a later swap must earn nothing.
+  try {
+    const st = fs.lstatSync(fact.dataDir);
+    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== currentUid()) return "";
+  } catch {
+    return "";
+  }
   const controlSocket = path.join(fact.dataDir, "ArdiaControl.sock");
   try {
     const st = fs.lstatSync(controlSocket);
@@ -453,38 +462,61 @@ export async function refreshArdiaWsUrl(fact: ArdiaBrowserFact): Promise<string>
   return readArdiaWsUrl(fact.dataDir, canonical.canonicalDataDir, canonical.canonicalOwnerDirs);
 }
 
-/** Maintain the endpoint file in the runtime dir the jail binds rw at
- * RUNTIME_GUEST. A positive validation writes the URL (mode 0600,
- * temp-file rename so a concurrent guest read never sees a partial
- * file); anything else removes it, so a stale or absent endpoint can
- * never be served to the guest launcher. This file is the only
- * channel by which a validated endpoint enters the jail after start;
- * the control file itself never binds. */
-export function writeArdiaEndpointFile(runtimeDir: string, url: string): void {
-  const file = path.join(runtimeDir, ARDIA_WS_FILE_NAME);
+/** Create the empty host endpoint file in a fresh host-only sibling
+ * dir of the runtime dir. The dir comes from mkdtemp, so its name is
+ * not guessable and no guest bind ever reaches it; the file is
+ * created once with O_EXCL|O_NOFOLLOW at mode 0600 and never renamed
+ * or replaced after that. Returns both paths so the caller owns
+ * cleanup of the whole dir. */
+export function createArdiaEndpointFile(runtimeDir: string): { dir: string; file: string } {
+  const dir = fs.mkdtempSync(path.join(path.dirname(path.resolve(runtimeDir)), "jail-tools-ardia-"));
+  const file = path.join(dir, ARDIA_WS_FILE_NAME);
   try {
-    if (!url) {
-      fs.rmSync(file, { force: true });
-      return;
+    const fd = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
+    fs.closeSync(fd);
+  } catch (error) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+    throw error;
+  }
+  return { dir, file };
+}
+
+/** Maintain the host-only endpoint file. The file was created empty
+ * host-side before spawn and ro-binds over the fixed guest path, so
+ * the guest can read it but never write it. Updates happen in place
+ * on that same inode (open with O_NOFOLLOW, truncate, write, close);
+ * no temp file is ever created and nothing is renamed over a
+ * guest-visible name, so a guest-planted symlink or FIFO at any temp
+ * name cannot be followed or block the host. A symlink swapped in
+ * place of the file itself is refused by the lstat and O_NOFOLLOW
+ * checks. An empty url truncates the file; the bind and its inode
+ * stay. A failed refresh leaves the previous content in place until
+ * the next successful truncation or write; the next refresh retries. */
+export function writeArdiaEndpointFile(endpointFile: string, url: string): void {
+  try {
+    const st = fs.lstatSync(endpointFile);
+    if (!st.isFile() || st.isSymbolicLink() || st.uid !== currentUid()) return;
+    const fd = fs.openSync(endpointFile, fs.constants.O_WRONLY | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW);
+    try {
+      fs.writeFileSync(fd, url ? url + "\n" : "");
+    } finally {
+      fs.closeSync(fd);
     }
-    const tmp = `${file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, url + "\n", { mode: 0o600 });
-    fs.renameSync(tmp, file);
   } catch {
-    /* a failed refresh serves no endpoint; the next refresh retries */
+    /* a failed refresh serves no new endpoint; the next refresh retries */
   }
 }
 
 /** Refresh and publish the shared endpoint for one fact. Returns the
  * validated URL (empty when nothing validated). Never throws. */
-export async function refreshArdiaEndpointFile(runtimeDir: string, fact: ArdiaBrowserFact): Promise<string> {
+export async function refreshArdiaEndpointFile(endpointFile: string, fact: ArdiaBrowserFact): Promise<string> {
   let url = "";
   try {
     url = await refreshArdiaWsUrl(fact);
   } catch {
     url = "";
   }
-  writeArdiaEndpointFile(runtimeDir, url);
+  writeArdiaEndpointFile(endpointFile, url);
   return url;
 }
 
@@ -799,6 +831,7 @@ export function resolveFacts(
   agent: AgentFact = { socket: "", bind: null },
   orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" },
   ardia: ArdiaBrowserFact | null = null,
+  ardiaEndpointFile = "",
 ) {
   const gitBinds = resolveGitBinds(localCwd);
   return {
@@ -812,6 +845,7 @@ export function resolveFacts(
     orcaSocket: orca.socket,
     puckPdsEnvBind: readPuckPdsEnvBind(classifyIdentity(localCwd).puckBot),
     ardiaBrowser: ardia,
+    ardiaEndpointFile,
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),
@@ -1191,11 +1225,20 @@ export class Jail {
   mapPath: GuestMapper;
   permissions: ResolvedPermissions;
   /** Optional pre-request refresher, set only when the ardia-browser
-   * grant bound. Runs (throttled by the closure startJail installs)
-   * before each daemon request, so the endpoint file the guest ardia
-   * launcher reads is validated against the live shared app at tool
-   * call time rather than at jail start. */
+   * grant bound. Runs ahead of host daemon requests (throttled by
+   * the closure startJail installs, at most once per throttle
+   * window), so the host-only endpoint file is revalidated against
+   * the live shared app at tool call time rather than only at jail
+   * start. The daemon ardiaWs op itself triggers no host refresh:
+   * a guest query between host requests reads the file as the last
+   * host refresh left it, so a stale endpoint can be served briefly
+   * after the app dies. */
   ardiaRefresh: (() => Promise<void>) | null = null;
+  /** Host-only endpoint file ro-bound into the guest, and the
+   * host-only sibling dir holding it. Both empty when the
+   * ardia-browser grant did not run. Shutdown removes the dir. */
+  ardiaEndpointFile = "";
+  ardiaEndpointDir: string | null = null;
 
   constructor(
     socketPath: string,
@@ -1322,6 +1365,14 @@ export class Jail {
     } catch {
       /* already gone */
     }
+    if (this.ardiaEndpointDir) {
+      try {
+        fs.rmSync(this.ardiaEndpointDir, { recursive: true, force: true });
+      } catch {
+        /* already gone */
+      }
+      this.ardiaEndpointDir = null;
+    }
     if (this.agent.upstreamDir) {
       try {
         fs.rmSync(this.agent.upstreamDir, { recursive: true, force: true });
@@ -1376,6 +1427,8 @@ export async function startJail(
   let agent: AgentSetup;
   let orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
   let ardia: ArdiaBrowserFact | null = null;
+  let ardiaEndpointDir: string | null = null;
+  let ardiaEndpointFile = "";
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   // Reporting seam for agent log failures, chosen deliberately. The
@@ -1399,7 +1452,15 @@ export async function startJail(
     });
     orca = readOrcaRuntimeFact();
     ardia = await readArdiaBrowserFact();
-    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca, ardia);
+    if (ardia) {
+      // Create the empty host-only endpoint file before resolution,
+      // so the ro-bind the grant emits over the fixed guest path
+      // always has a real source file at spawn.
+      const endpoint = createArdiaEndpointFile(runtimeDir);
+      ardiaEndpointDir = endpoint.dir;
+      ardiaEndpointFile = endpoint.file;
+    }
+    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca, ardia, ardiaEndpointFile);
     // Assign ownership immediately: resolveFacts already pre-created
     // placeholder files, and building the profile permission can still
     // throw (for example the symlinked .git refusal). The catch below
@@ -1412,6 +1473,9 @@ export async function startJail(
   } catch (error) {
     await stopAgentSetup(agent!);
     removeOwnedArtifacts(ownedArtifacts);
+    if (ardiaEndpointDir) {
+      try { fs.rmSync(ardiaEndpointDir, { recursive: true, force: true }); } catch { /* already gone */ }
+    }
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
   }
@@ -1425,11 +1489,12 @@ export async function startJail(
     const ardiaBound = resolved.binds.some((bind) => bind.unit === "ardia-browser");
     if (ardiaBound && ardia) {
       // The launcher shim binds at ARDIA_BIN_GUEST/ardia, so its host
-      // file must exist before spawn. The endpoint file seeds from
-      // the start-time validated URL; refreshes before later tool
-      // calls keep it current (or remove it) from then on.
+      // file must exist before spawn. The endpoint file was created
+      // empty host-side before resolution and seeds from the
+      // start-time validated URL; refreshes ahead of later host
+      // requests keep it current (or truncate it) from then on.
       fs.writeFileSync(path.join(runtimeDir, ARDIA_SHIM_NAME), ardiaShimScript(), { mode: 0o755 });
-      writeArdiaEndpointFile(runtimeDir, ardia.wsUrl);
+      writeArdiaEndpointFile(ardiaEndpointFile, ardia.wsUrl);
     }
     const socketParentDirs = [
       ...(orca.runtimeFile && resolved.binds.some((bind) => bind.host === orca.socket)
@@ -1476,6 +1541,8 @@ export async function startJail(
     const created = new Jail(socketHost, child as ChildProcess, runtimeDir, agent, makeMapper(localCwd, resolved.binds), resolved);
     created.ownedArtifacts = ownedArtifacts;
     created.labels = [...labels];
+    created.ardiaEndpointFile = ardiaEndpointFile;
+    created.ardiaEndpointDir = ardiaEndpointDir;
     let ready = false;
     for (let attempt = 0; attempt < 50 && !ready; attempt++) {
       try {
@@ -1488,11 +1555,17 @@ export async function startJail(
     if (!ready) throw new Error(`daemon did not answer ping: ${log.trim()}`);
     if (ardiaBound && ardia) {
       // Re-validate the shared endpoint from scratch (socket probe
-      // plus control-file checks) ahead of daemon requests, throttled
-      // to one refresh per second and deduped while in flight. A CLI
-      // invocation rides its bash tool call, so the guest launcher
-      // shim always reads an endpoint validated moments earlier, an
-      // app that appears after jail start included. Failures clear
+      // plus control-file checks) ahead of host daemon requests,
+      // throttled to one refresh per second and deduped while in
+      // flight. A CLI invocation rides its bash tool call, so the
+      // shim usually reads an endpoint revalidated moments earlier,
+      // an app that appears after jail start included. Known limits:
+      // the daemon ardiaWs op itself triggers no host refresh, so a
+      // guest querying the daemon directly (or invoking the CLI
+      // repeatedly inside one long-running bash call) can be served
+      // the endpoint as the last host refresh left it, and a stale
+      // endpoint can be served briefly after the app dies, until
+      // the next host request refresh truncates it. Failures clear
       // the endpoint file and never block the tool call itself.
       const ardiaFact = ardia;
       let lastRefreshAt = 0;
@@ -1503,9 +1576,9 @@ export async function startJail(
         lastRefreshAt = Date.now();
         inflightRefresh = (async () => {
           try {
-            await refreshArdiaEndpointFile(runtimeDir, ardiaFact);
+            await refreshArdiaEndpointFile(ardiaEndpointFile, ardiaFact);
           } catch {
-            writeArdiaEndpointFile(runtimeDir, "");
+            writeArdiaEndpointFile(ardiaEndpointFile, "");
           } finally {
             inflightRefresh = null;
           }
@@ -1519,6 +1592,9 @@ export async function startJail(
     if (child && child.exitCode === null) child.kill("SIGKILL");
     await stopAgentSetup(agent);
     removeOwnedArtifacts(ownedArtifacts);
+    if (ardiaEndpointDir) {
+      try { fs.rmSync(ardiaEndpointDir, { recursive: true, force: true }); } catch { /* already gone */ }
+    }
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`jail startup failed: ${detail}`);

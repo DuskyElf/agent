@@ -84,6 +84,12 @@ export interface ResolveFacts {
   /** Shared Ardia browser facts, or null when host.ts found no usable
    * shared clean-profile instance or no CLI binary beside its core. */
   ardiaBrowser: ArdiaBrowserFact | null;
+  /** Host-only file holding the currently validated Ardia endpoint,
+   * or an empty string when no endpoint channel runs. host.ts creates
+   * it empty host-side before spawn, outside every guest bind, and
+   * updates that same inode in place; the ardia-browser composite
+   * ro-binds it over the fixed guest path inside the runtime dir. */
+  ardiaEndpointFile: string;
   boundFiles: RawBind[];
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
@@ -127,11 +133,14 @@ export interface ArdiaBrowserFact {
    * check and connects directly, and the token is what the DevTools
    * server demands: a bare --ws or --port handshake is rejected.
    * The guest never receives this value as a jail-start env pair: the
-   * host rewrites it into the runtime-dir endpoint file (validated
-   * again on every refresh), and the guest ardia launcher shim reads
-   * the current value back through the jail daemon at CLI invocation
-   * time, so an app started after the jail still earns its endpoint
-   * with no restart. This field only seeds that file at start. */
+   * host rewrites it into a host-only endpoint file that ro-binds
+   * over the fixed guest path in the runtime dir, refreshed ahead of
+   * host daemon requests (throttled, at most once per throttle
+   * window; the daemon ardiaWs op itself triggers no host refresh),
+   * and the guest ardia launcher shim reads the file back through
+   * the jail daemon at CLI invocation time, so an app started after
+   * the jail still earns its endpoint with no restart. This field
+   * only seeds that file at start. */
   wsUrl: string;
 }
 
@@ -495,12 +504,14 @@ export const ARDIA_REAL_BIN_GUEST = "/ardia-real-bin";
  * that one file over the shim dir. */
 export const ARDIA_SHIM_NAME = "ardia-shim";
 
-/** File name, inside the host runtime dir bound rw at RUNTIME_GUEST,
- * of the currently validated DevTools endpoint. host.ts maintains it
- * (write on positive validation, remove otherwise); the in-jail
- * daemon serves its content through the ardiaWs op, which the guest
- * launcher shim calls at CLI invocation time. The daemon mirrors
- * this name as a literal because it imports no host modules. */
+/** File name of the currently validated DevTools endpoint at its
+ * fixed guest path inside the runtime dir. The host file itself
+ * lives outside every guest bind and ro-binds over this name, so
+ * the guest can read it but never write it; host.ts updates the
+ * same inode in place (truncates it when validation fails). The
+ * in-jail daemon serves its content through the ardiaWs op, which
+ * the guest launcher shim calls at CLI invocation time. The daemon
+ * mirrors this name as a literal because it imports no host modules. */
 export const ARDIA_WS_FILE_NAME = "ardia-ws";
 
 /** The shared Ardia browser composite. The CLI resolves its data dir
@@ -518,8 +529,13 @@ export const ARDIA_WS_FILE_NAME = "ardia-ws";
  * CLI only, so the guest CLI connects directly and never runs its
  * host-pid liveness check, which a pid namespace always fails, and
  * an app started after the jail earns its endpoint with no restart.
- * No ARDIA_WS env pair is emitted at jail start. Nothing under the
- * owner config dir binds. A null fact emits nothing. */
+ * The host-only endpoint file also ro-binds at
+ * RUNTIME_GUEST/ARDIA_WS_FILE_NAME, on top of the runtime dir the
+ * base grant binds read-write, so the guest can read the endpoint
+ * through the daemon but can never write or replace the file the
+ * host maintains. No ARDIA_WS env pair is emitted at jail start.
+ * Nothing under the owner config dir binds. A null fact emits
+ * nothing. */
 export function ardiaBrowser(facts: ResolveFacts): Permission {
   const fact = facts.ardiaBrowser;
   if (!fact) return compose();
@@ -527,6 +543,7 @@ export function ardiaBrowser(facts: ResolveFacts): Permission {
   const parts: Permission[] = [
     dir(ARDIA_BIN_GUEST),
     roBind(path.join(facts.runtimeDir, ARDIA_SHIM_NAME), path.join(ARDIA_BIN_GUEST, "ardia")),
+    ...(facts.ardiaEndpointFile ? [roBind(facts.ardiaEndpointFile, path.join(RUNTIME_GUEST, ARDIA_WS_FILE_NAME))] : []),
     dir(ARDIA_REAL_BIN_GUEST),
     roBind(fact.binDir, ARDIA_REAL_BIN_GUEST),
     ...parentDirs(fact.dataDir).map((p) => dir(p)),

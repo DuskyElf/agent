@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -39,7 +39,7 @@ import {
   validateLabels,
   withRestoredBotArdiaGrant,
 } from "../config.ts";
-import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, ardiaShimScript, readArdiaBrowserFact, refreshArdiaEndpointFile, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, ardiaShimScript, readArdiaBrowserFact, createArdiaEndpointFile, refreshArdiaEndpointFile, writeArdiaEndpointFile, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import { AgentLogWriter, MAX_AGENT_MESSAGE_BYTES, fingerprintForKeyBlob, parseAgentMessage, startAgentProxy } from "../agent-proxy.ts";
 import crypto from "node:crypto";
@@ -126,6 +126,7 @@ const facts = {
   orcaSocket: "/tmp/orca-test/runtime.sock",
   puckPdsEnvBind: null,
   ardiaBrowser: null,
+  ardiaEndpointFile: "/host-only/ardia-ws",
   boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
@@ -1097,14 +1098,15 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
     { host: "/rt/ardia-shim", guest: "/ardia-bin/ardia", mode: "ro", unit: "ardia-browser" },
+    { host: "/host-only/ardia-ws", guest: "/run/jail-tools/ardia-ws", mode: "ro", unit: "ardia-browser" },
     { host: fact.binDir, guest: "/ardia-real-bin", mode: "ro", unit: "ardia-browser" },
     { host: fact.browseDir, guest: fact.browseDir, mode: "rw", unit: "ardia-browser" },
     { host: fact.controlSocket, guest: fact.controlSocket, mode: "rw", unit: "ardia-browser" },
   ]);
   assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_DATA_DIR" && pair[1] === fact.dataDir));
   // The endpoint never rides jail-start env now: the guest launcher
-  // shim fetches the currently validated value from the jail daemon
-  // at CLI invocation time, so a late-started app needs no restart.
+  // shim fetches the host-refreshed value from the jail daemon at
+  // CLI invocation time, so a late-started app needs no restart.
   assert.ok(!resolved.env.some((pair) => pair[0] === "ARDIA_WS"));
   const argv = [...resolved.argv];
   assert.ok(argv.includes("/ardia-bin"));
@@ -1136,6 +1138,7 @@ check("ardia-browser emits nothing without the fact, and a missing browse dir st
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
     { host: "/rt/ardia-shim", guest: "/ardia-bin/ardia", mode: "ro", unit: "ardia-browser" },
+    { host: "/host-only/ardia-ws", guest: "/run/jail-tools/ardia-ws", mode: "ro", unit: "ardia-browser" },
     { host: fact.binDir, guest: "/ardia-real-bin", mode: "ro", unit: "ardia-browser" },
   ]);
   assert.ok(!resolved.env.some((pair) => pair[0] === "ARDIA_WS"));
@@ -1151,30 +1154,53 @@ check("ardia endpoint refresh earns a late app, drops a stale socket, and never 
   fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
   fs.mkdirSync(path.join(dataDir, "Chromium"), { recursive: true });
   const fact = { binDir: path.join(dir, "bin"), dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" };
-  const endpointFile = path.join(runtimeDir, "ardia-ws");
+  // The endpoint file is host-only, created empty before jail start
+  // outside the runtime dir the guest binds; refresh truncates it
+  // in place instead of removing it.
+  const endpoint = createArdiaEndpointFile(runtimeDir);
+  const endpointFile = endpoint.file;
+  assert.ok(endpointFile.startsWith(dir + "/") && !endpointFile.startsWith(runtimeDir + "/"), endpointFile);
   const expected = "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890";
-  let server = null;
+  let child = null;
   try {
-    // No app yet: nothing validates, no file.
-    eq(await refreshArdiaEndpointFile(runtimeDir, fact), "");
-    assert.ok(!fs.existsSync(endpointFile));
+    // No app yet: nothing validates, the file stays empty.
+    eq(await refreshArdiaEndpointFile(endpointFile, fact), "");
+    eq(fs.readFileSync(endpointFile, "utf8"), "");
     // The app appears after the jail (and after this fact): a fake
     // control socket answers the probe and the control file
     // validates host-side exactly as at jail start (0600, live pid).
+    // The listener runs in a child process so the stale case below
+    // is a real hard kill: a clean server close would unlink the
+    // socket path and test only a missing socket, not a stale inode.
     fs.writeFileSync(path.join(dataDir, "Chromium", "ArdiaControl.json"), JSON.stringify({ port: 45987, browser: "/devtools/browser/dummy-browser-id", token: "dummy-token-value-1234567890", pid: process.pid, generation: 1 }) + "\n", { mode: 0o600 });
-    server = net.createServer((conn) => { conn.end(); });
-    await new Promise((resolve) => server.listen(path.join(dataDir, "ArdiaControl.sock"), resolve));
-    eq(await refreshArdiaEndpointFile(runtimeDir, fact), expected);
+    const sockPath = path.join(dataDir, "ArdiaControl.sock");
+    child = spawn(process.execPath, ["-e", "require('net').createServer((c) => c.end()).listen(process.argv[1], () => setInterval(() => {}, 10000))", sockPath], { stdio: "ignore" });
+    const deadline = Date.now() + 3000;
+    let live = false;
+    while (Date.now() < deadline && !live) {
+      live = await new Promise((resolve) => {
+        const conn = net.createConnection({ path: sockPath });
+        conn.on("connect", () => { conn.end(); resolve(true); });
+        conn.on("error", () => resolve(false));
+      });
+      if (!live) await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.ok(live, "dummy listener should come up");
+    eq(await refreshArdiaEndpointFile(endpointFile, fact), expected);
     eq(fs.readFileSync(endpointFile, "utf8").trim(), expected);
     // Hard kill: the listener dies but the socket file stays behind
-    // as a stale entry. A stale socket still earns nothing.
-    await new Promise((resolve) => server.close(resolve));
-    server = null;
-    eq(await refreshArdiaEndpointFile(runtimeDir, fact), "");
-    assert.ok(!fs.existsSync(endpointFile));
+    // as a stale socket-shaped entry whose probe is refused. A
+    // stale socket still earns nothing, and the endpoint file is
+    // truncated in place, never removed.
+    child.kill("SIGKILL");
+    await new Promise((resolve) => child.on("exit", resolve));
+    child = null;
+    assert.ok(fs.lstatSync(sockPath).isSocket(), "stale socket file should remain after the kill");
+    eq(await refreshArdiaEndpointFile(endpointFile, fact), "");
+    eq(fs.readFileSync(endpointFile, "utf8"), "");
     // The owner profile earns nothing through refresh either.
-    eq(await refreshArdiaEndpointFile(runtimeDir, { ...fact, dataDir: path.join(hostHomeDir(), ".config", "ardia") }), "");
-    assert.ok(!fs.existsSync(endpointFile));
+    eq(await refreshArdiaEndpointFile(endpointFile, { ...fact, dataDir: path.join(hostHomeDir(), ".config", "ardia") }), "");
+    eq(fs.readFileSync(endpointFile, "utf8"), "");
     // The generated shim queries the daemon op, exports only a ws
     // answer, unsets otherwise, and execs the real binary.
     const shim = ardiaShimScript();
@@ -1183,7 +1209,45 @@ check("ardia endpoint refresh earns a late app, drops a stale socket, and never 
     assert.ok(shim.includes("unset ARDIA_WS"));
     assert.ok(shim.includes("exec /ardia-real-bin/ardia"));
   } finally {
-    if (server) server.close();
+    if (child) child.kill("SIGKILL");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("a guest-style symlink or FIFO at the old predictable temp path is never followed and never blocks the host endpoint write", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-endpoint-symlink-test-"));
+  try {
+    const runtimeDir = path.join(dir, "runtime");
+    fs.mkdirSync(runtimeDir, { recursive: true });
+    const endpoint = createArdiaEndpointFile(runtimeDir);
+    const victim = path.join(dir, "victim.txt");
+    fs.writeFileSync(victim, "host victim\n");
+    // The old temp name inside the guest-rw runtime dir, planted as
+    // a symlink at the victim. The host write must land on the real
+    // endpoint inode and leave both the victim and the symlink alone.
+    const oldTmp = path.join(runtimeDir, "ardia-ws.tmp-" + process.pid);
+    fs.symlinkSync(victim, oldTmp);
+    writeArdiaEndpointFile(endpoint.file, "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890");
+    eq(fs.readFileSync(victim, "utf8"), "host victim\n");
+    assert.ok(fs.lstatSync(oldTmp).isSymbolicLink());
+    eq(fs.readFileSync(endpoint.file, "utf8").trim(), "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890");
+    // A FIFO at that same old temp name must not block the write.
+    fs.unlinkSync(oldTmp);
+    spawnSync("mkfifo", [oldTmp]);
+    writeArdiaEndpointFile(endpoint.file, "");
+    eq(fs.readFileSync(endpoint.file, "utf8"), "");
+    assert.ok(fs.lstatSync(oldTmp).isFIFO());
+    // And a symlink swapped in place of the endpoint file itself is
+    // refused outright: its target stays untouched.
+    const linkDir = path.join(dir, "linkhost");
+    fs.mkdirSync(linkDir);
+    const victim2 = path.join(dir, "victim2.txt");
+    fs.writeFileSync(victim2, "second victim\n");
+    const linkFile = path.join(linkDir, "ardia-ws");
+    fs.symlinkSync(victim2, linkFile);
+    writeArdiaEndpointFile(linkFile, "ws://127.0.0.1:1/devtools/browser/x?token=aaaaaaaaaaaaaaaa");
+    eq(fs.readFileSync(victim2, "utf8"), "second victim\n");
+    assert.ok(fs.lstatSync(linkFile).isSymbolicLink());
+  } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

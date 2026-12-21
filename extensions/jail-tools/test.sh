@@ -907,6 +907,8 @@ OUT="$TMP/ardialate.out"
 grep -Eq 'ardia late first:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:unset' "$OUT" && pass "late ardia: CLI resolves by name before the app appears, with no endpoint" || fail "late ardia first" "$(grep -m1 'ardia late first' "$OUT")"
 grep -Eq 'ardia late second:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:ws://127\.0\.0\.1:45987/devtools/browser/dummy-browser-id\?token=dummy-token-value-1234567890' "$OUT" && pass "late ardia: app started after the jail earns its endpoint with no restart" || fail "late ardia second" "$(grep -m1 'ardia late second' "$OUT"; cat "$OUT")"
 grep -Eq 'ardia late stale:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:unset' "$OUT" && pass "late ardia: stale socket from a hard-killed app earns no endpoint" || fail "late ardia stale" "$(grep -m1 'ardia late stale' "$OUT")"
+grep -Eq 'ardia late stale on host: socket=true socketStale=true' "$OUT" && pass "late ardia: hard-killed app leaves a real stale socket inode behind" || fail "late ardia stale inode" "$(grep -m1 'ardia late stale on host' "$OUT")"
+grep -Eq 'ardia late guest write:.*WRITE_FAIL.*dummy-token-value-1234567890' "$OUT" && pass "late ardia: guest cannot write the ro-bound endpoint file" || fail "late ardia guest write" "$(grep -m1 'ardia late guest write' "$OUT"; cat "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"
