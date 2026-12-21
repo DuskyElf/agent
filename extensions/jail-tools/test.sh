@@ -43,6 +43,16 @@ cleanup() {
 trap cleanup EXIT
 
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
+# Hermetic ardia fact: every harness mode except ardiabrowser assumes
+# host resolution finds no shared Ardia instance. Without this pin a
+# real running shared instance on the test host (CLI on PATH plus its
+# data dir) resolves a real fact into those modes, prepending
+# /ardia-bin to the guest PATH and binding the live Browse dir and
+# socket. The pinned paths do not exist, so the fact is null exactly
+# as when no shared instance exists. The ardiabrowser invocation
+# below overrides both vars inline with its dummy fixture.
+export JAIL_TOOLS_ARDIA_BIN="$TMP/no-ardia-bin/ardia"
+export JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/no-ardia-shared"
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
 cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$HERE/agent-proxy.ts" "$HERE/tsconfig.json" "$RUN/"

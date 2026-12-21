@@ -1127,6 +1127,11 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
     eq(readArdiaBrowserFact(), null);
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(dir, "missing");
     eq(readArdiaBrowserFact(), null);
+    // A nonexistent bin override (the test-suite hermetic pin) also
+    // yields no fact even when the data dir exists.
+    process.env.JAIL_TOOLS_ARDIA_BIN = path.join(dir, "no-bin", "ardia");
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
+    eq(readArdiaBrowserFact(), null);
   } finally {
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;

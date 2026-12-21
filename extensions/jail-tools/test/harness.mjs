@@ -30,6 +30,15 @@ const TERMINAL_HANDLE_VALUE = process.env.JT_TERMINAL_HANDLE || "";
 if (TERMINAL_HANDLE_VALUE) process.env.ORCA_TERMINAL_HANDLE = TERMINAL_HANDLE_VALUE;
 const OWN_TASK_VALUE = process.env.JT_OWN_TASK_ID || "";
 if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
+// Hermetic ardia fact for direct harness runs: every mode except
+// ardiabrowser assumes host resolution finds no shared Ardia
+// instance, so pin both overrides at paths that do not exist.
+// test.sh exports the same pin; the ardiabrowser mode sets its own
+// dummy fixture through the environment and is exempt.
+if (MODE !== "ardiabrowser") {
+  process.env.JAIL_TOOLS_ARDIA_BIN = "/nonexistent/jail-tools-test/ardia-bin/ardia";
+  process.env.JAIL_TOOLS_ARDIA_DATA_DIR = "/nonexistent/jail-tools-test/ardia-shared";
+}
 
 const tools = new Map();
 const commands = new Map();
