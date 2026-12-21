@@ -65,12 +65,61 @@ skipped. If work that looked quick turns out large or risky, the coordinator
 stops, says so plainly, and uses the normal worker path instead of stretching
 the phrase.
 
+## Cleaning up workspaces and branches
+
+Cleanup is the coordinator's own duty. It needs no owner go-ahead when
+the proof standard below is met. The owner sets the standard once, here,
+and coordinators apply it on their own from then on.
+
 A coordinator always looks over every workspace it starts, and merges or
 deletes each workspace or takes whatever other action is deemed necessary. It
-does this check especially before marking an item done. The same goes for
-every stale branch it starts: it looks the branch over and merges or deletes
-it or takes whatever other action is deemed necessary, especially before
-marking an item done.
+does this check especially before marking an item done. Workspace removal
+itself follows the [orca-worktrees](../orca-worktrees/SKILL.md) module.
+
+The same duty covers branches, local and remote. A coordinator looks
+over every branch it starts, and especially every branch left behind by
+a landed worker, a merged pull request, or a superseded attempt, and
+deletes it or keeps it for a stated reason. It does this check before
+marking an item done, when it lands a worker commit, and whenever a
+listing shows stale branches piling up. Deleting the remote branch is
+part of the cleanup, not an optional extra. When a repo pushes to more
+than one remote, the deletion goes to every push remote.
+
+Delete a branch only on one of these proofs, recorded before the
+deletion:
+
+- Merged. The branch tip is an ancestor of the default branch.
+- Patch-equivalent. Every commit on the branch is already in the
+  default branch (`git cherry` shows `-` for each), or the same
+  subject landed there under a new hash and the landing commit is
+  named in the record.
+- Superseded. The branch is an earlier iteration of work that landed
+  in a later form, and the record names the landing commit or PR
+  that replaced it.
+
+Record every deleted branch in a decision log on the item or in the
+bot audit folder. One line per branch carries the repo, the branch
+name, its tip hash before deletion, and the proof basis. The log is
+what makes a deletion auditable after the ref is gone.
+
+Never delete any of these:
+
+- The default branch.
+- A branch a live system serves from or automates through, such as a
+  pages branch or a bot-managed bump branch. When in doubt, keep it
+  and name the doubt in the record.
+- A branch checked out in a live worktree. Remove or park that
+  worktree first, under the orca-worktrees module, then recheck.
+- A branch with an open pull request.
+- An unmerged branch with unique commits that no proof above covers.
+  That work is unlanded until proved otherwise. Keep the branch. If
+  it exists only locally, push it so the work survives the machine,
+  and report it on the item as a keeper with its reason.
+
+After deletions, verify from the remotes, not from local state alone.
+Fetch with prune, then list remote branches and confirm only keepers
+remain. Count what remains and carry the keeper list, with reasons,
+onto the item when the item closes.
 
 ## Jail limits for workers
 
