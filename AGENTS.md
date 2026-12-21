@@ -7,12 +7,6 @@ Jailed workers see only the paths their profile binds.
 A grant with no host fact emits no bind.
 The nix `agent` output installs as one whole.
 
-## Install
-
-Run `npm ci` once at the repo root. It is the only npm install here.
-Do not run it in `custom-tooling/`. Its package delegates only its
-`test` script to the root. It has no `check` script.
-
 ## Check and test
 
 Run `npm run check` at the root. It runs five stages on every
