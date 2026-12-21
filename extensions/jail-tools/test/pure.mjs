@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
+import { spawn } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -57,7 +58,28 @@ import {
 let pass = 0;
 let fail = 0;
 const pendingChecks = [];
+// Async checks run one at a time in registration order. Several of
+// them (the host ardia fact checks) mutate shared process.env
+// fixtures and suspend on socket probes, so running them
+// concurrently would race those fixtures against each other. Sync
+// checks still run immediately at registration.
+let asyncChain = Promise.resolve();
 function check(name, fn) {
+  if (fn.constructor.name === "AsyncFunction") {
+    const run = asyncChain.then(async () => {
+      try {
+        await fn();
+        pass += 1;
+        console.log(`ok ${name}`);
+      } catch (error) {
+        fail += 1;
+        console.log(`FAIL ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    });
+    asyncChain = run;
+    pendingChecks.push(run);
+    return;
+  }
   try {
     const result = fn();
     if (result && typeof result.then === "function") {
@@ -1106,7 +1128,7 @@ check("ardia-browser emits nothing without the fact, and a missing browse dir st
   eq(ardiaDataParentDirs(null), []);
   eq(ardiaDataParentDirs({ ...fact, browseDir: fact.dataDir + "/Browse" }), [fact.dataDir]);
 });
-check("host ardia fact needs the core sibling, a real shared dir, and never the owner profile", () => {
+check("host ardia fact needs the core sibling, a real shared dir, and never the owner profile", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
   const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
   const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
@@ -1118,27 +1140,27 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
     fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
     process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
     fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
-    eq(readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" });
+    eq(await readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" });
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".config", "ardia");
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(dir, "missing");
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
     // A nonexistent bin override (the test-suite hermetic pin) also
     // yields no fact even when the data dir exists.
     process.env.JAIL_TOOLS_ARDIA_BIN = path.join(dir, "no-bin", "ardia");
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
   } finally {
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-check("host ardia fact refuses the hardcoded owner data dir when XDG_DATA_HOME points elsewhere", () => {
+check("host ardia fact refuses the hardcoded owner data dir when XDG_DATA_HOME points elsewhere", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
   const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
   const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
@@ -1152,7 +1174,7 @@ check("host ardia fact refuses the hardcoded owner data dir when XDG_DATA_HOME p
     fs.mkdirSync(path.join(dir, "elsewhere-data"), { recursive: true });
     process.env.XDG_DATA_HOME = path.join(dir, "elsewhere-data");
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
   } finally {
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
@@ -1160,7 +1182,7 @@ check("host ardia fact refuses the hardcoded owner data dir when XDG_DATA_HOME p
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
-check("host ardia fact refuses a symlinked parent aliasing into an owner data dir", () => {
+check("host ardia fact refuses a symlinked parent aliasing into an owner data dir", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
   const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
   const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
@@ -1178,7 +1200,7 @@ check("host ardia fact refuses a symlinked parent aliasing into an owner data di
     process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
     process.env.XDG_DATA_HOME = ownerData;
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(alias, "ardia-gpui");
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
   } finally {
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
@@ -1223,41 +1245,104 @@ check("host ardia fact validates the control file into a guest ws endpoint, fail
     await new Promise((resolve) => server.listen(sockPath, resolve));
     const expectedWs = `ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890`;
     writeControl(good);
-    eq(readArdiaBrowserFact().wsUrl, expectedWs);
-    eq(readArdiaBrowserFact().controlSocket, sockPath);
+    eq((await readArdiaBrowserFact()).wsUrl, expectedWs);
+    eq((await readArdiaBrowserFact()).controlSocket, sockPath);
     // A stale pid must never yield an endpoint.
     writeControl({ ...good, pid: 4194303 });
-    eq(readArdiaBrowserFact().wsUrl, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
     // A loosely-moded control file is refused like the CLI refuses it.
     writeControl(good, 0o644);
-    eq(readArdiaBrowserFact().wsUrl, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
     // A browser path outside /devtools/browser/<id> is refused.
     writeControl({ ...good, browser: "/json/version" });
-    eq(readArdiaBrowserFact().wsUrl, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
     // A short token is refused.
     writeControl({ ...good, token: "short" });
-    eq(readArdiaBrowserFact().wsUrl, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
     // No live control socket, no endpoint, even with a valid file.
     writeControl(good);
     await new Promise((resolve) => server.close(resolve));
     server = null;
     fs.rmSync(sockPath, { force: true });
-    eq(readArdiaBrowserFact().wsUrl, "");
-    eq(readArdiaBrowserFact().controlSocket, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
+    eq((await readArdiaBrowserFact()).controlSocket, "");
     // A symlinked control socket does not count as the live socket.
     const realSock = path.join(dir, "real.sock");
     server = net.createServer((conn) => conn.end());
     await new Promise((resolve) => server.listen(realSock, resolve));
     fs.symlinkSync(realSock, sockPath);
-    eq(readArdiaBrowserFact().controlSocket, "");
-    eq(readArdiaBrowserFact().wsUrl, "");
+    eq((await readArdiaBrowserFact()).controlSocket, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
+    // Probe A2: <shared>/Chromium is a symlink into the fake owner
+    // profile. The leaf file passes every round-1 check, but the
+    // endpoint would be sourced from outside the shared dir, so no
+    // wsUrl may be emitted. The Browse and socket binds still point
+    // at the validated shared dir itself, so they stay.
+    await new Promise((resolve) => server.close(resolve));
+    server = null;
+    fs.rmSync(sockPath, { force: true });
+    server = net.createServer((conn) => conn.end());
+    await new Promise((resolve) => server.listen(sockPath, resolve));
+    const ownerDataA2 = path.join(dir, "owner-data-a2");
+    process.env.XDG_DATA_HOME = ownerDataA2;
+    const writeGood = (file) => {
+      fs.writeFileSync(file, JSON.stringify(good));
+      fs.chmodSync(file, 0o600);
+    };
+    const ownerChromium = path.join(ownerDataA2, "ardia-gpui", "Chromium");
+    fs.mkdirSync(ownerChromium, { recursive: true });
+    writeGood(path.join(ownerChromium, "ArdiaControl.json"));
+    fs.rmSync(chromiumDir, { recursive: true, force: true });
+    fs.symlinkSync(ownerChromium, chromiumDir);
+    eq((await readArdiaBrowserFact()).wsUrl, "");
+    eq((await readArdiaBrowserFact()).controlSocket, sockPath);
+    eq((await readArdiaBrowserFact()).browseDir, path.join(dataDir, "Browse"));
+    // A Chromium symlink escaping to a non-owner outside dir is refused too.
+    const outsideChromium = path.join(dir, "outside", "Chromium");
+    fs.mkdirSync(outsideChromium, { recursive: true });
+    writeGood(path.join(outsideChromium, "ArdiaControl.json"));
+    fs.unlinkSync(chromiumDir);
+    fs.symlinkSync(outsideChromium, chromiumDir);
+    eq((await readArdiaBrowserFact()).wsUrl, "");
+    // The flat fallback inside the shared dir itself still validates.
+    fs.unlinkSync(chromiumDir);
+    writeGood(path.join(dataDir, "ArdiaControl.json"));
+    eq((await readArdiaBrowserFact()).wsUrl, expectedWs);
+    // Probe H2: the app was hard-killed, so its socket file remains
+    // on disk with no listener behind it. An lstat-only check reads
+    // it as live and earns it an rw bind plus the endpoint env. A
+    // killed child process leaves the file behind, unlike a clean
+    // server close, which unlinks it.
+    await new Promise((resolve) => server.close(resolve));
+    server = null;
+    fs.rmSync(sockPath, { force: true });
+    const child = spawn(process.execPath, ["-e", "require('net').createServer((c) => c.end()).listen(process.argv[1], () => setInterval(() => {}, 10000))", sockPath], { stdio: "ignore" });
+    try {
+      const deadline = Date.now() + 3000;
+      let live = false;
+      while (Date.now() < deadline && !live) {
+        live = await new Promise((resolve) => {
+          const conn = net.createConnection({ path: sockPath });
+          conn.on("connect", () => { conn.end(); resolve(true); });
+          conn.on("error", () => resolve(false));
+        });
+        if (!live) await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.ok(live, "dummy listener should come up");
+    } finally {
+      child.kill("SIGKILL");
+    }
+    await new Promise((resolve) => child.on("exit", resolve));
+    assert.ok(fs.lstatSync(sockPath).isSocket(), "stale socket file should remain after the kill");
+    eq((await readArdiaBrowserFact()).controlSocket, "");
+    eq((await readArdiaBrowserFact()).wsUrl, "");
     // A candidate inside the owner profile under a "..foo" name is still inside it.
     const ownerData = path.join(dir, "owner-data");
     process.env.XDG_DATA_HOME = ownerData;
     const dotDot = path.join(ownerData, "ardia-gpui", "..foo-inside");
     fs.mkdirSync(path.join(dotDot, "Browse"), { recursive: true });
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dotDot;
-    eq(readArdiaBrowserFact(), null);
+    eq(await readArdiaBrowserFact(), null);
   } finally {
     if (server) await new Promise((resolve) => server.close(() => resolve()));
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;

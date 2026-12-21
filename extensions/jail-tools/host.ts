@@ -326,9 +326,37 @@ function ardiaControlFile(dataDir: string): string {
  * succeeding or EPERM counts as alive; ESRCH means the file is stale
  * and no endpoint is emitted. Any doubt returns an empty string, so
  * the grant falls back to the pre-endpoint behaviour and never hands
- * the guest a guessed or stale endpoint. */
-function readArdiaWsUrl(dataDir: string): string {
+ * the guest a guessed or stale endpoint.
+ *
+ * The control-file path itself is canonicalized through the same
+ * nearest-existing-ancestor mechanism as the data dir, and must land
+ * inside the canonical shared data dir and outside every canonical
+ * owner dir. A symlinked Chromium dir pointing at the owner profile
+ * passes the leaf lstat, so without this the endpoint would be
+ * sourced from outside the shared dir while the Browse and socket
+ * binds still point at it. Only the endpoint drops in that case:
+ * those binds were validated at the shared paths themselves, so
+ * they stay consistent with what was checked.
+ *
+ * Residual, accepted: kill(pid, 0) proves liveness, not identity.
+ * An unrelated alive process that reuses the app pid, together with
+ * a crafted control file, a rebound loopback port, and a jail start
+ * inside that window, could still yield an endpoint. No sound cheap
+ * identity check exists in this codebase's patterns: there is no
+ * /proc exe or cmdline precedent to reuse, the app exe name is not
+ * recorded authoritatively anywhere here, and argv contents are
+ * attacker-controllable by the same-uid writer the check would have
+ * to distrust. Exploiting the residual also needs pid wrap plus a
+ * port rebind, and a same-uid attacker who can write the 0600
+ * control file already holds its token, so the guest gains nothing
+ * the writer could not read host-side directly. */
+function readArdiaWsUrl(dataDir: string, canonicalDataDir: string, canonicalOwnerDirs: readonly string[]): string {
   const file = ardiaControlFile(dataDir);
+  const canonicalFile = canonicalForRefusal(file);
+  if (canonicalFile === null || !isWithin(canonicalDataDir, canonicalFile)) return "";
+  for (const canonicalOwnerDir of canonicalOwnerDirs) {
+    if (isWithin(canonicalOwnerDir, canonicalFile)) return "";
+  }
   let parsed: unknown;
   try {
     const st = fs.lstatSync(file);
@@ -352,14 +380,38 @@ function readArdiaWsUrl(dataDir: string): string {
   return `ws://127.0.0.1:${port}${browser}?token=${encodeURIComponent(token)}`;
 }
 
+/** Probe the control socket with one connect-and-close. A socket
+ * file left behind by a hard-killed app passes lstat but refuses the
+ * connection, so lstat alone would earn a stale socket an rw bind
+ * and the endpoint env. Any error or a one-second timeout reads as
+ * not live. The probe sends no bytes, matching the connect-and-close
+ * the harness fake servers already handle. */
+async function probeControlSocket(socketPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ path: socketPath });
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      sock.destroy();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), 1000);
+    sock.once("connect", () => done(true));
+    sock.once("error", () => done(false));
+  });
+}
+
 /** The shared Ardia browser fact for the ardia-browser grant. Null
  * when the CLI binary or its ardia-core sibling is missing, when the
  * shared data dir is not a real user-owned directory, or when it
  * points at the owner profile. The CLI binary resolves from the host
  * PATH like the other host tools, or from JAIL_TOOLS_ARDIA_BIN for
  * tests. Only its bin dir binds, read-only, so the launcher still
- * finds ardia-core beside it in the guest. */
-export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
+ * finds ardia-core beside it in the guest. Async because the
+ * control-socket liveness probe connects to the socket. */
+export async function readArdiaBrowserFact(): Promise<ArdiaBrowserFact | null> {
   const binOverride = process.env.JAIL_TOOLS_ARDIA_BIN;
   const binPath = binOverride ? path.resolve(binOverride) : realBin("ardia");
   if (!binPath) return null;
@@ -381,10 +433,12 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
     path.join(HOST_HOME, ".local", "share", "ardia-gpui"),
     path.join(dataHome, "ardia-gpui"),
   ];
+  const canonicalOwnerDirs: string[] = [];
   for (const ownerDir of ownerDirs) {
     const canonicalOwnerDir = canonicalForRefusal(ownerDir);
     if (canonicalOwnerDir === null) return null;
     if (isWithin(canonicalOwnerDir, canonicalDataDir)) return null;
+    canonicalOwnerDirs.push(canonicalOwnerDir);
   }
   try {
     const st = fs.lstatSync(dataDir);
@@ -400,6 +454,10 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
   } catch {
     /* shared app not running */
   }
+  // An lstat-shaped socket can still be stale (a hard-killed app
+  // leaves its socket file behind), so the bind and the endpoint
+  // require a connectable socket, not just a socket-shaped entry.
+  if (socket && !(await probeControlSocket(socket))) socket = "";
   const browseDir = path.join(dataDir, "Browse");
   let browse = "";
   try {
@@ -415,7 +473,7 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
     browseDir: browse,
     // The endpoint env only makes sense against a running app, so it
     // requires the live control socket beside a validated control file.
-    wsUrl: socket ? readArdiaWsUrl(dataDir) : "",
+    wsUrl: socket ? readArdiaWsUrl(dataDir, canonicalDataDir, canonicalOwnerDirs) : "",
   };
 }
 
@@ -1216,7 +1274,7 @@ export async function startJail(
       onLogFailure: reportAgentLogFailure,
     });
     orca = readOrcaRuntimeFact();
-    ardia = readArdiaBrowserFact();
+    ardia = await readArdiaBrowserFact();
     const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca, ardia);
     // Assign ownership immediately: resolveFacts already pre-created
     // placeholder files, and building the profile permission can still
