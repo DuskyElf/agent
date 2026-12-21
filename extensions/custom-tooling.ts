@@ -169,9 +169,8 @@ function replyImageBlock(reply: ServiceReply): ImageBlock | null {
 }
 
 /** The tool result content for one service reply: its text, then its
- * image block when it carries one. The playwright screenshot verb
- * uses this to put the png pixels in front of the model in the same
- * call. */
+ * image block when it carries one, so the model sees the pixels in the
+ * same call. */
 function replyContent(reply: ServiceReply): ContentBlock[] {
   const blocks: ContentBlock[] = [
     { type: "text", text: reply.text || reply.error || "the service refused the call" },
@@ -228,7 +227,7 @@ function spawnPlainService(): Promise<boolean> {
  * spawn unlinks the socket path and binds its own socket, so it takes the
  * live socket from the wrapper service and then answers calls that need a
  * wrapper binary with ENOENT, because plain pi PATH has neither gwscli nor
- * playwright-cli. So on the live socket: while the unit owns the service,
+ * gh. So on the live socket: while the unit owns the service,
  * wait for its socket instead of spawning (the unit restarts itself 10s
  * after a crash); when the unit is down, spawn the gcroot wrapper the unit
  * itself runs, which carries the wrapper PATH. A temp state dir and an

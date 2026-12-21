@@ -13,10 +13,9 @@ export interface ToolReply {
   exitCode?: number;
   /** An image payload for the caller, base64 data with its mime type.
    * The Pi extension turns this into an image content block beside the
-   * text, so the model sees the pixels in the same call. The playwright
-   * screenshot verb sets it on success. Refusals carry no image. The CLI
-   * prints text and error only, so a human caller reads the path in the
-   * text. */
+   * text, so the model sees the pixels in the same call. Refusals carry
+   * no image. The CLI prints text and error only, so a human caller
+   * reads the path in the text. */
   image?: { data: string; mimeType: string };
 }
 

@@ -82,7 +82,7 @@ export CT_SOCK="$SOCK"
 
 # The index answers with no arguments.
 call
-[ $CODE -eq 0 ] && [[ "$OUT" == *"playwright - "* && "$OUT" == *"search - "* ]] && pass "index lists playwright and search" || fail "index" "code=$CODE out=$OUT"
+[ $CODE -eq 0 ] && [[ "$OUT" == *"search - "* && "$OUT" == *"fetch - "* ]] && pass "index lists search and fetch" || fail "index" "code=$CODE out=$OUT"
 
 # Run the service once and assert the frozen answer: the code, stdout and
 # stderr in goldens/main.json under the case name. ct_normalize blanks the

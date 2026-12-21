@@ -1,7 +1,5 @@
-# Fetch against local stub pages and a fake playwright-core module. The
-# plain path runs the real article extractor, and the browser path runs the
-# real request guard against the fake's scripted requests, so neither side
-# keeps a test copy of production logic.
+# Fetch against local stub pages. The plain path runs the real article
+# extractor, so no test copy of production logic is kept.
 #
 # The public-address rule refuses loopback, so the reads go to the host's own
 # globally-scoped address. That address is a public literal the rule allows, so
@@ -33,9 +31,7 @@ fcleanup() {
   else
     export CUSTOM_TOOLING_STATE_DIR="$FSAVED_STATE_DIR"
   fi
-  unset CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE
   unset FETCH_RUNS FETCH_KEYS FETCH_MODELS FETCH_LLM_BASE_URL
-  unset FAKE_PLAYWRIGHT_LOG FAKE_PLAYWRIGHT_SCRIPT
 }
 
 FETCH_GOLDEN="$AGENT/custom-tooling/test/goldens/fetch.json"
@@ -85,18 +81,11 @@ else
   FBASE=""
 fi
 
-# The browser double: one fake playwright-core module the service loads in
-# place of the real package. It replays the scripted requests through the
-# routes the real guard registered and logs the guard's calls at close.
-export CUSTOM_TOOLING_FETCH_PLAYWRIGHT_CORE="$AGENT/custom-tooling/test/stubs/fetch-playwright.ts"
-
 export CUSTOM_TOOLING_STATE_DIR="$FTMP/state"
 export FETCH_RUNS="$FTMP/runs"
 export FETCH_KEYS="$FTMP/keys.env"
 export FETCH_MODELS="$FTMP/models"
 export FETCH_LLM_BASE_URL="http://127.0.0.1:$FPORT/llm"
-export FAKE_PLAYWRIGHT_LOG="$FTMP/crawl.log"
-export FAKE_PLAYWRIGHT_SCRIPT="$FTMP/crawl.json"
 printf 'OPENAI_API_KEY=stub-key\n' >"$FETCH_KEYS"
 chmod 600 "$FETCH_KEYS"
 
@@ -151,7 +140,6 @@ fcheck_json() {
 fcheck "fetch --help" --help
 fcheck "fetch no url" 
 fcheck "fetch unknown flag" --bogus
-fcheck "fetch --images without --crawl4ai" "$FLOCAL/article" --images
 fcheck "fetch non-http url" "ftp://example.com/x"
 fcheck "fetch loopback url" "$FLOCAL/article"
 fcheck "fetch private url" "http://10.1.2.3/"
@@ -190,9 +178,9 @@ fcheck_json "fetch javascript shell note" "$FBASE/jsshell" --json
 
 # Refusals that come from the page.
 fcheck "fetch pdf refused" "$FBASE/pdf"
-fcheck "fetch empty page names the browser" "$FBASE/empty"
-fcheck "fetch 403 names the browser" "$FBASE/blocked"
-fcheck "fetch 404 stays quiet about the browser" "$FBASE/missing"
+fcheck "fetch empty page refused" "$FBASE/empty"
+fcheck "fetch 403 refused" "$FBASE/blocked"
+fcheck "fetch 404 refused" "$FBASE/missing"
 fcheck "fetch long reason is one line" "$FBASE/noisy"
 fcheck "fetch --out dir" "$FBASE/article" --out "$FTMP/out"
 if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "fetch --out dir" ]; then
@@ -224,73 +212,6 @@ printf '200:stub answer\n' >"$FTMP/llm.out"
 mv "$FETCH_MODELS" "$FTMP/models.gone"
 fcheck_json "fetch query no models" "$FBASE/article" --query "Building" --json
 mv "$FTMP/models.gone" "$FETCH_MODELS"
-
-# The browser path, through the fake playwright: a plain render, a redirect
-# chain that ends private, a private WebSocket beside a public one, an error
-# line, and the images. The guard's calls are frozen beside the answers.
-cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
-{"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
-             "responses": [{"status": 200, "headers": {"content-length": "319"}}]}],
- "result": {"html": "<article><h1>Rendered</h1><p>Body from the browser.</p></article>", "status_code": 200}}
-FSCRIPT
-fcheck_json "fetch browser read" "$FBASE/article" --crawl4ai --json
-fguard() {
-  local _name="$1"
-  if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "$_name" ]; then return 0; fi
-
-  shift
-  : >"$FAKE_PLAYWRIGHT_LOG"
-  "$CLI" fetch "$@" >/dev/null 2>&1
-  fetch_golden "$_name" 0 "$FAKE_PLAYWRIGHT_LOG" "/dev/null"
-}
-fguard "fetch guard calls" "$FBASE/article" --crawl4ai
-
-cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
-{"events": [{"route": {"url": "$FBASE/start", "resource_type": "document"},
-             "responses": [{"status": 302, "headers": {"location": "$FLOCAL/private"}}]}],
- "result": {"error_message": ""}}
-FSCRIPT
-fcheck "fetch browser redirect to private" "$FBASE/start" --crawl4ai
-
-cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
-{"events": [{"ws": "ws://127.0.0.1:3773/"}, {"ws": "wss://1.1.1.1/socket"},
-            {"route": {"url": "$FBASE/article", "resource_type": "document"},
-             "responses": [{"status": 200, "headers": {}}]},
-            {"route": {"url": "http://127.0.0.1:3773/x.png", "resource_type": "image"},
-             "responses": []}],
- "result": {"html": "<article><h1>Rendered</h1><p>Text.</p></article>", "status_code": 200}}
-FSCRIPT
-fcheck "fetch private socket and private request" "$FBASE/article" --crawl4ai
-fguard "fetch socket refusals" "$FBASE/article" --crawl4ai
-
-cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
-{"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
-             "responses": ["ConnectionError: refused"]}],
- "result": {"error_message": "Page.goto: net::ERR_CONNECTION_REFUSED at $FBASE/article\nCall log:\n  - navigating"}}
-FSCRIPT
-fcheck "fetch browser error is one line" "$FBASE/article" --crawl4ai
-
-PNG_B64=$(printf '\211PNG\r\n\032\nstub-image-body' | base64 -w0)
-cat >"$FAKE_PLAYWRIGHT_SCRIPT" <<FSCRIPT
-{"events": [{"route": {"url": "$FBASE/article", "resource_type": "document"},
-             "responses": [{"status": 200, "headers": {}}]}],
- "result": {"html": "<article><h1>Rendered</h1><p>Text.</p></article>", "status_code": 200,
-            "media": {"images": [{"src": "$FBASE/image.png"}, {"src": "$FBASE/img-hop"},
-                                 {"src": "data:image/svg+xml;base64,PHN2Zy8+"}]},
-            "screenshot": "$PNG_B64"}}
-FSCRIPT
-rm -rf "$FTMP/out-images"
-fcheck_json "fetch images" "$FBASE/article" --crawl4ai --images --json --out "$FTMP/out-images"
-# The second image is behind a redirect, so the hop check is exercised
-# on an image too, and the third is an SVG, which fetch does not keep.
-if [ -n "${CUSTOM_TOOLING_CASE:-}" ] && [ "$CUSTOM_TOOLING_CASE" != "fetch images" ]; then
-  :
-elif [ -f "$FTMP/out-images/image-01.png" ] && [ -f "$FTMP/out-images/image-02.png" ] &&
-  [ -f "$FTMP/out-images/screenshot.png" ] && [ ! -f "$FTMP/out-images/image-03.svg" ]; then
-  pass "fetch wrote the images and the screenshot"
-else
-  fail "fetch images written" "$(ls "$FTMP/out-images" 2>&1)"
-fi
 
 # The run directory is 0700 and text.md is 0600, the way the wrapper's umask
 # makes them.

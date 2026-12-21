@@ -14,7 +14,7 @@ The laptop tools are one tool call, `custom-tooling`, and its parameter is `args
     args: ["search", "pi harness", "--limit", "5"]
 
 - search QUERY... [--limit 10] [--freshness day|week|month|year] [--provider tavily|exa|tinyfish]
-- fetch URL [--images # for screenshot and page images] [--query Q # natural langauge] [--crawl4ai # for JS rendering] # page as markdown
+- fetch URL [--query Q # natural langauge] # page as markdown
 
 You have bash, python, awk, node, etc. use em for your benefit. Don't pollute your context by repeated commands or meaningless reads.
 Grep is your greatest tool, grep and find the place to give attention to.

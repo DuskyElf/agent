@@ -1,14 +1,11 @@
 /** Read one page and print its text.
  *
- * Both read paths run in this process now. The plain path checks the page
- * URL before the request, every redirect hop, and the peer of the response
- * whose body it reads, then extracts the article with fetch-article.ts. The
- * browser path renders the page in Chromium through fetch-browser.ts, whose
- * request guard applies the same public-address rule inside the browser.
- * The extractor names in the output, "trafilatura" for the plain path and
- * "crawl4ai" for the browser path (the path the --crawl4ai flag selects),
- * are contract labels from the Python implementation and stay unchanged so
- * callers see the same answer shape.
+ * The plain path checks the page URL before the request, every redirect
+ * hop, and the peer of the response whose body it reads, then extracts the
+ * article with fetch-article.ts. The extractor name in the output,
+ * "trafilatura" for extracted HTML and "raw" for a text body returned as
+ * it is, is a contract label from the Python implementation and stays
+ * unchanged so callers see the same answer shape.
  */
 import crypto from "node:crypto";
 import dns from "node:dns/promises";
@@ -19,23 +16,12 @@ import os from "node:os";
 import path from "node:path";
 import { domainToASCII } from "node:url";
 import { extractArticle } from "./fetch-article.ts";
-import {
-  GUARD_MAX_DOCUMENT_BYTES as MAX_DOCUMENT_BYTES,
-  GUARD_MAX_REDIRECTS as MAX_REDIRECTS,
-  GUARD_REDIRECT_STATUSES as REDIRECT_STATUSES,
-  renderBrowserPage,
-  type BrowserResult,
-} from "./fetch-browser.ts";
 import type { ToolContext, ToolDef, ToolReply } from "./service.ts";
 
-const MAX_IMAGES = 8;
-const MAX_IMAGE_ATTEMPTS = 12;
-const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 const MAX_LLM_CHARS = 60_000;
 const KEEP_RUNS_SECONDS = 24 * 3600;
 const RUNS_MAX_BYTES = 256 * 1024 * 1024;
 const HTTP_TIMEOUT_SECONDS = 30;
-const IMAGE_TIMEOUT_SECONDS = 10;
 const LLM_BUDGET_SECONDS = 120;
 const MAX_REPEATS = 4;
 const SHORT_TEXT_CHARS = 200;
@@ -48,23 +34,17 @@ const JS_ONLY = [
   "javascript must be enabled",
   "javascript is not enabled",
 ];
-const RETRY_HINT = "retry with --crawl4ai for a rendered page";
-const RETRY_STATUSES = new Set([401, 403, 406, 429]);
+const MAX_DOCUMENT_BYTES = 32 * 1024 * 1024;
+const MAX_REDIRECTS = 20;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const USER_AGENT =
   "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 " +
   "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
-const IMAGE_EXTENSIONS: Record<string, string> = {
-  "image/png": ".png",
-  "image/jpeg": ".jpg",
-  "image/gif": ".gif",
-  "image/webp": ".webp",
-  "image/avif": ".avif",
-};
 
 // OpenCode Go takes one session id in a header, kept for this process.
 const SESSION_ID = crypto.randomUUID();
 
-const USAGE = "fetch URL [--json] [--crawl4ai] [--images] [--query Q] [--out DIR]";
+const USAGE = "fetch URL [--json] [--query Q] [--out DIR]";
 const DESCRIPTION = "Read one page and print its text.";
 
 /** Where a line of the tool's stderr goes. The service is a daemon, so this is
@@ -423,8 +403,7 @@ function isGlobal(address: string): boolean {
 /** Whether a URL may be loaded. Every address the name resolves to has to be
  * global: a name that answers with both a CDN and 127.0.0.1 is a rebinding
  * trick. A name that does not resolve is refused here, not left to the
- * request. A name can still answer differently for Chromium than for this
- * check; that gap is named in fetch-browser.ts.
+ * request.
  *
  * This process answers many calls, so a cached verdict would outlive the
  * DNS answer it came from and a name that later pointed at loopback would
@@ -539,8 +518,8 @@ function quoteLocation(location: string): string {
 }
 
 /** The URL as an ASCII request target. http.client refuses a non-ASCII target,
- * and Chromium encodes one itself, so an unencoded link pasted from a chat or
- * a Wikipedia title worked on the browser path and failed on the plain one. */
+ * so an unencoded link pasted from a chat or a Wikipedia title is encoded
+ * here before the request. */
 function encodedUrl(url: string): string {
   const parts = splitUrl(url);
   let netloc = parts.netloc;
@@ -746,8 +725,7 @@ async function download(url: string, timeoutSeconds = HTTP_TIMEOUT_SECONDS): Pro
   }
   if (response.status < 200 || response.status >= 300) {
     const reason = oneLine(response.statusMessage);
-    const hint = RETRY_STATUSES.has(response.status) || response.status >= 500 ? `; ${RETRY_HINT}` : "";
-    throw new FetchFailed(`HTTP ${response.status} ${reason}${hint}`);
+    throw new FetchFailed(`HTTP ${response.status} ${reason}`);
   }
   if (!peerIsPublic(response)) throw new FetchFailed("the connection did not reach a public address");
   if (response.body.length > MAX_DOCUMENT_BYTES) {
@@ -757,7 +735,7 @@ async function download(url: string, timeoutSeconds = HTTP_TIMEOUT_SECONDS): Pro
   return { body: response.body, status: response.status, finalUrl: current, headers: response.headers };
 }
 
-/** One useful line of a browser failure, without its call log noise. */
+/** One useful line of an unexpected failure, without its call log noise. */
 function cleanError(message: unknown): string {
   if (!message) return "the page could not be loaded";
   const lines = String(message)
@@ -765,16 +743,9 @@ function cleanError(message: unknown): string {
     .map((line) => line.trim())
     .filter(Boolean);
   for (const line of lines) {
-    if (line.includes("net::ERR_")) {
-      return line.split(" at ")[0]!.replace(/^(Error:\s*)?page\.\w+:\s*/i, "").slice(0, 300);
-    }
-  }
-  for (const line of lines) {
     if (/^(Error:|RuntimeError:|TimeoutError:)/.test(line)) return line.slice(0, 300);
   }
-  let text = lines.length > 0 ? lines[0]! : "the browser could not load the page";
-  if (text.includes("):")) text = text.split("):").slice(1).join("):").trim() || text;
-  return text.slice(0, 300);
+  return (lines[0] ?? "the page could not be loaded").slice(0, 300);
 }
 
 function decodeText(body: Buffer, charset: string | null): string {
@@ -832,10 +803,7 @@ function thinNote(text: string, body: Buffer): string | null {
   if (characters >= SHORT_TEXT_CHARS) return null;
   const lowered = text.toLowerCase();
   if (body.length > SHORT_BODY_BYTES || JS_ONLY.some((marker) => lowered.includes(marker))) {
-    return (
-      `trafilatura read ${characters} characters from ${body.length} bytes; ` +
-      `${RETRY_HINT} if the page builds its text with JavaScript`
-    );
+    return `trafilatura read ${characters} characters from ${body.length} bytes`;
   }
   return null;
 }
@@ -844,62 +812,29 @@ interface ReadDocument {
   text: string;
   status: number;
   url: string;
-  media: Record<string, unknown>;
-  screenshot: string | null;
   extractor: string;
   note: string | null;
 }
 
-/** Read a page over HTTP and extract its article, no browser. A response with
- * no text in it is what a page that builds itself with JavaScript looks like
- * from here, so it fails with the browser hint rather than answering empty. */
+/** Read a page over HTTP and extract its article. A response with no text
+ * in it is what a page that builds itself with JavaScript looks like from
+ * here, so it fails rather than answering empty. */
 async function plainDocument(url: string): Promise<ReadDocument> {
   const document = await download(url);
   const { text, extractor } = await bodyText(document.body, document.headers, document.finalUrl);
   if (!text) {
-    const hint = extractor === "trafilatura" ? `; ${RETRY_HINT}` : "";
-    throw new FetchFailed(`no text at ${oneLine(document.finalUrl, 200)}${hint}`);
+    throw new FetchFailed(`no text at ${oneLine(document.finalUrl, 200)}`);
   }
   const note = extractor === "trafilatura" ? thinNote(text, document.body) : null;
   return {
     text,
     status: document.status,
     url: document.finalUrl,
-    media: {},
-    screenshot: null,
     extractor,
     note,
   };
 }
 
-// ---------------------------------------------------------------------------
-// The browser path: Chromium through Playwright, in this process.
-
-async function browserDocument(url: string, wantImages: boolean, log: Sink): Promise<ReadDocument> {
-  const result: BrowserResult = await renderBrowserPage(url, wantImages, { isPublic, urlJoin });
-  if ("fatal" in result) throw new FetchFailed(cleanError(result.fatal));
-  const text = result.text;
-  if (!result.success && !text) {
-    const raw = result.routeError || result.errorMessage;
-    if (process.env.FETCH_DEBUG) log(`fetch: raw error: ${raw}\n`);
-    throw new FetchFailed(cleanError(raw));
-  }
-  const finalUrl = result.finalUrl || url;
-  if (!(await isPublic(finalUrl))) {
-    throw new FetchFailed("the page redirected to a non-public address");
-  }
-  let status = result.finalStatus ?? result.statusCode ?? null;
-  if (status === null) status = result.success ? 200 : 502;
-  return {
-    text,
-    status,
-    url: finalUrl,
-    media: result.media,
-    screenshot: result.screenshot,
-    extractor: "crawl4ai",
-    note: null,
-  };
-}
 
 // ---------------------------------------------------------------------------
 // --query
@@ -1041,74 +976,6 @@ function keywordFilter(text: string, query: string): { text: string; matched: bo
 }
 
 // ---------------------------------------------------------------------------
-// Images
-
-/** Raw base64, or None for anything that is not base64 within the cap. */
-function decodeBase64(payload: string): Buffer | null {
-  if (payload.length > Math.floor((MAX_IMAGE_BYTES * 4) / 3) + 4) return null;
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(payload) || payload.length % 4 !== 0) return null;
-  const body = Buffer.from(payload, "base64");
-  return body.length > 0 && body.length <= MAX_IMAGE_BYTES ? body : null;
-}
-
-/** Screenshot bytes from raw base64 or a data: URI, or null. */
-function decodeImage(data: unknown): Buffer | null {
-  if (typeof data !== "string" || !data) return null;
-  if (!data.startsWith("data:")) return decodeBase64(data);
-  const comma = data.indexOf(",");
-  if (comma < 0) return null;
-  return decodeBase64(data.slice(comma + 1));
-}
-
-async function saveImage(
-  source: string | null,
-  pageUrl: string,
-  directory: string,
-  index: number,
-): Promise<string | null> {
-  if (!source) return null;
-  let target = source;
-  if (target.startsWith("//")) target = "https:" + target;
-  else if (!target.startsWith("http://") && !target.startsWith("https://") && !target.startsWith("data:")) {
-    target = urlJoin(pageUrl, target);
-  }
-  let body: Buffer | null;
-  let mime: string;
-  if (target.startsWith("data:")) {
-    const comma = target.indexOf(",");
-    if (comma < 0) return null;
-    mime = target.slice(5, comma).split(";")[0]!;
-    body = decodeBase64(target.slice(comma + 1));
-  } else if (target.startsWith("http://") || target.startsWith("https://")) {
-    // The same public rule, hop check and peer check the page gets: an image
-    // can be a redirect to loopback too.
-    try {
-      const document = await download(target, IMAGE_TIMEOUT_SECONDS);
-      mime = (pick(document.headers, "content-type") ?? "").split(";")[0]!;
-      body = document.body;
-    } catch {
-      return null;
-    }
-  } else {
-    return null;
-  }
-  if (body === null || body.length > MAX_IMAGE_BYTES) return null;
-  const extension = IMAGE_EXTENSIONS[mime];
-  if (!extension) {
-    // SVG is a document that can carry script, not an image to hand a caller
-    // as if it were safe to open.
-    return null;
-  }
-  const full = path.join(directory, `image-${String(index).padStart(2, "0")}${extension}`);
-  try {
-    writeFilePrivate(full, body);
-  } catch {
-    return null;
-  }
-  return full;
-}
-
-// ---------------------------------------------------------------------------
 // One page to an answer object.
 
 interface Answer {
@@ -1133,7 +1000,6 @@ async function fetchAnswer(
   log: Sink,
 ): Promise<Answer> {
   const url = options.url;
-  const wantImages = options.images;
   const answer: Answer = {
     url,
     status: null,
@@ -1148,11 +1014,8 @@ async function fetchAnswer(
     extractor: null,
     note: null,
   };
-  const document = options.crawl4ai
-    ? await browserDocument(url, wantImages, log)
-    : await plainDocument(url);
+  const document = await plainDocument(url);
   let text = document.text;
-  const finalUrl = document.url;
   answer.status = document.status;
   answer.extractor = document.extractor;
   answer.fetched_at = now();
@@ -1187,27 +1050,6 @@ async function fetchAnswer(
     answer.text_file = full;
   }
 
-  if (wantImages) {
-    try {
-      const media = document.media as { images?: unknown };
-      const items = Array.isArray(media.images) ? media.images.slice(0, MAX_IMAGE_ATTEMPTS) : [];
-      for (let index = 0; index < items.length; index++) {
-        if (answer.images.length >= MAX_IMAGES) break;
-        const item = items[index];
-        const source = typeof item === "object" && item !== null ? (item as { src?: string }).src : null;
-        const saved = await saveImage(source ?? null, finalUrl, directory, index + 1);
-        if (saved) answer.images.push(saved);
-      }
-      const body = decodeImage(document.screenshot);
-      if (body) {
-        const full = path.join(directory, "screenshot.png");
-        writeFilePrivate(full, body);
-        answer.screenshot = full;
-      }
-    } catch (error) {
-      log(`fetch: could not write images: ${error instanceof Error ? error.message : String(error)}\n`);
-    }
-  }
   return answer;
 }
 
@@ -1217,15 +1059,13 @@ async function fetchAnswer(
 interface Options {
   url: string;
   json: boolean;
-  crawl4ai: boolean;
-  images: boolean;
   query: string | null;
   out: string | null;
 }
 
 /** The parser and the help text read the same table, so a flag that is added
  * here cannot drift from a flag that is accepted. */
-type ActionName = "help" | "json" | "crawl4ai" | "images" | "query" | "out";
+type ActionName = "help" | "json" | "query" | "out";
 
 interface Action {
   name: ActionName;
@@ -1237,13 +1077,6 @@ interface Action {
 const ACTIONS: Action[] = [
   { name: "help", flags: ["-h", "--help"], metavar: null, help: "show this help message and exit" },
   { name: "json", flags: ["--json"], metavar: null, help: "print the fetch object" },
-  {
-    name: "crawl4ai",
-    flags: ["--crawl4ai"],
-    metavar: null,
-    help: "render the page in Chromium instead of reading the HTML",
-  },
-  { name: "images", flags: ["--images"], metavar: null, help: "save a screenshot and images" },
   { name: "query", flags: ["--query"], metavar: "QUERY", help: "keep only the part that answers this" },
   {
     name: "out",
@@ -1393,7 +1226,7 @@ function resolveLong(name: string): Action | null {
 type ParseResult = { kind: "ok"; options: Options } | { kind: "help"; text: string } | { kind: "error"; text: string };
 
 function parseArgs(argv: string[], width: number): ParseResult {
-  const options: Options = { url: "", json: false, crawl4ai: false, images: false, query: null, out: null };
+  const options: Options = { url: "", json: false, query: null, out: null };
   const positionals: string[] = [];
   const unknown: string[] = [];
   let index = 0;
@@ -1432,8 +1265,6 @@ function parseArgs(argv: string[], width: number): ParseResult {
           };
         }
         if (action.name === "json") options.json = true;
-        else if (action.name === "crawl4ai") options.crawl4ai = true;
-        else if (action.name === "images") options.images = true;
         index++;
         continue;
       }
@@ -1541,13 +1372,6 @@ export const fetchTool: ToolDef = {
     if (parsed.kind === "help") return { ok: true, text: parsed.text };
     if (parsed.kind === "error") return { ok: false, error: parsed.text, exitCode: 2 };
     const options = parsed.options;
-    if (options.images && !options.crawl4ai) {
-      return {
-        ok: false,
-        error: usageAndError(width, "--images needs --crawl4ai, because only the browser takes a screenshot"),
-        exitCode: 2,
-      };
-    }
     if (!options.url.startsWith("http://") && !options.url.startsWith("https://")) {
       return { ok: false, error: usageAndError(width, "url must be an absolute http or https URL"), exitCode: 2 };
     }
@@ -1593,10 +1417,6 @@ export const fetchTool: ToolDef = {
       stdout = pythonJson(answer, 1) + "\n";
     } else {
       stdout = answer.text ? answer.text + "\n" : "";
-      if (options.images) {
-        if (answer.screenshot) stderr += `screenshot: ${answer.screenshot}\n`;
-        for (const image of answer.images) stderr += `image: ${image}\n`;
-      }
     }
     return { ok: true, text: stdout, ...(stderr ? { error: stderr } : {}), exitCode: 0 };
   },

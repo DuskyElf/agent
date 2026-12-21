@@ -17,9 +17,7 @@
  * extra navigation text, and a page whose article is split across several
  * sibling sections can come back with only the largest one. It reads clean
  * semantic pages well and noisy template pages worse than trafilatura did.
- * The browser path changed the same way: rendered text now comes from this
- * extractor over the rendered HTML instead of Crawl4AI's fit and raw
- * markdown. Tables flatten to pipe joined rows, a rule is dropped, and
+ * Tables flatten to pipe joined rows, a rule is dropped, and
  * named entities outside the small table in this file stay literal.
  */
 
