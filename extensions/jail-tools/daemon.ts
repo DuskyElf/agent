@@ -357,6 +357,23 @@ type DaemonHandler = (args: Record<string, unknown>) => Promise<unknown>;
 
 const handlers: Record<string, DaemonHandler> = {
   ping: async () => ({ ok: true }),
+  // Relay the host-maintained shared Ardia endpoint to the guest
+  // launcher shim at CLI invocation time. The file sits beside this
+  // daemon's socket in the runtime dir bound rw from the host; the
+  // host writes it only from a control file it validated itself
+  // (regular non-symlink, user-owned, 0600, live pid) and removes it
+  // when validation fails, so this op only shape-checks and relays.
+  // The file name mirrors ARDIA_WS_FILE_NAME in permissions.ts; the
+  // daemon imports no host modules, so the literal lives in both.
+  ardiaWs: async () => {
+    try {
+      const raw = await fsp.readFile(path.join(path.dirname(socketPath), "ardia-ws"), "utf8");
+      const url = raw.trim();
+      return /^ws:\/\/127\.0\.0\.1:\d{1,5}\/devtools\/browser\/[0-9A-Za-z-]{1,128}\?token=[!-~]+$/.test(url) ? url : "";
+    } catch {
+      return "";
+    }
+  },
   readFile: async (args) => {
     const p = stringField(args, "path");
     const full = guard(p);

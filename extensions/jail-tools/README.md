@@ -238,25 +238,40 @@ restoring a saved selection from before the grant landed regains it on
 restore when no saved selection ever contained it; a selection that
 contained it and turned it off stays off. Worker restore is unchanged.
 It binds the
-shared clean-profile Ardia instance only: the ardia CLI bin dir (the
-dir holding `ardia` and `ardia-core` beside it) read-only at
-`/ardia-bin`, prepended to the guest PATH only when that bind ran, so
-the guest PATH stays profile-only for every other tool. The guest
+shared clean-profile Ardia instance only: the real ardia CLI bin dir
+(the dir holding `ardia` and `ardia-core` beside it) read-only at
+`/ardia-real-bin`, plus a generated launcher shim bound read-only as
+`/ardia-bin/ardia`, with `/ardia-bin` prepended to the guest PATH only
+when those binds ran, so the guest PATH stays profile-only for every
+other tool and `ardia` by name lands on the shim. The guest
 shows the shared data dir at its host path (`ARDIA_DATA_DIR` in the
 daemon-forwarded env), with an empty guest `config` folder as the
 synthesized minimal config view, the host `Browse` dir bound
 read-write when it exists (a guest placeholder otherwise), and
-`ArdiaControl.sock` bound read-write when the shared app runs. A
+`ArdiaControl.sock` bound read-write when the shared app runs at
+jail start. A
 socket file left behind by a hard-killed app does not count as
 running: resolution probes it with one connect-and-close and only a
-connectable socket earns the bind or the endpoint. When
-the shared app runs, host resolution also rebuilds its token-gated
-DevTools endpoint from the app's `ArdiaControl.json` control file
-(0600, user-owned, live pid checked host-side), and passes it as
-`ARDIA_WS`: the guest CLI otherwise liveness-checks the app pid with
-`kill(pid, 0)` before connecting, which always reads ESRCH for a host
-pid seen from the guest pid namespace, while an explicit endpoint
-env skips that check and connects directly. The control-file path
+connectable socket earns the bind or the endpoint. The token-gated
+DevTools endpoint is rebuilt host-side from the app's
+`ArdiaControl.json` control file (0600, user-owned, live pid checked
+host-side) and never rides a jail-start env pair: the host keeps it
+in an endpoint file inside the runtime dir bound into the guest
+(written on positive validation, removed otherwise, refreshed ahead
+of daemon requests), and at CLI invocation time the launcher shim
+asks the in-jail daemon for the current value over the existing jail
+socket and exports it as `ARDIA_WS` for the real CLI only. That
+ordering matters because the guest CLI otherwise liveness-checks the
+app pid with `kill(pid, 0)` before connecting, which always fails
+for a host pid seen from the guest pid namespace, while an explicit
+endpoint env skips that check and connects directly; it also means
+an app started after the jail earns its endpoint with no restart,
+whereas socket-only commands (`tabs`, `call`) still need the app
+running at jail start because the socket bind itself is captured
+then. Measured live in a nested-bwrap prototype against the real
+CLI: binding the whole shared data dir instead does make a late
+socket and control file visible, but the CLI still exits unreachable
+and never connects, so the shim shape won. The control-file path
 is canonicalized like the data dir and must stay inside the
 canonical shared dir and outside every owner dir, so a symlinked
 `Chromium` dir pointing at the owner profile emits no endpoint
@@ -278,17 +293,20 @@ owner config dir (`~/.config/ardia`) nor the installed app default
 (`~/.local/share/ardia-gpui`); any miss emits no binds, like the Orca
 fact. The daemon chmods the guest data dir (and a placeholder Browse
 dir) to 0700 for the CLI private-dir guard. The grant needs
-`nix-store-ro` for the CLI interpreter. Running the shared instance
+`nix-store-ro` for the CLI interpreter and a guest `node` (the shim
+uses the same profile node as the daemon). Running the shared instance
 itself is host-side setup outside this extension: launch the Ardia app
 with `--data-dir` at the shared dir (default
 `~/.local/share/ardia-shared` here) and enable Command Line control
 in that instance. The suite proves bind placement, PATH entry, env,
-endpoint validation, and a dummy CLI by name against a fake socket;
-it does not run the real CLI or a real shared app, so page-level
-smoke against a live shared instance stays unproven in the harness
-(measured separately in a nested jail against the running shared
-instance: the plain documented smoke fails unreachable without the
-endpoint env and prints the page title with it).
+endpoint validation and refresh (including a late-started fake app
+and a stale socket earning nothing), and a dummy CLI by name through
+the shim against a fake socket; it does not run the real CLI or a real
+shared app, so page-level smoke against a live shared instance stays
+unproven in the harness (measured separately in a nested jail against
+the running shared instance: the plain documented smoke fails
+unreachable without the endpoint env and prints the page title with
+it).
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
@@ -387,7 +405,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 386 assertions, including 91 pure assertions for the
+temp dir and deletes them on exit. It checks 441 assertions, including 107 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,

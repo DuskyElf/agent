@@ -117,16 +117,21 @@ export interface ArdiaBrowserFact {
   /** Host Browse dir the CLI daemon writes under the data dir, or an
    * empty string when it does not exist yet. */
   browseDir: string;
-  /** Token-gated DevTools ws endpoint of the shared instance, rebuilt
-   * host-side from the app's control file, or an empty string when host
-   * resolution could not positively validate it. The guest CLI checks
-   * the app pid with kill(pid, 0) before it ever connects, which always
-   * fails ESRCH for a host pid seen from the guest pid namespace, so
-   * the plain control-socket path can never work in a jail. An explicit
-   * ARDIA_WS endpoint env skips that check and connects directly, and
-   * the token is what the DevTools server demands: a bare --ws or
-   * --port handshake is rejected. The token rides guest env the same
-   * way the control socket itself is bound rw into the guest. */
+  /** Token-gated DevTools ws endpoint of the shared instance as
+   * validated at jail start, rebuilt host-side from the app's control
+   * file, or an empty string when host resolution could not positively
+   * validate it. The guest CLI checks the app pid with kill(pid, 0)
+   * before it ever connects, which always fails for a host pid seen
+   * from the guest pid namespace, so the plain control-file path can
+   * never work in a jail. An explicit ARDIA_WS endpoint skips that
+   * check and connects directly, and the token is what the DevTools
+   * server demands: a bare --ws or --port handshake is rejected.
+   * The guest never receives this value as a jail-start env pair: the
+   * host rewrites it into the runtime-dir endpoint file (validated
+   * again on every refresh), and the guest ardia launcher shim reads
+   * the current value back through the jail daemon at CLI invocation
+   * time, so an app started after the jail still earns its endpoint
+   * with no restart. This field only seeds that file at start. */
   wsUrl: string;
 }
 
@@ -476,9 +481,27 @@ export function puckPdsEnvRo(facts: ResolveFacts): Permission {
   );
 }
 
-/** Guest dir the ardia CLI bin dir binds at, read-only. host.ts
- * prepends it to the guest PATH only when this grant emitted binds. */
+/** Guest dir holding the generated ardia launcher shim, read-only.
+ * host.ts prepends it to the guest PATH only when this grant emitted
+ * binds, so `ardia` by name lands on the shim, never the real binary. */
 export const ARDIA_BIN_GUEST = "/ardia-bin";
+
+/** Guest dir the real ardia CLI bin dir binds at, read-only. The shim
+ * execs the real binary from here after setting ARDIA_WS. */
+export const ARDIA_REAL_BIN_GUEST = "/ardia-real-bin";
+
+/** File name, inside the host runtime dir, of the generated launcher
+ * shim script. host.ts writes it before spawn; the composite binds
+ * that one file over the shim dir. */
+export const ARDIA_SHIM_NAME = "ardia-shim";
+
+/** File name, inside the host runtime dir bound rw at RUNTIME_GUEST,
+ * of the currently validated DevTools endpoint. host.ts maintains it
+ * (write on positive validation, remove otherwise); the in-jail
+ * daemon serves its content through the ardiaWs op, which the guest
+ * launcher shim calls at CLI invocation time. The daemon mirrors
+ * this name as a literal because it imports no host modules. */
+export const ARDIA_WS_FILE_NAME = "ardia-ws";
 
 /** The shared Ardia browser composite. The CLI resolves its data dir
  * from ARDIA_DATA_DIR (else the installed app's), its config folder as
@@ -487,25 +510,31 @@ export const ARDIA_BIN_GUEST = "/ardia-bin";
  * shared data dir at its host path, with an empty guest config folder
  * as the synthesized minimal config view, the host Browse dir bound
  * read-write when it exists, and the control socket bound read-write
- * when the shared app runs. When host resolution validated the
- * token-gated DevTools endpoint, its ws URL also lands in ARDIA_WS so
- * the guest CLI connects directly and never runs its host-pid liveness
- * check, which a pid namespace always fails. Nothing under the owner
- * config dir binds. A null fact emits nothing. */
+ * when the shared app runs at jail start. The real CLI bin dir binds
+ * read-only at ARDIA_REAL_BIN_GUEST and the host-generated launcher
+ * shim binds as ARDIA_BIN_GUEST/ardia on the guest PATH: at CLI
+ * invocation time the shim asks the jail daemon for the currently
+ * validated DevTools endpoint and exports it as ARDIA_WS for the real
+ * CLI only, so the guest CLI connects directly and never runs its
+ * host-pid liveness check, which a pid namespace always fails, and
+ * an app started after the jail earns its endpoint with no restart.
+ * No ARDIA_WS env pair is emitted at jail start. Nothing under the
+ * owner config dir binds. A null fact emits nothing. */
 export function ardiaBrowser(facts: ResolveFacts): Permission {
   const fact = facts.ardiaBrowser;
   if (!fact) return compose();
   const browseGuest = path.join(fact.dataDir, "Browse");
   const parts: Permission[] = [
     dir(ARDIA_BIN_GUEST),
-    roBind(fact.binDir, ARDIA_BIN_GUEST),
+    roBind(path.join(facts.runtimeDir, ARDIA_SHIM_NAME), path.join(ARDIA_BIN_GUEST, "ardia")),
+    dir(ARDIA_REAL_BIN_GUEST),
+    roBind(fact.binDir, ARDIA_REAL_BIN_GUEST),
     ...parentDirs(fact.dataDir).map((p) => dir(p)),
     dir(fact.dataDir),
     dir(path.join(fact.dataDir, "config")),
     fact.browseDir ? rwBind(fact.browseDir, browseGuest) : dir(browseGuest),
     envPair("ARDIA_DATA_DIR", fact.dataDir),
   ];
-  if (fact.wsUrl) parts.push(envPair("ARDIA_WS", fact.wsUrl));
   if (fact.controlSocket) parts.push(rwBind(fact.controlSocket, fact.controlSocket));
   return compose(...parts);
 }

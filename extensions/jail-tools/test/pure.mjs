@@ -39,7 +39,7 @@ import {
   validateLabels,
   withRestoredBotArdiaGrant,
 } from "../config.ts";
-import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, ardiaShimScript, readArdiaBrowserFact, refreshArdiaEndpointFile, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import { AgentLogWriter, MAX_AGENT_MESSAGE_BYTES, fingerprintForKeyBlob, parseAgentMessage, startAgentProxy } from "../agent-proxy.ts";
 import crypto from "node:crypto";
@@ -1096,12 +1096,16 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
   };
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
-    { host: fact.binDir, guest: "/ardia-bin", mode: "ro", unit: "ardia-browser" },
+    { host: "/rt/ardia-shim", guest: "/ardia-bin/ardia", mode: "ro", unit: "ardia-browser" },
+    { host: fact.binDir, guest: "/ardia-real-bin", mode: "ro", unit: "ardia-browser" },
     { host: fact.browseDir, guest: fact.browseDir, mode: "rw", unit: "ardia-browser" },
     { host: fact.controlSocket, guest: fact.controlSocket, mode: "rw", unit: "ardia-browser" },
   ]);
   assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_DATA_DIR" && pair[1] === fact.dataDir));
-  assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_WS" && pair[1] === fact.wsUrl));
+  // The endpoint never rides jail-start env now: the guest launcher
+  // shim fetches the currently validated value from the jail daemon
+  // at CLI invocation time, so a late-started app needs no restart.
+  assert.ok(!resolved.env.some((pair) => pair[0] === "ARDIA_WS"));
   const argv = [...resolved.argv];
   assert.ok(argv.includes("/ardia-bin"));
   assert.ok(!resolved.binds.some((bind) => bind.host.includes("/.config/ardia") || bind.guest.includes("/.config/ardia")));
@@ -1131,12 +1135,57 @@ check("ardia-browser emits nothing without the fact, and a missing browse dir st
   };
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
-    { host: fact.binDir, guest: "/ardia-bin", mode: "ro", unit: "ardia-browser" },
+    { host: "/rt/ardia-shim", guest: "/ardia-bin/ardia", mode: "ro", unit: "ardia-browser" },
+    { host: fact.binDir, guest: "/ardia-real-bin", mode: "ro", unit: "ardia-browser" },
   ]);
   assert.ok(!resolved.env.some((pair) => pair[0] === "ARDIA_WS"));
   eq(ardiaDataParentDirs(fact), [fact.dataDir, fact.dataDir + "/Browse"]);
   eq(ardiaDataParentDirs(null), []);
   eq(ardiaDataParentDirs({ ...fact, browseDir: fact.dataDir + "/Browse" }), [fact.dataDir]);
+});
+check("ardia endpoint refresh earns a late app, drops a stale socket, and never earns the owner dir; the shim asks the daemon and unsets on empty", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-refresh-test-"));
+  const runtimeDir = path.join(dir, "runtime");
+  const dataDir = path.join(dir, "shared");
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "Chromium"), { recursive: true });
+  const fact = { binDir: path.join(dir, "bin"), dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" };
+  const endpointFile = path.join(runtimeDir, "ardia-ws");
+  const expected = "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890";
+  let server = null;
+  try {
+    // No app yet: nothing validates, no file.
+    eq(await refreshArdiaEndpointFile(runtimeDir, fact), "");
+    assert.ok(!fs.existsSync(endpointFile));
+    // The app appears after the jail (and after this fact): a fake
+    // control socket answers the probe and the control file
+    // validates host-side exactly as at jail start (0600, live pid).
+    fs.writeFileSync(path.join(dataDir, "Chromium", "ArdiaControl.json"), JSON.stringify({ port: 45987, browser: "/devtools/browser/dummy-browser-id", token: "dummy-token-value-1234567890", pid: process.pid, generation: 1 }) + "\n", { mode: 0o600 });
+    server = net.createServer((conn) => { conn.end(); });
+    await new Promise((resolve) => server.listen(path.join(dataDir, "ArdiaControl.sock"), resolve));
+    eq(await refreshArdiaEndpointFile(runtimeDir, fact), expected);
+    eq(fs.readFileSync(endpointFile, "utf8").trim(), expected);
+    // Hard kill: the listener dies but the socket file stays behind
+    // as a stale entry. A stale socket still earns nothing.
+    await new Promise((resolve) => server.close(resolve));
+    server = null;
+    eq(await refreshArdiaEndpointFile(runtimeDir, fact), "");
+    assert.ok(!fs.existsSync(endpointFile));
+    // The owner profile earns nothing through refresh either.
+    eq(await refreshArdiaEndpointFile(runtimeDir, { ...fact, dataDir: path.join(hostHomeDir(), ".config", "ardia") }), "");
+    assert.ok(!fs.existsSync(endpointFile));
+    // The generated shim queries the daemon op, exports only a ws
+    // answer, unsets otherwise, and execs the real binary.
+    const shim = ardiaShimScript();
+    assert.ok(shim.includes("ardiaWs"));
+    assert.ok(shim.includes('require("net")'));
+    assert.ok(shim.includes("unset ARDIA_WS"));
+    assert.ok(shim.includes("exec /ardia-real-bin/ardia"));
+  } finally {
+    if (server) server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 check("host ardia fact needs the core sibling, a real shared dir, and never the owner profile", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));

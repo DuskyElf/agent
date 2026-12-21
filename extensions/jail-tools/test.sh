@@ -864,7 +864,7 @@ has "$OUT" "ORCA_USER_DATA_PATH=$TMP/orca-runtime" && pass "guest env carries th
 has "$OUT" "orca gated guest: ORCA_USER_DATA_PATH=,ORCA_SOCKET_MISSING" && has "$OUT" "orca gated binds: 0" && pass "guest env and binds stay off when the orca-runtime grant is not selected" || fail "orca gated" "$(grep -m1 'orca gated' "$OUT")"
 
 mkdir -p "$TMP/ardia-bin" "$TMP/ardia-shared/Browse" "$TMP/ardia-shared/Chromium"
-printf '%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "ardia 0.11.0-dummy"; else echo "dummy ardia $@"; fi' > "$TMP/ardia-bin/ardia"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "ardia 0.11.0-dummy"; echo "dummy-ardia-ws:${ARDIA_WS:-unset}"; else echo "dummy ardia $@"; fi' > "$TMP/ardia-bin/ardia"
 chmod +x "$TMP/ardia-bin/ardia"
 : > "$TMP/ardia-bin/ardia-core"
 printf '{"port":45987,"browser":"/devtools/browser/dummy-browser-id","token":"dummy-token-value-1234567890","pid":%s,"generation":1}\n' "$$" > "$TMP/ardia-shared/Chromium/ArdiaControl.json"
@@ -875,7 +875,8 @@ has "$OUT" '"unit":"ardia-browser"' && pass "ardia-browser binds are resolved" |
 has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "ardia control socket is present in the guest" || fail "ardia guest socket" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ardia 0.11.0-dummy" && pass "ardia resolves by name in the guest and --version runs" || fail "ardia by name" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ARDIA_DATA_DIR=$TMP/ardia-shared" && pass "guest env carries the shared data dir" || fail "ardia env" "$(grep -m1 'ardia guest' "$OUT")"
-has "$OUT" "ARDIA_WS=ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890" && pass "guest env carries the validated shared ws endpoint" || fail "ardia ws env" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "dummy-ardia-ws:ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890" && pass "guest ardia launcher shim supplies the validated ws endpoint" || fail "ardia ws via shim" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ARDIA_WS_ENV=," && pass "ardia endpoint rides no jail-start env pair" || fail "ardia ws env pair" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ARDIA_BROWSE_WRITABLE" && has "$OUT" "ardia browse file on host: true" && pass "guest writes land in the shared Browse dir" || fail "ardia browse write" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "OWNER_CONFIG_ABSENT" && pass "no owner ardia config reaches the guest" || fail "ardia owner config" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ARDIA_CONFIG_ENTRIES=0" && pass "ardia guest shared config dir is empty" || fail "ardia config entries" "$(grep -m1 'ardia guest' "$OUT")"
@@ -889,11 +890,23 @@ OUT="$TMP/botardia.out"
 has "$OUT" '"ardia-browser"' && pass "structured bot selection carries ardia-browser" || fail "structured bot selection" "$(grep -m1 'structured bot selection' "$OUT")"
 has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "structured bot guest sees the ardia control socket" || fail "structured bot socket" "$(grep -m1 'structured bot ardia guest' "$OUT")"
 has "$OUT" "/ardia-bin/ardia" && pass "structured bot guest resolves ardia by name" || fail "structured bot ardia by name" "$(grep -m1 'structured bot ardia guest' "$OUT")"
-has "$OUT" "ARDIA_WS=ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890" && pass "structured bot guest carries ARDIA_WS" || fail "structured bot ws" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+has "$OUT" "dummy-ardia-ws:ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890" && pass "structured bot guest ardia shim supplies ARDIA_WS" || fail "structured bot ws" "$(grep -m1 'structured bot ardia guest' "$OUT")"
 OUT="$TMP/botardia-stale.out"
 ( cd "$TMP/puck" && JT_ORCA_BOT_TOKEN_VALUE=dummy-structured-token JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-shared" JT_ARDIA_DATA="$TMP/ardia-shared" node "$HERE/test/harness.mjs" botardia-stale ) >"$OUT" 2>&1
 has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "structured bot with a stale saved selection still reaches ardia" || fail "structured bot stale socket" "$(grep -m1 'structured bot ardia guest' "$OUT")"
 has "$OUT" "/ardia-bin/ardia" && pass "structured bot with a stale saved selection resolves ardia by name" || fail "structured bot stale ardia" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+
+# Late start: the jail starts with no app running (no control socket,
+# no control file), the fake app appears host-side afterwards, and
+# the guest CLI must then succeed by name through the launcher shim.
+# The fake app then dies leaving a stale socket file, which must earn
+# no endpoint on the next refresh.
+mkdir -p "$TMP/ardia-late/Browse"
+OUT="$TMP/ardialate.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-late" JT_ARDIA_DATA="$TMP/ardia-late" node "$HERE/test/harness.mjs" ardialate ) >"$OUT" 2>&1
+grep -Eq 'ardia late first:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:unset' "$OUT" && pass "late ardia: CLI resolves by name before the app appears, with no endpoint" || fail "late ardia first" "$(grep -m1 'ardia late first' "$OUT")"
+grep -Eq 'ardia late second:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:ws://127\.0\.0\.1:45987/devtools/browser/dummy-browser-id\?token=dummy-token-value-1234567890' "$OUT" && pass "late ardia: app started after the jail earns its endpoint with no restart" || fail "late ardia second" "$(grep -m1 'ardia late second' "$OUT"; cat "$OUT")"
+grep -Eq 'ardia late stale:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:unset' "$OUT" && pass "late ardia: stale socket from a hard-killed app earns no endpoint" || fail "late ardia stale" "$(grep -m1 'ardia late stale' "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"

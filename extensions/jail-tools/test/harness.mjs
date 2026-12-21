@@ -35,7 +35,7 @@ if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
 // instance, so pin both overrides at paths that do not exist.
 // test.sh exports the same pin; the ardiabrowser mode sets its own
 // dummy fixture through the environment and is exempt.
-if (MODE !== "ardiabrowser" && MODE !== "botardia" && MODE !== "botardia-stale") {
+if (MODE !== "ardiabrowser" && MODE !== "ardialate" && MODE !== "botardia" && MODE !== "botardia-stale") {
   process.env.JAIL_TOOLS_ARDIA_BIN = "/nonexistent/jail-tools-test/ardia-bin/ardia";
   process.env.JAIL_TOOLS_ARDIA_DATA_DIR = "/nonexistent/jail-tools-test/ardia-shared";
 }
@@ -968,7 +968,7 @@ if (MODE === "ardiabrowser") {
   console.log(`ardia binds: ${JSON.stringify(ardiaBinds)}`);
   const sink = [];
   await jail.send(jail.nextId(), "bash", {
-    command: `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; node -e "console.log('ARDIA_CONFIG_ENTRIES='+require('fs').readdirSync(process.env.ARDIA_DATA_DIR+'/config').length)"; node -e "require('fs').writeFileSync(process.env.ARDIA_DATA_DIR+'/Browse/from-guest.txt','x')" && echo ARDIA_BROWSE_WRITABLE || echo ARDIA_BROWSE_RO; test -e ~/.config/ardia && echo OWNER_CONFIG_PRESENT || echo OWNER_CONFIG_ABSENT; printf 'PATH=%s\n' "$PATH"`,
+    command: `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS_ENV=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; node -e "console.log('ARDIA_CONFIG_ENTRIES='+require('fs').readdirSync(process.env.ARDIA_DATA_DIR+'/config').length)"; node -e "require('fs').writeFileSync(process.env.ARDIA_DATA_DIR+'/Browse/from-guest.txt','x')" && echo ARDIA_BROWSE_WRITABLE || echo ARDIA_BROWSE_RO; test -e ~/.config/ardia && echo OWNER_CONFIG_PRESENT || echo OWNER_CONFIG_ABSENT; printf 'PATH=%s\n' "$PATH"`,
     cwd: "/workspace",
     timeout: 30,
   }, (chunk) => sink.push(chunk.toString("utf8")));
@@ -989,6 +989,46 @@ if (MODE === "ardiabrowser") {
   server.close();
   process.exit(0);
 }
+if (MODE === "ardialate") {
+  // The jail starts with NO app running: no control socket, no
+  // control file, so the start-time fact carries no endpoint. The
+  // fake app then appears host-side (control file plus a listening
+  // socket). The next guest CLI call must still succeed by name
+  // through the launcher shim, which asks the jail daemon for the
+  // endpoint the host re-validated after the app appeared. Finally
+  // the fake app dies leaving a stale socket file; after the
+  // refresh throttle window the CLI must get no endpoint again.
+  console.log("=== ardia late-start endpoint via launcher shim ===" );
+  const dataDir = process.env.JT_ARDIA_DATA || "";
+  const sock = path.join(dataDir, "ArdiaControl.sock");
+  const controlFile = path.join(dataDir, "Chromium", "ArdiaControl.json");
+  for (const stale of [sock, controlFile]) { try { fs.unlinkSync(stale); } catch { /* absent at start */ } }
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+  const probeCommand = `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING`;
+  const probe = async () => {
+    const sink = [];
+    await jail.send(jail.nextId(), "bash", { command: probeCommand, cwd: "/workspace", timeout: 30 }, (chunk) => sink.push(chunk.toString("utf8")));
+    return sink.join("").trim().replace(/\n/g, ",");
+  };
+  console.log(`ardia late first: ${await probe()}`);
+  // The app appears after the jail exists.
+  fs.mkdirSync(path.dirname(controlFile), { recursive: true });
+  fs.writeFileSync(controlFile, JSON.stringify({ port: 45987, browser: "/devtools/browser/dummy-browser-id", token: "dummy-token-value-1234567890", pid: process.pid, generation: 1 }) + "\n", { mode: 0o600 });
+  const server = net.createServer((conn) => { conn.end(); });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  console.log(`ardia late app on host: socket=${fs.existsSync(sock)}`);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  console.log(`ardia late second: ${await probe()}`);
+  // Hard kill: server dies, socket file stays. Stale earns nothing.
+  await new Promise((resolve) => server.close(resolve));
+  console.log(`ardia late stale on host: socket=${fs.existsSync(sock)}`);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  console.log(`ardia late stale: ${await probe()}`);
+  await jail.shutdown();
+  process.exit(0);
+}
 if (MODE === "botardia" || MODE === "botardia-stale") {
   // Structured bot shape through the index path: relay token only, no
   // bot id env, puck bot home cwd. The stale variant restores a saved
@@ -1007,7 +1047,7 @@ if (MODE === "botardia" || MODE === "botardia-stale") {
   console.log(`structured bot selection: ${JSON.stringify(lastDetails().selection)}`);
   console.log(`structured bot source: ${lastDetails().source}`);
   const probe = await call("bash", {
-    command: `command -v ardia || echo ARDIA_ABSENT; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; printf 'PATH=%s\n' "$PATH"`,
+    command: `command -v ardia || echo ARDIA_ABSENT; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS_ENV=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; printf 'PATH=%s\n' "$PATH"`,
   });
   console.log(`structured bot ardia guest: ${text(probe).trim().replace(/\n/g, ",")}`);
   await emit("session_shutdown");
