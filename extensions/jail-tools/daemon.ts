@@ -310,9 +310,29 @@ function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): vo
         }, timeout * 1000)
       : undefined;
 
+  // Answer only once the child has exited and both output streams have
+  // drained, so buffered stdout cannot be lost to an exit-before-flush
+  // race. A detached bash can exit while background jobs still hold its
+  // pipes open, so a short grace answers anyway instead of hanging.
+  let settled = false;
+  let exited = false;
+  let openStreams = 2;
+  let exitCode: number | null = null;
+  let exitSignal: NodeJS.Signals | null = null;
+  const finish = () => {
+    if (settled || !exited || openStreams > 0) return;
+    settled = true;
+    if (timedOut) send(sock, { id, type: "error", message: `timeout:${timeout}` });
+    else if (exitSignal) send(sock, { id, type: "error", message: `aborted:${exitSignal}` });
+    else send(sock, { id, type: "result", value: { exitCode, signal: exitSignal } });
+  };
   child.stdout.on("data", (chunk: Buffer) => send(sock, { id, type: "data", stream: "stdout", text: chunk.toString("utf8") }));
   child.stderr.on("data", (chunk: Buffer) => send(sock, { id, type: "data", stream: "stderr", text: chunk.toString("utf8") }));
+  child.stdout.on("end", () => { openStreams -= 1; finish(); });
+  child.stderr.on("end", () => { openStreams -= 1; finish(); });
   child.on("error", (error) => {
+    if (settled) return;
+    settled = true;
     if (timer) clearTimeout(timer);
     children.delete(id);
     fail(sock, id, error);
@@ -323,9 +343,12 @@ function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): vo
     const pid = child.pid;
     if (pid !== undefined && groupAlive(pid)) liveGroups.add(pid);
     else if (pid !== undefined) liveGroups.delete(pid);
-    if (timedOut) send(sock, { id, type: "error", message: `timeout:${timeout}` });
-    else if (sig) send(sock, { id, type: "error", message: `aborted:${sig}` });
-    else send(sock, { id, type: "result", value: { exitCode: code, signal: sig } });
+    exitCode = code;
+    exitSignal = sig;
+    exited = true;
+    const grace = setTimeout(() => { openStreams = 0; finish(); }, 250);
+    grace.unref?.();
+    finish();
   });
   child.unref();
 }
