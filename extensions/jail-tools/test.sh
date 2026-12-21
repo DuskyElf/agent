@@ -509,7 +509,7 @@ has "$OUT" "passthrough flag: false" && pass "bot id with cwd /workspace stays j
 has "$OUT" "jail view identity kind: bot" && pass "bot id only at the bot home classifies as bot" || fail "guest bot kind" "$(cat "$OUT")"
 has "$OUT" "jail view identity label: bot (jailed)" && pass "/jail identity line uses the bot decision" || fail "guest bot identity line" "$(cat "$OUT")"
 has "$OUT" "jail view passthrough: false" && pass "/jail shows a bot session as jailed" || fail "guest bot passthrough field" "$(cat "$OUT")"
-has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel","orca-runtime","puck-pds-env-ro"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
+has "$OUT" 'jail view selection: ["base","etc-ro","nix-store-ro","network","git-rw","workspace-rw","skills-ro","ssh-files-ro","git-config-ro","jail-channel","orca-runtime","ardia-browser","puck-pds-env-ro"]' && pass "bot session resolves the bot profile units" || fail "guest bot selection" "$(grep -m1 'jail view selection' "$OUT")"
 has "$OUT" "superbot-passthrough | off" && pass "/jail shows the no-jail unit off for a bot session" || fail "guest bot unit row" "$(cat "$OUT")"
 grep -q 'jail view unit superbot-passthrough: Unit superbot-passthrough,State: off,Effect:' "$OUT" && pass "/jail unit view shows the no-jail unit off and unlocked for a bot" || fail "guest bot unit view" "$(cat "$OUT")"
 if grep -Eq 'jail view passthrough row:.*superbot-passthrough \| off.*\| locked' "$OUT" || grep -Eq 'jail edit bot passthrough menu row:.*superbot-passthrough.*\| locked' "$OUT"; then fail "guest bot locked display" "$(grep -m1 'passthrough row' "$OUT")"; else pass "/jail and menu rows show the no-jail unit unlocked for a bot session"; fi
@@ -725,7 +725,7 @@ has "$OUT" "ssh-agent-shared | off" && pass "/jail shows shared off when dedicat
 has "$OUT" "requested=dedicated+shared running=dedicated" && pass "/jail shows requested and running agent modes" || fail "/jail agent modes" "$(grep -m1 'view agent' "$OUT")"
 has "$OUT" "unit dedicated: Unit ssh-agent-dedicated,State: on" && pass "/jail ssh-agent-dedicated shows on by default" || fail "unit dedicated row" "$(grep -m1 'unit dedicated' "$OUT")"
 has "$OUT" "unit shared: Unit ssh-agent-shared,State: off" && pass "/jail ssh-agent-shared shows off when dedicated ran" || fail "unit shared row" "$(grep -m1 'unit shared' "$OUT")"
-has "$OUT" "footer units: 13" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
+has "$OUT" "footer units: 14" && pass "footer status gains the unit count" || fail "footer units" "$(grep -m1 'footer units' "$OUT")"
 has "$OUT" "view json network: true" && pass "/jail json prints structured details" || fail "/jail json" "$(grep -m1 'view json' "$OUT")"
 has "$OUT" "Unknown unit bogus-unit. Valid units:" && pass "/jail unknown unit lists valid names" || fail "/jail bogus" "$(grep -m1 'unit bogus' "$OUT")"
 has "$OUT" "jail completions: network" && pass "/jail completions return unit names" || fail "/jail completions" "$(grep -m1 'jail completions' "$OUT")"
@@ -806,6 +806,20 @@ has "$OUT" '"endpoint":"'"$TMP"'/.orca-daemon-1000/hash/runtime.sock"' && pass "
 has "$OUT" "ORCA_PARENT $TMP/.orca-daemon-1000/hash mode=700 private=true" && has "$OUT" "ORCA_PARENT $TMP/.orca-daemon-1000 mode=700 private=true" && pass "guest socket parent dirs carry private modes" || fail "orca parent modes" "$(grep -m1 'ORCA_PARENT' "$OUT")"
 has "$OUT" "ORCA_USER_DATA_PATH=$TMP/orca-runtime" && pass "guest env carries the orca user data path when the grant emits binds" || fail "orca env" "$(grep -m1 'ORCA_USER_DATA_PATH' "$OUT")"
 has "$OUT" "orca gated guest: ORCA_USER_DATA_PATH=,ORCA_SOCKET_MISSING" && has "$OUT" "orca gated binds: 0" && pass "guest env and binds stay off when the orca-runtime grant is not selected" || fail "orca gated" "$(grep -m1 'orca gated' "$OUT")"
+
+mkdir -p "$TMP/ardia-bin" "$TMP/ardia-shared/Browse"
+printf '%s\n' '#!/bin/sh' 'if [ "$1" = "--version" ]; then echo "ardia 0.11.0-dummy"; else echo "dummy ardia $@"; fi' > "$TMP/ardia-bin/ardia"
+chmod +x "$TMP/ardia-bin/ardia"
+: > "$TMP/ardia-bin/ardia-core"
+OUT="$TMP/ardiabrowser.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-shared" JT_ARDIA_DATA="$TMP/ardia-shared" node "$HERE/test/harness.mjs" ardiabrowser ) >"$OUT" 2>&1
+has "$OUT" '"unit":"ardia-browser"' && pass "ardia-browser binds are resolved" || fail "ardia binds" "$(cat "$OUT")"
+has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "ardia control socket is present in the guest" || fail "ardia guest socket" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ardia 0.11.0-dummy" && pass "ardia resolves by name in the guest and --version runs" || fail "ardia by name" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ARDIA_DATA_DIR=$TMP/ardia-shared" && pass "guest env carries the shared data dir" || fail "ardia env" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ARDIA_BROWSE_WRITABLE" && has "$OUT" "ardia browse file on host: true" && pass "guest writes land in the shared Browse dir" || fail "ardia browse write" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "OWNER_CONFIG_ABSENT" && pass "no owner ardia config reaches the guest" || fail "ardia owner config" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ardia gated binds: 0" && pass "ardia binds stay off when the grant is not selected" || fail "ardia gated" "$(grep -m1 'ardia gated' "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"

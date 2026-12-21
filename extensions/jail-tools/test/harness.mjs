@@ -441,7 +441,7 @@ if (MODE === "bot") {
   await runCommand("jail-edit", "toggle superbot-passthrough --dry-run");
   console.log(`jail edit bot passthrough toggle: ${lastMessageText().trim().replace(/\n/g, ",")}`);
   await runCommand("jail-edit", "menu");
-  await emitInput("15"); // passthrough is row 15, after puck-pds-env-ro at 14
+  await emitInput("16"); // passthrough is row 16, after puck-pds-env-ro at 15 and ardia-browser at 14
   console.log(`jail edit bot passthrough menu row: ${(lastMessageText().match(/superbot-passthrough[^\n]*/g) || []).join(",")}`);
   await emitInput("done");
   console.log(`jail edit bot passthrough menu: ${lastMessageText().trim().replace(/\n/g, ",")}`);
@@ -938,6 +938,44 @@ if (MODE === "orcaruntime") {
   }, (chunk) => gatedSink.push(chunk.toString("utf8")));
   console.log(`orca gated guest: ${gatedSink.join("").trim().replace(/\n/g, ",")}`);
   console.log(`orca gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "orca-runtime").length}`);
+  await gated.shutdown();
+  server.close();
+  process.exit(0);
+}
+
+if (MODE === "ardiabrowser") {
+  // This mode proves the shared-instance binds, the guest PATH entry,
+  // and the env. The dummy ardia script is not the real CLI, so CLI
+  // protocol behaviour against a real shared app stays unproven here.
+  console.log("=== ardia-browser binds land in the guest ===" );
+  const dataDir = process.env.JT_ARDIA_DATA || "";
+  const sock = path.join(dataDir, "ArdiaControl.sock");
+  const server = net.createServer((conn) => { conn.end(); });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+  const ardiaBinds = jail.permissions.binds.filter((bind) => bind.unit === "ardia-browser");
+  console.log(`ardia binds: ${JSON.stringify(ardiaBinds)}`);
+  const sink = [];
+  await jail.send(jail.nextId(), "bash", {
+    command: `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; node -e "console.log('ARDIA_CONFIG_ENTRIES='+require('fs').readdirSync(process.env.ARDIA_DATA_DIR+'/config').length)"; node -e "require('fs').writeFileSync(process.env.ARDIA_DATA_DIR+'/Browse/from-guest.txt','x')" && echo ARDIA_BROWSE_WRITABLE || echo ARDIA_BROWSE_RO; test -e ~/.config/ardia && echo OWNER_CONFIG_PRESENT || echo OWNER_CONFIG_ABSENT; printf 'PATH=%s\n' "$PATH"`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => sink.push(chunk.toString("utf8")));
+  console.log(`ardia guest: ${sink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`ardia browse file on host: ${fs.existsSync(path.join(dataDir, "Browse", "from-guest.txt"))}`);
+  await jail.shutdown();
+  const noArdiaLabels = config.profileByKey("worker").defaultLabels.filter((label) => label !== "ardia-browser");
+  const gated = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: noArdiaLabels, source: "env" });
+  const gatedSink = [];
+  await gated.send(gated.nextId(), "bash", {
+    command: `command -v ardia || echo ARDIA_ABSENT; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'PATH=%s\n' "$PATH"`,
+    cwd: "/workspace",
+    timeout: 30,
+  }, (chunk) => gatedSink.push(chunk.toString("utf8")));
+  console.log(`ardia gated guest: ${gatedSink.join("").trim().replace(/\n/g, ",")}`);
+  console.log(`ardia gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "ardia-browser").length}`);
   await gated.shutdown();
   server.close();
   process.exit(0);

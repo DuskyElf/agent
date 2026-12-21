@@ -16,6 +16,7 @@ import type { OwnedPlaceholder } from "./permissions.ts";
 export { canonical };
 import {
   AGENT_SOCKET_NAME,
+  ARDIA_BIN_GUEST,
   GUEST_HOME,
   GUEST_WORKSPACE,
   RUNTIME_GUEST,
@@ -25,6 +26,7 @@ import {
   resolvePermission,
   type AgentBindKind,
   type AgentChoice,
+  type ArdiaBrowserFact,
   type SelectionSource,
   type ResolvedBind,
   type ResolvedPermissions,
@@ -251,6 +253,76 @@ export function readPuckPdsEnvBind(puckBot: boolean): BindPair | null {
   return { host, guest: PUCK_PDS_ENV_GUEST };
 }
 
+/** Shared Ardia app data dir. Production reads it from the env
+ * override or the XDG data home, never the owner profile dirs. The
+ * owner GUI profile under ~/.config/ardia and the installed app
+ * default ~/.local/share/ardia-gpui are both refused, so a stray env
+ * value cannot aim worker binds at the owner instance. */
+function ardiaDataDir(): string {
+  const override = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  if (override) return path.resolve(override);
+  const dataHome = process.env.XDG_DATA_HOME || path.join(HOST_HOME, ".local", "share");
+  return path.join(dataHome, "ardia-shared");
+}
+
+/** The shared Ardia browser fact for the ardia-browser grant. Null
+ * when the CLI binary or its ardia-core sibling is missing, when the
+ * shared data dir is not a real user-owned directory, or when it
+ * points at the owner profile. The CLI binary resolves from the host
+ * PATH like the other host tools, or from JAIL_TOOLS_ARDIA_BIN for
+ * tests. Only its bin dir binds, read-only, so the launcher still
+ * finds ardia-core beside it in the guest. */
+export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
+  const binOverride = process.env.JAIL_TOOLS_ARDIA_BIN;
+  const binPath = binOverride ? path.resolve(binOverride) : realBin("ardia");
+  if (!binPath) return null;
+  let binDir: string;
+  try {
+    binDir = path.dirname(fs.realpathSync(binPath));
+    if (!fs.statSync(path.join(binDir, "ardia-core")).isFile()) return null;
+  } catch {
+    return null;
+  }
+  const dataDir = ardiaDataDir();
+  const dataHome = process.env.XDG_DATA_HOME || path.join(HOST_HOME, ".local", "share");
+  const configHome = process.env.XDG_CONFIG_HOME || path.join(HOST_HOME, ".config");
+  if (isWithin(path.join(HOST_HOME, ".config", "ardia"), dataDir)) return null;
+  if (isWithin(path.join(configHome, "ardia"), dataDir)) return null;
+  if (isWithin(path.join(dataHome, "ardia-gpui"), dataDir)) return null;
+  try {
+    const st = fs.lstatSync(dataDir);
+    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== currentUid()) return null;
+  } catch {
+    return null;
+  }
+  const controlSocket = path.join(dataDir, "ArdiaControl.sock");
+  let socket = "";
+  try {
+    if (fs.statSync(controlSocket).isSocket()) socket = controlSocket;
+  } catch {
+    /* shared app not running */
+  }
+  const browseDir = path.join(dataDir, "Browse");
+  let browse = "";
+  try {
+    const st = fs.lstatSync(browseDir);
+    if (st.isDirectory() && !st.isSymbolicLink()) browse = browseDir;
+  } catch {
+    /* daemon creates it guest-side until the first run lands it host-side */
+  }
+  return { binDir, dataDir, controlSocket: socket, browseDir: browse };
+}
+
+/** Guest parent dirs the ardia data dir placeholder needs at mode
+ * 0700 for the CLI private-dir guard. A bound Browse dir keeps its
+ * host mode and stays off this list. */
+export function ardiaDataParentDirs(fact: ArdiaBrowserFact | null): string[] {
+  if (!fact) return [];
+  const dirs = [fact.dataDir];
+  if (!fact.browseDir) dirs.push(path.join(fact.dataDir, "Browse"));
+  return dirs;
+}
+
 export function isPassthrough(cwd: string): boolean {
   return classifyIdentity(cwd).passthrough;
 }
@@ -455,6 +527,7 @@ export function resolveFacts(
   runtimeDir: string,
   agent: AgentFact = { socket: "", bind: null },
   orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" },
+  ardia: ArdiaBrowserFact | null = null,
 ) {
   const gitBinds = resolveGitBinds(localCwd);
   return {
@@ -467,6 +540,7 @@ export function resolveFacts(
     orcaRuntimeFile: orca.runtimeFile,
     orcaSocket: orca.socket,
     puckPdsEnvBind: readPuckPdsEnvBind(classifyIdentity(localCwd).puckBot),
+    ardiaBrowser: ardia,
     boundFiles: boundFiles(),
     fixedBinds: fixedBinds(),
     skillsBinds: skillsBinds(),
@@ -857,12 +931,14 @@ export async function startJail(
   const runtimeDir = options.runtimeDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "jail-tools-"));
   let agent: AgentSetup;
   let orca: OrcaRuntimeFact = { runtimeFile: "", socket: "" };
+  let ardia: ArdiaBrowserFact | null = null;
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   try {
     agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null);
     orca = readOrcaRuntimeFact();
-    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca);
+    ardia = readArdiaBrowserFact();
+    const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca, ardia);
     // Assign ownership immediately: resolveFacts already pre-created
     // placeholder files, and building the profile permission can still
     // throw (for example the symlinked .git refusal). The catch below
@@ -881,21 +957,32 @@ export async function startJail(
   let child: ChildProcess | null = null;
   try {
     const socketHost = path.join(runtimeDir, SOCKET_NAME);
+    // The guest PATH stays profile-only unless the ardia-browser
+    // grant actually emitted its bin bind. The unit tag is the
+    // recorded fact, so a selected grant with no usable fact adds
+    // nothing to PATH.
+    const ardiaBound = resolved.binds.some((bind) => bind.unit === "ardia-browser");
+    const socketParentDirs = [
+      ...(orca.runtimeFile && resolved.binds.some((bind) => bind.host === orca.socket)
+        ? orcaSocketParentDirs(orca.socket)
+        : []),
+      ...(ardiaBound ? ardiaDataParentDirs(ardia) : []),
+    ];
     const args: string[] = [...resolved.argv];
     args.push(
       "--setenv", "HOME", GUEST_HOME,
       "--setenv", "JAIL_TOOLS_HOST_CWD", canonical(localCwd),
       "--setenv", "USER", hostUsername(),
-      "--setenv", "PATH", jailPath(),
+      "--setenv", "PATH", ardiaBound ? `${ARDIA_BIN_GUEST}:${jailPath()}` : jailPath(),
       "--setenv", "SSH_AUTH_SOCK", agent.guestSocket,
       "--setenv", "JAIL_BIND_ROOTS", daemonGuardRoots(resolved).join(":"),
       "--setenv", "TERM", "dumb",
       ...(process.env.LANG ? ["--setenv", "LANG", process.env.LANG] : []),
       ...(orca.runtimeFile && resolved.binds.some((bind) => bind.host === orca.socket)
-        ? [
-            "--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile),
-            "--setenv", "JAIL_SOCKET_PARENT_DIRS", orcaSocketParentDirs(orca.socket).join(":"),
-          ]
+        ? ["--setenv", "ORCA_USER_DATA_PATH", path.dirname(orca.runtimeFile)]
+        : []),
+      ...(socketParentDirs.length > 0
+        ? ["--setenv", "JAIL_SOCKET_PARENT_DIRS", socketParentDirs.join(":")]
         : []),
       "--setenv", "JAIL_SHELL", realBin("bash") || "/bin/bash",
       "--chdir", GUEST_WORKSPACE,

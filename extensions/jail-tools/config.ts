@@ -10,6 +10,7 @@
  */
 import path from "node:path";
 import {
+  ardiaBrowser,
   asUnit,
   base,
   binShRo,
@@ -214,6 +215,15 @@ const PUCK_PDS_ENV_GRANT: GrantDef = {
   build: (facts) => puckPdsEnvRo(facts),
 };
 
+const ARDIA_BROWSER_GRANT: GrantDef = {
+  label: "ardia-browser",
+  description:
+    "shared clean-profile Ardia instance only: the ardia CLI by name on the guest PATH, ARDIA_DATA_DIR at the shared data dir, its Browse dir and control socket bound, and an empty synthesized config folder; never the owner profile; needs nix-store-ro for the CLI interpreter",
+  locked: false,
+  rwBinds: true,
+  build: (facts) => ardiaBrowser(facts),
+};
+
 const PASSTHROUGH_GRANT: GrantDef = {
   label: "superbot-passthrough",
   noJail: true,
@@ -238,6 +248,7 @@ const JAILED_GRANTS: GrantDef[] = [
   AGENT_SHARED_GRANT,
   JAIL_CHANNEL_GRANT,
   ORCA_RUNTIME_GRANT,
+  ARDIA_BROWSER_GRANT,
   PUCK_PDS_ENV_GRANT,
   PASSTHROUGH_GRANT,
 ];
@@ -256,6 +267,7 @@ const BOT_DEFAULT_LABELS: readonly string[] = [
   "git-config-ro",
   "jail-channel",
   "orca-runtime",
+  "ardia-browser",
   "puck-pds-env-ro",
 ];
 
@@ -273,6 +285,7 @@ const WORKER_DEFAULT_LABELS: readonly string[] = [
   AGENT_LABELS.shared,
   "jail-channel",
   "orca-runtime",
+  "ardia-browser",
 ];
 
 export const PROFILES: Record<ProfileKey, ProfileDef> = {

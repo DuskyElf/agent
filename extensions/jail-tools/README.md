@@ -152,7 +152,8 @@ Everything is made of combinators. `permissions.ts` is the generic
 engine. Its leaves emit raw argv tokens, binds, and env pairs over a
 jail state. Its composites (`base`, `etcRo`, `nixStoreRo`, `network`,
 `workspaceRw`, `skillsRo`, `sshFilesRo`, `gitConfigRo`,
-`sshAgentDedicated`, `sshAgentShared`, `jailChannel`, `puckPdsEnvRo`) build
+`sshAgentDedicated`, `sshAgentShared`, `jailChannel`, `puckPdsEnvRo`,
+`ardiaBrowser`) build
 only from
 leaves and `compose`. `resolvePermission(permission, facts)` folds one
 composed permission into the frozen resolved value. Its argv feeds the
@@ -232,6 +233,31 @@ raw socket connect against a fake server. It does not run the
 `orca-ide` CLI binary inside the guest, so CLI protocol behaviour
 against the real runtime stays unproven in the harness.
 
+The `ardia-browser` grant is a worker and bot default. It binds the
+shared clean-profile Ardia instance only: the ardia CLI bin dir (the
+dir holding `ardia` and `ardia-core` beside it) read-only at
+`/ardia-bin`, prepended to the guest PATH only when that bind ran, so
+the guest PATH stays profile-only for every other tool. The guest
+shows the shared data dir at its host path (`ARDIA_DATA_DIR` in the
+daemon-forwarded env), with an empty guest `config` folder as the
+synthesized minimal config view, the host `Browse` dir bound
+read-write when it exists (a guest placeholder otherwise), and
+`ArdiaControl.sock` bound read-write when the shared app runs. Host
+resolution needs the CLI on the Pi process PATH with its `ardia-core`
+sibling, and a real user-owned shared data dir that is neither the
+owner config dir (`~/.config/ardia`) nor the installed app default
+(`~/.local/share/ardia-gpui`); any miss emits no binds, like the Orca
+fact. The daemon chmods the guest data dir (and a placeholder Browse
+dir) to 0700 for the CLI private-dir guard. The grant needs
+`nix-store-ro` for the CLI interpreter. Running the shared instance
+itself is host-side setup outside this extension: launch the Ardia app
+with `--data-dir` at the shared dir (default
+`~/.local/share/ardia-shared` here) and enable Command Line control
+in that instance. The suite proves bind placement, PATH entry, env,
+and a dummy CLI by name against a fake socket; it does not run the
+real CLI or a real shared app, so page-level smoke against a live
+shared instance stays unproven in the harness.
+
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and
 `menu`. Flags are `--dry-run` and `--yes`. `--persist` is refused in
@@ -307,6 +333,8 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_PROFILE` | classified profile; host launch override by profile name |
 | `JAIL_TOOLS_PUCK_PDS_ENV` | `~/.pi/user/puck-pds.env`; test override for the host source of the puck-pds-env-ro bind |
 | `JAIL_TOOLS_ORCA_RUNTIME_FILE` | unset by default; test override for the Orca runtime metadata path |
+| `JAIL_TOOLS_ARDIA_BIN` | unset by default; test override for the host ardia CLI binary path |
+| `JAIL_TOOLS_ARDIA_DATA_DIR` | `<XDG_DATA_HOME or ~/.local/share>/ardia-shared`; host shared Ardia data dir for the ardia-browser grant |
 
 ## Tests
 
@@ -327,7 +355,7 @@ and `tsconfig.json` into a temp dir with `node_modules` symlinks for
 package, then run `tsc -p tsconfig.json` there.
 
 The suite creates every key, agent, sshd, repo, symlink and worktree in one
-temp dir and deletes them on exit. It checks 376 assertions, including 88 pure assertions for the
+temp dir and deletes them on exit. It checks 386 assertions, including 91 pure assertions for the
 combinators and profiles, Pi
 user discovery, the six fixes, the linked worktree, the SSH dry-run push,
 /jail and /jail-edit flows, env profile selection, the dedicated-only failure,

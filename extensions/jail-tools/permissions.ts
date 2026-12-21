@@ -81,6 +81,9 @@ export interface ResolveFacts {
    * absent. host.ts sets it from the config-owned Puck identity
    * decision, so the bind lands read-only at the same absolute path. */
   puckPdsEnvBind: RawBind | null;
+  /** Shared Ardia browser facts, or null when host.ts found no usable
+   * shared clean-profile instance or no CLI binary beside its core. */
+  ardiaBrowser: ArdiaBrowserFact | null;
   boundFiles: RawBind[];
   fixedBinds: RawBind[];
   skillsBinds: RawBind[];
@@ -101,6 +104,19 @@ export interface ResolveFacts {
    * exactly the recorded content, and a tracked dir only when it is
    * still empty. User files at those paths stay untouched. */
   ownedArtifacts: OwnedPlaceholder[];
+}
+
+export interface ArdiaBrowserFact {
+  /** Host dir holding the ardia launcher and ardia-core beside it. */
+  binDir: string;
+  /** Host shared data dir. The guest binds land at this same path. */
+  dataDir: string;
+  /** Host path of the shared instance control socket, or an empty
+   * string when the shared app is not running. */
+  controlSocket: string;
+  /** Host Browse dir the CLI daemon writes under the data dir, or an
+   * empty string when it does not exist yet. */
+  browseDir: string;
 }
 
 export interface OwnedPlaceholder {
@@ -180,6 +196,14 @@ function pushArgs(state: JailState, tokens: readonly string[]): void {
 function pushBind(state: JailState, flag: string, from: string, to: string, mode: BindMode): void {
   state.args.push(flag, from, to);
   state.binds.push(Object.freeze({ host: from, guest: to, mode, unit: state.unit }));
+}
+
+/** Set one guest env var. Env pairs finalize after leaf tokens, so a
+ * later clearEnv in fold order does not wipe them. */
+export function envPair(name: string, value: string): Permission {
+  return (state) => {
+    state.env.set(name, value);
+  };
 }
 
 /** Append exact argv tokens. */
@@ -438,6 +462,36 @@ export function puckPdsEnvRo(facts: ResolveFacts): Permission {
     ...parentDirs(facts.puckPdsEnvBind.guest).map((p) => dir(p)),
     roBind(facts.puckPdsEnvBind.host, facts.puckPdsEnvBind.guest),
   );
+}
+
+/** Guest dir the ardia CLI bin dir binds at, read-only. host.ts
+ * prepends it to the guest PATH only when this grant emitted binds. */
+export const ARDIA_BIN_GUEST = "/ardia-bin";
+
+/** The shared Ardia browser composite. The CLI resolves its data dir
+ * from ARDIA_DATA_DIR (else the installed app's), its config folder as
+ * <data>/config, its control socket as <data>/ArdiaControl.sock, and
+ * its browse daemon state under <data>/Browse. The guest shows the
+ * shared data dir at its host path, with an empty guest config folder
+ * as the synthesized minimal config view, the host Browse dir bound
+ * read-write when it exists, and the control socket bound read-write
+ * when the shared app runs. Nothing under the owner config dir binds.
+ * A null fact emits nothing. */
+export function ardiaBrowser(facts: ResolveFacts): Permission {
+  const fact = facts.ardiaBrowser;
+  if (!fact) return compose();
+  const browseGuest = path.join(fact.dataDir, "Browse");
+  const parts: Permission[] = [
+    dir(ARDIA_BIN_GUEST),
+    roBind(fact.binDir, ARDIA_BIN_GUEST),
+    ...parentDirs(fact.dataDir).map((p) => dir(p)),
+    dir(fact.dataDir),
+    dir(path.join(fact.dataDir, "config")),
+    fact.browseDir ? rwBind(fact.browseDir, browseGuest) : dir(browseGuest),
+    envPair("ARDIA_DATA_DIR", fact.dataDir),
+  ];
+  if (fact.controlSocket) parts.push(rwBind(fact.controlSocket, fact.controlSocket));
+  return compose(...parts);
 }
 
 export function jailChannel(facts: ResolveFacts): Permission {

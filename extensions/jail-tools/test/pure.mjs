@@ -37,7 +37,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { detectImageMime, jailPath, orcaSocketParentDirs, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import {
   WORKER_REPORT_MAX_CHARS,
@@ -100,6 +100,7 @@ const facts = {
   orcaRuntimeFile: "/home/duskyelf/.config/orca/orca-runtime.json",
   orcaSocket: "/tmp/orca-test/runtime.sock",
   puckPdsEnvBind: null,
+  ardiaBrowser: null,
   boundFiles: [
     { host: "/h/.config/git/config", guest: "/home/duskyelf/.config/git/config" },
     { host: "/h/.ssh/config", guest: "/home/duskyelf/.ssh/config" },
@@ -450,7 +451,7 @@ check("only three profiles exist and bot takes no agent by default", () => {
   eq(Object.keys(PROFILES), ["superbot", "bot", "worker"]);
   eq([...PROFILES.bot.defaultLabels], [
     "base", "etc-ro", "nix-store-ro", "network", "git-rw", "workspace-rw",
-    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime", "puck-pds-env-ro",
+    "skills-ro", "ssh-files-ro", "git-config-ro", "jail-channel", "orca-runtime", "ardia-browser", "puck-pds-env-ro",
   ]);
   eq(agentChoiceForLabels(PROFILES.bot, PROFILES.bot.defaultLabels), "off");
 });
@@ -1050,6 +1051,74 @@ check("host puck bind fact needs the puck identity and a present host file", () 
   }
 });
 
+check("ardia-browser is a worker and bot default and binds only the shared clean instance", () => {
+  assert.ok(PROFILES.worker.defaultLabels.includes("ardia-browser"));
+  assert.ok(PROFILES.bot.defaultLabels.includes("ardia-browser"));
+  assert.ok(!PROFILES.superbot.defaultLabels.includes("ardia-browser"));
+  const fact = {
+    binDir: "/nix/store/dummy-ardia-0.11.0/lib/bin",
+    dataDir: "/home/duskyelf/.local/share/ardia-shared",
+    controlSocket: "/home/duskyelf/.local/share/ardia-shared/ArdiaControl.sock",
+    browseDir: "/home/duskyelf/.local/share/ardia-shared/Browse",
+  };
+  const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
+  eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
+    { host: fact.binDir, guest: "/ardia-bin", mode: "ro", unit: "ardia-browser" },
+    { host: fact.browseDir, guest: fact.browseDir, mode: "rw", unit: "ardia-browser" },
+    { host: fact.controlSocket, guest: fact.controlSocket, mode: "rw", unit: "ardia-browser" },
+  ]);
+  assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_DATA_DIR" && pair[1] === fact.dataDir));
+  const argv = [...resolved.argv];
+  assert.ok(argv.includes("/ardia-bin"));
+  assert.ok(!resolved.binds.some((bind) => bind.host.includes("/.config/ardia") || bind.guest.includes("/.config/ardia")));
+  assert.ok(!resolved.binds.some((bind) => bind.guest.startsWith("/home/duskyelf/.config/ardia")));
+  const withoutGrant = resolvedProfile("worker", { ...facts, ardiaBrowser: fact }, PROFILES.worker.defaultLabels.filter((l) => l !== "ardia-browser"));
+  assert.ok(!withoutGrant.binds.some((bind) => bind.unit === "ardia-browser"));
+  assert.ok(!withoutGrant.env.some((pair) => pair[0] === "ARDIA_DATA_DIR"));
+});
+check("ardia-browser emits nothing without the fact, and a missing browse dir stays a guest placeholder", () => {
+  assert.ok(!resolvedProfile("worker").binds.some((bind) => bind.unit === "ardia-browser"));
+  const fact = {
+    binDir: "/nix/store/dummy-ardia-0.11.0/lib/bin",
+    dataDir: "/home/duskyelf/.local/share/ardia-shared",
+    controlSocket: "",
+    browseDir: "",
+  };
+  const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
+  eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
+    { host: fact.binDir, guest: "/ardia-bin", mode: "ro", unit: "ardia-browser" },
+  ]);
+  eq(ardiaDataParentDirs(fact), [fact.dataDir, fact.dataDir + "/Browse"]);
+  eq(ardiaDataParentDirs(null), []);
+  eq(ardiaDataParentDirs({ ...fact, browseDir: fact.dataDir + "/Browse" }), [fact.dataDir]);
+});
+check("host ardia fact needs the core sibling, a real shared dir, and never the owner profile", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
+  const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
+  const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  try {
+    const binDir = path.join(dir, "bin");
+    const dataDir = path.join(dir, "shared");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
+    fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
+    process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
+    eq(readArdiaBrowserFact(), null);
+    fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
+    eq(readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse") });
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".config", "ardia");
+    eq(readArdiaBrowserFact(), null);
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
+    eq(readArdiaBrowserFact(), null);
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(dir, "missing");
+    eq(readArdiaBrowserFact(), null);
+  } finally {
+    if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
+    if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 check("orca socket parent dirs are the two parents above the socket, never root or tmp", () => {
   eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
   eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);
