@@ -29,6 +29,7 @@ stage "eslint" ./node_modules/.bin/eslint \
   "custom-tooling/**/*.ts" \
   "extensions/**/*.ts" \
   "custom-tooling/bin/custom-tooling"
+stage "vendored skills" node ./scripts/check-skills.mjs
 
 if [ "$fail" -ne 0 ]; then
   printf '\ncheck: FAILED\n'

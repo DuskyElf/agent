@@ -14,9 +14,12 @@ three tsc projects and ESLint on every invocation, in this order:
 `custom-tooling/tsconfig.json`, `custom-tooling/test/tsconfig.json`,
 `extensions/tsconfig.json`, then ESLint over `custom-tooling/`,
 `extensions/` (except the three Orca-managed files named below), and
-`custom-tooling/bin/custom-tooling`. Each stage prints its own result.
-The command exits nonzero if any stage failed, and zero only if all
-four stages pass. `scripts/check.sh` holds the stage list.
+`custom-tooling/bin/custom-tooling`, then the vendored-skills stage
+(`scripts/check-skills.mjs`: invocation flag per actor, README pin
+field, and relative links in the six vendored Orca/Ardia modules).
+Each stage prints its own result. The command exits nonzero if any
+stage failed, and zero only if all five stages pass.
+`scripts/check.sh` holds the stage list.
 
 Run `npm test` at the root to run the custom-tooling suite first and the
 root check second. Both stages always run, and the command exits nonzero
