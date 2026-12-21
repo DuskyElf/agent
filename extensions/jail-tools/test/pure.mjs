@@ -37,7 +37,7 @@ import {
   profileByKey,
   validateLabels,
 } from "../config.ts";
-import { detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import { AgentLogWriter, MAX_AGENT_MESSAGE_BYTES, fingerprintForKeyBlob, parseAgentMessage, startAgentProxy } from "../agent-proxy.ts";
 import crypto from "node:crypto";
@@ -1330,16 +1330,34 @@ check("agent proxy malformed short type 13 logs type only without throwing", asy
     assert.ok(!("fingerprint" in record));
   } finally { await fx.cleanup(); }
 });
-check("agent proxy oversize length falls back to raw forwarding past the cap", async () => {
+check("agent proxy oversize type 13 fails closed with nothing upstream and no log file", async () => {
   eq(MAX_AGENT_MESSAGE_BYTES, 16 * 1024 * 1024);
   const fx = await agentFixture({ maxMessageBytes: 64 });
   try {
     const payload = Buffer.concat([Buffer.from([13]), Buffer.alloc(200, 65)]);
     const frame = agentFrame(payload);
-    const { upstreamBytes } = await fx.guestSend([frame.subarray(0, 10), frame.subarray(10, 100), frame.subarray(100)], null);
-    assert.ok(await waitForAgent(() => upstreamBytes().length >= frame.length));
-    assert.ok(upstreamBytes().subarray(0, frame.length).equals(frame));
+    const { closed, upstreamBytes } = await fx.guestSend([frame.subarray(0, 10), frame.subarray(10, 100), frame.subarray(100)], null);
+    assert.ok(closed, "guest connection must fail closed on an oversize message");
+    await new Promise((r) => setTimeout(r, 50));
+    eq(upstreamBytes().length, 0);
     eq(fs.existsSync(fx.logPath), false);
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy forwards a pipelined sign and second message from one chunk in order with the sign logged", async () => {
+  const fx = await agentFixture();
+  try {
+    const blob = Buffer.from("dummy-pipelined-blob");
+    const signFrame = agentFrame(signPayload(blob, Buffer.from("pipelined-data")));
+    const secondFrame = agentFrame(Buffer.from([17, 9, 9]));
+    const both = Buffer.concat([signFrame, secondFrame]);
+    const { upstreamBytes } = await fx.guestSend([both], null);
+    assert.ok(await waitForAgent(() => upstreamBytes().length >= both.length));
+    assert.ok(upstreamBytes().subarray(0, both.length).equals(both));
+    const lines = fs.readFileSync(fx.logPath, "utf8").trim().split("\n");
+    eq(lines.length, 1);
+    const record = JSON.parse(lines[0]);
+    eq(record.type, 13);
+    eq(record.fingerprint, fingerprintForKeyBlob(blob));
   } finally { await fx.cleanup(); }
 });
 check("agent proxy forced log failure blocks forwarding and fires the reporting seam", async () => {
@@ -1361,6 +1379,66 @@ check("agent proxy forced log failure blocks forwarding and fires the reporting 
     await fx.cleanup();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+check("agent log failure reporter writes stderr always, notifies when present, and dedupes identical repeats", () => {
+  let now = 1000000;
+  const stderr = [];
+  const notices = [];
+  const report = createAgentLogFailureReporter({
+    logPath: "/dummy/agent-sign.log",
+    notify: (message, level) => notices.push([message, level]),
+    writeStderr: (text) => stderr.push(text),
+    now: () => now,
+  });
+  report(new Error("ENOSPC dummy"));
+  eq(stderr.length, 1);
+  eq(notices.length, 1);
+  eq(notices[0][1], "error");
+  assert.match(stderr[0], /sign logging failed/);
+  assert.match(stderr[0], /blocked and not forwarded/);
+  assert.match(stderr[0], /\/dummy\/agent-sign\.log/);
+  assert.match(notices[0][0], /sign logging failed/);
+  // Identical repeat within the dedupe window is suppressed on both channels.
+  report(new Error("ENOSPC dummy"));
+  eq(stderr.length, 1);
+  eq(notices.length, 1);
+  // A different message is not suppressed.
+  report(new Error("EACCES dummy"));
+  eq(stderr.length, 2);
+  eq(notices.length, 2);
+  // The same message reports again after the window expires.
+  now += 61000;
+  report(new Error("EACCES dummy"));
+  eq(stderr.length, 3);
+  eq(notices.length, 3);
+  // No notify present: stderr still written.
+  const stderrOnly = [];
+  const reportNoNotify = createAgentLogFailureReporter({ logPath: "/dummy/agent-sign.log", notify: null, writeStderr: (text) => stderrOnly.push(text), now: () => now });
+  reportNoNotify(new Error("ENOSPC dummy"));
+  eq(stderrOnly.length, 1);
+});
+check("agent log failure reporter still writes stderr when notify throws", () => {
+  const stderr = [];
+  const report = createAgentLogFailureReporter({
+    logPath: "/dummy/agent-sign.log",
+    notify: () => { throw new Error("notify boom"); },
+    writeStderr: (text) => stderr.push(text),
+  });
+  report(new Error("ENOSPC dummy"));
+  eq(stderr.length, 1);
+  assert.match(stderr[0], /sign logging failed/);
+});
+check("agent log writer tightens a pre-existing loose log file to 0600 on append", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-agent-mode-"));
+  try {
+    const logPath = path.join(dir, "agent-sign.log");
+    fs.writeFileSync(logPath, "existing\n", { mode: 0o644 });
+    fs.chmodSync(logPath, 0o644);
+    eq(fs.statSync(logPath).mode & 0o777, 0o644);
+    new AgentLogWriter(logPath).append("{\"type\":13}\n");
+    eq(fs.statSync(logPath).mode & 0o777, 0o600);
+    assert.ok(fs.readFileSync(logPath, "utf8").startsWith("existing\n"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 check("agent log writer rotates once at 1 MiB to a single backup", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-agent-rotate-"));

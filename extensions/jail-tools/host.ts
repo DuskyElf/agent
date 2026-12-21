@@ -751,6 +751,53 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   }
 }
 
+/** How long an identical agent log failure message stays suppressed
+ * after it was first reported. A different message always reports. */
+export const AGENT_LOG_FAILURE_DEDUPE_MS = 60_000;
+
+export interface AgentLogFailureReporterDeps {
+  logPath: string;
+  notify?: ((message: string, level: "error") => void) | null;
+  writeStderr?: (text: string) => void;
+  now?: () => number;
+  dedupeWindowMs?: number;
+}
+
+export function agentLogFailureMessage(error: Error, logPath: string): string {
+  return `jail-tools: ssh-agent sign logging failed (${error.message}); the sign request was blocked and not forwarded. Investigate the agent log at ${logPath}`;
+}
+
+/** Report an agent log failure host-side, independent of the failing
+ * log file itself. stderr is always written first; ctx.ui.notify is
+ * also called when present, wrapped so a throwing notify can never
+ * suppress stderr. An identical message repeated within the dedupe
+ * window (60s by default) is suppressed after its first report, so a
+ * guest reconnect-signing against a broken log cannot spam unbounded
+ * notifies; a different message reports again. */
+export function createAgentLogFailureReporter(deps: AgentLogFailureReporterDeps): (error: Error) => void {
+  const writeStderr = deps.writeStderr ?? ((text: string) => { process.stderr.write(text); });
+  const now = deps.now ?? Date.now;
+  const windowMs = deps.dedupeWindowMs ?? AGENT_LOG_FAILURE_DEDUPE_MS;
+  let lastMessage: string | null = null;
+  let lastReportedAt = Number.NEGATIVE_INFINITY;
+  return (error: Error): void => {
+    const message = agentLogFailureMessage(error, deps.logPath);
+    const at = now();
+    if (message === lastMessage && at - lastReportedAt < windowMs) return;
+    lastMessage = message;
+    lastReportedAt = at;
+    try {
+      writeStderr(`${message}\n`);
+    } finally {
+      try {
+        deps.notify?.(message, "error");
+      } catch {
+        /* a throwing notify must not suppress or mask the stderr report */
+      }
+    }
+  };
+}
+
 interface AgentLogContext {
   profileKey: string;
   hostCwd: string;
@@ -1083,20 +1130,18 @@ export async function startJail(
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
   // Reporting seam for agent log failures, chosen deliberately. The
-  // proxy runs in this host Pi process, and ctx.ui.notify is the host Pi
-  // process UI channel this file already uses for the shared-fallback
-  // agent warning below. A notify surfaces in the host session the
-  // coordinator supervises, independently of the failing log file, so
-  // it reaches Superbot for investigation where a line in that same
-  // failing log would not. Direct startJail callers with no ctx fall
-  // back to host logging on the Pi process stderr, the other host-side
-  // channel already used by the daemon. The guest connection is blocked
-  // by the proxy either way.
-  const reportAgentLogFailure = (error: Error): void => {
-    const message = `jail-tools: ssh-agent sign logging failed (${error.message}); the sign request was blocked and not forwarded. Investigate the agent log at ${defaultAgentLogPath()}`;
-    if (ctx?.ui?.notify) ctx.ui.notify(message, "error");
-    else process.stderr.write(`${message}\n`);
-  };
+  // proxy runs in this host Pi process. createAgentLogFailureReporter
+  // always writes the Pi process stderr and also calls ctx.ui.notify
+  // when present (guarded, so a throwing notify cannot suppress
+  // stderr), surfacing the failure host-side independent of the
+  // failing log file so it can be investigated where a line in that
+  // same failing log would not. Identical repeats within the dedupe
+  // window are suppressed after the first report. The guest
+  // connection is blocked by the proxy either way.
+  const reportAgentLogFailure = createAgentLogFailureReporter({
+    logPath: defaultAgentLogPath(),
+    notify: (message, level) => { ctx?.ui?.notify?.(message, level); },
+  });
   try {
     agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null, {
       profileKey: profile.key,

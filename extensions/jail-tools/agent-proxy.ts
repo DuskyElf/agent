@@ -15,8 +15,10 @@
  * been appended synchronously. If the append fails, the guest and
  * upstream connections are destroyed, the upstream never sees the
  * request, and the onLogFailure callback reports the failure host side.
- * Messages over the length cap are forwarded raw without buffering or
- * parsing. Non-sign messages are forwarded unchanged and log nothing.
+ * Messages over the length cap fail closed for every type: both
+ * connections are destroyed and nothing is written upstream, so an
+ * oversize sign request can never reach the agent unlogged. Non-sign
+ * messages under the cap are forwarded unchanged and log nothing.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -90,9 +92,15 @@ export class AgentLogWriter {
       size = 0;
     }
     if (size > 0 && size + bytes > AGENT_LOG_ROTATE_BYTES) {
-      fs.renameSync(this.logPath, `${this.logPath}.1`);
+      const backupPath = `${this.logPath}.1`;
+      fs.renameSync(this.logPath, backupPath);
+      fs.chmodSync(backupPath, 0o600);
     }
     fs.appendFileSync(this.logPath, line, { encoding: "utf8", mode: 0o600 });
+    // The appendFileSync mode applies only at creation, so tighten a
+    // pre-existing file on every append. A failure here throws and
+    // fails closed, blocking the sign like any other append failure.
+    fs.chmodSync(this.logPath, 0o600);
   }
 }
 
@@ -150,9 +158,6 @@ export function startAgentProxy(options: AgentProxyOptions): Promise<AgentProxy>
     let messageLen: number | null = null;
     let payloadParts: Buffer[] = [];
     let payloadHave = 0;
-    // Raw passthrough for an oversize message: remaining counts payload
-    // bytes still to forward as they arrive, unbuffered and unparsed.
-    let rawRemaining = 0;
 
     function failClosed(error: Error): void {
       try {
@@ -198,13 +203,6 @@ export function startAgentProxy(options: AgentProxyOptions): Promise<AgentProxy>
     guest.on("data", (chunk: Buffer) => {
       let offset = 0;
       while (offset < chunk.length) {
-        if (rawRemaining > 0) {
-          const take = Math.min(rawRemaining, chunk.length - offset);
-          upstream.write(chunk.subarray(offset, offset + take));
-          offset += take;
-          rawRemaining -= take;
-          continue;
-        }
         if (messageLen === null) {
           const take = Math.min(4 - headerLen, chunk.length - offset);
           headerParts.push(chunk.subarray(offset, offset + take));
@@ -215,11 +213,12 @@ export function startAgentProxy(options: AgentProxyOptions): Promise<AgentProxy>
           headerParts = [];
           headerLen = 0;
           if (len > maxBytes) {
-            const header = Buffer.alloc(4);
-            header.writeUInt32BE(len, 0);
-            upstream.write(header);
-            rawRemaining = len;
-            continue;
+            // Fail closed on oversize for any type: nothing has been
+            // written upstream for this message, and destroying both
+            // connections keeps an oversize sign request from
+            // reaching the agent unlogged.
+            drop();
+            return;
           }
           messageLen = len;
           payloadParts = [];
