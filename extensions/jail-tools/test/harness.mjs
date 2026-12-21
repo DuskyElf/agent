@@ -833,14 +833,14 @@ if (MODE === "guards") {
   const fakePath = path.join(RUN_DIR, "fake.sock");
   const fakeServer = fake();
   await new Promise((resolve) => fakeServer.listen(fakePath, resolve));
-  const fakeJail = new host.Jail(fakePath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  const fakeJail = new host.Jail(fakePath, null, "", { socket: "", guestSocket: "", upstreamSocket: "", upstreamDir: null, proxy: null, mode: "off", warning: null, child: null }, (x) => String(x), {});
   const guarded = await fakeJail.request("ping", {}, 5000);
   console.log(`host null guard: ${JSON.stringify(guarded)}`);
   fakeServer.close();
   const hangPath = path.join(RUN_DIR, "hang.sock");
   const hangServer = net.createServer(() => {});
   await new Promise((resolve) => hangServer.listen(hangPath, resolve));
-  const hangJail = new host.Jail(hangPath, null, "", { socket: "", guestSocket: "", mode: "off", warning: null, child: null }, (x) => String(x), {});
+  const hangJail = new host.Jail(hangPath, null, "", { socket: "", guestSocket: "", upstreamSocket: "", upstreamDir: null, proxy: null, mode: "off", warning: null, child: null }, (x) => String(x), {});
   await expectReject("request timeout", () => hangJail.request("ping", {}, 100));
   hangServer.close();
   const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: config.profileByKey("worker").defaultLabels, source: "default" });
@@ -978,6 +978,83 @@ if (MODE === "ardiabrowser") {
   console.log(`ardia gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "ardia-browser").length}`);
   await gated.shutdown();
   server.close();
+  process.exit(0);
+}
+// Direct startJail modes for the agent logging proxy. The guest script
+// lives in the workspace bind for the run and is removed afterwards.
+function writeAgentGuestScript() {
+  const scriptPath = path.join(process.cwd(), ".agentlog-guest.mjs");
+  fs.writeFileSync(scriptPath, `
+import net from "node:net";
+const mode = process.argv[2];
+function frame(payload) { const h = Buffer.alloc(4); h.writeUInt32BE(payload.length, 0); return Buffer.concat([h, payload]); }
+function str(bytes) { const h = Buffer.alloc(4); h.writeUInt32BE(bytes.length, 0); return Buffer.concat([h, bytes]); }
+if (mode === "sign") {
+  const blob = Buffer.from(process.argv[3], "base64");
+  const data = Buffer.from(process.argv[4], "utf8");
+  const flags = Buffer.alloc(4);
+  const payload = Buffer.concat([Buffer.from([13]), str(blob), str(data), flags]);
+  const sock = net.createConnection({ path: process.env.SSH_AUTH_SOCK });
+  let got = Buffer.alloc(0); let done = false;
+  const finish = (label) => { if (done) return; done = true; console.log(label); process.exit(0); };
+  sock.on("connect", () => sock.write(frame(payload)));
+  sock.on("data", (chunk) => { got = Buffer.concat([got, chunk]); if (got.length >= 5) finish("SIGN_RESPONSE_TYPE " + got[4]); });
+  sock.on("close", () => finish(got.length > 0 ? "SIGN_RESPONSE_BYTES " + got.length : "SIGN_CLOSED"));
+  sock.on("error", (e) => finish("SIGN_ERROR " + (e.code || e.message)));
+  setTimeout(() => finish("SIGN_TIMEOUT"), 4000);
+} else if (mode === "connect") {
+  const sock = net.createConnection({ path: process.argv[3] });
+  sock.on("connect", () => { console.log("CONNECT_OK"); process.exit(0); });
+  sock.on("error", (e) => { console.log("CONNECT_FAIL " + (e.code || e.message)); process.exit(0); });
+  setTimeout(() => { console.log("CONNECT_TIMEOUT"); process.exit(0); }, 3000);
+}
+`);
+  return scriptPath;
+}
+async function guestRun(jail, command) {
+  const sink = [];
+  await jail.send(jail.nextId(), "bash", { command, cwd: "/workspace", timeout: 30 }, (chunk) => sink.push(chunk.toString("utf8")));
+  return sink.join("").trim();
+}
+if (MODE === "agentlog" || MODE === "agentlogfail") {
+  console.log(`=== agent logging proxy (${MODE}) ===`);
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const pubText = fs.readFileSync(process.env.JT_CLIENT_PUB || "", "utf8").trim();
+  const blobB64 = pubText.split(/\s+/)[1] || "";
+  const scriptPath = writeAgentGuestScript();
+  try {
+    const signCmd = `node /workspace/.agentlog-guest.mjs sign ${blobB64} agentlog-sign-data`;
+    if (MODE === "agentlogfail") {
+      const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+      console.log(`agentlogfail mode: ${jail.agent.mode}`);
+      console.log(`agentlogfail guest sign: ${await guestRun(jail, signCmd)}`);
+      const failureNotices = notices.filter((n) => n.includes("sign") || n.includes("logging"));
+      console.log(`agentlogfail notices: ${failureNotices.length}`);
+      console.log(`agentlogfail first notice: ${(failureNotices[0] || "NONE").slice(0, 200)}`);
+      await jail.shutdown();
+    } else {
+      const dedicated = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+      console.log(`agentlog dedicated mode: ${dedicated.agent.mode}`);
+      console.log(`agentlog dedicated upstream: ${dedicated.agent.upstreamSocket}`);
+      console.log(`agentlog dedicated upstream in runtime: ${dedicated.agent.upstreamSocket.startsWith(dedicated.runtimeDir)}`);
+      console.log(`agentlog dedicated upstream bound: ${dedicated.permissions.binds.some((b) => b.host === dedicated.agent.upstreamSocket || b.guest === dedicated.agent.upstreamSocket)}`);
+      console.log(`agentlog dedicated guest upstream connect: ${await guestRun(dedicated, `node /workspace/.agentlog-guest.mjs connect ${JSON.stringify(dedicated.agent.upstreamSocket)}`)}`);
+      console.log(`agentlog dedicated guest sign: ${await guestRun(dedicated, signCmd)}`);
+      await dedicated.shutdown();
+      console.log(`agentlog dedicated upstream dir after shutdown: ${fs.existsSync(dedicated.agent.upstreamDir)}`);
+      const sharedLabels = config.profileByKey("worker").defaultLabels.filter((l) => l !== config.profileByKey("worker").agentLabels.dedicated);
+      const shared = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: sharedLabels, source: "env" });
+      console.log(`agentlog shared mode: ${shared.agent.mode}`);
+      console.log(`agentlog shared upstream bound: ${shared.permissions.binds.some((b) => b.host === shared.agent.upstreamSocket || b.guest === shared.agent.upstreamSocket)}`);
+      console.log(`agentlog shared guest upstream connect: ${await guestRun(shared, `node /workspace/.agentlog-guest.mjs connect ${JSON.stringify(shared.agent.upstreamSocket)}`)}`);
+      console.log(`agentlog shared guest sock is proxy: ${shared.agent.guestSocket}`);
+      console.log(`agentlog shared guest sign: ${await guestRun(shared, signCmd)}`);
+      await shared.shutdown();
+    }
+  } finally {
+    fs.rmSync(scriptPath, { force: true });
+  }
   process.exit(0);
 }
 

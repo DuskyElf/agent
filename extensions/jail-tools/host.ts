@@ -10,6 +10,7 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
+import { AgentLogWriter, defaultAgentLogPath, startAgentProxy, type AgentProxy } from "./agent-proxy.ts";
 import { canonical, isDir, linkedGitBinds, resolveGitBinds } from "./gitbinds.ts";
 import type { OwnedPlaceholder } from "./permissions.ts";
 
@@ -593,8 +594,19 @@ export function resolveFacts(
 }
 
 interface AgentSetup {
+  /** Host path of the logging proxy socket inside the runtime dir. This
+   * is the only agent path that reaches binds and resolution facts. */
   socket: string;
   guestSocket: string;
+  /** Host path of the real upstream agent socket. Host side only: it
+   * never reaches binds or facts, in any mode. */
+  upstreamSocket: string;
+  /** Host-only sibling mkdtemp dir holding the dedicated upstream
+   * socket, removed at shutdown. Null when no dedicated upstream product
+   * of ours needs removal, including shared modes where the upstream
+   * belongs to the host. */
+  upstreamDir: string | null;
+  proxy: AgentProxy | null;
   mode: "dedicated" | "shared" | "shared-fallback" | "off";
   warning: string | null;
   child: ChildProcess | null;
@@ -604,7 +616,37 @@ function sharedAgent(mode: "shared" | "shared-fallback", warning: string | null)
   if (!fs.existsSync(SHARED_AGENT)) {
     throw policyError(`shared ssh-agent socket ${SHARED_AGENT} is missing; cannot supply credentials without a fallback`);
   }
-  return { socket: SHARED_AGENT, guestSocket: SHARED_AGENT, mode, warning, child: null };
+  return {
+    socket: SHARED_AGENT,
+    guestSocket: "",
+    upstreamSocket: SHARED_AGENT,
+    upstreamDir: null,
+    proxy: null,
+    mode,
+    warning,
+    child: null,
+  };
+}
+
+/** Stop the proxy, kill the agent child, and remove the dedicated
+ * upstream sibling dir. Used on startup failure paths where the owning
+ * setup is discarded. */
+async function stopAgentSetup(agent: AgentSetup | undefined): Promise<void> {
+  if (!agent) return;
+  try {
+    await agent.proxy?.close();
+  } catch {
+    /* already gone */
+  }
+  agent.proxy = null;
+  if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+  if (agent.upstreamDir) {
+    try {
+      fs.rmSync(agent.upstreamDir, { recursive: true, force: true });
+    } catch {
+      /* already gone */
+    }
+  }
 }
 
 function sharedFallback(reason: string): AgentSetup {
@@ -673,7 +715,11 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
       : "no private key is available for a dedicated agent";
     throw new DedicatedAgentError(reason);
   }
-  const socket = path.join(runtimeDir, AGENT_SOCKET_NAME);
+  // The dedicated upstream socket lives in a host-only sibling mkdtemp
+  // dir, never inside the guest-bound runtime dir, so no guest bind can
+  // reach it. The proxy listener takes the runtime dir socket instead.
+  const upstreamDir = fs.mkdtempSync(path.join(path.dirname(runtimeDir), "jail-tools-agent-"));
+  const socket = path.join(upstreamDir, "upstream.sock");
   const child = spawn("ssh-agent", ["-D", "-a", socket], { stdio: "ignore" });
   try {
     const deadline = Date.now() + 3000;
@@ -686,6 +732,9 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
     return {
       socket,
       guestSocket: path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME),
+      upstreamSocket: socket,
+      upstreamDir,
+      proxy: null,
       mode: "dedicated",
       warning: null,
       child,
@@ -693,7 +742,7 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   } catch (error) {
     child.kill("SIGKILL");
     try {
-      fs.rmSync(socket, { force: true });
+      fs.rmSync(upstreamDir, { recursive: true, force: true });
     } catch {
       /* already gone */
     }
@@ -702,22 +751,68 @@ async function tryDedicatedAgent(runtimeDir: string): Promise<AgentSetup> {
   }
 }
 
+interface AgentLogContext {
+  profileKey: string;
+  hostCwd: string;
+  onLogFailure: (error: Error) => void;
+}
+
+/** Start the logging proxy in setup beside the agent it fronts, at the
+ * runtime dir socket the guest binds. A proxy that cannot start fails
+ * loud in the policy error style and cleans up the agent setup it was
+ * fronting. There is no fallback to a direct bind: an unlogged agent
+ * socket never reaches the guest. On success the setup socket becomes
+ * the proxy path in both modes, while the upstream path stays in its
+ * separate field, outside binds and facts. */
+async function attachAgentProxy(setup: AgentSetup, runtimeDir: string, log: AgentLogContext): Promise<AgentSetup> {
+  const proxyPath = path.join(runtimeDir, AGENT_SOCKET_NAME);
+  let proxy: AgentProxy;
+  try {
+    proxy = await startAgentProxy({
+      listenPath: proxyPath,
+      upstreamPath: setup.upstreamSocket,
+      logWriter: new AgentLogWriter(defaultAgentLogPath()),
+      agentMode: setup.mode,
+      profileKey: log.profileKey,
+      hostCwd: log.hostCwd,
+      runtimeDirBasename: path.basename(runtimeDir),
+      orcaAgentSessionId: process.env.ORCA_AGENT_SESSION_ID || null,
+      onLogFailure: log.onLogFailure,
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    await stopAgentSetup(setup);
+    throw policyError(`ssh-agent logging proxy could not start at ${proxyPath} (${reason}); refusing to run an unlogged agent socket`);
+  }
+  setup.socket = proxyPath;
+  setup.guestSocket = path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME);
+  setup.proxy = proxy;
+  return setup;
+}
+
 /** Set up the ssh-agent the selection asked for. No silent fallback: the
  * shared socket runs only when the shared grant is in the label set. */
-async function setupAgent(runtimeDir: string, requested: AgentChoice, dedicatedLabel: string | null): Promise<AgentSetup> {
+async function setupAgent(
+  runtimeDir: string,
+  requested: AgentChoice,
+  dedicatedLabel: string | null,
+  log: AgentLogContext,
+): Promise<AgentSetup> {
   if (requested === "off") {
-    return { socket: "", guestSocket: "", mode: "off", warning: null, child: null };
+    return { socket: "", guestSocket: "", upstreamSocket: "", upstreamDir: null, proxy: null, mode: "off", warning: null, child: null };
   }
-  if (requested === "shared") return sharedAgent("shared", null);
+  if (requested === "shared") return attachAgentProxy(sharedAgent("shared", null), runtimeDir, log);
+  let setup: AgentSetup;
   try {
-    return await tryDedicatedAgent(runtimeDir);
+    setup = await tryDedicatedAgent(runtimeDir);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (requested === "dedicated") {
       throw policyError(`${reason}; ${dedicatedLabel ?? "dedicated"} only selection forbids the shared ssh-agent socket`);
     }
-    return sharedFallback(reason);
+    setup = sharedFallback(reason);
   }
+  return attachAgentProxy(setup, runtimeDir, log);
 }
 
 type GuestMapper = (p: unknown) => string;
@@ -907,6 +1002,12 @@ export class Jail {
     } catch {
       /* daemon already gone; the kills below still run */
     }
+    try {
+      await this.agent.proxy?.close();
+    } catch {
+      /* proxy already gone */
+    }
+    this.agent.proxy = null;
     const agentChild = this.agent.child;
     if (agentChild && agentChild.exitCode === null) {
       agentChild.kill("SIGTERM");
@@ -924,6 +1025,13 @@ export class Jail {
       fs.rmSync(this.runtimeDir, { recursive: true, force: true });
     } catch {
       /* already gone */
+    }
+    if (this.agent.upstreamDir) {
+      try {
+        fs.rmSync(this.agent.upstreamDir, { recursive: true, force: true });
+      } catch {
+        /* already gone */
+      }
     }
   }
 }
@@ -974,8 +1082,27 @@ export async function startJail(
   let ardia: ArdiaBrowserFact | null = null;
   let resolved: ResolvedPermissions;
   let ownedArtifacts: OwnedPlaceholder[] = [];
+  // Reporting seam for agent log failures, chosen deliberately. The
+  // proxy runs in this host Pi process, and ctx.ui.notify is the host Pi
+  // process UI channel this file already uses for the shared-fallback
+  // agent warning below. A notify surfaces in the host session the
+  // coordinator supervises, independently of the failing log file, so
+  // it reaches Superbot for investigation where a line in that same
+  // failing log would not. Direct startJail callers with no ctx fall
+  // back to host logging on the Pi process stderr, the other host-side
+  // channel already used by the daemon. The guest connection is blocked
+  // by the proxy either way.
+  const reportAgentLogFailure = (error: Error): void => {
+    const message = `jail-tools: ssh-agent sign logging failed (${error.message}); the sign request was blocked and not forwarded. Investigate the agent log at ${defaultAgentLogPath()}`;
+    if (ctx?.ui?.notify) ctx.ui.notify(message, "error");
+    else process.stderr.write(`${message}\n`);
+  };
   try {
-    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null);
+    agent = await setupAgent(runtimeDir, agentChoiceForLabels(profile, labels), profile.agentLabels?.dedicated ?? null, {
+      profileKey: profile.key,
+      hostCwd: canonical(localCwd),
+      onLogFailure: reportAgentLogFailure,
+    });
     orca = readOrcaRuntimeFact();
     ardia = readArdiaBrowserFact();
     const facts = resolveFacts(localCwd, runtimeDir, { socket: agent.socket, bind: agentBindKindForMode(agent.mode) }, orca, ardia);
@@ -989,7 +1116,7 @@ export async function startJail(
       agentRequested: agentChoiceForLabels(profile, labels),
     });
   } catch (error) {
-    if (agent! && agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+    await stopAgentSetup(agent!);
     removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     throw error;
@@ -1061,7 +1188,7 @@ export async function startJail(
     return created;
   } catch (error) {
     if (child && child.exitCode === null) child.kill("SIGKILL");
-    if (agent.child && agent.child.exitCode === null) agent.child.kill("SIGKILL");
+    await stopAgentSetup(agent);
     removeOwnedArtifacts(ownedArtifacts);
     fs.rmSync(runtimeDir, { recursive: true, force: true });
     const detail = error instanceof Error ? error.message : String(error);

@@ -45,7 +45,7 @@ trap cleanup EXIT
 TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
-cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$HERE/tsconfig.json" "$RUN/"
+cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$HERE/agent-proxy.ts" "$HERE/tsconfig.json" "$RUN/"
 ln -sfn "$PI" "$RUN/node_modules/@earendil-works/pi-coding-agent"
 mkdir -p "$RUN/node_modules/@types"
 if [ -e "$PI/node_modules/@types/node" ]; then
@@ -190,6 +190,7 @@ URL="ssh://$(whoami)@127.0.0.1:$PORT$TMP/remote.git"
 export JT_SSH_PORT="$PORT"
 export JT_REMOTE_URL="$URL"
 export JAIL_TOOLS_SSH_KEYS="$TMP/client_key"
+export JAIL_TOOLS_AGENT_LOG="$TMP/agent-sign.log"
 export JAIL_TOOLS_PASSTHROUGH_CWD="$TMP/botdir"
 mkdir -p "$TMP/botdir" "$TMP/puck" "$TMP/otherbot/sub" "$TMP/workers/ws1"
 ln -sfn "$TMP/botdir" "$TMP/botlink"
@@ -226,7 +227,7 @@ has "$OUT" "$TMP/agent/extensions/jail-tools/index.ts" && pass "Pi discovers the
 
 # --- jailed core, dedicated agent, grep, jobs and SSH push -------------------
 OUT="$TMP/main.out"
-( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" main ) >"$OUT" 2>&1
+( cd "$TMP/scratch" && ORCA_AGENT_SESSION_ID="orca-test-session-123" node "$HERE/test/harness.mjs" main ) >"$OUT" 2>&1
 has "$OUT" "read fake key: jail-tools: confinement error in jail" && pass "fake key read is a policy error" || fail "fake key policy" "$(grep -m1 'read fake key' "$OUT")"
 has "$OUT" "read outside marker: jail-tools: confinement error in jail" && pass "outside read is a policy error" || fail "outside read policy" "$(grep -m1 'read outside marker' "$OUT")"
 has "$OUT" "grep outside: jail-tools: confinement error in jail" && pass "grep outside is a policy error" || fail "grep outside policy" "$(grep -m1 'grep outside' "$OUT")"
@@ -258,6 +259,20 @@ has "$OUT" "HEAD -> main" && pass "dry-run push reports the ref" || fail "push r
 has "$OUT" "push exit: 0" && pass "dry-run push exits zero" || fail "push exit" "$(grep -m1 'push exit' "$OUT")"
 has "$OUT" "shutdown complete" && pass "jail shuts down cleanly" || fail "shutdown" "$(tail -2 "$OUT")"
 if [ -z "$(git --git-dir="$TMP/remote.git" show-ref 2>/dev/null)" ]; then pass "dry-run push wrote no remote refs"; else fail "dry-run wrote" "$(git --git-dir="$TMP/remote.git" show-ref)"; fi
+# The dry-run push signs once through the proxy and leaves exactly one log
+# line carrying the throwaway key fingerprint and the jail session fields,
+# with no data to sign recorded.
+CLIENT_FP=$(ssh-keygen -lf "$TMP/client_key.pub" | awk '{print $2}')
+AGENT_LOG_LINES=$(grep -c . "$TMP/agent-sign.log" 2>/dev/null || echo 0)
+[ "$AGENT_LOG_LINES" = "1" ] && pass "dry-run push produced one agent sign log line" || fail "agent log line count" "got $AGENT_LOG_LINES: $(cat "$TMP/agent-sign.log" 2>/dev/null)"
+has "$TMP/agent-sign.log" "$CLIENT_FP" && pass "agent log carries the throwaway key fingerprint" || fail "agent log fingerprint" "want $CLIENT_FP in $(cat "$TMP/agent-sign.log" 2>/dev/null)"
+has "$TMP/agent-sign.log" '"agentMode":"dedicated"' && pass "agent log records the dedicated mode" || fail "agent log mode" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"
+has "$TMP/agent-sign.log" '"profileKey":"worker"' && pass "agent log records the profile key" || fail "agent log profile" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"
+has "$TMP/agent-sign.log" "\"hostCwd\":\"$TMP/scratch\"" && pass "agent log records the canonical host cwd" || fail "agent log cwd" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"
+has "$TMP/agent-sign.log" '"orcaAgentSessionId":"orca-test-session-123"' && pass "agent log records the host Orca session id" || fail "agent log session" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"
+if grep -Eq '"runtimeDir":"jail-tools-[A-Za-z0-9]+"' "$TMP/agent-sign.log"; then pass "agent log records the runtime directory basename"; else fail "agent log runtime" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"; fi
+if ! grep -qF '"data"' "$TMP/agent-sign.log"; then pass "agent log records no data to sign"; else fail "agent log data" "$(cat "$TMP/agent-sign.log" 2>/dev/null)"; fi
+[ "$(stat -c %a "$TMP/agent-sign.log" 2>/dev/null)" = "600" ] && pass "agent log file mode is 0600" || fail "agent log mode bits" "$(stat -c %a "$TMP/agent-sign.log" 2>/dev/null)"
 if ! pgrep -f "daemon.ts $TMP" >/dev/null 2>&1; then pass "no daemon left after shutdown"; else fail "daemon leak" "daemon still running"; fi
 if [ -f "$TMP/scratch/bg.pid" ] && kill -0 "$(cat "$TMP/scratch/bg.pid")" 2>/dev/null; then fail "bg cleanup" "background sleep survived shutdown"; else pass "background job dies on shutdown"; fi
 
@@ -480,6 +495,35 @@ has "$OUT" "ssh-agent-shared | on |" && pass "/jail shows shared on on shared fa
 has "$OUT" "fallback unit dedicated: Unit ssh-agent-dedicated,State: off" && pass "/jail ssh-agent-dedicated shows off on shared fallback" || fail "fallback unit dedicated" "$(grep -m1 'fallback unit dedicated' "$OUT")"
 has "$OUT" "fallback unit shared: Unit ssh-agent-shared,State: on" && pass "/jail ssh-agent-shared shows on on shared fallback" || fail "fallback unit shared" "$(grep -m1 'fallback unit shared' "$OUT")"
 has "$OUT" "+ ssh-agent-dedicated" && pass "toggle from effective state enables the shown-off dedicated unit" || fail "fallback toggle" "$(grep -m1 'fallback toggle' "$OUT")"
+
+# --- agent logging proxy: upstream isolation in both modes -----------------
+mkdir -p "$TMP/agentlog"
+OUT="$TMP/agentlog.out"
+( cd "$TMP/scratch" && JT_CLIENT_PUB="$TMP/client_key.pub" JAIL_TOOLS_AGENT_LOG="$TMP/agentlog/agent-sign.log" ORCA_AGENT_SESSION_ID="agentlog-session-1" node "$HERE/test/harness.mjs" agentlog ) >"$OUT" 2>&1
+has "$OUT" "agentlog dedicated mode: dedicated" && pass "agentlog dedicated jail starts" || fail "agentlog dedicated start" "$(cat "$OUT")"
+has "$OUT" "agentlog dedicated upstream in runtime: false" && pass "dedicated upstream socket sits outside the guest-bound runtime dir" || fail "agentlog upstream location" "$(grep -m1 'upstream' "$OUT")"
+has "$OUT" "agentlog dedicated upstream bound: false" && pass "dedicated upstream socket is never bound into the guest" || fail "agentlog dedicated bound" "$(grep -m1 'bound' "$OUT")"
+has "$OUT" "agentlog dedicated guest upstream connect: CONNECT_FAIL" && pass "guest cannot connect to the dedicated upstream socket" || fail "agentlog dedicated connect" "$(grep -m1 'dedicated guest upstream' "$OUT")"
+has "$OUT" "agentlog dedicated guest sign: SIGN_RESPONSE_TYPE 14" && pass "guest sign through the proxy reaches the dedicated agent" || fail "agentlog dedicated sign" "$(grep -m1 'dedicated guest sign' "$OUT")"
+has "$OUT" "agentlog dedicated upstream dir after shutdown: false" && pass "dedicated upstream sibling dir is removed at shutdown" || fail "agentlog upstream cleanup" "$(grep -m1 'after shutdown' "$OUT")"
+has "$OUT" "agentlog shared mode: shared" && pass "agentlog shared jail starts" || fail "agentlog shared start" "$(cat "$OUT")"
+has "$OUT" "agentlog shared upstream bound: false" && pass "shared upstream socket is never bound into the guest" || fail "agentlog shared bound" "$(grep -m1 'shared upstream bound' "$OUT")"
+has "$OUT" "agentlog shared guest upstream connect: CONNECT_FAIL" && pass "guest cannot connect to the shared upstream socket" || fail "agentlog shared connect" "$(grep -m1 'shared guest upstream' "$OUT")"
+has "$OUT" "agentlog shared guest sock is proxy: /run/jail-tools/agent.sock" && pass "shared mode guest socket is the proxy at the runtime path" || fail "agentlog shared sock" "$(grep -m1 'shared guest sock' "$OUT")"
+has "$OUT" "agentlog shared guest sign: SIGN_RESPONSE_TYPE 14" && pass "guest sign through the proxy reaches the shared agent" || fail "agentlog shared sign" "$(grep -m1 'shared guest sign' "$OUT")"
+has "$TMP/agentlog/agent-sign.log" "$CLIENT_FP" && pass "agentlog signs are logged with the fingerprint" || fail "agentlog log fingerprint" "$(cat "$TMP/agentlog/agent-sign.log" 2>/dev/null)"
+has "$TMP/agentlog/agent-sign.log" '"orcaAgentSessionId":"agentlog-session-1"' && pass "agentlog lines record the host Orca session id" || fail "agentlog log session" "$(cat "$TMP/agentlog/agent-sign.log" 2>/dev/null)"
+if ! grep -qF "agentlog-sign-data" "$TMP/agentlog/agent-sign.log"; then pass "agentlog lines record no data to sign"; else fail "agentlog data logged" "$(cat "$TMP/agentlog/agent-sign.log")"; fi
+# Forced log failure: the log path sits under a regular file, so every
+# append fails. The guest sign is blocked and the host reporting seam fires.
+printf 'not a directory\n' > "$TMP/agentlog-blocker"
+OUT="$TMP/agentlogfail.out"
+( cd "$TMP/scratch" && JT_CLIENT_PUB="$TMP/client_key.pub" JAIL_TOOLS_AGENT_LOG="$TMP/agentlog-blocker/agent.log" node "$HERE/test/harness.mjs" agentlogfail ) >"$OUT" 2>&1
+has "$OUT" "agentlogfail mode: dedicated" && pass "agentlogfail jail starts with an unwritable log path" || fail "agentlogfail start" "$(cat "$OUT")"
+has "$OUT" "agentlogfail guest sign: SIGN_CLOSED" && pass "forced log failure blocks the guest sign request" || fail "agentlogfail sign" "$(grep -m1 'guest sign' "$OUT")"
+AGENTLOGFAIL_NOTICES=$(grep -m1 'agentlogfail notices:' "$OUT" | awk '{print $NF}')
+[ "${AGENTLOGFAIL_NOTICES:-0}" -ge 1 ] && pass "forced log failure fires the host reporting seam" || fail "agentlogfail seam" "$(cat "$OUT")"
+has "$OUT" "ssh-agent sign logging failed" && pass "reporting seam names the blocked sign" || fail "agentlogfail notice text" "$(grep -m1 'first notice' "$OUT")"
 
 # --- passthrough needs canonical cwd and the token ---------------------------
 OUT="$TMP/passthrough.out"

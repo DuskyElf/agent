@@ -39,6 +39,8 @@ import {
 } from "../config.ts";
 import { detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
+import { AgentLogWriter, MAX_AGENT_MESSAGE_BYTES, fingerprintForKeyBlob, parseAgentMessage, startAgentProxy } from "../agent-proxy.ts";
+import crypto from "node:crypto";
 import {
   WORKER_REPORT_MAX_CHARS,
   buildWorkerReportArgs,
@@ -906,11 +908,18 @@ check("resolution binds only the dedicated agent that runs", () => {
   eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
   eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
 });
-check("resolution binds only the shared agent when shared runs", () => {
-  const sharedFacts = { ...facts, agentSocket: "/run/user/1000/gcr/ssh", agentBind: "shared" };
+check("resolution binds only the shared proxy when shared runs, never the upstream socket", () => {
+  const sharedFacts = { ...facts, agentSocket: "/rt/agent.sock", agentBind: "shared" };
   const resolved = resolvedProfile("worker", sharedFacts, [...PROFILES.worker.defaultLabels, PROFILES.worker.agentLabels.shared]);
-  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 0);
-  eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 1);
+  eq(countTriple([...resolved.argv], "--bind", "/rt/agent.sock", "/run/jail-tools/agent.sock"), 1);
+  eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/user/1000/gcr/ssh"), 0);
+  eq(countTriple([...resolved.argv], "--bind", "/run/user/1000/gcr/ssh", "/run/jail-tools/agent.sock"), 0);
+  assert.ok(!resolved.binds.some((bind) => bind.host === "/run/user/1000/gcr/ssh"));
+  // No guest parent dirs are created for the shared upstream host path:
+  // /run/user and below appear nowhere in the shared-only argv.
+  assert.ok(![...resolved.argv].includes("/run/user"));
+  assert.ok(![...resolved.argv].includes("/run/user/1000"));
+  assert.ok(![...resolved.argv].includes("/run/user/1000/gcr"));
 });
 check("resolution binds no agent when none runs", () => {
   const offFacts = { ...facts, agentSocket: "", agentBind: null };
@@ -1171,6 +1180,199 @@ check("orca socket parent dirs are the two parents above the socket, never root 
   eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
   eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);
   eq(orcaSocketParentDirs(""), []);
+});
+
+// agent-proxy framing, logging, and fail-closed behavior over real unix
+// sockets with a fake upstream. Dummy payloads only, no agent and no key.
+function agentFrame(payload) {
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(payload.length, 0);
+  return Buffer.concat([header, payload]);
+}
+function agentString(bytes) {
+  const header = Buffer.alloc(4);
+  header.writeUInt32BE(bytes.length, 0);
+  return Buffer.concat([header, bytes]);
+}
+function signPayload(blob, data) {
+  return Buffer.concat([Buffer.from([13]), agentString(blob), agentString(data)]);
+}
+async function waitForAgent(cond, ms = 3000) {
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    if (cond()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return cond();
+}
+async function agentFixture({ logPath, maxMessageBytes, onLogFailure } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-agent-proxy-test-"));
+  const upstreamPath = path.join(dir, "upstream.sock");
+  const proxyPath = path.join(dir, "proxy.sock");
+  const upstreamSockets = new Set();
+  const received = [];
+  let reply = null;
+  const upstream = net.createServer((sock) => {
+    upstreamSockets.add(sock);
+    sock.on("data", (chunk) => {
+      received.push(Buffer.from(chunk));
+      if (reply !== null) sock.write(reply);
+    });
+    sock.on("close", () => upstreamSockets.delete(sock));
+    sock.on("error", () => undefined);
+  });
+  await new Promise((resolve) => upstream.listen(upstreamPath, resolve));
+  const failures = [];
+  const proxy = await startAgentProxy({
+    listenPath: proxyPath,
+    upstreamPath,
+    logWriter: new AgentLogWriter(logPath ?? path.join(dir, "logs", "agent-sign.log")),
+    agentMode: "dedicated",
+    profileKey: "worker",
+    hostCwd: "/canonical/ws",
+    runtimeDirBasename: "jail-tools-testrt",
+    orcaAgentSessionId: "orca-session-test-1",
+    onLogFailure: onLogFailure ?? ((error) => failures.push(error)),
+    maxMessageBytes,
+  });
+  async function guestSend(chunks, replyBytes) {
+    reply = replyBytes ?? null;
+    const guest = net.createConnection({ path: proxyPath });
+    const got = [];
+    let closed = false;
+    guest.on("data", (chunk) => got.push(Buffer.from(chunk)));
+    guest.on("close", () => { closed = true; });
+    guest.on("error", () => undefined);
+    await new Promise((resolve) => guest.once("connect", resolve));
+    for (const chunk of chunks) {
+      if (guest.destroyed) break;
+      guest.write(chunk);
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    const sentBytes = chunks.reduce((n, c) => n + c.length, 0);
+    await waitForAgent(() => closed || (replyBytes !== null && Buffer.concat(got).length >= replyBytes.length) || (replyBytes === null && Buffer.concat(received).length >= sentBytes));
+    const out = { received: Buffer.concat(got), closed, guest, upstreamBytes: () => Buffer.concat(received) };
+    return out;
+  }
+  async function cleanup() {
+    await proxy.close();
+    for (const sock of upstreamSockets) sock.destroy();
+    await new Promise((resolve) => upstream.close(() => resolve()));
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  return { dir, proxyPath, failures, guestSend, cleanup, logPath: logPath ?? path.join(dir, "logs", "agent-sign.log") };
+}
+check("agent proxy forwards split-chunk framing byte identical and pipes replies untouched", async () => {
+  const fx = await agentFixture();
+  try {
+    const payload = Buffer.from([11, 0, 1, 2, 250, 251, 65, 66]);
+    const frame = agentFrame(payload);
+    const replyFrame = agentFrame(Buffer.from([12, 9, 8, 7]));
+    const chunks = [frame.subarray(0, 1), frame.subarray(1, 3), frame.subarray(3, 4), frame.subarray(4, 6), frame.subarray(6)];
+    const { received: guestGot, upstreamBytes } = await fx.guestSend(chunks, replyFrame);
+    assert.ok(await waitForAgent(() => upstreamBytes().equals(frame)), `upstream got ${upstreamBytes().toString("hex")}`);
+    assert.ok(guestGot.equals(replyFrame), `guest got ${guestGot.toString("hex")}`);
+    eq(fs.existsSync(fx.logPath), false);
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy type 13 yields the ssh-keygen fingerprint format and logs session fields only", async () => {
+  const blob = Buffer.from("dummy-key-blob-for-fingerprint");
+  const expected = "SHA256:" + crypto.createHash("sha256").update(blob).digest("base64").replace(/=+$/, "");
+  eq(fingerprintForKeyBlob(blob), expected);
+  assert.match(expected, /^SHA256:[A-Za-z0-9+/]{43}$/);
+  eq(parseAgentMessage(signPayload(blob, Buffer.from("x"))).fingerprint, expected);
+  const fx = await agentFixture();
+  try {
+    const data = Buffer.from("data-to-sign-must-never-be-logged");
+    const replyFrame = agentFrame(Buffer.from([14, 1, 2, 3]));
+    const { received: guestGot } = await fx.guestSend([agentFrame(signPayload(blob, data))], replyFrame);
+    assert.ok(guestGot.equals(replyFrame));
+    const text = fs.readFileSync(fx.logPath, "utf8");
+    const lines = text.trim().split("\n");
+    eq(lines.length, 1);
+    const record = JSON.parse(lines[0]);
+    eq(record.type, 13);
+    eq(record.fingerprint, expected);
+    eq(record.agentMode, "dedicated");
+    eq(record.profileKey, "worker");
+    eq(record.hostCwd, "/canonical/ws");
+    eq(record.runtimeDir, "jail-tools-testrt");
+    eq(record.orcaAgentSessionId, "orca-session-test-1");
+    assert.ok(!text.includes("data-to-sign-must-never-be-logged"));
+    eq(fs.statSync(fx.logPath).mode & 0o777, 0o600);
+    eq(fs.statSync(path.dirname(fx.logPath)).mode & 0o777, 0o700);
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy non-sign type forwards unchanged with no fingerprint logged", async () => {
+  const fx = await agentFixture();
+  try {
+    const frame = agentFrame(Buffer.from([17, 5, 5, 5]));
+    const replyFrame = agentFrame(Buffer.from([18]));
+    const { upstreamBytes } = await fx.guestSend([frame], replyFrame);
+    assert.ok(await waitForAgent(() => upstreamBytes().equals(frame)));
+    eq(fs.existsSync(fx.logPath), false);
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy malformed short type 13 logs type only without throwing", async () => {
+  eq(parseAgentMessage(Buffer.from([13])).fingerprint, null);
+  eq(parseAgentMessage(Buffer.from([13, 0, 0])).fingerprint, null);
+  eq(parseAgentMessage(Buffer.from([13, 0, 0, 0, 9, 1])).fingerprint, null);
+  const fx = await agentFixture();
+  try {
+    const frame = agentFrame(Buffer.from([13]));
+    const replyFrame = agentFrame(Buffer.from([5]));
+    const { upstreamBytes } = await fx.guestSend([frame], replyFrame);
+    assert.ok(await waitForAgent(() => upstreamBytes().equals(frame)));
+    const lines = fs.readFileSync(fx.logPath, "utf8").trim().split("\n");
+    eq(lines.length, 1);
+    const record = JSON.parse(lines[0]);
+    eq(record.type, 13);
+    assert.ok(!("fingerprint" in record));
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy oversize length falls back to raw forwarding past the cap", async () => {
+  eq(MAX_AGENT_MESSAGE_BYTES, 16 * 1024 * 1024);
+  const fx = await agentFixture({ maxMessageBytes: 64 });
+  try {
+    const payload = Buffer.concat([Buffer.from([13]), Buffer.alloc(200, 65)]);
+    const frame = agentFrame(payload);
+    const { upstreamBytes } = await fx.guestSend([frame.subarray(0, 10), frame.subarray(10, 100), frame.subarray(100)], null);
+    assert.ok(await waitForAgent(() => upstreamBytes().length >= frame.length));
+    assert.ok(upstreamBytes().subarray(0, frame.length).equals(frame));
+    eq(fs.existsSync(fx.logPath), false);
+  } finally { await fx.cleanup(); }
+});
+check("agent proxy forced log failure blocks forwarding and fires the reporting seam", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-agent-blocker-"));
+  const blocker = path.join(dir, "blocker");
+  fs.writeFileSync(blocker, "not a directory\n");
+  const failures = [];
+  const fx = await agentFixture({ logPath: path.join(blocker, "agent-sign.log"), onLogFailure: (error) => failures.push(error) });
+  try {
+    const frame = agentFrame(signPayload(Buffer.from("dummy-blob"), Buffer.from("secret-data")));
+    const { received: guestGot, closed, upstreamBytes } = await fx.guestSend([frame], agentFrame(Buffer.from([14])));
+    eq(guestGot.length, 0);
+    assert.ok(closed, "guest connection must fail closed");
+    await new Promise((r) => setTimeout(r, 50));
+    eq(upstreamBytes().length, 0);
+    assert.ok(failures.length >= 1, "reporting seam must fire");
+    assert.match(failures[0].message, /ENOTDIR|EEXIST|not a directory|exist/i);
+  } finally {
+    await fx.cleanup();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("agent log writer rotates once at 1 MiB to a single backup", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jail-agent-rotate-"));
+  try {
+    const logPath = path.join(dir, "sub", "agent-sign.log");
+    const writer = new AgentLogWriter(logPath);
+    const line = `${"x".repeat(1024)}\n`;
+    for (let i = 0; i < 1100; i++) writer.append(line);
+    assert.ok(fs.existsSync(`${logPath}.1`));
+    assert.ok(fs.statSync(logPath).size <= 1024 * 1024 + 1025);
+    assert.ok(fs.statSync(`${logPath}.1`).size <= 1024 * 1024);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 await Promise.all(pendingChecks);

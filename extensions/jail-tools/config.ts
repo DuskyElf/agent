@@ -157,7 +157,7 @@ const GIT_CONFIG_GRANT: GrantDef = {
 const AGENT_DEDICATED_GRANT: GrantDef = {
   label: AGENT_LABELS.dedicated,
   description:
-    "per-session ssh-agent holding only the configured keys; falls back to the shared agent only when ssh-agent-shared is also selected",
+    "per-session ssh-agent holding only the configured keys, reached through a host logging proxy that records sign requests before forwarding and blocks signing when logging fails; falls back to the shared agent only when ssh-agent-shared is also selected; no grant turns sign logging off",
   locked: false,
   rwBinds: true,
   build: (facts) => sshAgentDedicated(facts),
@@ -166,7 +166,7 @@ const AGENT_DEDICATED_GRANT: GrantDef = {
 const AGENT_SHARED_GRANT: GrantDef = {
   label: AGENT_LABELS.shared,
   description:
-    "bind the shared host ssh-agent socket explicitly; also the fallback when both agent grants are selected and the dedicated agent cannot load its keys",
+    "bind a host logging proxy socket at /run/jail-tools/agent.sock to the shared host ssh-agent explicitly, recording sign requests before forwarding and blocking signing when logging fails; also the fallback when both agent grants are selected and the dedicated agent cannot load its keys; no grant turns sign logging off",
   locked: false,
   rwBinds: true,
   build: (facts) => sshAgentShared(facts),

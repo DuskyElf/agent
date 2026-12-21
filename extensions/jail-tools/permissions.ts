@@ -432,10 +432,11 @@ export function sshAgentDedicated(facts: ResolveFacts): Permission {
 
 export function sshAgentShared(facts: ResolveFacts): Permission {
   if (facts.agentBind !== "shared" || !facts.agentSocket) return compose();
-  return compose(
-    ...parentDirs(facts.agentSocket).map((p) => dir(p)),
-    rwBind(facts.agentSocket, facts.agentSocket),
-  );
+  // The fact names the host logging proxy socket inside the runtime dir,
+  // never the upstream shared agent socket, so the shared mode binds the
+  // proxy at the guest runtime path exactly like the dedicated mode and
+  // needs no guest parent dirs for the upstream host path.
+  return rwBind(facts.agentSocket, path.join(RUNTIME_GUEST, AGENT_SOCKET_NAME));
 }
 
 /** The Orca runtime composite: the metadata file read-only and the unix
