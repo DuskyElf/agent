@@ -670,10 +670,11 @@ has "$OUT" "Identity: worker (jailed)" && pass "/jail identity line uses the wor
 # empty profile skip cases are covered in pure.mjs through
 # resolveProfileBinDirs and resolveJailTool with explicit fixture
 # profile arguments.
+# The hermetic ardia pin above makes the fact null in pathprobe mode,
+# so the guest PATH carries no /ardia-bin prefix here.
 cat > "$TMP/expected-path.mjs" <<EOF
 import { jailPath } from "$RUN/host.ts";
-import { ARDIA_BIN_GUEST } from "$RUN/permissions.ts";
-console.log(ARDIA_BIN_GUEST + ":" + jailPath());
+console.log(jailPath());
 EOF
 EXPECTED_GUEST_PATH=$(cd "$RUN" && "$NODE_BIN" "$TMP/expected-path.mjs")
 OUT="$TMP/pathprobe.out"
