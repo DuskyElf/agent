@@ -21,16 +21,22 @@ const bad = (msg) => {
 };
 const read = (rel) => readFileSync(join(root, rel), "utf8");
 
+const frontmatter = (text) =>
+  text.match(/^---\n([\s\S]*?)\n---(?:\n|$)/)?.[1] ?? null;
 for (const name of botSide) {
-  const text = read(`skills/${name}/SKILL.md`);
-  if (!/^disable-model-invocation: true$/m.test(text)) {
-    bad(`skills/${name}/SKILL.md missing disable-model-invocation: true`);
+  const fm = frontmatter(read(`skills/${name}/SKILL.md`));
+  if (fm === null) {
+    bad(`skills/${name}/SKILL.md missing frontmatter`);
+  } else if (!/^disable-model-invocation: true$/m.test(fm)) {
+    bad(`skills/${name}/SKILL.md missing disable-model-invocation: true in frontmatter`);
   }
 }
 for (const name of workerSide) {
-  const text = read(`skills/${name}/SKILL.md`);
-  if (/^disable-model-invocation:/m.test(text)) {
-    bad(`skills/${name}/SKILL.md must be model-invocable (no disable flag)`);
+  const fm = frontmatter(read(`skills/${name}/SKILL.md`));
+  if (fm === null) {
+    bad(`skills/${name}/SKILL.md missing frontmatter`);
+  } else if (/^disable-model-invocation:/m.test(fm)) {
+    bad(`skills/${name}/SKILL.md must be model-invocable (no disable flag in frontmatter)`);
   }
 }
 for (const name of modules) {
