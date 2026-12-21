@@ -171,8 +171,9 @@ let
   # static and is left alone. Bump the version and hash together.
   #
   # The `ardia` command only drives a running Ardia browser: control is
-  # turned on in the app under Settings > Advanced (let programs control
-  # Ardia), and the app itself is packaged just below as ardiaApp. This
+  # turned on in the app under Settings > Plugins > Command Line (also
+  # called "let programs control ardia"), and the app itself is packaged
+  # just below as ardiaApp. This
   # package puts the command on the agent PATH; it does not launch or
   # configure the app.
   ardiaVersion = "0.11.0";
@@ -259,11 +260,10 @@ let
           --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
           --set CHROME_WRAPPER ardia \
           --add-flags "--disable-features=OutdatedBuildDetector" \
-          --add-flags "''${NIXOS_OZONE_WL:+''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
-        install -Dm644 $runtime/../share/applications/ardia.desktop $out/share/applications/ardia.desktop 2>/dev/null || true
-        install -Dm644 $out/opt/ardia/share/applications/ardia.desktop $out/share/applications/ardia.desktop 2>/dev/null || true
-        install -Dm644 $out/opt/ardia/share/icons/hicolor/256x256/apps/ardia.png $out/share/icons/hicolor/256x256/apps/ardia.png 2>/dev/null || true
-        install -Dm644 $out/opt/ardia/share/polkit-1/actions/dev.ardia.linux.policy $out/share/polkit-1/actions/dev.ardia.linux.policy 2>/dev/null || true
+          --add-flags "''\\''${NIXOS_OZONE_WL:+''\\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
+        install -Dm644 $out/opt/ardia/share/applications/ardia.desktop $out/share/applications/ardia.desktop
+        install -Dm644 $out/opt/ardia/share/icons/hicolor/256x256/apps/ardia.png $out/share/icons/hicolor/256x256/apps/ardia.png
+        install -Dm644 $out/opt/ardia/share/polkit-1/actions/dev.ardia.linux.policy $out/share/polkit-1/actions/dev.ardia.linux.policy
         runHook postInstall
       '';
     };
