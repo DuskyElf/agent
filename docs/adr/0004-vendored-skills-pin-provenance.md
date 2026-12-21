@@ -1,5 +1,13 @@
 # Vendored skills carry pin provenance, gated by check
 
+This setup vendors skills instead of using them in place for two
+reasons. Poteto mode had to work with our DIY Orca setup, where a bot
+coordinator starts Orca workers and bot-rules owns model and review
+rules, so pstack was copied here and rewritten for that shape. And
+Orca's default skills are bloated with poor descriptions, the text an
+agent reads to decide whether a skill fires, so the six Orca and Ardia
+modules were vendored compressed and pinned instead of taken whole.
+
 Every vendored skill and module names the exact upstream commit it was
 copied from, but not every one carries that pin in its own README. The
 59 pstack skills and the 12 Matt Pocock skills carry their pins together
