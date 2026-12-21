@@ -819,6 +819,7 @@ has "$OUT" "ardia 0.11.0-dummy" && pass "ardia resolves by name in the guest and
 has "$OUT" "ARDIA_DATA_DIR=$TMP/ardia-shared" && pass "guest env carries the shared data dir" || fail "ardia env" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ARDIA_BROWSE_WRITABLE" && has "$OUT" "ardia browse file on host: true" && pass "guest writes land in the shared Browse dir" || fail "ardia browse write" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "OWNER_CONFIG_ABSENT" && pass "no owner ardia config reaches the guest" || fail "ardia owner config" "$(grep -m1 'ardia guest' "$OUT")"
+has "$OUT" "ARDIA_CONFIG_ENTRIES=0" && pass "ardia guest shared config dir is empty" || fail "ardia config entries" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ardia gated binds: 0" && pass "ardia binds stay off when the grant is not selected" || fail "ardia gated" "$(grep -m1 'ardia gated' "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
