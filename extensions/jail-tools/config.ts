@@ -496,7 +496,7 @@ export function classifySession(input: ClassificationInput): Classification {
   const puckBot =
     key === "bot" &&
     input.resolvedCwd === path.join(botsRoot, PUCK_BOT_HOME_NAME) &&
-    ((input.botIdEnvVar === null && input.tokenEnvVar !== null) ||
+    ((input.botIdEnvVar === null && input.tokenEnvVar !== null && input.botIdValue === null) ||
       input.botIdValue === PUCK_BOT_ID);
   return {
     profileKey: key,

@@ -996,6 +996,7 @@ check("puckBot needs the exact puck home and bot classification, plus the truste
   eq(decide(puckHome, null, "BID", "dummy-bot-id").puckBot, false);
   eq(decide(puckHome, null, "BID", null).puckBot, false);
   eq(decide(puckHome, "TOK", null, null).puckBot, true);
+  eq(decide(puckHome, "TOK", null, "dummy-bot-id").puckBot, false);
   eq(decide(puckHome, "TOK", "BID", "dummy-bot-id").puckBot, false);
   eq(decide("/home/x/.orca/bots/other", "TOK", null, null).puckBot, false);
   eq(decide("/home/x/.orca/bots/other", null, "BID", PUCK_BOT_ID).puckBot, false);
