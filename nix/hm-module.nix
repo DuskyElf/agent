@@ -9,7 +9,11 @@
 # inside, keeping the runtime fixed. Set
 # services.custom-tooling.agent.enable to install the `agent` whole (the
 # pi wrapper with every declared runtime tool) as the one home.packages
-# entry, independently of whether the service is enabled. Pass piPackage
+# entry, independently of whether the service is enabled. With an
+# orcaPackage, agent.enable also installs the Orca launcher into
+# home.file, with Exec at the wrapper binary, so a launcher search
+# (fuzzel and friends) finds Orca even though no Orca package sits in
+# home.packages. Pass piPackage
 # when this consumer's pkgs carries a Pi below the 0.81 floor, and
 # orcaPackage with the consumer's Orca IDE command package. The flake and
 # tack entries supply Orca from the numtide llm-agents pin by default;
@@ -98,6 +102,22 @@ in
   config = lib.mkMerge [
     (lib.mkIf cfg.agent.enable {
       home.packages = [ packageSet.agent ];
+    })
+
+    (lib.mkIf (cfg.agent.enable && cfg.orcaPackage != null) {
+      home.file.".local/share/applications/orca-ide.desktop".text = ''
+        [Desktop Entry]
+        Categories=Development
+        Comment=Next-gen IDE for parallel agentic development
+        Exec=${lib.getExe cfg.orcaPackage} %U
+        GenericName=Agentic Development Environment
+        Icon=${cfg.orcaPackage}/share/icons/hicolor/512x512/apps/orca-ide.png
+        MimeType=text/markdown;text/csv;text/tab-separated-values;x-scheme-handler/orca
+        Name=Orca
+        StartupWMClass=orca
+        Type=Application
+        Version=1.5
+      '';
     })
 
     (lib.mkIf cfg.enable {
