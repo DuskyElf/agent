@@ -14,6 +14,15 @@ and the orchestration skill before running work through Orca workers or
 asking another agent for work. Follow the loaded skill's commands and rules
 over habits from memory.
 
+Vendored modules beside this skill carry the compressed bot-side rules:
+[orca-workers](../orca-workers/SKILL.md) when running workers,
+[orca-worktrees](../orca-worktrees/SKILL.md) when creating, inspecting, or
+cleaning up workspaces, [orca-automations](../orca-automations/SKILL.md)
+for schedules, waits, and watching a pull request, and
+[orca-browser](../orca-browser/SKILL.md) for browser work. Name the
+worker-side module [orca-worker](../orca-worker/SKILL.md) in a dispatched
+worker's spec.
+
 ## Saving these rules into a bot
 
 This skill is user-invoked. The owner invokes it once when creating a new bot. That bot then saves the rules in this skill that apply to its job into its own SOUL.md in its home folder. SOUL.md is where those rules stay loaded for that bot in every later chat.
@@ -65,7 +74,7 @@ marking an item done.
 
 ## Jail limits for workers
 
-A jailed worker's own worktree under ~/orca/workspaces is writable. Host checkouts bind read-only and partial. The Pi agent dir bind carries only the skills folder, so a worker cannot land, merge, or push main, and cannot verify the host worktree is clean. The worker leaves a signed commit on its branch and reports the exact HEAD. The coordinator verifies diff scope from the host and lands it.
+A jailed worker's own worktree under ~/orca/workspaces is writable. Host checkouts bind read-only and partial. The Pi agent dir bind carries only the skills folder, so a worker cannot land, merge, or push main, and cannot verify the host worktree is clean. The worker leaves a signed commit on its branch and reports the exact HEAD. The coordinator verifies diff scope from the host and lands it. The worker-side rules are in [orca-worker](../orca-worker/SKILL.md).
 
 ## One item per deliverable
 

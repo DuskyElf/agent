@@ -23,6 +23,7 @@ In your reply, name each principle that shaped a decision and the specific choic
 - Prose, your reply included → **unslop**. Docs, PR descriptions, commit messages → **technical-writing**.
 - Before commit → run the host project checks over the diff. Apply **unslop** to prose changes.
 - Shipping UI / IDE / CLI → drive the real surface through the project's verification skill if it has one, otherwise through the host tools and a named driver. Skipped in Pi/Orca: the upstream control skills.
+- Browser verification → the [orca-browser](../orca-browser/SKILL.md) module (Ardia wrapper; strict failure, no fallback). Workspace creation and cleanup → the [orca-worktrees](../orca-worktrees/SKILL.md) module.
 - A number you measured → **benchmark-checklist**.
 - PR status → the **Babysit** playbook. Landing a green stack → the **Shipping** playbook.
 - Bot review comments → triage per `references/bot-review-triage.md`.
@@ -99,4 +100,4 @@ Write short declarative sentences with no long dash and no colon as a connector.
 
 Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Copy its steps into a work list on the item first. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
 
-Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
+Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup (see [orca-worktrees](../orca-worktrees/SKILL.md)), Opening a PR.
