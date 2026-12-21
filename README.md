@@ -1,8 +1,9 @@
 # Pi Config
 
 It is a DIY setup built from Orca bots, a Pi extension for jailed workers,
-and a small custom-tooling service for search and fetch. Practical and easy
-to tweak, rather than a polished platform.
+a small custom-tooling service for search and fetch, and the Ardia
+browser that bots drive through a pinned CLI for web work needing real
+tabs and logins. Practical and easy to tweak, rather than a polished platform.
 
 It has been really helpful for getting things done. I tend to have lots of
 ideas but no clear order for them. It keeps worker agents running in Orca
@@ -16,6 +17,3 @@ switch links it live at `~/.pi/agent`, so an edit here needs no rebuild to
 take effect in a fresh session. Workers run from Orca worktrees of this
 repo and of the dotfiles repo, under a jail that binds only the paths their
 profile names.
-
-Secrets stay in `~/.pi/user/<tool>/keys.env` and are never stored in the
-repo.
