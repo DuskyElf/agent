@@ -216,57 +216,106 @@ let
     hash = "sha256-4M1yNt8sD7l8dYoaj7iMvvC+ZBjNgBy5sTSSNGqbRBQ=";
   };
   ardiaAppRuntimeDeps = with builtins; [
-    alsa-lib at-spi2-atk at-spi2-core atk cairo cups dbus expat
-    fontconfig freetype gdk-pixbuf glib gtk3 gtk4 libdrm libGL libgbm
-    libkrb5 libnotify libpulseaudio libsecret libuuid libva libx11
-    libxcb libxcomposite libxcursor libxdamage libxext libxfixes libxi
-    libxkbcommon libxrandr libxrender libxscrnsaver libxshmfence libxtst
-    nspr nss pango pciutils pipewire snappy speechd-minimal
-    stdenv.cc.cc udev vulkan-loader wayland zlib
+    alsa-lib
+    at-spi2-atk
+    at-spi2-core
+    atk
+    cairo
+    cups
+    dbus
+    expat
+    fontconfig
+    freetype
+    gdk-pixbuf
+    glib
+    gtk3
+    gtk4
+    libdrm
+    libGL
+    libgbm
+    libkrb5
+    libnotify
+    libpulseaudio
+    libsecret
+    libuuid
+    libva
+    libx11
+    libxcb
+    libxcomposite
+    libxcursor
+    libxdamage
+    libxext
+    libxfixes
+    libxi
+    libxkbcommon
+    libxrandr
+    libxrender
+    libxscrnsaver
+    libxshmfence
+    libxtst
+    nspr
+    nss
+    pango
+    pciutils
+    pipewire
+    snappy
+    speechd-minimal
+    stdenv.cc.cc
+    udev
+    vulkan-loader
+    wayland
+    zlib
   ];
   ardiaAppRpath = lib.makeLibraryPath ardiaAppRuntimeDeps;
-  ardiaAppScriptPath = lib.makeBinPath [ coreutils gnugrep util-linux ];
-  ardiaApp =
-    stdenv.mkDerivation {
-      pname = "ardia";
-      version = ardiaAppVersion;
-      src = ardiaAppSrc;
-      nativeBuildInputs = [ patchelf xz makeWrapper ];
-      dontConfigure = true;
-      dontBuild = true;
-      dontPatchELF = true;
-      dontStrip = true;
-      sourceRoot = "ardia";
-      installPhase = ''
-        runHook preInstall
-        mkdir -p $out/opt $out/bin $out/share/applications $out/share/icons/hicolor/256x256/apps $out/share/polkit-1/actions
-        cp -a . $out/opt/ardia
-        runtime=$out/opt/ardia/lib/ardia
-        substituteInPlace $runtime/ardia-launch \
-          --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
-        for exe in "$runtime/ardia" "$runtime/chrome_crashpad_handler" "$runtime/chrome-sandbox" "$runtime/ardia-update-verify"; do
-          if patchelf --print-interpreter "$exe" >/dev/null 2>&1; then
-            patchelf --set-interpreter "$(cat $NIX_CC/nix-support/dynamic-linker)" \
-              --set-rpath "${ardiaAppRpath}" "$exe"
-          else
-            echo "skip non-dynamic $exe"
-          fi
-        done
-        rm -f "$runtime/libvulkan.so.1"
-        ln -s ${lib.getLib vulkan-loader}/lib/libvulkan.so.1 "$runtime/libvulkan.so.1"
-        makeWrapper $runtime/ardia-launch $out/bin/ardia \
-          --prefix LD_LIBRARY_PATH : ${ardiaAppRpath} \
-          --prefix PATH : ${ardiaAppScriptPath} \
-          --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
-          --set CHROME_WRAPPER ardia \
-          --add-flags "--disable-features=OutdatedBuildDetector" \
-          --add-flags "''\\''${NIXOS_OZONE_WL:+''\\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
-        install -Dm644 $out/opt/ardia/share/applications/ardia.desktop $out/share/applications/ardia.desktop
-        install -Dm644 $out/opt/ardia/share/icons/hicolor/256x256/apps/ardia.png $out/share/icons/hicolor/256x256/apps/ardia.png
-        install -Dm644 $out/opt/ardia/share/polkit-1/actions/dev.ardia.linux.policy $out/share/polkit-1/actions/dev.ardia.linux.policy
-        runHook postInstall
-      '';
-    };
+  ardiaAppScriptPath = lib.makeBinPath [
+    coreutils
+    gnugrep
+    util-linux
+  ];
+  ardiaApp = stdenv.mkDerivation {
+    pname = "ardia";
+    version = ardiaAppVersion;
+    src = ardiaAppSrc;
+    nativeBuildInputs = [
+      patchelf
+      xz
+      makeWrapper
+    ];
+    dontConfigure = true;
+    dontBuild = true;
+    dontPatchELF = true;
+    dontStrip = true;
+    sourceRoot = "ardia";
+    installPhase = ''
+      runHook preInstall
+      mkdir -p $out/opt $out/bin $out/share/applications $out/share/icons/hicolor/256x256/apps $out/share/polkit-1/actions
+      cp -a . $out/opt/ardia
+      runtime=$out/opt/ardia/lib/ardia
+      substituteInPlace $runtime/ardia-launch \
+        --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
+      for exe in "$runtime/ardia" "$runtime/chrome_crashpad_handler" "$runtime/chrome-sandbox" "$runtime/ardia-update-verify"; do
+        if patchelf --print-interpreter "$exe" >/dev/null 2>&1; then
+          patchelf --set-interpreter "$(cat $NIX_CC/nix-support/dynamic-linker)" \
+            --set-rpath "${ardiaAppRpath}" "$exe"
+        else
+          echo "skip non-dynamic $exe"
+        fi
+      done
+      rm -f "$runtime/libvulkan.so.1"
+      ln -s ${lib.getLib vulkan-loader}/lib/libvulkan.so.1 "$runtime/libvulkan.so.1"
+      makeWrapper $runtime/ardia-launch $out/bin/ardia \
+        --prefix LD_LIBRARY_PATH : ${ardiaAppRpath} \
+        --prefix PATH : ${ardiaAppScriptPath} \
+        --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
+        --set CHROME_WRAPPER ardia \
+        --add-flags "--disable-features=OutdatedBuildDetector" \
+        --add-flags "''\\''${NIXOS_OZONE_WL:+''\\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
+      install -Dm644 $out/opt/ardia/share/applications/ardia.desktop $out/share/applications/ardia.desktop
+      install -Dm644 $out/opt/ardia/share/icons/hicolor/256x256/apps/ardia.png $out/share/icons/hicolor/256x256/apps/ardia.png
+      install -Dm644 $out/opt/ardia/share/polkit-1/actions/dev.ardia.linux.policy $out/share/polkit-1/actions/dev.ardia.linux.policy
+      runHook postInstall
+    '';
+  };
 
   # The sources live at the repo root, not under tooling/, so they are copied
   # from there. The test directory stays out, so editing a test does not move
@@ -295,20 +344,19 @@ let
   # bash op runs JAIL_SHELL, which host.ts sets from PATH. The WSL hook
   # bridge in orca-agent-status.ts hardcodes Windows curl.exe and wslpath,
   # which no Linux package provides, so nothing here claims to serve it.
-  agentTools =
-    [
-      openssh
-      git
-      bash
-      nodejs_24
-      bun
-      systemd
-      coreutils
-      util-linux
-      ardiaBin
-      ardiaApp
-    ]
-    ++ lib.optional (orcaCli != null) orcaCli;
+  agentTools = [
+    openssh
+    git
+    bash
+    nodejs_24
+    bun
+    systemd
+    coreutils
+    util-linux
+    ardiaBin
+    ardiaApp
+  ]
+  ++ lib.optional (orcaCli != null) orcaCli;
 
   agentBinPath = lib.makeBinPath agentTools;
 
@@ -318,10 +366,7 @@ let
       path: type:
       !(
         type == "directory"
-        && (
-          baseNameOf (toString path) == "test"
-          || baseNameOf (toString path) == "node_modules"
-        )
+        && (baseNameOf (toString path) == "test" || baseNameOf (toString path) == "node_modules")
       );
   };
 
