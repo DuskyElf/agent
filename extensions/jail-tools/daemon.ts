@@ -292,6 +292,7 @@ function opBash(sock: net.Socket, id: number, args: Record<string, unknown>): vo
     LANG: process.env.LANG || "C.UTF-8",
     ...(process.env.ORCA_USER_DATA_PATH ? { ORCA_USER_DATA_PATH: process.env.ORCA_USER_DATA_PATH } : {}),
     ...(process.env.ARDIA_DATA_DIR ? { ARDIA_DATA_DIR: process.env.ARDIA_DATA_DIR } : {}),
+    ...(process.env.ARDIA_WS ? { ARDIA_WS: process.env.ARDIA_WS } : {}),
   };
   const child = spawn(BASH, ["-c", command], {
     cwd,

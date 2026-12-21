@@ -35,6 +35,17 @@ worker cannot run the owner app or approve its prompt. A jailed worker
 can run the same smoke path against the shared clean-profile instance
 below when the host runs it and its control setting is on.
 
+In-jail endpoint proof, measured by a jailed worker on 2026-12-21
+inside a nested jail against the running shared instance: the plain
+documented smoke failed exit 1 unreachable (the guest CLI liveness-
+checks the app pid host-side and a pid namespace always reads ESRCH),
+while the same smoke with `ARDIA_WS` at the shared instance's
+token-gated DevTools endpoint printed `Example Domain` with exit 0.
+The `ardia-browser` grant now validates that endpoint host-side and
+sets `ARDIA_WS` itself, so jailed workers run the plain documented
+smoke. A bare `--ws`/`--port` without the token is rejected by the
+DevTools server; never strip the token query.
+
 Worker proof, measured by a jailed worker on 2026-12-21 inside a nested
 jail against a dummy shared data dir (no GUI app running against it):
 `ardia` resolved by name in the guest (the `ardia-browser` jail grant),

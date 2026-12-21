@@ -959,7 +959,7 @@ if (MODE === "ardiabrowser") {
   console.log(`ardia binds: ${JSON.stringify(ardiaBinds)}`);
   const sink = [];
   await jail.send(jail.nextId(), "bash", {
-    command: `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; node -e "console.log('ARDIA_CONFIG_ENTRIES='+require('fs').readdirSync(process.env.ARDIA_DATA_DIR+'/config').length)"; node -e "require('fs').writeFileSync(process.env.ARDIA_DATA_DIR+'/Browse/from-guest.txt','x')" && echo ARDIA_BROWSE_WRITABLE || echo ARDIA_BROWSE_RO; test -e ~/.config/ardia && echo OWNER_CONFIG_PRESENT || echo OWNER_CONFIG_ABSENT; printf 'PATH=%s\n' "$PATH"`,
+    command: `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; node -e "console.log('ARDIA_CONFIG_ENTRIES='+require('fs').readdirSync(process.env.ARDIA_DATA_DIR+'/config').length)"; node -e "require('fs').writeFileSync(process.env.ARDIA_DATA_DIR+'/Browse/from-guest.txt','x')" && echo ARDIA_BROWSE_WRITABLE || echo ARDIA_BROWSE_RO; test -e ~/.config/ardia && echo OWNER_CONFIG_PRESENT || echo OWNER_CONFIG_ABSENT; printf 'PATH=%s\n' "$PATH"`,
     cwd: "/workspace",
     timeout: 30,
   }, (chunk) => sink.push(chunk.toString("utf8")));

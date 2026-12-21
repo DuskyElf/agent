@@ -1069,6 +1069,7 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
     dataDir: "/home/duskyelf/.local/share/ardia-shared",
     controlSocket: "/home/duskyelf/.local/share/ardia-shared/ArdiaControl.sock",
     browseDir: "/home/duskyelf/.local/share/ardia-shared/Browse",
+    wsUrl: "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890",
   };
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
@@ -1077,6 +1078,7 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
     { host: fact.controlSocket, guest: fact.controlSocket, mode: "rw", unit: "ardia-browser" },
   ]);
   assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_DATA_DIR" && pair[1] === fact.dataDir));
+  assert.ok(resolved.env.some((pair) => pair[0] === "ARDIA_WS" && pair[1] === fact.wsUrl));
   const argv = [...resolved.argv];
   assert.ok(argv.includes("/ardia-bin"));
   assert.ok(!resolved.binds.some((bind) => bind.host.includes("/.config/ardia") || bind.guest.includes("/.config/ardia")));
@@ -1084,6 +1086,7 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
   const withoutGrant = resolvedProfile("worker", { ...facts, ardiaBrowser: fact }, PROFILES.worker.defaultLabels.filter((l) => l !== "ardia-browser"));
   assert.ok(!withoutGrant.binds.some((bind) => bind.unit === "ardia-browser"));
   assert.ok(!withoutGrant.env.some((pair) => pair[0] === "ARDIA_DATA_DIR"));
+  assert.ok(!withoutGrant.env.some((pair) => pair[0] === "ARDIA_WS"));
 });
 check("ardia-browser emits nothing without the fact, and a missing browse dir stays a guest placeholder", () => {
   assert.ok(!resolvedProfile("worker").binds.some((bind) => bind.unit === "ardia-browser"));
@@ -1092,11 +1095,13 @@ check("ardia-browser emits nothing without the fact, and a missing browse dir st
     dataDir: "/home/duskyelf/.local/share/ardia-shared",
     controlSocket: "",
     browseDir: "",
+    wsUrl: "",
   };
   const resolved = resolvedProfile("worker", { ...facts, ardiaBrowser: fact });
   eq(resolved.binds.filter((bind) => bind.unit === "ardia-browser"), [
     { host: fact.binDir, guest: "/ardia-bin", mode: "ro", unit: "ardia-browser" },
   ]);
+  assert.ok(!resolved.env.some((pair) => pair[0] === "ARDIA_WS"));
   eq(ardiaDataParentDirs(fact), [fact.dataDir, fact.dataDir + "/Browse"]);
   eq(ardiaDataParentDirs(null), []);
   eq(ardiaDataParentDirs({ ...fact, browseDir: fact.dataDir + "/Browse" }), [fact.dataDir]);
@@ -1115,7 +1120,7 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
     eq(readArdiaBrowserFact(), null);
     fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
-    eq(readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse") });
+    eq(readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" });
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".config", "ardia");
     eq(readArdiaBrowserFact(), null);
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
@@ -1173,6 +1178,87 @@ check("host ardia fact refuses a symlinked parent aliasing into an owner data di
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
     if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = prevXdgData;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("host ardia fact validates the control file into a guest ws endpoint, fail-closed", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
+  const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
+  const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  const prevXdgConfig = process.env.XDG_CONFIG_HOME;
+  let server = null;
+  try {
+    const binDir = path.join(dir, "bin");
+    const dataDir = path.join(dir, "shared");
+    const chromiumDir = path.join(dataDir, "Chromium");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
+    fs.mkdirSync(chromiumDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
+    fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
+    process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
+    process.env.XDG_DATA_HOME = path.join(dir, "data-home");
+    process.env.XDG_CONFIG_HOME = path.join(dir, "config-home");
+    const controlFile = path.join(chromiumDir, "ArdiaControl.json");
+    const good = {
+      port: 45987,
+      browser: "/devtools/browser/dummy-browser-id",
+      token: "dummy-token-value-1234567890",
+      pid: process.pid,
+      generation: 1,
+    };
+    const writeControl = (value, mode = 0o600) => {
+      fs.writeFileSync(controlFile, JSON.stringify(value));
+      fs.chmodSync(controlFile, mode);
+    };
+    const sockPath = path.join(dataDir, "ArdiaControl.sock");
+    server = net.createServer((conn) => conn.end());
+    await new Promise((resolve) => server.listen(sockPath, resolve));
+    const expectedWs = `ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890`;
+    writeControl(good);
+    eq(readArdiaBrowserFact().wsUrl, expectedWs);
+    eq(readArdiaBrowserFact().controlSocket, sockPath);
+    // A stale pid must never yield an endpoint.
+    writeControl({ ...good, pid: 4194303 });
+    eq(readArdiaBrowserFact().wsUrl, "");
+    // A loosely-moded control file is refused like the CLI refuses it.
+    writeControl(good, 0o644);
+    eq(readArdiaBrowserFact().wsUrl, "");
+    // A browser path outside /devtools/browser/<id> is refused.
+    writeControl({ ...good, browser: "/json/version" });
+    eq(readArdiaBrowserFact().wsUrl, "");
+    // A short token is refused.
+    writeControl({ ...good, token: "short" });
+    eq(readArdiaBrowserFact().wsUrl, "");
+    // No live control socket, no endpoint, even with a valid file.
+    writeControl(good);
+    await new Promise((resolve) => server.close(resolve));
+    server = null;
+    fs.rmSync(sockPath, { force: true });
+    eq(readArdiaBrowserFact().wsUrl, "");
+    eq(readArdiaBrowserFact().controlSocket, "");
+    // A symlinked control socket does not count as the live socket.
+    const realSock = path.join(dir, "real.sock");
+    server = net.createServer((conn) => conn.end());
+    await new Promise((resolve) => server.listen(realSock, resolve));
+    fs.symlinkSync(realSock, sockPath);
+    eq(readArdiaBrowserFact().controlSocket, "");
+    eq(readArdiaBrowserFact().wsUrl, "");
+    // A candidate inside the owner profile under a "..foo" name is still inside it.
+    const ownerData = path.join(dir, "owner-data");
+    process.env.XDG_DATA_HOME = ownerData;
+    const dotDot = path.join(ownerData, "ardia-gpui", "..foo-inside");
+    fs.mkdirSync(path.join(dotDot, "Browse"), { recursive: true });
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dotDot;
+    eq(readArdiaBrowserFact(), null);
+  } finally {
+    if (server) await new Promise((resolve) => server.close(() => resolve()));
+    if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
+    if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = prevXdgData;
+    if (prevXdgConfig === undefined) delete process.env.XDG_CONFIG_HOME; else process.env.XDG_CONFIG_HOME = prevXdgConfig;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

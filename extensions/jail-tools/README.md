@@ -242,7 +242,16 @@ shows the shared data dir at its host path (`ARDIA_DATA_DIR` in the
 daemon-forwarded env), with an empty guest `config` folder as the
 synthesized minimal config view, the host `Browse` dir bound
 read-write when it exists (a guest placeholder otherwise), and
-`ArdiaControl.sock` bound read-write when the shared app runs. Host
+`ArdiaControl.sock` bound read-write when the shared app runs. When
+the shared app runs, host resolution also rebuilds its token-gated
+DevTools endpoint from the app's `ArdiaControl.json` control file
+(0600, user-owned, live pid checked host-side) and passes it as
+`ARDIA_WS`: the guest CLI otherwise liveness-checks the app pid with
+`kill(pid, 0)` before connecting, which always reads ESRCH for a host
+pid seen from the guest pid namespace, while an explicit endpoint
+env skips that check and connects directly. A bare `--ws`/`--port`
+without the token is rejected by the DevTools server, so the token
+is part of the URL. Host
 resolution needs the CLI on the Pi process PATH with its `ardia-core`
 sibling, and a real user-owned shared data dir that is neither the
 owner config dir (`~/.config/ardia`) nor the installed app default
@@ -254,9 +263,12 @@ itself is host-side setup outside this extension: launch the Ardia app
 with `--data-dir` at the shared dir (default
 `~/.local/share/ardia-shared` here) and enable Command Line control
 in that instance. The suite proves bind placement, PATH entry, env,
-and a dummy CLI by name against a fake socket; it does not run the
-real CLI or a real shared app, so page-level smoke against a live
-shared instance stays unproven in the harness.
+endpoint validation, and a dummy CLI by name against a fake socket;
+it does not run the real CLI or a real shared app, so page-level
+smoke against a live shared instance stays unproven in the harness
+(measured separately in a nested jail against the running shared
+instance: the plain documented smoke fails unreachable without the
+endpoint env and prints the page title with it).
 
 `/jail-edit` changes this session only. Verbs are `toggle`, `enable`,
 `disable`, `set ssh-agent dedicated|shared|off`, `undo`, `reset`, and

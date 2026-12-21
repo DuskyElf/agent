@@ -296,6 +296,62 @@ function canonicalForRefusal(candidate: string): string | null {
   }
 }
 
+/** The app control file the CLI reads the DevTools endpoint from:
+ * <data>/Chromium/ArdiaControl.json, falling back to
+ * <data>/ArdiaControl.json when that file or a sibling Local State
+ * file exists. This mirrors the CLI's own candidate order for an
+ * explicit data dir. */
+function ardiaControlFile(dataDir: string): string {
+  const chromium = path.join(dataDir, "Chromium", "ArdiaControl.json");
+  const flat = path.join(dataDir, "ArdiaControl.json");
+  const exists = (p: string): boolean => {
+    try {
+      fs.lstatSync(p);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (exists(chromium)) return chromium;
+  if (exists(flat) || exists(path.join(dataDir, "Local State"))) return flat;
+  return chromium;
+}
+
+/** The token-gated DevTools ws endpoint for the guest ARDIA_WS env,
+ * rebuilt from the app control file under the shared data dir.
+ * Validated host-side the way the CLI validates it guest-side: a
+ * regular non-symlink file owned by this user at mode 0600, a port in
+ * range, a /devtools/browser/<id> path, a printable token, and a pid
+ * that is actually alive in this (host) pid namespace. kill(pid, 0)
+ * succeeding or EPERM counts as alive; ESRCH means the file is stale
+ * and no endpoint is emitted. Any doubt returns an empty string, so
+ * the grant falls back to the pre-endpoint behaviour and never hands
+ * the guest a guessed or stale endpoint. */
+function readArdiaWsUrl(dataDir: string): string {
+  const file = ardiaControlFile(dataDir);
+  let parsed: unknown;
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || st.isSymbolicLink() || st.uid !== currentUid() || (st.mode & 0o7777) !== 0o600) return "";
+    parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+  } catch {
+    return "";
+  }
+  if (!isRecord(parsed)) return "";
+  const { port, browser, token, pid } = parsed;
+  if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return "";
+  if (typeof browser !== "string" || !/^\/devtools\/browser\/[0-9A-Za-z-]{1,128}$/.test(browser)) return "";
+  if (typeof token !== "string" || !/^[!-~]{16,1024}$/.test(token)) return "";
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 1 || pid >= 2 ** 31) return "";
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+    if (code !== "EPERM") return "";
+  }
+  return `ws://127.0.0.1:${port}${browser}?token=${encodeURIComponent(token)}`;
+}
+
 /** The shared Ardia browser fact for the ardia-browser grant. Null
  * when the CLI binary or its ardia-core sibling is missing, when the
  * shared data dir is not a real user-owned directory, or when it
@@ -339,7 +395,8 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
   const controlSocket = path.join(dataDir, "ArdiaControl.sock");
   let socket = "";
   try {
-    if (fs.statSync(controlSocket).isSocket()) socket = controlSocket;
+    const st = fs.lstatSync(controlSocket);
+    if (st.isSocket() && !st.isSymbolicLink()) socket = controlSocket;
   } catch {
     /* shared app not running */
   }
@@ -351,7 +408,15 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
   } catch {
     /* daemon creates it guest-side until the first run lands it host-side */
   }
-  return { binDir, dataDir, controlSocket: socket, browseDir: browse };
+  return {
+    binDir,
+    dataDir,
+    controlSocket: socket,
+    browseDir: browse,
+    // The endpoint env only makes sense against a running app, so it
+    // requires the live control socket beside a validated control file.
+    wsUrl: socket ? readArdiaWsUrl(dataDir) : "",
+  };
 }
 
 /** Guest parent dirs the ardia data dir placeholder needs at mode
@@ -864,10 +929,12 @@ async function setupAgent(
 
 type GuestMapper = (p: unknown) => string;
 
-/** True when child is parent itself or sits below it. */
+/** True when child is parent itself or sits below it. A relative
+ * path names the parent itself only as ".." or "../..."; a child
+ * literally named "..foo" stays inside. */
 function isWithin(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+  return rel === "" || (!(rel === ".." || rel.startsWith(".." + path.sep)) && !path.isAbsolute(rel));
 }
 
 function makeMapper(localCwd: string, bindList: readonly ResolvedBind[]): GuestMapper {

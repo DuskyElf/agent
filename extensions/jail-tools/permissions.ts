@@ -117,6 +117,17 @@ export interface ArdiaBrowserFact {
   /** Host Browse dir the CLI daemon writes under the data dir, or an
    * empty string when it does not exist yet. */
   browseDir: string;
+  /** Token-gated DevTools ws endpoint of the shared instance, rebuilt
+   * host-side from the app's control file, or an empty string when host
+   * resolution could not positively validate it. The guest CLI checks
+   * the app pid with kill(pid, 0) before it ever connects, which always
+   * fails ESRCH for a host pid seen from the guest pid namespace, so
+   * the plain control-socket path can never work in a jail. An explicit
+   * ARDIA_WS endpoint env skips that check and connects directly, and
+   * the token is what the DevTools server demands: a bare --ws or
+   * --port handshake is rejected. The token rides guest env the same
+   * way the control socket itself is bound rw into the guest. */
+  wsUrl: string;
 }
 
 export interface OwnedPlaceholder {
@@ -476,8 +487,11 @@ export const ARDIA_BIN_GUEST = "/ardia-bin";
  * shared data dir at its host path, with an empty guest config folder
  * as the synthesized minimal config view, the host Browse dir bound
  * read-write when it exists, and the control socket bound read-write
- * when the shared app runs. Nothing under the owner config dir binds.
- * A null fact emits nothing. */
+ * when the shared app runs. When host resolution validated the
+ * token-gated DevTools endpoint, its ws URL also lands in ARDIA_WS so
+ * the guest CLI connects directly and never runs its host-pid liveness
+ * check, which a pid namespace always fails. Nothing under the owner
+ * config dir binds. A null fact emits nothing. */
 export function ardiaBrowser(facts: ResolveFacts): Permission {
   const fact = facts.ardiaBrowser;
   if (!fact) return compose();
@@ -491,6 +505,7 @@ export function ardiaBrowser(facts: ResolveFacts): Permission {
     fact.browseDir ? rwBind(fact.browseDir, browseGuest) : dir(browseGuest),
     envPair("ARDIA_DATA_DIR", fact.dataDir),
   ];
+  if (fact.wsUrl) parts.push(envPair("ARDIA_WS", fact.wsUrl));
   if (fact.controlSocket) parts.push(rwBind(fact.controlSocket, fact.controlSocket));
   return compose(...parts);
 }
