@@ -37,6 +37,7 @@ import {
   normalizeLabels,
   profileByKey,
   validateLabels,
+  withRestoredBotArdiaGrant,
 } from "../config.ts";
 import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, readArdiaBrowserFact, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
@@ -1109,6 +1110,15 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
   assert.ok(!withoutGrant.binds.some((bind) => bind.unit === "ardia-browser"));
   assert.ok(!withoutGrant.env.some((pair) => pair[0] === "ARDIA_DATA_DIR"));
   assert.ok(!withoutGrant.env.some((pair) => pair[0] === "ARDIA_WS"));
+});
+check("a stale bot selection with no saved ardia-browser restores with the grant; a seen-and-off grant stays off; worker restore is unchanged", () => {
+  const botDefaults = [...PROFILES.bot.defaultLabels];
+  const stale = botDefaults.filter((label) => label !== "ardia-browser");
+  eq(withRestoredBotArdiaGrant({ profile: PROFILES.bot, savedSelections: [null, stale], selection: stale }), [...stale, "ardia-browser"]);
+  eq(withRestoredBotArdiaGrant({ profile: PROFILES.bot, savedSelections: [botDefaults, stale], selection: stale }), stale);
+  eq(withRestoredBotArdiaGrant({ profile: PROFILES.bot, savedSelections: [stale], selection: botDefaults }), botDefaults);
+  eq(withRestoredBotArdiaGrant({ profile: PROFILES.worker, savedSelections: [stale], selection: stale }), stale);
+  eq(withRestoredBotArdiaGrant({ profile: PROFILES.superbot, savedSelections: [stale], selection: stale }), stale);
 });
 check("ardia-browser emits nothing without the fact, and a missing browse dir stays a guest placeholder", () => {
   assert.ok(!resolvedProfile("worker").binds.some((bind) => bind.unit === "ardia-browser"));

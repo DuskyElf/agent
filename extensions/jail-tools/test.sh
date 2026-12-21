@@ -880,6 +880,20 @@ has "$OUT" "OWNER_CONFIG_ABSENT" && pass "no owner ardia config reaches the gues
 has "$OUT" "ARDIA_CONFIG_ENTRIES=0" && pass "ardia guest shared config dir is empty" || fail "ardia config entries" "$(grep -m1 'ardia guest' "$OUT")"
 has "$OUT" "ardia gated binds: 0" && pass "ardia binds stay off when the grant is not selected" || fail "ardia gated" "$(grep -m1 'ardia gated' "$OUT")"
 
+# Structured bot shape (relay token only, puck home) through the index
+# path, with the same dummy ardia fixture. The stale variant restores a
+# saved bot selection predating the ardia-browser grant.
+OUT="$TMP/botardia.out"
+( cd "$TMP/puck" && JT_ORCA_BOT_TOKEN_VALUE=dummy-structured-token JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-shared" JT_ARDIA_DATA="$TMP/ardia-shared" node "$HERE/test/harness.mjs" botardia ) >"$OUT" 2>&1
+has "$OUT" '"ardia-browser"' && pass "structured bot selection carries ardia-browser" || fail "structured bot selection" "$(grep -m1 'structured bot selection' "$OUT")"
+has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "structured bot guest sees the ardia control socket" || fail "structured bot socket" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+has "$OUT" "/ardia-bin/ardia" && pass "structured bot guest resolves ardia by name" || fail "structured bot ardia by name" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+has "$OUT" "ARDIA_WS=ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890" && pass "structured bot guest carries ARDIA_WS" || fail "structured bot ws" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+OUT="$TMP/botardia-stale.out"
+( cd "$TMP/puck" && JT_ORCA_BOT_TOKEN_VALUE=dummy-structured-token JT_CTX_CWD=/workspace JAIL_TOOLS_HOST_CWD="$TMP/puck" JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-shared" JT_ARDIA_DATA="$TMP/ardia-shared" node "$HERE/test/harness.mjs" botardia-stale ) >"$OUT" 2>&1
+has "$OUT" "ARDIA_SOCKET_PRESENT" && pass "structured bot with a stale saved selection still reaches ardia" || fail "structured bot stale socket" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+has "$OUT" "/ardia-bin/ardia" && pass "structured bot with a stale saved selection resolves ardia by name" || fail "structured bot stale ardia" "$(grep -m1 'structured bot ardia guest' "$OUT")"
+
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"
 ( cd "$TMP/scratch" && node "$HERE/test/harness.mjs" undowalk ) >"$OUT" 2>&1

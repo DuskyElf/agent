@@ -43,6 +43,7 @@ import {
   lockedLabelsFor,
   normalizeLabels,
   profileByKey,
+  withRestoredBotArdiaGrant,
   type Classification,
   type ProfileDef,
 } from "./config.ts";
@@ -297,6 +298,14 @@ export default function jailTools(pi: ExtensionAPI): void {
       if (!initialLabels) initialLabels = [...branch.selection];
       initialSource = "session";
       currentProfile ??= profileByKey(classifyIdentity(ctx?.cwd || localCwd).profileKey);
+      // A bot selection saved before ardia-browser landed has the
+      // label in no saved selection; restore it with the grant the
+      // current bot profile now defaults to. See config.ts.
+      initialLabels = withRestoredBotArdiaGrant({
+        profile: currentProfile,
+        savedSelections: [branch.initial, ...branch.history, branch.selection],
+        selection: initialLabels,
+      });
     } else {
       const envName = readEnvOnce();
       if (envName !== null) {
@@ -1025,7 +1034,11 @@ export default function jailTools(pi: ExtensionAPI): void {
     let restoredSource: SelectionSource;
     if (branch) {
       applyBranchState(branch);
-      restored = branch.selection;
+      restored = withRestoredBotArdiaGrant({
+        profile: currentProfile ?? viewProfile(localCwd),
+        savedSelections: [branch.initial, ...branch.history, branch.selection],
+        selection: branch.selection,
+      });
       restoredSource = "session";
     } else {
       // A tree node before the first edit has no entry. Restore the

@@ -366,6 +366,36 @@ export function agentChoiceForLabels(profile: ProfileDef, labels: readonly strin
   return "off";
 }
 
+/** Restore a saved bot selection that predates the ardia-browser
+ * grant. Structured bot chats restore their saved jail selection on
+ * every start, so a selection saved before the grant landed in the
+ * bot defaults would leave ardiaBrowser emitting nothing forever,
+ * even though the current bot profile carries the grant (measured
+ * live on Puck 2026-12-21: a stale saved selection had every other
+ * bot default and no ardia-browser). When the bot profile currently
+ * defaults to the grant and no saved selection ever contained it,
+ * the user never had the chance to turn it off, so the restored
+ * selection gains it. A saved selection that ever contained the
+ * grant means it was seen and turned off, and stays as saved.
+ * Worker profiles are untouched: worker sessions start fresh from
+ * their defaults and keep the restore path byte-identical. */
+export function withRestoredBotArdiaGrant({
+  profile,
+  savedSelections,
+  selection,
+}: {
+  profile: ProfileDef;
+  savedSelections: readonly (readonly string[] | null)[];
+  selection: readonly string[];
+}): string[] {
+  const label = ARDIA_BROWSER_GRANT.label;
+  if (profile.key !== "bot") return [...selection];
+  if (selection.includes(label)) return [...selection];
+  if (!profile.defaultLabels.includes(label)) return [...selection];
+  if (savedSelections.some((saved) => saved?.includes(label))) return [...selection];
+  return [...selection, label];
+}
+
 /** Compose one profile permission from a grant label set, in grant
  * order, each grant tagged with its label for the bind side record.
  * The label set must pass validateLabels first. */

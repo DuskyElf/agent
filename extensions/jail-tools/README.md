@@ -233,7 +233,11 @@ raw socket connect against a fake server. It does not run the
 `orca-ide` CLI binary inside the guest, so CLI protocol behaviour
 against the real runtime stays unproven in the harness.
 
-The `ardia-browser` grant is a worker and bot default. It binds the
+The `ardia-browser` grant is a worker and bot default. A bot session
+restoring a saved selection from before the grant landed regains it on
+restore when no saved selection ever contained it; a selection that
+contained it and turned it off stays off. Worker restore is unchanged.
+It binds the
 shared clean-profile Ardia instance only: the ardia CLI bin dir (the
 dir holding `ardia` and `ardia-core` beside it) read-only at
 `/ardia-bin`, prepended to the guest PATH only when that bind ran, so

@@ -35,7 +35,7 @@ if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
 // instance, so pin both overrides at paths that do not exist.
 // test.sh exports the same pin; the ardiabrowser mode sets its own
 // dummy fixture through the environment and is exempt.
-if (MODE !== "ardiabrowser") {
+if (MODE !== "ardiabrowser" && MODE !== "botardia" && MODE !== "botardia-stale") {
   process.env.JAIL_TOOLS_ARDIA_BIN = "/nonexistent/jail-tools-test/ardia-bin/ardia";
   process.env.JAIL_TOOLS_ARDIA_DATA_DIR = "/nonexistent/jail-tools-test/ardia-shared";
 }
@@ -986,6 +986,31 @@ if (MODE === "ardiabrowser") {
   console.log(`ardia gated guest: ${gatedSink.join("").trim().replace(/\n/g, ",")}`);
   console.log(`ardia gated binds: ${gated.permissions.binds.filter((bind) => bind.unit === "ardia-browser").length}`);
   await gated.shutdown();
+  server.close();
+  process.exit(0);
+}
+if (MODE === "botardia" || MODE === "botardia-stale") {
+  // Structured bot shape through the index path: relay token only, no
+  // bot id env, puck bot home cwd. The stale variant restores a saved
+  // bot selection from before the ardia-browser grant existed.
+  console.log("=== structured bot ardia reachability ===");
+  const dataDir = process.env.JT_ARDIA_DATA || "";
+  const sock = path.join(dataDir, "ArdiaControl.sock");
+  const server = net.createServer((conn) => { conn.end(); });
+  await new Promise((resolve) => server.listen(sock, resolve));
+  if (MODE === "botardia-stale") {
+    const stale = jtConfig.PROFILES.bot.defaultLabels.filter((label) => label !== "ardia-browser");
+    presetBranch(stale, "bot");
+  }
+  await emit("session_start");
+  await runCommand("jail", "");
+  console.log(`structured bot selection: ${JSON.stringify(lastDetails().selection)}`);
+  console.log(`structured bot source: ${lastDetails().source}`);
+  const probe = await call("bash", {
+    command: `command -v ardia || echo ARDIA_ABSENT; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; printf 'ARDIA_WS=%s\n' "$ARDIA_WS"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING; printf 'PATH=%s\n' "$PATH"`,
+  });
+  console.log(`structured bot ardia guest: ${text(probe).trim().replace(/\n/g, ",")}`);
+  await emit("session_shutdown");
   server.close();
   process.exit(0);
 }
