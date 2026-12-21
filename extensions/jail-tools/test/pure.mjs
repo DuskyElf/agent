@@ -1119,6 +1119,54 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+check("host ardia fact refuses the hardcoded owner data dir when XDG_DATA_HOME points elsewhere", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
+  const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
+  const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  try {
+    const binDir = path.join(dir, "bin");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
+    fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
+    process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
+    fs.mkdirSync(path.join(dir, "elsewhere-data"), { recursive: true });
+    process.env.XDG_DATA_HOME = path.join(dir, "elsewhere-data");
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
+    eq(readArdiaBrowserFact(), null);
+  } finally {
+    if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
+    if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = prevXdgData;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+check("host ardia fact refuses a symlinked parent aliasing into an owner data dir", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
+  const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
+  const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  try {
+    const binDir = path.join(dir, "bin");
+    const ownerData = path.join(dir, "owner-data");
+    const ownerProfile = path.join(ownerData, "ardia-gpui");
+    fs.mkdirSync(binDir, { recursive: true });
+    fs.mkdirSync(path.join(ownerProfile, "Browse"), { recursive: true });
+    fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
+    fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
+    const alias = path.join(dir, "alias");
+    fs.symlinkSync(ownerData, alias);
+    process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
+    process.env.XDG_DATA_HOME = ownerData;
+    process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(alias, "ardia-gpui");
+    eq(readArdiaBrowserFact(), null);
+  } finally {
+    if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
+    if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = prevXdgData;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 check("orca socket parent dirs are the two parents above the socket, never root or tmp", () => {
   eq(orcaSocketParentDirs("/tmp/.orca-daemon-1000/hash/o-1-runt.sock"), ["/tmp/.orca-daemon-1000/hash", "/tmp/.orca-daemon-1000"]);
   eq(orcaSocketParentDirs("/tmp/runtime.sock"), []);

@@ -265,6 +265,36 @@ function ardiaDataDir(): string {
   return path.join(dataHome, "ardia-shared");
 }
 
+/** Canonicalize a path for the owner-profile refusal, following
+ * symlinked parents. The nearest existing ancestor resolves through
+ * realpath and the missing remainder rides along verbatim, so a path
+ * that does not exist yet keeps the allowance the lexical check gave
+ * it. A component that cannot be canonicalized, such as a broken
+ * symlink or a loop, returns null so the caller refuses. */
+function canonicalForRefusal(candidate: string): string | null {
+  const rest: string[] = [];
+  let current = path.resolve(candidate);
+  for (;;) {
+    try {
+      return rest.length === 0 ? fs.realpathSync(current) : path.join(fs.realpathSync(current), ...rest);
+    } catch {
+      // realpath failed. An entry that exists but does not resolve, such
+      // as a broken symlink or a loop, cannot be canonicalized, so
+      // refuse. Only a truly missing entry walks up to its parent.
+      try {
+        fs.lstatSync(current);
+        return null;
+      } catch {
+        /* missing entry, walk up */
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return null;
+      rest.unshift(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
 /** The shared Ardia browser fact for the ardia-browser grant. Null
  * when the CLI binary or its ardia-core sibling is missing, when the
  * shared data dir is not a real user-owned directory, or when it
@@ -286,9 +316,19 @@ export function readArdiaBrowserFact(): ArdiaBrowserFact | null {
   const dataDir = ardiaDataDir();
   const dataHome = process.env.XDG_DATA_HOME || path.join(HOST_HOME, ".local", "share");
   const configHome = process.env.XDG_CONFIG_HOME || path.join(HOST_HOME, ".config");
-  if (isWithin(path.join(HOST_HOME, ".config", "ardia"), dataDir)) return null;
-  if (isWithin(path.join(configHome, "ardia"), dataDir)) return null;
-  if (isWithin(path.join(dataHome, "ardia-gpui"), dataDir)) return null;
+  const canonicalDataDir = canonicalForRefusal(dataDir);
+  if (canonicalDataDir === null) return null;
+  const ownerDirs = [
+    path.join(HOST_HOME, ".config", "ardia"),
+    path.join(configHome, "ardia"),
+    path.join(HOST_HOME, ".local", "share", "ardia-gpui"),
+    path.join(dataHome, "ardia-gpui"),
+  ];
+  for (const ownerDir of ownerDirs) {
+    const canonicalOwnerDir = canonicalForRefusal(ownerDir);
+    if (canonicalOwnerDir === null) return null;
+    if (isWithin(canonicalOwnerDir, canonicalDataDir)) return null;
+  }
   try {
     const st = fs.lstatSync(dataDir);
     if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== currentUid()) return null;
