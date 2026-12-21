@@ -13,24 +13,25 @@ attention.
 
 ![Orca Home Chat with the Superbot and Puck bots, waiting and closed items, and the dotfiles project](orca-home.png)
 
-**Workers stay in a jail they cannot widen.** Workers run in Orca
-worktrees inside a jail built from [named permissions](docs/adr/0001-named-jail-permissions-in-config.md).
-A job sees only the paths its profile binds, and a grant with no host fact
-emits no bind at all. [Git metadata stays protected](docs/adr/0008-protected-git-metadata-with-workspace-rw.md)
-during work, and ssh-agent signing requests route through a [host logging
-proxy that fails closed](docs/adr/0007-ssh-agent-sign-logging-fails-closed.md).
+**Your workers live in a jail they can't just walk out of.** Straight up,
+workers run in Orca worktrees locked into a jail built from [named permissions](docs/adr/0001-named-jail-permissions-in-config.md).
+They only see the paths their profile actually binds, and no host fact
+means no bind, period. Their [git metadata stays protected](docs/adr/0008-protected-git-metadata-with-workspace-rw.md)
+while they work, and ssh signing goes through a [host logging proxy](docs/adr/0007-ssh-agent-sign-logging-fails-closed.md)
+that fails closed instead of silently letting stuff through.
 
-**A real browser under the bots.** Web work that needs real tabs and
-logins drives the Ardia browser through a pinned CLI, behind the
-[orca-browser wrapper](skills/orca-browser/SKILL.md). Jailed workers share
-the [clean-profile instance](docs/adr/0006-shared-clean-profile-ardia-for-jailed-workers.md),
-so browser checks run by name from inside the jail without touching a
-personal profile.
+**The browser situation is handled.** When bots need real tabs and real
+logins, they drive the Ardia browser through a pinned CLI behind the
+[orca-browser wrapper](skills/orca-browser/SKILL.md). Jailed workers get
+their own [shared clean-profile instance](docs/adr/0006-shared-clean-profile-ardia-for-jailed-workers.md),
+so browser checks just run by name from inside the jail and nobody's
+personal profile gets touched.
 
-**One nix whole, live from dotfiles.** Everything installs as the
-[agent whole](docs/adr/0003-agent-whole.md), the term the [glossary](GLOSSARY.md)
-defines. This repo lives in dotfiles as a submodule linked live into place,
-so an edit here takes effect in a fresh session with no rebuild.
+**It all ships as one fat nix package.** Everything installs as the
+[agent whole](docs/adr/0003-agent-whole.md), which is the term the [glossary](GLOSSARY.md)
+uses for it. This repo sits in dotfiles as a submodule linked live into
+place, so you edit here and the next fresh session just has it. No rebuild,
+no ceremony.
 
 ## Setup
 
