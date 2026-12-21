@@ -9,7 +9,7 @@ disable-model-invocation: true
 ## Orca skills and guidelines
 
 Follow Orca's own skills and guidelines for the work at hand. Load the
-orca-cli skill before acting on Orca worktrees, terminals, or the browser,
+orca-cli skill before acting on Orca worktrees or terminals,
 and the orchestration skill before running work through Orca workers or
 asking another agent for work. Follow the loaded skill's commands and rules
 over habits from memory.

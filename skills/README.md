@@ -1,7 +1,8 @@
 # Skills
 
-This folder holds 74 skills. 59 came from pstack, 10 from Matt Pocock's
-skills repo, and 5 are local. Poteto-mode is the main mode here.
+This folder holds 80 skills. 59 came from pstack, 10 from Matt Pocock's
+skills repo, 5 are local, and 6 are vendored Orca/Ardia modules.
+Poteto-mode is the main mode here.
 Everything poteto carries has model invocation off, so it loads only when
 you invoke it or a worker spec points at the file.
 
@@ -48,9 +49,25 @@ hands it to reviewers. Git-commits, github-voice, and
 typescript-best-practices stay model-invocable, along with
 codebase-design, domain-modeling, and research. Six in total.
 
+## Vendored Orca and Ardia
+
+Six modules were vendored on 2026-12-21: ardia, orca-workers,
+orca-worker, orca-worktrees, orca-automations, and orca-browser. The
+five Orca modules come from [stablyai/orca](https://github.com/stablyai/orca)
+at pinned commit
+[d51a40f](https://github.com/stablyai/orca/commit/d51a40f122d42eef735982fd924813adab483894)
+(MIT License). The ardia module comes from
+[ardia-browser/plugins](https://github.com/ardia-browser/plugins) at
+pinned commit
+[44744a7](https://github.com/ardia-browser/plugins/commit/44744a75b2f731d538fa57928e5321248b15933e)
+(Apache License, Version 2.0). Each module's own README carries its
+pin, vendored date, local changes, and license notice.
+
 ## Updating
 
 An update is never autonomous. Diff old pin to new pin inside the
 copied paths, bring the owner that diff, and talk through what upstream
 pushed. Copy only what the owner agrees to take, reapply the changes
-above, and update the two pins here.
+above, and update the pins here: the pstack and Matt Pocock pins
+above, and the Orca and Ardia pins in the six vendored modules' READMEs
+(four pins in all).
