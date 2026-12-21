@@ -1,6 +1,6 @@
 # Skills
 
-This folder holds 80 skills. 59 came from pstack, 10 from Matt Pocock's
+This folder holds 82 skills. 59 came from pstack, 12 from Matt Pocock's
 skills repo, 5 are local, and 6 are vendored Orca/Ardia modules.
 Poteto-mode is the main mode here.
 Everything poteto carries has model invocation off, so it loads only when
@@ -25,17 +25,20 @@ Matt's repo is [mattpocock/skills](https://github.com/mattpocock/skills).
 We vendored from commit
 [6634aff](https://github.com/mattpocock/skills/commit/6634aff3416b6cd9cc6ac825ab68349096ff35eb),
 confirmed as main HEAD at the time in df15c43. Twenty-five skills came
-over that pin across three local commits. Ten stay.
+over that pin across three local commits. Twelve stay.
 
 What's left is codebase-design, domain-modeling, grill-me,
-grill-with-docs, grilling, handoff, research, to-questionnaire, to-spec,
-and wait-what. They stay verbatim, with one edit. To-spec publishes to
+grill-with-docs, grilling, handoff, improve-codebase-architecture,
+research, setup-matt-pocock-skills, to-questionnaire, to-spec, and
+wait-what. They stay verbatim, with one edit. To-spec publishes to
 one Orca item instead of an external tracker. Grilling alone gained a
 frontmatter flag. It is user-invoked now, for fuzzy calls that need your
 brain. Interrogate is the autonomous twin. It attacks a diff with
 workers and proves each finding.
 
-The other fifteen were deleted. Poteto now covers their jobs, ask-matt
+The other thirteen were deleted. Improve-codebase-architecture and
+setup-matt-pocock-skills were deleted with them and came back verbatim
+at the same pin. Poteto now covers their jobs, ask-matt
 dead-ended at the copy, and the owner killed pr, tdd, and wizard
 outright. Their names sit in the removal commits.
 
