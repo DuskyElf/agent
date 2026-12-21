@@ -79,3 +79,13 @@ nothing to restore after one. Do not add local fixes to these files to
 make a type or lint error go away. If Orca ships a fourth managed file,
 add its name to the `exclude` list in `extensions/tsconfig.json` and to
 the `ignores` list in `eslint.config.js` in the same change.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in Orca Items, one item per deliverable. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context layout: one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
