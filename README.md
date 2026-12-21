@@ -11,6 +11,8 @@ ideas but no clear order for them. It keeps worker agents running in Orca
 worktrees, unblocks them, and brings work back to me when it needs my
 attention.
 
+![Orca Home Chat with the Superbot and Puck bots, waiting and closed items, and the dotfiles project](orca-home.png)
+
 ## Setup
 
 This repo lives in my dotfiles as the `apps/pi/agent` submodule. A home
