@@ -213,8 +213,13 @@ The binds capture the socket path at jail start, so after Orca restarts and publ
 
 The `puck-pds-env-ro` grant is a bot default only, and it binds only for
 Puck's own bot session. `config.ts` decides that identity: the exact
-Puck bot home under the bots root, classified as bot, with the trusted
-Puck bot id in the bot id env var. `host.ts` consumes that decision and
+Puck bot home under the bots root, classified as bot, and either the
+trusted Puck bot id in the bot id env var or, when no bot id env is
+present at all, a bot token. Structured Orca bot sessions set
+`ORCA_BOT_TOOLS_TOKEN` and never set `ORCA_BOT_ID`, so a bot id env
+that is present must still match the trusted id while its absence
+must not block the token shape; contradictory signals fail closed.
+`host.ts` consumes that decision and
 passes one fact, the host `~/.pi/user/puck-pds.env` file bound read-only
 at that same absolute guest path. It is a single file bind, never the
 directory. Every other bot, worker, and default session gets no fact

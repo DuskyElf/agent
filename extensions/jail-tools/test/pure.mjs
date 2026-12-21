@@ -986,7 +986,7 @@ check("host reads the orca runtime fact from metadata transports", async () => {
 
 // Puck bot identity and the puck-pds-env-ro grant. Dummy paths and a
 // dummy env file only. No real credential file is opened.
-check("puckBot needs the exact puck home, bot classification, and the trusted puck bot id", () => {
+check("puckBot needs the exact puck home and bot classification, plus the trusted puck bot id when a bot id env is present; a token with no bot id env (structured session) also qualifies", () => {
   const home = "/home/x/.orca/bots/superbot";
   const puckHome = "/home/x/.orca/bots/puck";
   const decide = (resolvedCwd, tokenEnvVar, botIdEnvVar, botIdValue) =>
@@ -995,7 +995,9 @@ check("puckBot needs the exact puck home, bot classification, and the trusted pu
   eq(decide(puckHome, "TOK", "BID", PUCK_BOT_ID).puckBot, true);
   eq(decide(puckHome, null, "BID", "dummy-bot-id").puckBot, false);
   eq(decide(puckHome, null, "BID", null).puckBot, false);
-  eq(decide(puckHome, "TOK", null, null).puckBot, false);
+  eq(decide(puckHome, "TOK", null, null).puckBot, true);
+  eq(decide(puckHome, "TOK", "BID", "dummy-bot-id").puckBot, false);
+  eq(decide("/home/x/.orca/bots/other", "TOK", null, null).puckBot, false);
   eq(decide("/home/x/.orca/bots/other", null, "BID", PUCK_BOT_ID).puckBot, false);
   eq(decide(home, null, "BID", PUCK_BOT_ID).puckBot, false);
   eq(decide("/home/x/work/ws", null, "BID", PUCK_BOT_ID).puckBot, false);

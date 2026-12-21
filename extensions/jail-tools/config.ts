@@ -193,7 +193,16 @@ const ORCA_RUNTIME_GRANT: GrantDef = {
  * settings and is a bot default only. It still binds nothing unless
  * host.ts passes the fact, and host.ts passes the fact only for the
  * Puck identity classifySession decides below. A worker or any other
- * bot selecting the label by hand therefore still gets no bind. */
+ * bot selecting the label by hand therefore still gets no bind.
+ *
+ * Structured Orca bot sessions (ORCA_STRUCTURED_SESSION) carry the
+ * relay token in ORCA_BOT_TOOLS_TOKEN and never set ORCA_BOT_ID, so
+ * requiring the bot id env value alone left every real Puck session
+ * with no bind (measured live 2026-12-21). classifySession therefore
+ * also accepts the exact Puck bot home classified as bot on a token
+ * with no bot id env present. A bot id env that is present must still
+ * match this trusted id, so contradictory identity signals fail
+ * closed to no bind. */
 export const PUCK_BOT_ID = "4262f0b8-0c10-4b06-928b-e0d3a0ab5b31";
 export const PUCK_BOT_HOME_NAME = "puck";
 
@@ -440,7 +449,9 @@ export interface ClassificationInput {
   botIdEnvVar: string | null;
   /** The bot id env var value, or null when absent. Only host.ts reads
    * it from the process env. classifySession compares it against the
-   * one trusted bot id for the Puck bind decision and never exposes it. */
+   * one trusted bot id for the Puck bind decision and never exposes it.
+   * Absent in structured Orca bot sessions, which carry a token
+   * instead; see PUCK_BOT_ID above. */
   botIdValue: string | null;
 }
 
@@ -453,8 +464,10 @@ export interface Classification {
   resolvedCwd: string;
   identityEnvVar: string | null;
   /** True only for Puck's own bot session: the exact Puck bot home
-   * under the bots root, classified as bot, with the trusted Puck bot
-   * id present. This is the carrier for the puck-pds-env-ro fact. */
+   * under the bots root, classified as bot, and either the trusted
+   * Puck bot id present or a token present with no bot id env at all
+   * (the structured-session launch shape). This is the carrier for
+   * the puck-pds-env-ro fact. */
   puckBot: boolean;
 }
 
@@ -466,7 +479,10 @@ export interface Classification {
  * everything else. Inputs are plain canonical paths and env presence
  * names only, plus the bot id value host.ts read from the bot id env
  * var for the one Puck identity comparison. No other env value enters
- * this function, and the bot id value never leaves it. */
+ * this function, and the bot id value never leaves it. The Puck
+ * identity is the exact Puck bot home classified as bot, with the
+ * trusted bot id when a bot id env is present, or with a token and
+ * no bot id env (structured Orca bot sessions set no bot id env). */
 export function classifySession(input: ClassificationInput): Classification {
   const botsRoot = path.dirname(input.superbotHome);
   const isSuperbotHome = input.resolvedCwd === input.superbotHome;
@@ -479,9 +495,9 @@ export function classifySession(input: ClassificationInput): Classification {
   const cwdMatch = isSuperbotHome || isOtherBotHome;
   const puckBot =
     key === "bot" &&
-    input.botIdEnvVar !== null &&
-    input.botIdValue === PUCK_BOT_ID &&
-    input.resolvedCwd === path.join(botsRoot, PUCK_BOT_HOME_NAME);
+    input.resolvedCwd === path.join(botsRoot, PUCK_BOT_HOME_NAME) &&
+    ((input.botIdEnvVar === null && input.tokenEnvVar !== null) ||
+      input.botIdValue === PUCK_BOT_ID);
   return {
     profileKey: key,
     label: profile.label,
