@@ -13,10 +13,13 @@ let
 in
 {
   # Orca comes from the numtide llm-agents pin in .tack/pins.toml, the same
-  # source dotfiles uses. Refresh the gitignored pins.lock.json with
-  # `tack update` after changing pins.toml or this entry cannot evaluate.
+  # source dotfiles uses, and the Ardia app from the ardia pin there
+  # (the official flake, the same rev flake.nix pins). Refresh the
+  # gitignored pins.lock.json with `tack update` after changing
+  # pins.toml or this entry cannot evaluate.
   packages = pkgs.callPackage ./package.nix {
     orcaCli = pins.llm-agents.packages.${builtins.currentSystem}.orca;
+    ardiaAppPackage = pins.ardia.packages.${builtins.currentSystem}.ardia;
   };
 
   homeManagerModules.default = import ./hm-module.nix;

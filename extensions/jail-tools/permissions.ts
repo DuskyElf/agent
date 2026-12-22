@@ -115,6 +115,12 @@ export interface ResolveFacts {
 export interface ArdiaBrowserFact {
   /** Host dir holding the ardia launcher and ardia-core beside it. */
   binDir: string;
+  /** Host path of the shared Ardia app binary the host starts when no
+   * live shared instance answers, or an empty string when no app
+   * binary resolved. The official app output ships bin/ardia with no
+   * ardia-core beside it, which is how host resolution tells it from
+   * the CLI dirs. JAIL_TOOLS_ARDIA_APP_BIN overrides for tests. */
+  appBin: string;
   /** Host shared data dir. The guest binds land at this same path. */
   dataDir: string;
   /** Host path of the shared instance control socket, or an empty
@@ -139,8 +145,14 @@ export interface ArdiaBrowserFact {
    * window; the daemon ardiaWs op itself triggers no host refresh),
    * and the guest ardia launcher shim reads the file back through
    * the jail daemon at CLI invocation time, so an app started after
-   * the jail still earns its endpoint with no restart. This field
-   * only seeds that file at start. */
+   * the jail still earns its endpoint with no restart. When no live
+   * shared instance answers, that same host refresh first starts the
+   * one shared instance host-side (transient ardia-shared-instance
+   * systemd user unit running the fact's appBin against the shared
+   * data dir) and waits bounded for its endpoint, so a guest CLI
+   * invocation through a tool call starts the app with no
+   * coordinator in the loop and never spawns its own app core in the
+   * jail. This field only seeds that file at start. */
   wsUrl: string;
 }
 

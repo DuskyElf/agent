@@ -53,6 +53,7 @@ TMP=$(mktemp -d /tmp/jail-tools-test.XXXXXX)
 # below overrides both vars inline with its dummy fixture.
 export JAIL_TOOLS_ARDIA_BIN="$TMP/no-ardia-bin/ardia"
 export JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/no-ardia-shared"
+export JAIL_TOOLS_ARDIA_APP_BIN="$TMP/no-ardia-app/ardia"
 RUN="$TMP/run"
 mkdir -p "$RUN/node_modules/@earendil-works"
 cp "$HERE/index.ts" "$HERE/host.ts" "$HERE/daemon.ts" "$HERE/jail-path.ts" "$HERE/permissions.ts" "$HERE/config.ts" "$HERE/gitbinds.ts" "$HERE/worker-report.ts" "$HERE/agent-proxy.ts" "$HERE/tsconfig.json" "$RUN/"
@@ -909,6 +910,20 @@ grep -Eq 'ardia late second:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:ws://127\.0\.
 grep -Eq 'ardia late stale:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:unset' "$OUT" && pass "late ardia: stale socket from a hard-killed app earns no endpoint" || fail "late ardia stale" "$(grep -m1 'ardia late stale' "$OUT")"
 grep -Eq 'ardia late stale on host: socket=true socketStale=true' "$OUT" && pass "late ardia: hard-killed app leaves a real stale socket inode behind" || fail "late ardia stale inode" "$(grep -m1 'ardia late stale on host' "$OUT")"
 grep -Eq 'ardia late guest write:.*WRITE_FAIL.*dummy-token-value-1234567890' "$OUT" && pass "late ardia: guest cannot write the ro-bound endpoint file" || fail "late ardia guest write" "$(grep -m1 'ardia late guest write' "$OUT"; cat "$OUT")"
+
+# Cold start: no app endpoint at jail start. A fake app binary and
+# fake systemd-run/systemctl (written by the harness) stand in for
+# the host unit manager, which a nested jail cannot reach. The
+# first guest CLI invocation must drive the recorded host start
+# argv and earn the endpoint through the shim; the guest socket
+# stays absent because that bind is captured at jail start.
+mkdir -p "$TMP/ardia-cold/Browse"
+OUT="$TMP/ardiacold.out"
+( cd "$TMP/scratch" && JAIL_TOOLS_ARDIA_BIN="$TMP/ardia-bin/ardia" JAIL_TOOLS_ARDIA_DATA_DIR="$TMP/ardia-cold" JT_ARDIA_DATA="$TMP/ardia-cold" node "$HERE/test/harness.mjs" ardiacold ) >"$OUT" 2>&1
+grep -Eq 'ardia cold gated launches: 0' "$OUT" && pass "cold ardia: no host start attempt without the ardia-browser grant" || fail "cold ardia gated" "$(grep -m1 'ardia cold gated' "$OUT"; cat "$OUT")"
+grep -Eq 'ardia cold first:.*ardia 0\.11\.0-dummy.*dummy-ardia-ws:ws://127\.0\.0\.1:45987/devtools/browser/dummy-browser-id\?token=dummy-token-value-1234567890.*ARDIA_SOCKET_MISSING' "$OUT" && pass "cold ardia: first guest invocation host-starts the shared instance and earns its endpoint; guest socket still absent (bind captured at jail start)" || fail "cold ardia first" "$(grep -m1 'ardia cold first' "$OUT"; cat "$OUT")"
+grep -Eq 'ardia cold launches: 1 \["--user","--collect","--unit=ardia-shared-instance"' "$OUT" && pass "cold ardia: exactly one transient ardia-shared-instance systemd-run launch with the shared data dir" || fail "cold ardia launch argv" "$(grep -m1 'ardia cold launches:' "$OUT"; cat "$OUT")"
+grep -Eq 'ardia cold launches after second: 1' "$OUT" && pass "cold ardia: live instance makes the next refresh launch nothing (idempotent)" || fail "cold ardia idempotent" "$(grep -m1 'ardia cold launches after' "$OUT"; cat "$OUT")"
 
 # --- repeated undo, failed restart, widening -------------------------------------
 OUT="$TMP/undowalk.out"

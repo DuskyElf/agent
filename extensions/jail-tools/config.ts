@@ -218,7 +218,7 @@ const PUCK_PDS_ENV_GRANT: GrantDef = {
 const ARDIA_BROWSER_GRANT: GrantDef = {
   label: "ardia-browser",
   description:
-    "shared clean-profile Ardia instance only: the ardia CLI by name on the guest PATH through a launcher shim that fetches the currently validated DevTools endpoint (ARDIA_WS) from the jail daemon at invocation time, so an app started after the jail needs no restart, ARDIA_DATA_DIR at the shared data dir, its Browse dir and (when running at jail start) control socket bound, and an empty synthesized config folder; never the owner profile; needs nix-store-ro for the CLI interpreter",
+    "shared clean-profile Ardia instance only: the ardia CLI by name on the guest PATH through a launcher shim that fetches the currently validated DevTools endpoint (ARDIA_WS) from the jail daemon at invocation time, so an app started after the jail needs no restart, and when no live shared instance answers the host refresh ahead of a tool call starts the one shared instance host-side as the transient ardia-shared-instance systemd user unit against the shared data dir (bounded wait, no guest-side fallback launch), ARDIA_DATA_DIR at the shared data dir, its Browse dir and (when running at jail start) control socket bound, and an empty synthesized config folder; never the owner profile; needs nix-store-ro for the CLI interpreter",
   locked: false,
   rwBinds: true,
   build: (facts) => ardiaBrowser(facts),

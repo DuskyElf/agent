@@ -39,7 +39,7 @@ import {
   validateLabels,
   withRestoredBotArdiaGrant,
 } from "../config.ts";
-import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, ardiaShimScript, readArdiaBrowserFact, createArdiaEndpointFile, refreshArdiaEndpointFile, writeArdiaEndpointFile, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
+import { createAgentLogFailureReporter, detectImageMime, jailPath, orcaSocketParentDirs, ardiaDataParentDirs, ardiaShimScript, readArdiaBrowserFact, createArdiaEndpointFile, refreshArdiaEndpointFile, writeArdiaEndpointFile, ensureArdiaSharedEndpoint, ARDIA_SHARED_UNIT, readPuckPdsEnvBind, removeOwnedArtifacts, resolveJailTool, resolveProfileBin, resolveProfileBinDirs } from "../host.ts";
 import { resolveGitBinds } from "../gitbinds.ts";
 import { AgentLogWriter, MAX_AGENT_MESSAGE_BYTES, fingerprintForKeyBlob, parseAgentMessage, startAgentProxy } from "../agent-proxy.ts";
 import crypto from "node:crypto";
@@ -1090,6 +1090,7 @@ check("ardia-browser is a worker and bot default and binds only the shared clean
   assert.ok(!PROFILES.superbot.defaultLabels.includes("ardia-browser"));
   const fact = {
     binDir: "/nix/store/dummy-ardia-0.11.0/lib/bin",
+    appBin: "",
     dataDir: "/home/duskyelf/.local/share/ardia-shared",
     controlSocket: "/home/duskyelf/.local/share/ardia-shared/ArdiaControl.sock",
     browseDir: "/home/duskyelf/.local/share/ardia-shared/Browse",
@@ -1130,6 +1131,7 @@ check("ardia-browser emits nothing without the fact, and a missing browse dir st
   assert.ok(!resolvedProfile("worker").binds.some((bind) => bind.unit === "ardia-browser"));
   const fact = {
     binDir: "/nix/store/dummy-ardia-0.11.0/lib/bin",
+    appBin: "",
     dataDir: "/home/duskyelf/.local/share/ardia-shared",
     controlSocket: "",
     browseDir: "",
@@ -1153,7 +1155,7 @@ check("ardia endpoint refresh earns a late app, drops a stale socket, and never 
   fs.mkdirSync(runtimeDir, { recursive: true });
   fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
   fs.mkdirSync(path.join(dataDir, "Chromium"), { recursive: true });
-  const fact = { binDir: path.join(dir, "bin"), dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" };
+  const fact = { binDir: path.join(dir, "bin"), appBin: "", dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" };
   // The endpoint file is host-only, created empty before jail start
   // outside the runtime dir the guest binds; refresh truncates it
   // in place instead of removing it.
@@ -1213,6 +1215,67 @@ check("ardia endpoint refresh earns a late app, drops a stale socket, and never 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+check("ensureArdiaSharedEndpoint starts the shared instance host-side once, serves its endpoint, and backs off after a failed start", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-coldstart-test-"));
+  const dataDir = path.join(dir, "shared");
+  fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "Chromium"), { recursive: true });
+  const appBin = path.join(dir, "fake-app-bin");
+  const fact = { binDir: path.join(dir, "bin"), appBin, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" };
+  const expected = "ws://127.0.0.1:45987/devtools/browser/dummy-browser-id?token=dummy-token-value-1234567890";
+  const calls = [];
+  let child = null;
+  // Fake unit manager: is-active says no unit, is-failed says not
+  // failed, and systemd-run drives a fake app that listens on the
+  // control socket and writes a validated control file, the same
+  // shape the late-start fake app uses. The fake app is the unit
+  // payload, so recording its argv proves the exact start shape.
+  const run = async (cmd, args) => {
+    calls.push([cmd, ...args]);
+    if (cmd === "systemctl" && args.includes("is-active")) return { code: 3, stdout: "inactive\n" };
+    if (cmd === "systemctl" && args.includes("is-failed")) return { code: 1, stdout: "active\n" };
+    if (cmd === "systemd-run") {
+      const dataAt = args.indexOf("--data-dir");
+      const sockPath = path.join(args[dataAt + 1], "ArdiaControl.sock");
+      child = spawn(process.execPath, ["-e", "require('net').createServer((c) => c.end()).listen(process.argv[1], () => setInterval(() => {}, 10000))", sockPath], { stdio: "ignore" });
+      fs.writeFileSync(path.join(args[dataAt + 1], "Chromium", "ArdiaControl.json"), JSON.stringify({ port: 45987, browser: "/devtools/browser/dummy-browser-id", token: "dummy-token-value-1234567890", pid: child.pid, generation: 1 }) + "\n", { mode: 0o600 });
+      return { code: 0, stdout: "" };
+    }
+    return { code: 1, stdout: "" };
+  };
+  try {
+    eq(await ensureArdiaSharedEndpoint(fact, { run, timeoutMs: 5000, pollMs: 50, backoffMs: 0 }), expected);
+    const launches = calls.filter((c) => c[0] === "systemd-run");
+    eq(launches, [["systemd-run", "--user", "--collect", `--unit=${ARDIA_SHARED_UNIT}`, appBin, "--data-dir", dataDir]]);
+    eq(ARDIA_SHARED_UNIT, "ardia-shared-instance");
+    // Live now: a second ensure serves the endpoint and launches nothing.
+    eq(await ensureArdiaSharedEndpoint(fact, { run, timeoutMs: 5000, pollMs: 50, backoffMs: 0 }), expected);
+    eq(calls.filter((c) => c[0] === "systemd-run").length, 1);
+    // No app binary: no start attempt, no unit commands at all.
+    const silent = [];
+    eq(await ensureArdiaSharedEndpoint({ ...fact, appBin: "", dataDir: path.join(dir, "other") }, { run: async (cmd, args) => { silent.push(cmd); return run(cmd, args); }, timeoutMs: 100, pollMs: 50, backoffMs: 0 }), "");
+    eq(silent, []);
+    // Failed start: systemd-run refuses, ensure returns the empty
+    // not-running shape fast, and the backoff window suppresses an
+    // immediate retry launch.
+    const dataDir2 = path.join(dir, "shared2");
+    fs.mkdirSync(path.join(dataDir2, "Browse"), { recursive: true });
+    const fact2 = { ...fact, dataDir: dataDir2 };
+    let failLaunches = 0;
+    const failRun = async (cmd, args) => {
+      if (cmd === "systemd-run") { failLaunches++; return { code: 1, stdout: "refused\n" }; }
+      if (args.includes("is-active")) return { code: 3, stdout: "inactive\n" };
+      return { code: 1, stdout: "" };
+    };
+    eq(await ensureArdiaSharedEndpoint(fact2, { run: failRun, timeoutMs: 1000, pollMs: 50, backoffMs: 10_000 }), "");
+    eq(failLaunches, 1);
+    eq(await ensureArdiaSharedEndpoint(fact2, { run: failRun, timeoutMs: 1000, pollMs: 50, backoffMs: 10_000 }), "");
+    eq(failLaunches, 1);
+  } finally {
+    if (child) child.kill("SIGKILL");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 check("a guest-style symlink or FIFO at the old predictable temp path is never followed and never blocks the host endpoint write", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-endpoint-symlink-test-"));
   try {
@@ -1255,6 +1318,7 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ardia-fact-test-"));
   const prevBin = process.env.JAIL_TOOLS_ARDIA_BIN;
   const prevData = process.env.JAIL_TOOLS_ARDIA_DATA_DIR;
+  const prevApp = process.env.JAIL_TOOLS_ARDIA_APP_BIN;
   try {
     const binDir = path.join(dir, "bin");
     const dataDir = path.join(dir, "shared");
@@ -1262,10 +1326,11 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
     fs.mkdirSync(path.join(dataDir, "Browse"), { recursive: true });
     fs.writeFileSync(path.join(binDir, "ardia"), "#!/bin/sh\necho dummy\n");
     process.env.JAIL_TOOLS_ARDIA_BIN = path.join(binDir, "ardia");
+    process.env.JAIL_TOOLS_ARDIA_APP_BIN = path.join(dir, "no-app", "ardia");
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = dataDir;
     eq(await readArdiaBrowserFact(), null);
     fs.writeFileSync(path.join(binDir, "ardia-core"), "dummy");
-    eq(await readArdiaBrowserFact(), { binDir, dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" });
+    eq(await readArdiaBrowserFact(), { binDir, appBin: "", dataDir, controlSocket: "", browseDir: path.join(dataDir, "Browse"), wsUrl: "" });
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".config", "ardia");
     eq(await readArdiaBrowserFact(), null);
     process.env.JAIL_TOOLS_ARDIA_DATA_DIR = path.join(hostHomeDir(), ".local", "share", "ardia-gpui", "Chromium");
@@ -1280,6 +1345,7 @@ check("host ardia fact needs the core sibling, a real shared dir, and never the 
   } finally {
     if (prevBin === undefined) delete process.env.JAIL_TOOLS_ARDIA_BIN; else process.env.JAIL_TOOLS_ARDIA_BIN = prevBin;
     if (prevData === undefined) delete process.env.JAIL_TOOLS_ARDIA_DATA_DIR; else process.env.JAIL_TOOLS_ARDIA_DATA_DIR = prevData;
+    if (prevApp === undefined) delete process.env.JAIL_TOOLS_ARDIA_APP_BIN; else process.env.JAIL_TOOLS_ARDIA_APP_BIN = prevApp;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

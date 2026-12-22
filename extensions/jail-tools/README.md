@@ -272,7 +272,23 @@ dies (for example to a guest invoking the CLI repeatedly inside one
 long-running bash call) until the next host request refresh
 truncates it. At CLI invocation time the launcher shim asks the
 in-jail daemon for the last host-refreshed value over the existing
-jail socket and exports it as `ARDIA_WS` for the real CLI only. That
+jail socket and exports it as `ARDIA_WS` for the real CLI only.
+When no live shared instance answers, that host refresh (ahead of
+a host tool call, so ahead of the bash call a guest CLI invocation
+rides) first starts the one shared instance host-side as a
+transient `ardia-shared-instance` systemd user unit
+(`systemd-run --user --collect --unit=ardia-shared-instance
+<appBin> --data-dir <sharedDir>`, appBin from the ardia grant fact:
+`JAIL_TOOLS_ARDIA_APP_BIN`, else the first `ardia` on the host PATH
+or profile bins whose dir carries no `ardia-core` sibling), waits
+bounded (30s default, `JAIL_TOOLS_ARDIA_START_TIMEOUT_MS`) for a
+validated endpoint, and only then serves it. A live control
+socket or an already-active unit means no new launch. Any failure
+serves no endpoint and the shim unsets `ARDIA_WS` exactly as
+before, so the guest CLI never launches its own app core in the
+jail; a failed attempt suppresses retries for 10s. Nested-jail
+tests fake the unit manager, so a live `systemd-run` start against
+the host user manager is proven host-side after landing, not here. That
 ordering matters because the guest CLI otherwise liveness-checks the
 app pid with `kill(pid, 0)` before connecting, which always fails
 for a host pid seen from the guest pid namespace, while an explicit
@@ -307,10 +323,12 @@ fact. The daemon chmods the guest data dir (and a placeholder Browse
 dir) to 0700 for the CLI private-dir guard. The grant needs
 `nix-store-ro` for the CLI interpreter and a guest `node` (the shim
 uses the same profile node as the daemon). Running the shared instance
-itself is host-side setup outside this extension: launch the Ardia app
-with `--data-dir` at the shared dir (default
-`~/.local/share/ardia-shared` here) and enable Command Line control
-in that instance. The suite proves bind placement, PATH entry, env,
+itself needs no setup beyond the app package: the host refresh
+starts it on demand as above. Launching it by hand still works the
+same way (the Ardia app with `--data-dir` at the shared dir,
+default `~/.local/share/ardia-shared` here, and Command Line
+control enabled in that instance); a manually started instance is
+left alone and never duplicated. The suite proves bind placement, PATH entry, env,
 endpoint validation and refresh (including a late-started fake app,
 a SIGKILLed fake app leaving a real stale socket inode that earns
 nothing, and a guest write to the endpoint failing through the
@@ -398,6 +416,9 @@ binary resolves at module load from the host PATH, trying
 | `JAIL_TOOLS_PUCK_PDS_ENV` | `~/.pi/user/puck-pds.env`; test override for the host source of the puck-pds-env-ro bind |
 | `JAIL_TOOLS_ORCA_RUNTIME_FILE` | unset by default; test override for the Orca runtime metadata path |
 | `JAIL_TOOLS_ARDIA_BIN` | unset by default; test override for the host ardia CLI binary path |
+| `JAIL_TOOLS_ARDIA_APP_BIN` | unset by default; host Ardia app binary override for the bounded cold start (tests) |
+| `JAIL_TOOLS_SYSTEMD_RUN_BIN` / `JAIL_TOOLS_SYSTEMCTL_BIN` | unset by default (`systemd-run` / `systemctl`); unit-manager overrides for the shared-instance start (tests) |
+| `JAIL_TOOLS_ARDIA_START_TIMEOUT_MS` | `30000` by default; bounded wait for a cold-started shared instance to serve a validated endpoint |
 | `JAIL_TOOLS_ARDIA_DATA_DIR` | `<XDG_DATA_HOME or ~/.local/share>/ardia-shared`; host shared Ardia data dir for the ardia-browser grant |
 
 ## Tests

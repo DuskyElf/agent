@@ -19,7 +19,10 @@
 # tack entries supply Orca from the numtide llm-agents pin by default;
 # this module has no pin of its own, so orcaPackage is the override a
 # home-manager consumer uses. The module does not define either Pi or
-# Orca; it forwards them into nix/package.nix.
+# Orca; it forwards them into nix/package.nix. The Ardia app rides the
+# same shape through ardiaPackage: this module has no pin of its own,
+# and a consumer passes the official ardia flake's ardia package (or
+# leaves it null and the agent whole carries no app).
 {
   config,
   lib,
@@ -36,6 +39,9 @@ let
     // lib.optionalAttrs (cfg.piPackage != null) {
       pi-coding-agent = cfg.piPackage;
     }
+    // lib.optionalAttrs (cfg.ardiaPackage != null) {
+      ardiaAppPackage = cfg.ardiaPackage;
+    }
   );
   servicePkg = packageSet.custom-tooling-service;
 
@@ -45,15 +51,13 @@ let
   # in environment names it when set. Otherwise it follows agentDir, and the
   # service unit exports it, so a non-default agentDir still lands both on
   # the same socket.
-  stateDir =
-    cfg.environment.CUSTOM_TOOLING_STATE_DIR or "${cfg.agentDir}/.tmp/custom-tooling";
+  stateDir = cfg.environment.CUSTOM_TOOLING_STATE_DIR or "${cfg.agentDir}/.tmp/custom-tooling";
 
-  hostEnv =
-    {
-      CUSTOM_TOOLING_STATE_DIR = stateDir;
-      PATH = "/run/current-system/sw/bin:/usr/bin:/bin";
-    }
-    // cfg.environment;
+  hostEnv = {
+    CUSTOM_TOOLING_STATE_DIR = stateDir;
+    PATH = "/run/current-system/sw/bin:/usr/bin:/bin";
+  }
+  // cfg.environment;
 in
 {
   options.services.custom-tooling = {
@@ -84,6 +88,20 @@ in
         Null leaves the wrapper PATH without Orca, and worker_report then
         resolves orca-ide or orca from the inherited PATH. This is not
         pkgs.orca, which is the GNOME screen reader.
+      '';
+    };
+
+    ardiaPackage = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = ''
+        The Ardia app package for the agent whole and the ardia-app
+        output: the official ardia-browser/ardia flake's ardia
+        package. The flake and tack entries supply it from their pin
+        by default; this module has no pin of its own, so a
+        home-manager consumer passes it here. Null leaves the app out
+        of the wrapper PATH, and the ardia-app output refuses to
+        evaluate.
       '';
     };
 

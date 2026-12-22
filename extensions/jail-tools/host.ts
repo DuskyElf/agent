@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveChain } from "./jail-path.ts";
@@ -508,16 +508,127 @@ export function writeArdiaEndpointFile(endpointFile: string, url: string): void 
 }
 
 /** Refresh and publish the shared endpoint for one fact. Returns the
- * validated URL (empty when nothing validated). Never throws. */
-export async function refreshArdiaEndpointFile(endpointFile: string, fact: ArdiaBrowserFact): Promise<string> {
+ * validated URL (empty when nothing validated). Never throws. When
+ * no live shared instance answers, the refresh first attempts the
+ * bounded host-side start (ensureArdiaSharedEndpoint) before
+ * publishing, so a guest CLI invocation riding a tool call finds a
+ * started instance instead of spawning its own app core in the jail. */
+export async function refreshArdiaEndpointFile(endpointFile: string, fact: ArdiaBrowserFact, opts: ArdiaStartOptions = {}): Promise<string> {
   let url = "";
   try {
-    url = await refreshArdiaWsUrl(fact);
+    url = await ensureArdiaSharedEndpoint(fact, opts);
   } catch {
     url = "";
   }
   writeArdiaEndpointFile(endpointFile, url);
   return url;
+}
+
+/** Name of the transient systemd user unit that runs the one shared
+ * Ardia instance. --collect drops it when the app exits, so a later
+ * refresh may start it again under the same name. */
+export const ARDIA_SHARED_UNIT = "ardia-shared-instance";
+
+/** One unit-manager command run for the shared-instance start. The
+ * production runner spawns the real binaries; tests inject a fake
+ * that records argv and drives a fake app. */
+export type ArdiaUnitRun = (cmd: string, args: string[]) => Promise<{ code: number; stdout: string }>;
+
+export interface ArdiaStartOptions {
+  run?: ArdiaUnitRun;
+  timeoutMs?: number;
+  pollMs?: number;
+  backoffMs?: number;
+}
+
+const ARDIA_START_POLL_MS = 200;
+const ARDIA_START_BACKOFF_MS = 10_000;
+const ARDIA_START_TIMEOUT_MS = 30_000;
+
+/** Last failed start attempt per appBin+dataDir, so a permanently
+ * broken app does not make every refresh pay a launch attempt plus
+ * the full bounded wait. A successful start clears the entry. */
+const ardiaStartFailures = new Map<string, number>();
+
+function defaultUnitRun(cmd: string, args: string[]): Promise<{ code: number; stdout: string }> {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: 15_000 }, (error, stdout) => {
+      const code = !error ? 0 : typeof error.code === "number" ? error.code : -1;
+      resolve({ code, stdout: String(stdout ?? "") });
+    });
+  });
+}
+
+function ardiaStartTimeoutMs(): number {
+  const raw = Number(process.env.JAIL_TOOLS_ARDIA_START_TIMEOUT_MS);
+  return Number.isFinite(raw) && raw > 0 ? raw : ARDIA_START_TIMEOUT_MS;
+}
+
+/** Serve the live shared endpoint, starting the one shared instance
+ * host-side first when nothing live answers. Idempotent: a validated
+ * endpoint, a live control socket whose endpoint does not validate,
+ * or an already-active ardia-shared-instance unit each mean no new
+ * launch. The launch is one transient unit,
+ * `systemd-run --user --collect --unit=ardia-shared-instance
+ * <appBin> --data-dir <sharedDir>`, then a bounded poll of the same
+ * control-file validation every refresh runs. Any failure (no app
+ * binary, unit manager unreachable, unit failed, timeout) returns
+ * the empty not-running shape and remembers the failure for the
+ * backoff window. This never falls back to a guest-side launch: the
+ * guest shim just reads the endpoint file through the daemon. */
+export async function ensureArdiaSharedEndpoint(fact: ArdiaBrowserFact, opts: ArdiaStartOptions = {}): Promise<string> {
+  const live = await refreshArdiaWsUrl(fact);
+  if (live) return live;
+  if (!fact.appBin) return "";
+  const controlSocket = path.join(fact.dataDir, "ArdiaControl.sock");
+  try {
+    const st = fs.lstatSync(controlSocket);
+    if (st.isSocket() && !st.isSymbolicLink() && (await probeControlSocket(controlSocket))) return "";
+  } catch {
+    /* no socket yet; fall through to the start attempt */
+  }
+  const run = opts.run ?? defaultUnitRun;
+  const timeoutMs = opts.timeoutMs ?? ardiaStartTimeoutMs();
+  const pollMs = opts.pollMs ?? ARDIA_START_POLL_MS;
+  const backoffMs = opts.backoffMs ?? ARDIA_START_BACKOFF_MS;
+  const key = `${fact.appBin}\n${fact.dataDir}`;
+  const lastFailure = ardiaStartFailures.get(key);
+  if (lastFailure !== undefined && Date.now() - lastFailure < backoffMs) return "";
+  const systemctl = process.env.JAIL_TOOLS_SYSTEMCTL_BIN || "systemctl";
+  const systemdRun = process.env.JAIL_TOOLS_SYSTEMD_RUN_BIN || "systemd-run";
+  const unitState = async (verb: string): Promise<number> => {
+    try {
+      return (await run(systemctl, ["--user", verb, ARDIA_SHARED_UNIT])).code;
+    } catch {
+      return -1;
+    }
+  };
+  let launched = false;
+  if ((await unitState("is-active")) !== 0) {
+    let started: { code: number; stdout: string };
+    try {
+      started = await run(systemdRun, ["--user", "--collect", `--unit=${ARDIA_SHARED_UNIT}`, fact.appBin, "--data-dir", fact.dataDir]);
+    } catch {
+      started = { code: -1, stdout: "" };
+    }
+    if (started.code !== 0) {
+      ardiaStartFailures.set(key, Date.now());
+      return "";
+    }
+    launched = true;
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const url = await refreshArdiaWsUrl(fact);
+    if (url) {
+      ardiaStartFailures.delete(key);
+      return url;
+    }
+    if (launched && (await unitState("is-failed")) === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+  ardiaStartFailures.set(key, Date.now());
+  return "";
 }
 
 /** The guest ardia launcher shim script, generated host-side and
@@ -554,6 +665,44 @@ export function ardiaShimScript(): string {
     `exec ${path.join(ARDIA_REAL_BIN_GUEST, "ardia")} "$@"`,
     "",
   ].join("\n");
+}
+
+/** Host path of the shared Ardia app binary for the bounded
+ * host-side start. JAIL_TOOLS_ARDIA_APP_BIN overrides for tests.
+ * Otherwise the Pi process PATH dirs and then the Nix profile bin
+ * dirs are searched for a candidate named `ardia` whose real bin
+ * dir carries no ardia-core sibling: the CLI dirs always carry
+ * ardia-core beside the launcher, and the official app output
+ * ships bin/ardia alone (its CLI rides at bin/ardia-cli), so the
+ * sibling test tells the app from the CLI on the shared PATH.
+ * Empty when nothing resolves, and the start attempt then serves
+ * no endpoint exactly as before. */
+function ardiaAppBinPath(): string {
+  const override = process.env.JAIL_TOOLS_ARDIA_APP_BIN;
+  if (override) {
+    try {
+      const resolved = fs.realpathSync(path.resolve(override));
+      const st = fs.statSync(resolved);
+      return st.isFile() && (st.mode & 0o111) !== 0 ? resolved : "";
+    } catch {
+      return "";
+    }
+  }
+  const dirs = [...(process.env.PATH || "").split(":"), ...profileBinDirs()];
+  for (const dir of dirs) {
+    if (!dir) continue;
+    const candidate = path.join(dir, "ardia");
+    try {
+      const st = fs.statSync(candidate);
+      if (!st.isFile() || (st.mode & 0o111) === 0) continue;
+      const resolved = fs.realpathSync(candidate);
+      if (fs.existsSync(path.join(path.dirname(resolved), "ardia-core"))) continue;
+      return resolved;
+    } catch {
+      continue;
+    }
+  }
+  return "";
 }
 
 /** The shared Ardia browser fact for the ardia-browser grant. Null
@@ -607,6 +756,7 @@ export async function readArdiaBrowserFact(): Promise<ArdiaBrowserFact | null> {
   }
   return {
     binDir,
+    appBin: ardiaAppBinPath(),
     dataDir,
     controlSocket: socket,
     browseDir: browse,
@@ -1232,7 +1382,11 @@ export class Jail {
    * start. The daemon ardiaWs op itself triggers no host refresh:
    * a guest query between host requests reads the file as the last
    * host refresh left it, so a stale endpoint can be served briefly
-   * after the app dies. */
+   * after the app dies. When no live instance answers, the refresh
+   * instead starts the shared instance host-side (bounded, see
+   * ensureArdiaSharedEndpoint) before serving, so the first guest
+   * CLI invocation through a tool call after a cold start works
+   * with no coordinator in the loop. */
   ardiaRefresh: (() => Promise<void>) | null = null;
   /** Host-only endpoint file ro-bound into the guest, and the
    * host-only sibling dir holding it. Both empty when the
@@ -1559,7 +1713,12 @@ export async function startJail(
       // throttled to one refresh per second and deduped while in
       // flight. A CLI invocation rides its bash tool call, so the
       // shim usually reads an endpoint revalidated moments earlier,
-      // an app that appears after jail start included. Known limits:
+      // an app that appears after jail start included. When no live
+      // instance answers, the refresh first makes the bounded
+      // host-side start attempt, so a cold guest invocation starts
+      // the one shared instance instead of the guest CLI spawning
+      // its own app core in the jail; a failed start serves no
+      // endpoint and the shim unsets ARDIA_WS as before. Known limits:
       // the daemon ardiaWs op itself triggers no host refresh, so a
       // guest querying the daemon directly (or invoking the CLI
       // repeatedly inside one long-running bash call) can be served

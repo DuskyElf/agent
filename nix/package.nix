@@ -27,6 +27,17 @@
 # wrapper PATH without Orca, and worker_report then resolves orca-ide or
 # orca from the inherited PATH.
 #
+# ardiaAppPackage is the Ardia app package (the official
+# ardia-browser/ardia flake's `ardia` package). It is named
+# ardiaAppPackage so callPackage cannot fill it from pkgs. The flake
+# and tack entries supply it from their ardia pin, and the
+# home-manager module takes it through its ardiaPackage override
+# option; this file does not define the app. A null ardiaAppPackage
+# leaves the app out of the wrapper PATH, and the ardia-app output
+# refuses to evaluate. The CLI derivation below stays in-tree (the
+# plugins release tarball); only the app moved to the official flake,
+# so the app has one source of truth.
+#
 # The service in custom-tooling/src/service.ts answers every route, and
 # agents reach it through the custom-tooling Pi tool, so there are no
 # per-tool clients to build. node is pinned to nodejs_24 here,
@@ -38,59 +49,6 @@
   runCommand,
   patchelf,
   glibc,
-  stdenv,
-  makeWrapper,
-  xz,
-  xdg-utils,
-  gnugrep,
-  alsa-lib,
-  at-spi2-atk,
-  at-spi2-core,
-  atk,
-  cairo,
-  cups,
-  dbus,
-  expat,
-  fontconfig,
-  freetype,
-  gdk-pixbuf,
-  glib,
-  gtk3,
-  gtk4,
-  libdrm,
-  libGL,
-  libgbm,
-  libkrb5,
-  libnotify,
-  libpulseaudio,
-  libsecret,
-  libuuid,
-  libva,
-  libx11,
-  libxcb,
-  libxcomposite,
-  libxcursor,
-  libxdamage,
-  libxext,
-  libxfixes,
-  libxi,
-  libxkbcommon,
-  libxrandr,
-  libxrender,
-  libxscrnsaver,
-  libxshmfence,
-  libxtst,
-  nspr,
-  nss,
-  pango,
-  pciutils,
-  pipewire,
-  snappy,
-  speechd-minimal,
-  udev,
-  vulkan-loader,
-  wayland,
-  zlib,
   writeShellScript,
   writeShellScriptBin,
   nodejs_24,
@@ -104,6 +62,7 @@
   systemd,
   pi-coding-agent ? null,
   orcaCli ? null,
+  ardiaAppPackage ? null,
 }:
 let
   # gwscli is the official Google Workspace CLI. It is not in nixpkgs, so
@@ -136,9 +95,9 @@ let
   #
   # The `ardia` command only drives a running Ardia browser: control is
   # turned on in the app under Settings > Plugins > Command Line (also
-  # called "let programs control ardia"), and the app itself is packaged
-  # just below as ardiaApp. This
-  # package puts the command on the agent PATH; it does not launch or
+  # called "let programs control ardia"), and the app itself comes in
+  # as the ardiaAppPackage input from the official flake. This package
+  # puts the command on the agent PATH; it does not launch or
   # configure the app.
   ardiaVersion = "0.11.0";
   ardiaSrc = fetchurl {
@@ -151,135 +110,6 @@ let
     patchelf --set-interpreter ${glibc}/lib/ld-linux-x86-64.so.2 --set-rpath ${glibc}/lib $out/lib/bin/ardia $out/lib/bin/ardia-core
     ln -s ../lib/bin/ardia $out/bin/ardia
   '';
-
-  # The Ardia app itself (ardia-browser/ardia, the linux-x64 tarball). The
-  # CLI above only drives a running app, so the whole needs the app wired
-  # beside it, defined here like every other package in this file: no
-  # compile (the tarball is unpacked whole, the way the CLI is), no
-  # external flake input, no sudo or setuid helper. The sandbox is the
-  # user-namespace one Chromium ships; chrome-sandbox stays a plain file
-  # in the store, which is what makes the unprivileged wrap work on a
-  # host with user namespaces. The tarball's chrome is a shim script, so
-  # only the four real ELFs are patchelfed (ardia, chrome_crashpad_handler,
-  # chrome-sandbox, ardia-update-verify), each skipped when it is not a
-  # dynamic executable. The bundled libvulkan.so.1 is dropped for the
-  # nixpkgs vulkan-loader, and the runtime libraries the tarball expects
-  # absolute system paths for are pointed at by rpath and a wrapped
-  # launch. Bump the version and hash together.
-  #
-  # Both this app and the CLI ship a bin/ardia. On the agent PATH the CLI
-  # comes first, so `ardia browse ...` reaches the command the skills call;
-  # the app rides second, shadowed by name there, and is launched by its
-  # store path or by installing the ardia-app output into a profile of its
-  # own, where its bin/ardia is the launcher. That order is the choice:
-  # one PATH, CLI wins the name, app still present for the wrapper to
-  # exec by path.
-  ardiaAppVersion = "0.2.52";
-  ardiaAppSrc = fetchurl {
-    url = "https://github.com/ardia-browser/ardia/releases/download/v${ardiaAppVersion}/Ardia-${ardiaAppVersion}-linux-x64.tar.xz";
-    hash = "sha256-4M1yNt8sD7l8dYoaj7iMvvC+ZBjNgBy5sTSSNGqbRBQ=";
-  };
-  ardiaAppRuntimeDeps = with builtins; [
-    alsa-lib
-    at-spi2-atk
-    at-spi2-core
-    atk
-    cairo
-    cups
-    dbus
-    expat
-    fontconfig
-    freetype
-    gdk-pixbuf
-    glib
-    gtk3
-    gtk4
-    libdrm
-    libGL
-    libgbm
-    libkrb5
-    libnotify
-    libpulseaudio
-    libsecret
-    libuuid
-    libva
-    libx11
-    libxcb
-    libxcomposite
-    libxcursor
-    libxdamage
-    libxext
-    libxfixes
-    libxi
-    libxkbcommon
-    libxrandr
-    libxrender
-    libxscrnsaver
-    libxshmfence
-    libxtst
-    nspr
-    nss
-    pango
-    pciutils
-    pipewire
-    snappy
-    speechd-minimal
-    stdenv.cc.cc
-    udev
-    vulkan-loader
-    wayland
-    zlib
-  ];
-  ardiaAppRpath = lib.makeLibraryPath ardiaAppRuntimeDeps;
-  ardiaAppScriptPath = lib.makeBinPath [
-    coreutils
-    gnugrep
-    util-linux
-  ];
-  ardiaApp = stdenv.mkDerivation {
-    pname = "ardia";
-    version = ardiaAppVersion;
-    src = ardiaAppSrc;
-    nativeBuildInputs = [
-      patchelf
-      xz
-      makeWrapper
-    ];
-    dontConfigure = true;
-    dontBuild = true;
-    dontPatchELF = true;
-    dontStrip = true;
-    sourceRoot = "ardia";
-    installPhase = ''
-      runHook preInstall
-      mkdir -p $out/opt $out/bin $out/share/applications $out/share/icons/hicolor/256x256/apps $out/share/polkit-1/actions
-      cp -a . $out/opt/ardia
-      runtime=$out/opt/ardia/lib/ardia
-      substituteInPlace $runtime/ardia-launch \
-        --replace-fail '#!/usr/bin/env bash' '#!${bash}/bin/bash'
-      for exe in "$runtime/ardia" "$runtime/chrome_crashpad_handler" "$runtime/chrome-sandbox" "$runtime/ardia-update-verify"; do
-        if patchelf --print-interpreter "$exe" >/dev/null 2>&1; then
-          patchelf --set-interpreter "$(cat $NIX_CC/nix-support/dynamic-linker)" \
-            --set-rpath "${ardiaAppRpath}" "$exe"
-        else
-          echo "skip non-dynamic $exe"
-        fi
-      done
-      rm -f "$runtime/libvulkan.so.1"
-      ln -s ${lib.getLib vulkan-loader}/lib/libvulkan.so.1 "$runtime/libvulkan.so.1"
-      makeWrapper $runtime/ardia-launch $out/bin/ardia \
-        --prefix LD_LIBRARY_PATH : ${ardiaAppRpath} \
-        --prefix PATH : ${ardiaAppScriptPath} \
-        --suffix PATH : ${lib.makeBinPath [ xdg-utils ]} \
-        --set CHROME_WRAPPER ardia \
-        --add-flags "--disable-features=OutdatedBuildDetector" \
-        --add-flags "''\\''${NIXOS_OZONE_WL:+''\\''${WAYLAND_DISPLAY:+--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations --enable-wayland-ime=true}}"
-      install -Dm644 $out/opt/ardia/share/applications/ardia.desktop $out/share/applications/ardia.desktop
-      install -Dm644 $out/opt/ardia/share/icons/hicolor/256x256/apps/ardia.png $out/share/icons/hicolor/256x256/apps/ardia.png
-      install -Dm644 $out/opt/ardia/share/polkit-1/actions/dev.ardia.linux.policy $out/share/polkit-1/actions/dev.ardia.linux.policy
-      runHook postInstall
-    '';
-  };
 
   # The sources live at the repo root, not under tooling/, so they are copied
   # from there. The test directory stays out, so editing a test does not move
@@ -294,7 +124,7 @@ let
   # extensions/custom-tooling.ts unitState, orca-ide and orca through
   # PATH in worker-report.ts findCliBin, ardia (the CLI, then the app
   # shadowed behind it) through PATH for the skills/orca-browser wrapper
-  # (it drives a running Ardia app; see ardiaBin and ardiaApp above), and
+  # (it drives a running Ardia app; see ardiaBin and ardiaAppPackage above), and
   # bun through PATH for
   # skills/poteto-mode/scripts/watch-pr, which the babysit and shipping
   # playbooks invoke. bwrap is not on this PATH at all, because nothing
@@ -318,8 +148,8 @@ let
     coreutils
     util-linux
     ardiaBin
-    ardiaApp
   ]
+  ++ lib.optional (ardiaAppPackage != null) ardiaAppPackage
   ++ lib.optional (orcaCli != null) orcaCli;
 
   agentBinPath = lib.makeBinPath agentTools;
@@ -357,10 +187,16 @@ in
   # The human client. It runs custom-tooling/bin/custom-tooling with the
   # pinned node, so the store copy never relies on the shebang in the tree
   # or on whichever node happens to be on PATH.
-  # The Ardia app on its own, for a profile that wants its bin/ardia
-  # launcher by that name. The agent whole carries it on its PATH behind
-  # the CLI instead (see ardiaApp above).
-  ardia-app = ardiaApp;
+  # The Ardia app on its own (the ardiaAppPackage input, from the
+  # official flake), for a profile that wants its bin/ardia launcher by
+  # that name. The agent whole carries it on its PATH behind the CLI
+  # instead. Evaluating this output without the input refuses, the way
+  # the agent output refuses a missing Pi.
+  ardia-app =
+    if ardiaAppPackage == null then
+      throw "ardia-app package: no ardiaAppPackage input; pass the official ardia flake's ardia package through callPackage (the flake and tack entries supply it from their pin)"
+    else
+      ardiaAppPackage;
 
   custom-tooling = writeShellScriptBin "custom-tooling" ''
     exec ${nodejs_24}/bin/node ${serviceSrc}/bin/custom-tooling "$@"

@@ -365,9 +365,11 @@ const handlers: Record<string, DaemonHandler> = {
   // file it validated itself (regular non-symlink, user-owned,
   // 0600, live pid) and truncates it when validation fails. This op
   // only caps, shape-checks (including the port range), and relays.
-  // It triggers no host refresh: revocation is refresh-driven by
-  // host requests, so a stale endpoint can be served briefly after
-  // the app dies. A guest reading a token its own CLI invocation
+  // It triggers no host refresh: revocation and the bounded
+  // host-side cold start are refresh-driven by host requests ahead
+  // of tool calls, so a stale endpoint can be served briefly after
+  // the app dies, and a guest querying only this op between host
+  // requests reads the last refreshed value. A guest reading a token its own CLI invocation
   // would receive anyway is accepted exposure; writing the endpoint
   // is not possible through the ro bind. The file name mirrors
   // ARDIA_WS_FILE_NAME in permissions.ts; the daemon imports no

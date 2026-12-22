@@ -23,3 +23,9 @@ url = "gh:NixOS/nixpkgs/nixos-26.11"
 # flake.nix, then runs `tack update llm-agents` to relock. The tracked URL is
 # the record, because the lock is gitignored.
 url = "gh:numtide/llm-agents.nix/413e23fe4d8be2d4316dfb80a2049beefc77c26a"
+
+[inputs.ardia]
+# The official Ardia flake, rev-pinned to match flake.nix. A bump names
+# the new rev here and in flake.nix, then runs `tack update ardia` to
+# relock. The tracked URL is the record, because the lock is gitignored.
+url = "gh:ardia-browser/ardia/1e67723a78c6cdd0747c9a8669eb8575eae6575e"

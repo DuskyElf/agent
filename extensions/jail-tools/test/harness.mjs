@@ -36,9 +36,10 @@ if (OWN_TASK_VALUE) process.env.JAIL_TOOLS_OWN_TASK_ID = OWN_TASK_VALUE;
 // instance, so pin both overrides at paths that do not exist.
 // test.sh exports the same pin; the ardiabrowser mode sets its own
 // dummy fixture through the environment and is exempt.
-if (MODE !== "ardiabrowser" && MODE !== "ardialate" && MODE !== "botardia" && MODE !== "botardia-stale") {
+if (MODE !== "ardiabrowser" && MODE !== "ardialate" && MODE !== "ardiacold" && MODE !== "botardia" && MODE !== "botardia-stale") {
   process.env.JAIL_TOOLS_ARDIA_BIN = "/nonexistent/jail-tools-test/ardia-bin/ardia";
   process.env.JAIL_TOOLS_ARDIA_DATA_DIR = "/nonexistent/jail-tools-test/ardia-shared";
+  process.env.JAIL_TOOLS_ARDIA_APP_BIN = "/nonexistent/jail-tools-test/ardia-app/ardia";
 }
 
 const tools = new Map();
@@ -1049,6 +1050,78 @@ if (MODE === "ardialate") {
   await new Promise((resolve) => setTimeout(resolve, 1100));
   console.log(`ardia late stale: ${await probe()}`);
   await jail.shutdown();
+  process.exit(0);
+}
+if (MODE === "ardiacold") {
+  // Cold start: no app endpoint at jail start. The fake app binary
+  // and fake systemd-run/systemctl stand in for the host unit
+  // manager (a nested jail cannot reach the host user manager, so
+  // the live systemd start stays coordinator-proven host-side).
+  // The first guest CLI invocation rides a bash tool call whose
+  // pre-request host refresh must start the fake app through the
+  // recorded systemd-run argv, then serve its endpoint through the
+  // shim. The control socket is still absent in the guest (the
+  // socket bind is captured at jail start, and this harness shows
+  // that limit unchanged), while the endpoint path works. A second
+  // jail without the ardia-browser grant must launch nothing.
+  console.log("=== ardia cold start via host refresh ===" );
+  const dataDir = process.env.JT_ARDIA_DATA || "";
+  const fakesDir = path.join(path.dirname(dataDir), "ardia-cold-fakes");
+  fs.mkdirSync(fakesDir, { recursive: true });
+  const fakeApp = path.join(fakesDir, "fake-app");
+  fs.writeFileSync(fakeApp, "#!" + process.execPath + "\n" + [
+    'const fs=require("fs"),net=require("net"),path=require("path");',
+    'const at=process.argv.indexOf("--data-dir");const dir=process.argv[at+1];',
+    'fs.mkdirSync(path.join(dir,"Chromium"),{recursive:true});',
+    'fs.mkdirSync(path.join(dir,"Browse"),{recursive:true});',
+    'net.createServer((c)=>c.end()).listen(path.join(dir,"ArdiaControl.sock"),()=>{',
+    'fs.writeFileSync(path.join(dir,"Chromium","ArdiaControl.json"),JSON.stringify({port:45987,browser:"/devtools/browser/dummy-browser-id",token:"dummy-token-value-1234567890",pid:process.pid,generation:1})+"\\n",{mode:0o600});',
+    'setInterval(()=>{},10000);});',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const fakeRun = path.join(fakesDir, "fake-systemd-run");
+  fs.writeFileSync(fakeRun, "#!" + process.execPath + "\n" + [
+    'const fs=require("fs"),{spawn}=require("child_process");',
+    'fs.appendFileSync(process.env.JT_FAKE_RUN_LOG,JSON.stringify(process.argv.slice(2))+"\\n");',
+    'const at=process.argv.indexOf("--data-dir");const dir=process.argv[at+1];',
+    'const unitAt=process.argv.findIndex((a)=>a.startsWith("--unit="));',
+    'const child=spawn(process.argv[unitAt+1],["--data-dir",dir],{detached:true,stdio:"ignore"});',
+    'child.unref();',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const fakeCtl = path.join(fakesDir, "fake-systemctl");
+  fs.writeFileSync(fakeCtl, "#!" + process.execPath + "\nprocess.exit(process.argv.includes('is-active')?3:1);\n", { mode: 0o755 });
+  const runLog = path.join(fakesDir, "systemd-run.log");
+  process.env.JT_FAKE_RUN_LOG = runLog;
+  process.env.JAIL_TOOLS_ARDIA_APP_BIN = fakeApp;
+  process.env.JAIL_TOOLS_SYSTEMD_RUN_BIN = fakeRun;
+  process.env.JAIL_TOOLS_SYSTEMCTL_BIN = fakeCtl;
+  process.env.JAIL_TOOLS_ARDIA_START_TIMEOUT_MS = "8000";
+  const launches = () => { try { return fs.readFileSync(runLog, "utf8").trim().split("\n").filter(Boolean); } catch { return []; } };
+  const probeCommand = `command -v ardia; ardia --version; printf 'ARDIA_DATA_DIR=%s\n' "$ARDIA_DATA_DIR"; test -S "$ARDIA_DATA_DIR/ArdiaControl.sock" && echo ARDIA_SOCKET_PRESENT || echo ARDIA_SOCKET_MISSING`;
+  const host = await import(path.join(RUN_DIR, "host.ts"));
+  const config = await import(path.join(RUN_DIR, "config.ts"));
+  const probe = async (jail) => {
+    const sink = [];
+    await jail.send(jail.nextId(), "bash", { command: probeCommand, cwd: "/workspace", timeout: 30 }, (chunk) => sink.push(chunk.toString("utf8")));
+    return sink.join("").trim().replace(/\n/g, ",");
+  };
+  const gatedLabels = config.profileByKey("worker").defaultLabels.filter((label) => label !== "ardia-browser");
+  const gated = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), labels: gatedLabels, source: "env" });
+  console.log(`ardia cold gated: ${await probe(gated)}`);
+  await gated.shutdown();
+  console.log(`ardia cold gated launches: ${launches().length}`);
+  const jail = await host.startJail(process.cwd(), ctx, false, { profile: config.profileByKey("worker"), source: "env" });
+  console.log(`ardia cold first: ${await probe(jail)}`);
+  console.log(`ardia cold launches: ${launches().length} ${launches()[0] || ""}`);
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  console.log(`ardia cold second: ${await probe(jail)}`);
+  console.log(`ardia cold launches after second: ${launches().length}`);
+  await jail.shutdown();
+  try {
+    const control = JSON.parse(fs.readFileSync(path.join(dataDir, "Chromium", "ArdiaControl.json"), "utf8"));
+    process.kill(control.pid);
+  } catch { /* fake app already gone */ }
   process.exit(0);
 }
 if (MODE === "botardia" || MODE === "botardia-stale") {
