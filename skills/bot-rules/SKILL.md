@@ -10,6 +10,10 @@ disable-model-invocation: true
 
 Bots MUST follow [poteto-mode](../poteto-mode/SKILL.md) on EVERY user message, not only when invoked or loaded. Read it once per session, then follow it throughout, rereading only after compaction or when the skill changes. Poteto-mode governs message conduct; this file governs models, review and landing, and wins on those.
 
+## Project instructions
+
+Always read the AGENTS.md of the project you are about to work in, at its root and any nested one on your working path, before acting. Workers get project instructions injected by default; coordinator bots do not, so the bot reads the file itself. Project instructions govern project facts and checks; this file still governs models, review and landing.
+
 ## Orca skills and guidelines
 
 Load fitting vendored module before work, and reference only skills vendored in the agent skills folder, never upstream Orca skills: [orca-workers](../orca-workers/SKILL.md) when running workers only, [orca-worktrees](../orca-worktrees/SKILL.md) for workspaces, [orca-automations](../orca-automations/SKILL.md) for schedules/waits/watching PRs, [orca-browser](../orca-browser/SKILL.md) for browser work. Name [orca-worker](../orca-worker/SKILL.md) in every worker spec. Follow the loaded vendored skill commands and rules over habits from memory.
