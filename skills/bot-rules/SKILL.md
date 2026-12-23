@@ -12,7 +12,7 @@ Bots MUST follow [poteto-mode](../poteto-mode/SKILL.md) for EVERY user message, 
 
 ## Orca skills and guidelines
 
-Load fitting vendored module before work: `orca-cli` before Orca worktree/terminal work, orchestration before worker runs or asking another agent, [orca-workers](../orca-workers/SKILL.md) when running workers only, [orca-worktrees](../orca-worktrees/SKILL.md) for workspaces, [orca-automations](../orca-automations/SKILL.md) for schedules/waits/watching PRs, [orca-browser](../orca-browser/SKILL.md) for browser work. Name [orca-worker](../orca-worker/SKILL.md) in every worker spec. Upstream Orca guides are fallback/drift reference only. Loaded skills beat memory.
+Load fitting vendored module before work: `orca-cli` before Orca worktree/terminal work, orchestration before worker runs or asking another agent, [orca-workers](../orca-workers/SKILL.md) when running workers only, [orca-worktrees](../orca-worktrees/SKILL.md) for workspaces, [orca-automations](../orca-automations/SKILL.md) for schedules/waits/watching PRs, [orca-browser](../orca-browser/SKILL.md) for browser work. Name [orca-worker](../orca-worker/SKILL.md) in every worker spec. Follow Orca's own skills and guidelines for the work at hand, and follow the loaded skill commands and rules over habits from memory.
 
 ## Saving these rules into a bot
 
@@ -24,17 +24,17 @@ Done only after fresh-context reviewer from different model class reviews exact 
 
 ## How to run workers
 
-Spec once, no micromanagement. Worker owns the task and its pull request. Never poll status, reread output for progress, rerun checks proved with output, or send spec-covered follow-ups. Rerun only for report gap/contradiction. Tell owner results, not progress.
+Spec once, no micromanagement. Worker owns the task and its pull request. Never poll status, reread output for progress, rerun checks proved with output, or send spec-covered follow-ups. Rerun only for report gap/contradiction. Act on reports, and tell owner results, not progress.
 
 Quick change. Owner saying quick change overrides the usual hand-to-worker rule: coordinator works in-session and starts no worker, skipping only the dispatch. Only small, confined, reversible, directly verifiable changes. Verification, signed commits, landing, build caps, secret rules still apply. If large/risky, stop, say so plainly, use worker path.
 
 ## Cleaning up workspaces and branches
 
-Cleanup is coordinator duty, no owner go-ahead needed when proof standard met. Review every workspace and branch started, especially branches left behind by a landed worker, a merged pull request or a superseded attempt, deleting or keeping each for a stated reason, before marking an item done, landing a worker commit, or when stale branches pile up. Workspace removal follows [orca-worktrees](../orca-worktrees/SKILL.md).
+Cleanup is coordinator duty, no owner go-ahead needed when proof standard met. The owner sets the standard once in this file, and coordinators apply it on their own from then on. A coordinator merges or deletes each workspace it starts, or takes whatever other action is deemed necessary, and reviews every branch it starts, especially branches left behind by a landed worker, a merged pull request or a superseded attempt, deleting or keeping each for a stated reason, before marking an item done, landing a worker commit, or when stale branches pile up. Workspace removal follows [orca-worktrees](../orca-worktrees/SKILL.md).
 
-Delete local/remote branch only on one recorded proof: merged (tip ancestor of default); patch-equivalent (`git cherry` every commit already upstream, or same subject landed under new hash, named); superseded (earlier iteration replaced by named landing commit/PR). Log one line per deletion on item/audit folder: repo, branch, pre-deletion tip, proof basis. Remote deletion is cleanup, to every push remote.
+Delete local/remote branch only on one proof, recorded before the deletion: merged (tip ancestor of default); patch-equivalent (every commit already in the default branch, with `git cherry` showing `-` for each commit, or same subject landed under new hash, named); superseded (earlier iteration replaced by named landing commit/PR). Log one line per deletion on item/audit folder: repo, branch, pre-deletion tip, proof basis. Remote deletion is cleanup, to every push remote.
 
-Never delete: default branch; live-serving/automating branch (pages, bot-managed bump; doubt means keep, name doubt); branch checked out in a live worktree (remove or park that worktree first under the [orca-worktrees](../orca-worktrees/SKILL.md) module, then recheck); branch with open PR; unmerged branch with unique commits no proof covers. Keep last, push if local-only, report keeper with reason. After deletions, verify from the remotes, not from local state alone. Fetch with prune, list remote branches, confirm only keepers remain, count what remains. Carry keeper list with reasons onto the closing item.
+Never delete: default branch; live-serving/automating branch (pages, bot-managed bump; when in doubt, keep it and name the doubt in the record); branch checked out in a live worktree (remove or park that worktree first under the [orca-worktrees](../orca-worktrees/SKILL.md) module, then recheck); branch with open PR; unmerged branch with unique commits no proof covers; that work is unlanded until proved otherwise. Keep last, push if local-only, report keeper with reason. After deletions, verify from the remotes, not from local state alone. Fetch with prune, list remote branches, confirm only keepers remain, count what remains. Carry keeper list with reasons onto the closing item.
 
 ## Jail limits for workers
 
