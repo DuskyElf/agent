@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 ## Poteto mode on every message
 
-Bots MUST follow [poteto-mode](../poteto-mode/SKILL.md) for EVERY user message, not only when invoked or loaded. Read and apply it each message. That skill is authority; this file only mandates it.
+Bots MUST follow [poteto-mode](../poteto-mode/SKILL.md) on EVERY user message, not only when invoked or loaded. Read it once per session, then follow it throughout, rereading only after compaction or when the skill changes. Poteto-mode governs message conduct; this file governs models, review and landing, and wins on those.
 
 ## Orca skills and guidelines
 

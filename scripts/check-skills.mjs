@@ -62,5 +62,36 @@ for (const name of linkChecked) {
   }
 }
 
+// Bot-facing rules must never reference upstream Orca skills in prose.
+// The vendored compressed modules exist to replace them, and a backticked
+// upstream name in bot-rules slipped past link checking because only
+// markdown links are validated above. Keep this list to upstream skill
+// names with no vendored equivalent in the skills folder.
+const upstreamOnly = [
+  "orca-cli",
+  "orchestration",
+  "orca-computer-use",
+  "orca-emulator",
+  "orca-emulator-android",
+  "orca-jira",
+  "orca-linear",
+  "linear-tickets",
+  "jira-tickets",
+  "orca-per-workspace-env",
+  "orca-plugin-authoring",
+];
+{
+  const rel = "skills/bot-rules/SKILL.md";
+  const text = read(rel);
+  const backticked = new Set(
+    [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1].trim()),
+  );
+  for (const name of upstreamOnly) {
+    if (backticked.has(name)) {
+      bad(`${rel} references upstream skill \`${name}\`; reference only vendored skills`);
+    }
+  }
+}
+
 if (fail) process.exit(1);
 console.log(`check-skills: ok (${modules.length} modules)`);
