@@ -1,7 +1,9 @@
 # Skills
 
-This folder holds 82 skills. 59 came from pstack, 12 from Matt Pocock's
-skills repo, 5 are local, and 6 are vendored Orca/Ardia modules.
+This folder holds 83 skills. 59 came from pstack, 12 from Matt Pocock's
+skills repo, 5 are local, 6 are vendored Orca/Ardia modules, and 1
+(baseline-ui) is vendored from ibelick/skills with its pin in its own
+folder README.
 Poteto-mode is the main mode here.
 Everything poteto carries has model invocation off, so it loads only when
 you invoke it or a worker spec points at the file.
