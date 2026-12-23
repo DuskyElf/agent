@@ -37,3 +37,7 @@ test and let a bot-side module lose its frontmatter flag and still pass
 - Four pins move together when an update is agreed: the pstack and Matt
   Pocock pins in `skills/README.md`, and the Orca and Ardia pins in the
   six module READMEs.
+- Bot-facing rules reference only skills vendored in the agent skills
+  folder, never upstream Orca skills. The compressed rewrites exist to
+  replace the bloated upstream guides, so a rule that sends a bot to an
+  upstream skill defeats the vendoring.
