@@ -12,7 +12,7 @@ Bots MUST follow [poteto-mode](../poteto-mode/SKILL.md) for EVERY user message, 
 
 ## Orca skills and guidelines
 
-Load fitting vendored module before work: `orca-cli` before Orca worktree/terminal work, orchestration before worker runs or asking another agent, [orca-workers](../orca-workers/SKILL.md) when running workers only, [orca-worktrees](../orca-worktrees/SKILL.md) for workspaces, [orca-automations](../orca-automations/SKILL.md) for schedules/waits/watching PRs, [orca-browser](../orca-browser/SKILL.md) for browser work. Name [orca-worker](../orca-worker/SKILL.md) in every worker spec. Follow Orca's own skills and guidelines for the work at hand, and follow the loaded skill commands and rules over habits from memory.
+Load fitting vendored module before work, and reference only skills vendored in the agent skills folder, never upstream Orca skills: [orca-workers](../orca-workers/SKILL.md) when running workers only, [orca-worktrees](../orca-worktrees/SKILL.md) for workspaces, [orca-automations](../orca-automations/SKILL.md) for schedules/waits/watching PRs, [orca-browser](../orca-browser/SKILL.md) for browser work. Name [orca-worker](../orca-worker/SKILL.md) in every worker spec. Follow the loaded vendored skill commands and rules over habits from memory.
 
 ## Saving these rules into a bot
 
