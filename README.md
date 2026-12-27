@@ -1,3 +1,8 @@
+> [!WARNING]
+> **Archived.** This was a cool experiment, but I have moved on. I now use
+> OpenBot with OpenCode. This repo is kept for reference and will not be
+> maintained.
+
 # Pi Config
 
 It is a DIY setup built from Orca bots, a Pi extension for jailed workers,
